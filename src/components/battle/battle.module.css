@@ -56,7 +56,7 @@
   right: 0;
   top: 15%;
   bottom: 30%;
-  background: url("/battle/tile-grass.png") repeat;
+  background: url("/battle-assets/tile-grass.png") repeat;
   background-size: 96px 96px;
   image-rendering: pixelated;
   opacity: 0.42;
@@ -69,7 +69,7 @@
   right: 0;
   top: calc(env(safe-area-inset-top) + 64px);
   height: 60px;
-  background: url("/battle/tile-wall.png") repeat-x;
+  background: url("/battle-assets/tile-wall.png") repeat-x;
   background-size: 120px 60px;
   image-rendering: pixelated;
   opacity: 0.8;

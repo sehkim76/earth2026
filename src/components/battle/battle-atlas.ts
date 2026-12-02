@@ -8,7 +8,7 @@ export interface AtlasRect {
   h: number;
 }
 
-export const BATTLE_ATLAS_URL = "/battle/battle-atlas.png?v=siege1";
+export const BATTLE_ATLAS_URL = "/battle-assets/battle-atlas.png?v=siege1";
 export const BATTLE_ATLAS_WIDTH = 256;
 export const BATTLE_ATLAS_HEIGHT = 208;
 

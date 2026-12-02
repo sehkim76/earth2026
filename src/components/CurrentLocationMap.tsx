@@ -1484,9 +1484,13 @@ export default function CurrentLocationMap({
   // 폴링 결과가 같으면 setState를 생략해 영토 색칠 레이어 재스타일을 막는다.
   const territoryCastlesSigRef = useRef<string | null>(null);
   const castleKindSigRef = useRef<string | null>(null);
+  // 성 종류표 첫 로드 완료 여부. false인 동안에는 성 마커를 만들지 않는다
+  // (종류를 몰라 구 병사 스프라이트가 잠깐 보이는 깜빡임을 막기 위함).
+  const castleKindsLoadedRef = useRef(false);
   useEffect(() => {
     if (!territoryEnabled) {
       territoryCastlesSigRef.current = null;
+      castleKindsLoadedRef.current = false;
       setTerritoryCastles([]);
       setRegions([]);
       return;
@@ -1546,6 +1550,7 @@ export default function CurrentLocationMap({
         if (cancelled) {
           return;
         }
+        castleKindsLoadedRef.current = true;
         const sig = JSON.stringify(
           next.map((c) => [
             c.castleKey, c.kind, c.name, c.owner, c.ownerNickname, c.dong, c.mine,
@@ -2630,6 +2635,11 @@ interface UnitMoveAnimation {
   /** 내구도가 깎인 성인지 (castle list의 hp/maxHp 기준). */
   const isCastleDamaged = (eventKey?: string | null): boolean =>
     castleDamagedKeys.has((eventKey ?? "").trim());
+  /** 성 종류표가 아직 도착하지 않아 모양을 정할 수 없는 성이면 true (마커 생성 연기용). */
+  const isCastleKindPending = (eventKey?: string | null): boolean =>
+    territoryEnabled &&
+    !castleKindsLoadedRef.current &&
+    (eventKey ?? "").trim().startsWith("castle-");
 
   useEffect(() => {
     if (!territoryEnabled || castleKindMap.size === 0) return;
@@ -4242,6 +4252,10 @@ interface UnitMoveAnimation {
           globeMarkersRef.current.push(marker);
         } else {
           const point = cluster.points[0];
+          // 성 종류표 도착 전에는 성 마커를 만들지 않는다 (병사 폴백 깜빡임 방지).
+          if (isCastleKindPending(point?.eventKey)) {
+            continue;
+          }
           const isNeutralPoi = isNeutralEventKey(point.eventKey);
           const buildingImage = buildingMarkerImage(isNeutralPoi, castleKindOf(point.eventKey), territoryEnabled && isCastleDamaged(point.eventKey), castleKindMap.get(point.eventKey?.trim() ?? "")?.tier);
           const isCenterPoi = buildingImage !== null;
@@ -4912,6 +4926,10 @@ interface UnitMoveAnimation {
           cesiumHtmlMarkersRef.current.push({ element, lon: lng, lat, anchor: "center" });
         } else {
           const point = cluster.points[0];
+          // 성 종류표 도착 전에는 성 마커를 만들지 않는다 (병사 폴백 깜빡임 방지).
+          if (isCastleKindPending(point?.eventKey)) {
+            continue;
+          }
           const isNeutralCesium = isNeutralEventKey(point.eventKey);
           const buildingImage = buildingMarkerImage(isNeutralCesium, castleKindOf(point.eventKey), territoryEnabled && isCastleDamaged(point.eventKey), castleKindMap.get(point.eventKey?.trim() ?? "")?.tier);
           const isCenterCesium = buildingImage !== null;
@@ -7884,6 +7902,10 @@ const isMapPerfEnabled = (): boolean => {
       if (cluster.points.length === 1) {
         // 단일 마커
         const point = cluster.center;
+        // 성 종류표 도착 전에는 성 마커를 만들지 않는다 (병사 폴백 깜빡임 방지).
+        if (isCastleKindPending(point.eventKey)) {
+          continue;
+        }
         //console.log(`[CurrentLocationMap] adding SINGLE marker ${index}: id=${point.id}, label=${point.label}, lat=${point.lat.toFixed(5)}, lon=${point.lon.toFixed(5)`);
         const { castleDamaged, castleKind } = describeSinglePoint(point);
         const territorySoldierIcon = territoryEnabled && !isNeutralEventKey(point.eventKey) && castleKind === null

@@ -1,4 +1,4 @@
-"""카드 전투용 픽셀 아트를 코드로 그려 public/battle/ 에 아틀라스 PNG 로 저장한다.
+"""카드 전투용 픽셀 아트를 코드로 그려 public/battle-assets/ 에 아틀라스 PNG 로 저장한다.
 
 - 카드 그림(병사·전술·장비·토큰) 32×32, 지휘관 초상 32×32, 키워드·능치 아이콘 12×12,
   카드 뒷면·전장 타일(성벽·들판·깃발)을 한 장의 아틀라스로 묶는다.
@@ -24,7 +24,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = ROOT / "public"
-OUT_DIR = PUBLIC / "battle"
+OUT_DIR = PUBLIC / "battle-assets"
 ATLAS_TS = ROOT / "src" / "components" / "battle" / "battle-atlas.ts"
 CARDS_TS = ROOT / "src" / "lib" / "battle" / "cards.ts"
 
@@ -1127,7 +1127,7 @@ def main() -> None:
         "// scripts/build-battle-art.py 가 생성한 파일 — 직접 수정하지 말 것.\n"
         "// 전투 픽셀 아트 아틀라스 좌표표.\n\n"
         "export interface AtlasRect {\n  x: number;\n  y: number;\n  w: number;\n  h: number;\n}\n\n"
-        f'export const BATTLE_ATLAS_URL = "/battle/battle-atlas.png?v=siege1";\n'
+        f'export const BATTLE_ATLAS_URL = "/battle-assets/battle-atlas.png?v=siege1";\n'
         f"export const BATTLE_ATLAS_WIDTH = {atlas.width};\n"
         f"export const BATTLE_ATLAS_HEIGHT = {atlas.height};\n\n"
         f"export const BATTLE_ATLAS: Readonly<Record<string, AtlasRect>> = {{\n{entries},\n}};\n"
