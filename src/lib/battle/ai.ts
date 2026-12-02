@@ -55,7 +55,7 @@ export function evaluate(s: BattleState, side: SideIndex): number {
   score -= op.hand.length * 0.5;
   if (me.commander.weapon) score += me.commander.weapon.attack * me.commander.weapon.durability * 0.35;
   if (op.commander.weapon) score -= op.commander.weapon.attack * op.commander.weapon.durability * 0.35;
-  // 마력 수확 할인: 손에 전술이 있을 때만 가치
+  // 군수 보급 할인: 손에 전술이 있을 때만 가치
   if (me.tacticDiscount > 0) {
     const hasTactic = me.hand.some((c) => getCard(c.cardId).type === "tactic" && c.cardId !== SPARE_MANA_ID);
     score += hasTactic ? Math.min(me.tacticDiscount, 3) * 0.9 : 0.2;

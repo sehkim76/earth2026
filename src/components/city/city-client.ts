@@ -1,6 +1,7 @@
 // 영주성 내정 API 호출 + 갱신 알림 (상황판·지도·성 화면이 같은 값을 쓰도록).
 
-import type { CityState, TroopCounts } from "@/lib/city";
+import type { CityTestAction } from "@/lib/city-test-tasks";
+import type { CityState, GatherWorker, LordReinforcement, TroopCounts } from "@/lib/city";
 
 export interface CityHome {
   castleKey: string;
@@ -20,6 +21,7 @@ export interface CityCommander {
 }
 
 export interface CityViewData {
+  reinforcement?: LordReinforcement;
   now: number;
   home: CityHome | null;
   gold: number;
@@ -34,6 +36,11 @@ export const CITY_EVENT = "tribes:city";
 
 let last: CityViewData | null = null;
 export const lastCityView = (): CityViewData | null => last;
+
+export function subscribeCityView(listener: () => void): () => void {
+  window.addEventListener(CITY_EVENT, listener);
+  return () => window.removeEventListener(CITY_EVENT, listener);
+}
 
 function publish(v: CityViewData): void {
   if (last && last.now > v.now) return;
@@ -68,12 +75,19 @@ export type CityActionBody =
   | { type: "research"; tech: string }
   | { type: "train"; troop: string; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }
-  | { type: "gather"; nodeId: string }
+  | { type: "gather"; nodeId: string; worker?: GatherWorker }
   | { type: "workerMove"; slot: number; gatherId: string | null; lat: number; lon: number }
   | { type: "recall"; gatherId: string };
 
 export const cityAction = (action: CityActionBody): ReturnType<typeof call> =>
   call("/api/city/action", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(action),
+  });
+
+export const cityTestAction = (action: CityTestAction): ReturnType<typeof call> =>
+  call("/api/city/test", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(action),

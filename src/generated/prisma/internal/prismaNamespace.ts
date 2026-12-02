@@ -424,7 +424,8 @@ export const ModelName = {
   TerritoryNeutralUnit: 'TerritoryNeutralUnit',
   VersionTable: 'VersionTable',
   TerritoryCity: 'TerritoryCity',
-  TerritoryGoldMine: 'TerritoryGoldMine'
+  TerritoryGoldMine: 'TerritoryGoldMine',
+  TerritoryEncounter: 'TerritoryEncounter'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -440,7 +441,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "aRMissionEvent" | "aRMissionEventPoolTable" | "aRMissionGPS" | "aRMissionUserScore" | "addressableResourceWithThumbnail" | "cMSCategoryNameTable" | "cMSTable" | "elevenLabsAgentWidgetTable" | "lockTable" | "missionResources" | "missionScenario" | "missionStatus" | "missionTable" | "missionTeam" | "missionUser" | "noticeTable" | "prefabInstanceTable" | "profileTable" | "subscriberTable" | "territoryNeutralTrail" | "territoryNation" | "territoryDeclaration" | "territoryDeclarationVote" | "territoryNationMember" | "territoryDiplomacy" | "territorySiege" | "territorySeasonRecord" | "territoryNeutralUnit" | "versionTable" | "territoryCity" | "territoryGoldMine"
+    modelProps: "aRMissionEvent" | "aRMissionEventPoolTable" | "aRMissionGPS" | "aRMissionUserScore" | "addressableResourceWithThumbnail" | "cMSCategoryNameTable" | "cMSTable" | "elevenLabsAgentWidgetTable" | "lockTable" | "missionResources" | "missionScenario" | "missionStatus" | "missionTable" | "missionTeam" | "missionUser" | "noticeTable" | "prefabInstanceTable" | "profileTable" | "subscriberTable" | "territoryNeutralTrail" | "territoryNation" | "territoryDeclaration" | "territoryDeclarationVote" | "territoryNationMember" | "territoryDiplomacy" | "territorySiege" | "territorySeasonRecord" | "territoryNeutralUnit" | "versionTable" | "territoryCity" | "territoryGoldMine" | "territoryEncounter"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -2738,6 +2739,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    TerritoryEncounter: {
+      payload: Prisma.$TerritoryEncounterPayload<ExtArgs>
+      fields: Prisma.TerritoryEncounterFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.TerritoryEncounterFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.TerritoryEncounterFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload>
+        }
+        findFirst: {
+          args: Prisma.TerritoryEncounterFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.TerritoryEncounterFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload>
+        }
+        findMany: {
+          args: Prisma.TerritoryEncounterFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload>[]
+        }
+        create: {
+          args: Prisma.TerritoryEncounterCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload>
+        }
+        createMany: {
+          args: Prisma.TerritoryEncounterCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.TerritoryEncounterCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload>[]
+        }
+        delete: {
+          args: Prisma.TerritoryEncounterDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload>
+        }
+        update: {
+          args: Prisma.TerritoryEncounterUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload>
+        }
+        deleteMany: {
+          args: Prisma.TerritoryEncounterDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.TerritoryEncounterUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.TerritoryEncounterUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload>[]
+        }
+        upsert: {
+          args: Prisma.TerritoryEncounterUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryEncounterPayload>
+        }
+        aggregate: {
+          args: Prisma.TerritoryEncounterAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTerritoryEncounter>
+        }
+        groupBy: {
+          args: Prisma.TerritoryEncounterGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TerritoryEncounterGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.TerritoryEncounterCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TerritoryEncounterCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -3199,6 +3274,16 @@ export const TerritoryGoldMineScalarFieldEnum = {
 export type TerritoryGoldMineScalarFieldEnum = (typeof TerritoryGoldMineScalarFieldEnum)[keyof typeof TerritoryGoldMineScalarFieldEnum]
 
 
+export const TerritoryEncounterScalarFieldEnum = {
+  userId: 'userId',
+  missionKey: 'missionKey',
+  battleId: 'battleId',
+  state: 'state'
+} as const
+
+export type TerritoryEncounterScalarFieldEnum = (typeof TerritoryEncounterScalarFieldEnum)[keyof typeof TerritoryEncounterScalarFieldEnum]
+
+
 export const SortOrder = {
   asc: 'asc',
   desc: 'desc'
@@ -3471,6 +3556,7 @@ export type GlobalOmitConfig = {
   versionTable?: Prisma.VersionTableOmit
   territoryCity?: Prisma.TerritoryCityOmit
   territoryGoldMine?: Prisma.TerritoryGoldMineOmit
+  territoryEncounter?: Prisma.TerritoryEncounterOmit
 }
 
 /* Types for Logging */

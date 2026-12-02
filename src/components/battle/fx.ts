@@ -46,7 +46,7 @@ interface Projectile {
   t: number;
   dur: number;
   color: string;
-  kind: "arrow" | "orb" | "fire";
+  kind: "arrow" | "orb" | "fire" | "stone";
   arc: number;
   trail: Point[];
   done: () => void;
@@ -346,6 +346,13 @@ export class FxEngine {
         ctx.fillRect(-18, -3, 4, 2);
         ctx.fillRect(-18, 1, 4, 2);
         ctx.restore();
+      } else if (pr.kind === "stone") {
+        ctx.fillStyle = "#504c47";
+        ctx.fillRect(Math.round(x - 5), Math.round(y - 4), 10, 8);
+        ctx.fillStyle = pr.color;
+        ctx.fillRect(Math.round(x - 4), Math.round(y - 6), 7, 8);
+        ctx.fillStyle = "#c3b39b";
+        ctx.fillRect(Math.round(x - 3), Math.round(y - 4), 3, 2);
       } else {
         ctx.fillStyle = "#ffffff";
         ctx.shadowColor = pr.color;

@@ -26,11 +26,12 @@ async function readVisibleWorkers(userId: string, missionKey: string, now: numbe
     if (!RESOURCE_KINDS.includes(kind) || !coordinatesAndTimes.every(Number.isFinite)) {
       return [];
     }
-    const validPath = Array.isArray(path) && path.every((point) =>
+    const validPath = (points: unknown): points is Array<[number, number]> => Array.isArray(points) && points.every((point) =>
       Array.isArray(point) && point.length === 2 && point.every(Number.isFinite));
     return [{
       id: job.id, order: job.order, ownerNickname: nickname, kind, lat, lon, fromLat, fromLon, startedAt, arriveAt, doneAt, returnAt,
-      path: validPath ? path : undefined,
+      path: validPath(path) ? path : undefined,
+      homeTrail: validPath(job.homeTrail) ? job.homeTrail : undefined,
     }];
   });
 }
@@ -61,7 +62,7 @@ export async function GET() {
               FROM "MissionUser" WHERE "ARMissionKey" = ${ctx.missionKey} AND "userId" <> ${userId}
               ORDER BY "userId" LIMIT 200) owners
         CROSS JOIN LATERAL jsonb_array_elements(owners.army) WITH ORDINALITY AS roster(u, slot)
-        WHERE u->>'state' IN ('field', 'garrisoned')
+        WHERE u->>'state' = 'field'
         GROUP BY owners."userId", owners.nickname ORDER BY owners."userId"
       `,
       readVisibleWorkers(userId, ctx.missionKey, now),

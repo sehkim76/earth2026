@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 
+import { CASTLE_DEFENDER_CAP, loadUnits } from "@/lib/units";
 import prisma from "@/lib/prismadb";
 import { playerTitles } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import {
+  activeCastleMembers,
   CASTLE_MEMBER_CAP,
   LORD_CASTLE_COST,
   LORD_CASTLE_HP,
@@ -17,10 +19,12 @@ import {
   currentSeasonId,
   ensureCastleSeason,
   getSiegeCooldownRemainingSecTx,
+  listReinforcements,
   getUserClass,
   getUserStats,
   PROMOTION_RULES,
   haversineM,
+  isCastleInSeason,
   parseCastleMeta,
   parseLatLon,
   refreshUserClass,
@@ -110,7 +114,7 @@ export async function POST(request: Request) {
           select: { EventKey: true, string_param1: true },
         });
         const current = events.map(e => ({ key: e.EventKey ?? "", meta: parseCastleMeta(e.string_param1) }))
-          .filter(c => c.meta?.seasonId === seasonId);
+          .filter(c => c.meta && isCastleInSeason(c.meta, seasonId));
         const dongCastles = current.filter(c => c.meta?.dong === dongCode);
         const lords = dongCastles.filter(c => c.meta?.kind === "lord");
         const homeFounding = kind === "lord" && !current.some(c => c.meta?.owner === userId && c.meta.kind === "lord");
@@ -288,17 +292,27 @@ export async function GET(request: Request) {
       if (!castle) {
         throw new Error("castle_not_found");
       }
-      const [members, klass, cooldownSec] = await Promise.all([
+      const [members, klass, cooldownSec, reinforcements] = await Promise.all([
         tx.missionTeam.findMany({
           where: { teamId: castleKey },
           select: { userId: true, teamId: true, classId: true, Features: true },
         }),
         getUserClass(tx, userId),
         getSiegeCooldownRemainingSecTx(tx, userId, castleKey, ctx.missionKey),
+        listReinforcements(tx, ctx.missionKey, castleKey),
       ]);
-      const activeMembers = members.filter(
-        (m) => !(typeof m.Features === "string" && m.Features.startsWith("join-pending:")),
-      );
+      const isOwner = castle.meta.owner === userId;
+      const lenders = isOwner && reinforcements.length ? await tx.missionUser.findMany({
+        where: { userId: { in: reinforcements.map(rec => rec.lenderUserId) } },
+        select: { userId: true, data: true },
+      }) : [];
+      const alliedUnits = reinforcements.map(rec => {
+        const lender = lenders.find(row => row.userId === rec.lenderUserId);
+        const unit = lender && loadUnits(lender.data).find(u => u.id === rec.unitId);
+        return { id: `ally:${rec.lenderUserId}:${rec.unitId}`, name: unit?.name ?? "동맹 원군" };
+      });
+      const ownDefenders = castle.meta.defenderIds?.length ?? Math.min(CASTLE_DEFENDER_CAP, castle.meta.garrison);
+      const activeMembers = activeCastleMembers(members);
       const nicknames = await tx.missionUser.findMany({
         where: { userId: { in: activeMembers.map((m) => m.userId ?? "").filter(Boolean) } },
         select: { userId: true, nickname: true },
@@ -319,7 +333,10 @@ export async function GET(request: Request) {
         maxHp: castle.meta.maxHp,
         owner: castle.meta.owner,
         status: castle.meta.status,
-        garrison: castle.meta.garrison,
+        garrison: castle.meta.garrison + alliedUnits.length,
+        defenderCount: Math.min(CASTLE_DEFENDER_CAP, ownDefenders + alliedUnits.length),
+        alliedUnits: isOwner ? alliedUnits : undefined,
+        defenderIds: castle.meta.owner === userId ? castle.meta.defenderIds : undefined,
         joinMode: castle.settings.joinMode,
         members: activeMembers.map((m) => ({
           userId: m.userId,

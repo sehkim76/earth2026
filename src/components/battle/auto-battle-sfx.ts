@@ -1,7 +1,7 @@
 // 오토배틀 효과음 — WebAudio 합성음만 사용 (외부 음원 없음).
 // 같은 종류 소리가 몰리면(4배속) 짧은 간격으로 걸러 귀를 덜 피곤하게 한다.
 
-type SfxName = "hit" | "crit" | "arrow" | "magic" | "death" | "skill" | "heal" | "win" | "lose";
+type SfxName = "hit" | "crit" | "arrow" | "siege" | "magic" | "death" | "skill" | "heal" | "win" | "lose";
 
 const MUTE_KEY = "tribes.autoBattle.muted";
 const MIN_GAP_MS: Record<SfxName, number> = {
@@ -9,6 +9,7 @@ const MIN_GAP_MS: Record<SfxName, number> = {
   crit: 70,
   arrow: 60,
   magic: 70,
+  siege: 80,
   death: 90,
   skill: 200,
   heal: 200,
@@ -110,6 +111,10 @@ export function playSfx(name: SfxName): void {
       break;
     case "arrow":
       noise(ac, 0.14, 0.18, 4000, "highpass");
+      break;
+    case "siege":
+      tone(ac, 145, 0.19, "triangle", 0.16, 44);
+      noise(ac, 0.10, 0.10, 920);
       break;
     case "magic":
       tone(ac, 520, 0.22, "sine", 0.12, 1200);

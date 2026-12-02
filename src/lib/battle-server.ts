@@ -20,7 +20,7 @@ import { randomInt } from "node:crypto";
 
 import {
   COLLECTIBLE_CARDS,
-  MAX_LEVEL,
+  commanderLevelCap,
   OUTLAW_PRESETS,
   applyAction,
   battleXp,
@@ -224,14 +224,14 @@ export function readCardCollection(data: JsonObject): Record<string, number> {
 }
 
 export function commanderInfo(id: string, name: string, xp: number): BattleCommanderInfo {
-  const level = levelFromXp(xp);
+  const level = levelFromXp(xp, id);
   return {
     id,
     name,
     level,
     xp,
     levelXpStart: xpForLevel(level),
-    nextLevelXp: level >= MAX_LEVEL ? null : xpForLevel(level + 1),
+    nextLevelXp: level >= commanderLevelCap(id) ? null : xpForLevel(level + 1),
   };
 }
 
@@ -255,8 +255,11 @@ export function resolveCommander(
   now: number,
 ): ResolvedCommander {
   const progress = readCommanders(data)[commanderId];
-  const level = levelFromXp(progress?.xp ?? 0);
+  const level = levelFromXp(progress?.xp ?? 0, commanderId);
   if (commanderId === "lord") {
+    if (typeof data.lordGarrisonCastle === "string") {
+      throw new BattleError("commander_unavailable", 409, "영주가 성에 주둔 중입니다.");
+    }
     const injuredUntil = data.lordInjuredUntil;
     if (isFiniteNumber(injuredUntil) && injuredUntil > now) {
       throw new BattleError("injured", 409, "영주가 부상 중입니다.");
@@ -886,8 +889,7 @@ export async function healLordForUser(userId: string): Promise<boolean> {
 }
 
 /** 무법자를 현재 위치에 고정하고 전투 표식을 남긴다 (neutral 락 안에서 호출). */
-async function holdOutlawTx(tx: Tx, row: OutlawRowLike, userId: string, battleId: string, now: number): Promise<void> {
-  const pos = outlawPositionAt(row, now);
+export async function holdOutlawTx(tx: Tx, row: OutlawRowLike, userId: string, battleId: string, now: number, pos = outlawPositionAt(row, now)): Promise<void> {
   await tx.territoryNeutralUnit.update({
     where: { id: row.id },
     data: {
@@ -1223,11 +1225,11 @@ export function listCommanders(data: JsonObject, nickname: string | null, now: n
   const extra = (id: string): Pick<CommanderListItem, "xp" | "levelXpStart" | "nextLevelXp" | "wins" | "battles"> => {
     const p = progress[id];
     const xp = p?.xp ?? 0;
-    const level = levelFromXp(xp);
+    const level = levelFromXp(xp, id);
     return {
       xp,
       levelXpStart: xpForLevel(level),
-      nextLevelXp: level >= MAX_LEVEL ? null : xpForLevel(level + 1),
+      nextLevelXp: level >= commanderLevelCap(id) ? null : xpForLevel(level + 1),
       wins: p?.wins ?? 0,
       battles: p?.battles ?? 0,
     };
@@ -1237,10 +1239,10 @@ export function listCommanders(data: JsonObject, nickname: string | null, now: n
       id: "lord",
       name: nickname?.trim() || "영주",
       kind: "lord",
-      level: levelFromXp(progress.lord?.xp ?? 0),
-      state: "field",
+      level: levelFromXp(progress.lord?.xp ?? 0, "lord"),
+      state: typeof data.lordGarrisonCastle === "string" ? "garrisoned" : "field",
       injuredUntil: lordInjured,
-      available: lordInjured === null,
+      available: lordInjured === null && typeof data.lordGarrisonCastle !== "string",
       ...extra("lord"),
     },
   ];

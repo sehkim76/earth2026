@@ -105,6 +105,15 @@ export function releaseGold(stock: Stock, jobId: string, now: number): void {
   stock.mined += workerCargo(job!, now);
 }
 
+/** 지정한 예약만 즉시 채굴 완료한다. 다른 일꾼의 예약 시각은 유지한다. */
+export function finishGoldReservation(stock: Stock, jobId: string, now: number): void {
+  const reservation = stock.reservations.find((job) => job.id === jobId);
+  if (!reservation) return;
+  reservation.doneAt = now;
+  releaseGold(stock, jobId, now);
+  if (stock.mined === CAPACITY) stock.respawnAt = now + COOLDOWN_MS;
+}
+
 export async function saveBankStock(tx: Tx, missionKey: string, nodeId: string, stock: Stock): Promise<void> {
   const data = {
     mined: stock.mined, reservations: stock.reservations,

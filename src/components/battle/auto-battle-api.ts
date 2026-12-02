@@ -37,27 +37,19 @@ export interface AutoBattleStartResult {
   troopsLost?: number;
 }
 
-export interface AutoBattleCallResult {
-  ok: boolean;
-  code: string;
-  message: string;
-  result: AutoBattleStartResult | null;
-}
-
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null;
 }
 
-export async function startAutoBattle(req: {
+export async function startFieldBattle(req: {
   slots: Array<string | null>;
   target:
     | { type: "outlaw"; wildId: number }
     | { type: "unit"; targetId: string; targetOwnerId: string }
     | { type: "lord"; targetId: string; targetOwnerId: string }
     | { type: "castle"; castleKey: string };
-  skillTick: number;
-  skillKind: AutoUnitKind;
-}): Promise<AutoBattleCallResult> {
+  requestId: string;
+}): Promise<{ ok: boolean; battleId?: string; message: string }> {
   let res: Response;
   try {
     res = await fetch("/api/auto-battle/start", {
@@ -65,10 +57,10 @@ export async function startAutoBattle(req: {
       credentials: "include",
       cache: "no-store",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
+      body: JSON.stringify({ ...req, mode: "atb" }),
     });
   } catch {
-    return { ok: false, code: "network", message: battleErrorMessage("network"), result: null };
+    return { ok: false, message: battleErrorMessage("network") };
   }
   let body: unknown = null;
   try {
@@ -76,12 +68,10 @@ export async function startAutoBattle(req: {
   } catch {
     body = null;
   }
-  if (isRecord(body) && body.ok === true) {
-    const { ok: _ok, ...rest } = body as { ok: boolean } & Omit<AutoBattleStartResult, "ok">;
-    void _ok;
-    return { ok: true, code: "", message: "", result: rest as AutoBattleStartResult };
+  if (isRecord(body) && body.ok === true && typeof body.battleId === "string") {
+    return { ok: true, battleId: body.battleId, message: "" };
   }
   const code = isRecord(body) && typeof body.code === "string" ? body.code : `http_${res.status}`;
   const serverMsg = isRecord(body) && typeof body.message === "string" ? body.message : undefined;
-  return { ok: false, code, message: battleErrorMessage(code, serverMsg), result: null };
+  return { ok: false, message: battleErrorMessage(code, serverMsg) };
 }

@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
-import type { BuildingKey } from "@/lib/city";
+import type { LordId } from "@/lib/lord-roster";
+import { CommanderPortrait } from "@/components/territory/commander-portrait";
+import type { CityLotKey } from "@/components/city/city-scene-models";
 import { createCityWorld, type CityDistrict, type CityWorld } from "@/components/city/city-scene-engine";
 
 export interface CitySceneLot {
-  key: BuildingKey;
+  key: CityLotKey;
   name: string;
   level: number;
   /** 공사 중 */
@@ -21,20 +23,29 @@ export interface CitySceneLot {
   remain: string | null;
 }
 
+export interface CityPatrolMember {
+  defending: boolean;
+  id: string;
+  name: string;
+  lordCharacter?: LordId;
+}
+
 interface CityScene3DProps {
+  patrol: CityPatrolMember[];
   lots: CitySceneLot[];
   district: CityDistrict;
   siege: { active: boolean; wallLevel: number };
-  selected: BuildingKey | null;
-  onSelect: (key: BuildingKey) => void;
+  selected: CityLotKey | null;
+  onSelect: (key: CityLotKey) => void;
 }
 
 /** 성 안 3D 마당 (three.js). 이름표는 3D 위치를 따라다니는 HTML. */
-export default function CityScene3D({ lots, district, siege: { active, wallLevel }, selected, onSelect }: CityScene3DProps): ReactElement | null {
+export default function CityScene3D({ lots, patrol, district, siege: { active, wallLevel }, selected, onSelect }: CityScene3DProps): ReactElement | null {
   const [unavailable, setUnavailable] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<CityWorld | null>(null);
-  const labelsRef = useRef(new Map<BuildingKey, HTMLDivElement>());
+  const labelsRef = useRef(new Map<CityLotKey, HTMLDivElement>());
+  const patrolLabels = useRef(new Map<string, HTMLDivElement>());
   const onSelectRef = useRef(onSelect);
 
   useEffect(() => {
@@ -49,6 +60,7 @@ export default function CityScene3D({ lots, district, siege: { active, wallLevel
     try {
       world = createCityWorld(host, {
         onPick: (k) => onSelectRef.current(k),
+        patrolLabelFor: (id) => patrolLabels.current.get(id) ?? null,
         labelFor: (k) => labels.get(k) ?? null,
       });
     } catch (error) {
@@ -62,6 +74,10 @@ export default function CityScene3D({ lots, district, siege: { active, wallLevel
       worldRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    worldRef.current?.setPatrol(patrol, wallLevel);
+  }, [patrol, wallLevel]);
 
   const lotSig = lots.map((l) => `${l.key}:${l.level}:${l.building ? 1 : 0}:${l.operating ? 1 : 0}`).join(",");
   useEffect(() => {
@@ -83,18 +99,18 @@ export default function CityScene3D({ lots, district, siege: { active, wallLevel
   }, [selected]);
 
   if (unavailable) {
-    return district === "buildings" ? (
-      <div className="absolute inset-x-3 top-48 bottom-0 overflow-y-auto pb-6 text-[#f8e7c5] sm:left-5 sm:right-auto sm:w-80">
+    return (
+      <div className={`absolute inset-x-3 top-48 overflow-y-auto pb-6 text-[#f8e7c5] sm:left-5 sm:right-auto sm:w-80 md:bottom-0 ${district === "buildings" && !selected ? "bottom-0" : "bottom-[46%]"}`}>
         <p className="mb-2 text-sm">3D 화면을 사용할 수 없습니다. 목록에서 건물을 선택하세요.</p>
         <div className="grid grid-cols-2 gap-2">
           {lots.map((lot) => (
             <button key={lot.key} type="button" data-city-surface="button" className="min-h-11 px-2 text-sm" onClick={() => onSelect(lot.key)}>
-              {lot.name} · {lot.level ? `Lv.${lot.level}` : "미건설"}
+              {lot.name}{lot.key !== "gyeongdang" && (lot.level ? ` · Lv.${lot.level}` : " · 미건설")}
             </button>
           ))}
         </div>
       </div>
-    ) : null;
+    );
   }
 
   return (
@@ -113,7 +129,6 @@ export default function CityScene3D({ lots, district, siege: { active, wallLevel
           >
             <button
               type="button"
-              disabled={district !== "buildings"}
               onClick={() => onSelect(l.key)}
               className={`pointer-events-auto flex flex-col items-center drop-shadow-[0_2px_3px_rgba(0,0,0,0.55)] transition active:scale-95 ${
                 selected === l.key ? "scale-110" : ""
@@ -125,7 +140,7 @@ export default function CityScene3D({ lots, district, siege: { active, wallLevel
                     l.building ? "bg-[#c9852a]" : "bg-[#8e2f2f]"
                   }`}
                 >
-                  {l.building ? "공사" : l.researching ? "연구" : "훈련"}
+                  {l.building ? "공사" : l.researching ? "연구" : l.key === "gyeongdang" ? "육성" : "훈련"}
                   {l.remain ? <span>{l.remain}</span> : null}
                 </span>
               ) : null}
@@ -135,7 +150,7 @@ export default function CityScene3D({ lots, district, siege: { active, wallLevel
                 }`}
               >
                 <span className={`px-1.5 py-1 ${l.level > 0 ? "bg-[#e7c66f] text-[#2a2016]" : "bg-[#f3e8ce]/25"}`}>
-                  {l.level > 0 ? l.level : "+"}
+                  {l.key === "gyeongdang" ? "弓" : l.level > 0 ? l.level : "+"}
                 </span>
                 <span className="px-1.5 py-1">{l.name}</span>
               </span>
@@ -148,6 +163,15 @@ export default function CityScene3D({ lots, district, siege: { active, wallLevel
                 </span>
               ) : null}
             </button>
+          </div>
+        ))}
+        {patrol.map((member) => (
+          <div key={member.id} data-city-patrol={member.id} data-duty={member.defending ? "wall" : "courtyard"}
+            ref={(el) => { if (el) patrolLabels.current.set(member.id, el); else patrolLabels.current.delete(member.id); }}
+            style={{ visibility: "hidden" }}
+            className="pointer-events-none absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#bc9557] bg-[#fff3d8] p-0.5 pr-2 text-[11px] font-black text-[#36291d] shadow-md after:absolute after:left-1/2 after:top-full after:-ml-1 after:border-x-4 after:border-t-[5px] after:border-x-transparent after:border-t-[#bc9557] [&>img]:size-6">
+            <CommanderPortrait compact lordCharacter={member.lordCharacter} />
+            {member.name}
           </div>
         ))}
       </div>

@@ -8,6 +8,7 @@ import {
   refreshUserClass,
   requireSessionUserId,
   resolveTerritoryContext,
+  returnGarrisonedUnitsHome,
   serializeCastleMeta,
   territoryDisabledResponse,
   withCastleLock,
@@ -65,7 +66,6 @@ export async function POST(request: Request) {
         if (castle.meta.kind !== "noble" || castle.meta.status !== "pending") {
           throw new Error("not_pending");
         }
-        const seasonId = currentSeasonId();
         const events = await tx.aRMissionEvent.findMany({
           where: { ARMissionKey: ctx.missionKey, EventKey: { startsWith: "castle-" } },
           select: { string_param1: true },
@@ -73,10 +73,8 @@ export async function POST(request: Request) {
         const isDongLord = events.some((e) => {
           const meta = parseCastleMeta(e.string_param1);
           return (
-            meta &&
-            meta.kind === "lord" &&
+            meta?.kind === "lord" &&
             meta.dong === castle.meta.dong &&
-            meta.seasonId === seasonId &&
             meta.owner === userId
           );
         });
@@ -137,7 +135,8 @@ export async function POST(request: Request) {
           meta.seasonId === seasonId &&
           meta.owner === targetUserId
         ) {
-          const neutralized = { ...meta, owner: null, hp: meta.maxHp, garrison: 0, status: "active" as const };
+          if (e.EventKey && meta.garrison > 0) await returnGarrisonedUnitsHome(tx, targetUserId, e.EventKey);
+          const neutralized = { ...meta, owner: null, hp: meta.maxHp, garrison: 0, defenderIds: [], status: "active" as const };
           await tx.aRMissionEvent.updateMany({
             where: { EventKey: e.EventKey ?? "", ARMissionKey: ctx.missionKey },
             data: { int_param1: neutralized.maxHp, string_param1: serializeCastleMeta(neutralized) },

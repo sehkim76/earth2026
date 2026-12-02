@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { toonMaterial } from "@/lib/toon-lighting";
 
 import { wallStage } from "@/lib/city";
 import { WALL } from "@/components/city/city-scene-models";
@@ -9,15 +10,15 @@ interface SiegeScene {
   dispose: () => void;
 }
 
-export function createSiegeScene(level: number, smokeTexture: THREE.Texture): SiegeScene {
+export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gradientMap: THREE.Texture): SiegeScene {
   const group = new THREE.Group();
   const stage = wallStage(level);
   const deck = { palisade: 2.45, earth: 2.8, stone: WALL.h, grand: 4.8 }[stage];
   const boxGeometry = new THREE.BoxGeometry();
   const hatGeometry = new THREE.CylinderGeometry(0.32, 0.48, 0.23, 8);
   const materials: THREE.Material[] = [];
-  const paint = (color: number): THREE.MeshStandardMaterial => {
-    const material = new THREE.MeshStandardMaterial({ color });
+  const paint = (color: number): THREE.MeshToonMaterial => {
+    const material = toonMaterial({ color, gradientMap });
     materials.push(material);
     return material;
   };
@@ -63,7 +64,7 @@ export function createSiegeScene(level: number, smokeTexture: THREE.Texture): Si
     const attacker = soldier(red);
     const climber = soldier(red);
     if (stage === "palisade") {
-      box(group, wood, x, deck - 0.12, wallZ - 0.9, 5, 0.24, 1.7);
+      box(group, wood, x, deck - 0.15, wallZ - 0.9, 5, 0.24, 1.7);
       for (const offset of [-2, 2]) box(group, wood, x + offset, deck / 2, wallZ - 1.35, 0.22, deck, 0.22);
     }
     const topZ = wallZ + (stage === "palisade" ? 0.3 : 1.45);

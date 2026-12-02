@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 
 import { approvedNation, getMyNation } from "@/lib/nations";
-import { loadUnits, withUnits } from "@/lib/units";
+import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import { UNIT_GARRISON_CAP_PER_CASTLE, loadUnits, withUnits } from "@/lib/units";
 import {
+  countReinforced,
   ensureCastleSeason,
   requireSessionUserId,
   resolveTerritoryContext,
@@ -61,6 +63,8 @@ export async function POST(request: Request) {
 
   try {
     const result = await withNamedLock(`reinforce:${allianceId}:${castleKey}`, async (tx) => {
+      await acquirePgLock(tx, `unit:${userId}`);
+      await acquirePgLock(tx, `castle:${castleKey}`);
       const alliance = await tx.territoryDiplomacy.findFirst({
         where: { id: allianceId, missionKey: ctx.missionKey, type: "alliance" },
       });
@@ -111,6 +115,7 @@ export async function POST(request: Request) {
       const existing = parsePayload(alliance.payload);
       if (existing.some((r) => r.castleKey === castleKey)) throw new Error("slot_filled");
       if (existing.length >= 3) throw new Error("cap");
+      if (castle.meta.garrison + await countReinforced(tx, ctx.missionKey, castleKey) >= UNIT_GARRISON_CAP_PER_CASTLE) throw new Error("garrison_full");
       const updated = [...existing, { castleKey, unitId, lenderUserId: userId }];
       await tx.territoryDiplomacy.update({
         where: { id: alliance.id },
@@ -130,7 +135,7 @@ export async function POST(request: Request) {
         ? 404
         : code === "forbidden"
           ? 403
-          : code === "slot_filled" || code === "cap" || code === "not_active"
+          : code === "garrison_full" || code === "slot_filled" || code === "cap" || code === "not_active"
             ? 409
             : 400;
     return NextResponse.json({ ok: false, code }, { status });

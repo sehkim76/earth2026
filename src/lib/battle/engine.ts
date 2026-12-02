@@ -211,7 +211,7 @@ function alive(sol: Soldier): boolean {
   return sol.health > 0;
 }
 
-/** 손패 카드의 실제 비용 (마력 수확 할인 반영) */
+/** 손패 카드의 실제 비용 (군수 보급 할인 반영) */
 export function effectiveCost(s: BattleState, side: SideIndex, card: CardInstance): number {
   const def = getCard(card.cardId);
   if (def.type === "tactic") return Math.max(0, def.cost - s.sides[side].tacticDiscount);

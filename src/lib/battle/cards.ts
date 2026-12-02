@@ -273,10 +273,10 @@ const CARD_LIST: CardDef[] = [
     artKey: "soldier-charge-knight",
   },
 
-  // ---------------------------------------------------------------- 마법 (4)
+  // ---------------------------------------------------------------- 공성 (4)
   {
     id: "mana_bolt",
-    name: "마력 탄환",
+    name: "투석",
     cost: 1,
     type: "tactic",
     cardClass: "mage",
@@ -284,11 +284,11 @@ const CARD_LIST: CardDef[] = [
     targetFilter: "enemyCharacter",
     onPlay: [{ kind: "damage", amount: 2, target: "chosen" }],
     text: "적 하나에게 2 피해.",
-    artKey: "tactic-mana-bolt",
+    artKey: "tactic-stone-shot",
   },
   {
     id: "ward_weaver",
-    name: "결계 술사",
+    name: "방패 수레병",
     cost: 3,
     type: "soldier",
     cardClass: "mage",
@@ -297,22 +297,22 @@ const CARD_LIST: CardDef[] = [
     keywords: ["shield"],
     onPlay: [{ kind: "giveKeyword", keyword: "shield", target: "randomOtherFriendlySoldier" }],
     text: "결계. 출진: 무작위 다른 아군 병사 하나에게 결계를 준다.",
-    artKey: "soldier-ward-weaver",
+    artKey: "soldier-shield-engineer",
   },
   {
     id: "thunder_net",
-    name: "벼락 그물",
+    name: "집중 투석",
     cost: 3,
     type: "tactic",
     cardClass: "mage",
     keywords: [],
     onPlay: [{ kind: "damage", amount: 2, target: "allEnemySoldiers" }],
     text: "모든 적 병사에게 2 피해.",
-    artKey: "tactic-thunder-net",
+    artKey: "tactic-stone-volley",
   },
   {
     id: "elder_sorcerer",
-    name: "원로 마도사",
+    name: "공성 장인",
     cost: 6,
     type: "soldier",
     cardClass: "mage",
@@ -322,7 +322,7 @@ const CARD_LIST: CardDef[] = [
     targetFilter: "enemyCharacter",
     onPlay: [{ kind: "damage", amount: 4, target: "chosen" }],
     text: "출진: 적 하나에게 4 피해.",
-    artKey: "soldier-elder-sorcerer",
+    artKey: "soldier-siege-master",
   },
 
   // ---------------------------------------------------------------- 토큰

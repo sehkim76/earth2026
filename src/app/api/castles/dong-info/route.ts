@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prismadb";
 import {
   currentSeasonId,
+  isCastleInSeason,
   parseCastleMeta,
   requireSessionUserId,
   resolveTerritoryContext,
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
     let nobleCount = 0;
     for (const event of events) {
       const meta = parseCastleMeta(event.string_param1);
-      if (!meta || meta.dong !== dongCode || meta.seasonId !== seasonId) {
+      if (!meta || !isCastleInSeason(meta, seasonId) || meta.dong !== dongCode) {
         continue;
       }
       if (meta.kind === "lord") {

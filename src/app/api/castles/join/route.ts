@@ -109,6 +109,7 @@ export async function POST(request: Request) {
         "castle_pending",
         "out_of_range",
         "already_member",
+        "own_castle_membership",
         "join_pending",
         "transfer_cooldown",
         "funds",

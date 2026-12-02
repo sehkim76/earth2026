@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { unitTravelMs } from "@/lib/map-movement";
+import { acquirePgLock } from "@/lib/pg-advisory-lock";
 
 import { findHomeCastle, recordSiegeOnHome } from "@/lib/city-server";
 import {
@@ -50,6 +52,7 @@ type ActBody = {
   toLon?: unknown;
   destLat?: unknown;
   destLon?: unknown;
+  returnCastleKey?: unknown;
   durationMs?: unknown;
   orderStartedAt?: unknown;
   reorder?: unknown;
@@ -93,7 +96,7 @@ function parseOrderPath(via: unknown, path: unknown): Array<{ lat: number; lon: 
 }
 
 /**
- * 부대 조작. 속도 10km/h 검증 후 행동 수행 (목적지 거리 제한 없음, 행동력 없음).
+ * 부대 조작. 행군 속도 검증 후 행동 수행 (목적지 거리 제한 없음, 행동력 없음).
  * - move: 이동のみ / scout: 500m 내 성 정찰 / siege: 3타=1데미지
  * - defend: 소속성 수성 가담(시간당 1회, 공헌 +10) / join: 부대 위치로 입성
  */
@@ -205,7 +208,7 @@ export async function POST(request: Request) {
       // 장거리 이동은 서버가 경로 길이로 소요시간을 산정하므로 Rift가 생기지 않는다.
       const arrivedNoMove =
         action === "move" && haversineM(toLat, toLon, destLat, destLon) < 1 && dist <= 300;
-      // 30m 이내 미세 이동은 허용 (파견 직후·GPS 지터). 그 이상은 10km/h 검증.
+      // 30m 이내 미세 이동은 허용 (파견 직후·GPS 지터). 그 이상은 행군 속도 검증.
       if (!hasActiveMove && !arrivedNoMove && dist > 30 && dist / dtSec > UNIT_SPEED_MPS) {
         console.error(`[unit-act] too_fast unit=${unitId} action=${action} dist=${Math.round(dist)} dtSec=${Math.round(dtSec)}`);
         throw new Error("too_fast");
@@ -315,20 +318,17 @@ export async function POST(request: Request) {
           orderPath = activeTarget.path;
           hasRealPath = true;
         }
-        const straightFloorMs = Math.max(1000, (tripDist / UNIT_SPEED_MPS) * 1000);
+        const straightFloorMs = unitTravelMs(tripDist);
         const pathFloorMs = orderPath
-          ? Math.max(
-              1000,
-              (movePathLengthM({
+          ? unitTravelMs(
+              movePathLengthM({
                 fromLat,
                 fromLon,
                 lat: destLat,
                 lon: destLon,
                 via: null,
                 path: orderPath,
-              }) /
-                UNIT_SPEED_MPS) *
-                1000,
+              }),
             )
           : 0;
         const clientDurationRaw = parseNumber(body.durationMs);
@@ -347,6 +347,7 @@ export async function POST(request: Request) {
         const startedAt = now;
         const endsAt = now + durationMs;
         const newTarget = {
+          ...(typeof body.returnCastleKey === "string" && body.returnCastleKey ? { returnCastleKey: body.returnCastleKey } : {}),
           fromLat,
           fromLon,
           lat: destLat,
@@ -422,6 +423,8 @@ export async function POST(request: Request) {
         };
       }
 
+      // 직접 가입 및 승인과 같은 성 잠금 안에서 신하 정원을 검사한다.
+      if (action === "join" || action === "siege") await acquirePgLock(tx, `castle:${castleKey}`);
       // siege / defend / join: 성 필요
       const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
       if (!castle) {
@@ -576,6 +579,7 @@ export async function POST(request: Request) {
         "defend_cooldown",
         "class_ineligible",
         "already_member",
+        "own_castle_membership",
         "transfer_cooldown",
         "funds",
         "capacity",

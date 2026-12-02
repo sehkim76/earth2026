@@ -28,6 +28,8 @@ export interface OutlawBattleRequest {
   nonce: number;
   /** 선두로 세울 지휘관 ("lord" 또는 부대 id) — 지도에서 다가간 지휘관 */
   leadId?: string;
+  firstSortie?: boolean;
+  approachHold?: { id: string; until: number };
 }
 
 interface BattleHostProps {
@@ -55,7 +57,7 @@ interface CommanderOption {
 
 const CLOSED_KEY = "battle-closed-ids";
 const STATE_LABEL: Readonly<Record<string, string>> = {
-  training: "훈련 중",
+  training: "육성 중",
   garrisoned: "주둔 중",
   dead: "전사",
   field: "출전 가능",

@@ -416,3 +416,10 @@ model TerritoryGoldMine {
 
   @@id([missionKey, nodeId])
 }
+
+model TerritoryEncounter {
+  userId     String @id @db.VarChar(255)
+  missionKey String @db.VarChar(255)
+  battleId   String @unique
+  state      Json
+}

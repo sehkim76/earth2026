@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 
@@ -21,7 +21,7 @@ import {
   TROOP_COST,
   TROOP_KINDS,
   TROOP_LABEL,
-  commanderTroopCap,
+  LORD_TROOPS_PER_LEVEL,
   emptyTroops,
   gatherLoad,
   gatherParties,
@@ -33,7 +33,7 @@ import {
   researchMs,
   storageCap,
   trainBatchMax,
-  troopBonus,
+  armyStats,
   troopTotal,
   troopTrainMs,
   upgradeCost,
@@ -43,14 +43,18 @@ import {
   type Cost,
   type ResourceKind,
   type TechKey,
+  type LordReinforcement,
   type TroopCounts,
   type TroopKind,
 } from "@/lib/city";
 
+import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
+import { UNIT_TRAINING_DURATION_MS } from "@/lib/units";
 import { BuildingIcon, ResourceIcon } from "@/components/city/CityIcons";
 import { mapPollingActive, pollActiveMap } from "@/lib/map-polling";
-import { cityAction, fetchCity, fmtNum, fmtRemain, type CityViewData } from "@/components/city/city-client";
-import type { CitySceneLot } from "@/components/city/CityScene3D";
+import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, lastCityView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
+import type { CityPatrolMember, CitySceneLot } from "@/components/city/CityScene3D";
+import type { CityLotKey } from "@/components/city/city-scene-models";
 import type { CityDistrict } from "@/components/city/city-scene-engine";
 
 import "@/components/city/city-interface.css";
@@ -74,7 +78,18 @@ const ACTION_CLASS = "min-h-10 shrink-0 px-3 text-xs font-bold text-[#fff3d7]";
 const ROW_CLASS = "px-3 py-2.5";
 const META_CLASS = "text-xs font-semibold leading-relaxed text-[#6b5438]";
 
+export type CityOffice = "keep" | "storehouse" | "gyeongdang" | "wall";
+
 interface CityViewProps {
+  patrol: CityPatrolMember[];
+  initialOffice?: CityOffice;
+  offices: Record<CityOffice, ReactNode>;
+  keepFooter: ReactNode;
+  notice: string | null;
+  recruitEndsAt: number | null;
+  recruits: { id: string; name: string; endsAt: number }[];
+  onRecruitFinished: () => Promise<void>;
+  onReinforce: (march: LordReinforcement) => void;
   open: boolean;
   onClose: () => void;
 }
@@ -88,15 +103,21 @@ const serverDocument = (): boolean => false;
 const serverNow = (v: CityViewData | null): number => Date.now() - (v?.skew ?? 0);
 
 /** 성 안 화면: 자원 막대, 건물 마당, 건설·연구·훈련·병력 배치·일꾼 */
-export function CityView({ open, onClose }: CityViewProps) {
+export function CityView({ open, patrol, onClose, onReinforce, initialOffice, offices, keepFooter, notice, recruitEndsAt, recruits, onRecruitFinished }: CityViewProps) {
   const hasDocument = useSyncExternalStore(subscribeToDocument, clientDocument, serverDocument);
-  const [view, setView] = useState<CityViewData | null>(null);
+  const view = useSyncExternalStore(subscribeCityView, lastCityView, () => null);
   const [tab, setTab] = useState<CityDistrict>("buildings");
-  const [selected, setSelected] = useState<BuildingKey | null>(null);
+  const [selected, setSelected] = useState<CityLotKey | null>(initialOffice ?? null);
   const [busy, setBusy] = useState(false);
+  const [testPanelOpen, setTestPanelOpen] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [, setTick] = useState(0);
+
+  const selectBuilding = useCallback((key: CityLotKey): void => {
+    setTab("buildings");
+    setSelected(key);
+  }, []);
 
   const show = useCallback((msg: string) => {
     setToast(msg);
@@ -107,7 +128,6 @@ export function CityView({ open, onClose }: CityViewProps) {
     const r = await fetchCity();
     if (r.ok) {
       setLoadError(null);
-      setView(r.view);
       if (r.view.events.length > 0) show(r.view.events.join(" · "));
     } else {
       setLoadError(r.message);
@@ -142,15 +162,7 @@ export function CityView({ open, onClose }: CityViewProps) {
 
   useEffect(() => {
     if (!open || busy) return;
-    let cancelled = false;
-    const stopPolling = pollActiveMap(async () => {
-      const r = await fetchCity();
-      if (r.ok && !cancelled) setView((current) => !current || r.view.now >= current.now ? r.view : current);
-    }, 15_000, false);
-    return () => {
-      cancelled = true;
-      stopPolling();
-    };
+    return pollActiveMap(fetchCity, 15_000, false);
   }, [open, busy]);
 
   const act = async (body: Parameters<typeof cityAction>[0]): Promise<boolean> => {
@@ -159,7 +171,11 @@ export function CityView({ open, onClose }: CityViewProps) {
     const r = await cityAction(body);
     setBusy(false);
     if (r.ok) {
-      setView(r.view);
+      if (r.view.reinforcement) {
+        onReinforce(r.view.reinforcement);
+        onClose();
+        return true;
+      }
       if (r.view.events.length > 0) show(r.view.events.join(" · "));
       return true;
     }
@@ -167,10 +183,33 @@ export function CityView({ open, onClose }: CityViewProps) {
     return false;
   };
 
+  const testAction = async (action: CityTestAction): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await cityTestAction(action);
+      if (!result.ok) { show(result.message); return; }
+      if (action.type === "finishRecruit") {
+        await onRecruitFinished();
+        show("부하 육성이 완료되었습니다.");
+      } else {
+        show(result.view.events.join(" · "));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!open || !hasDocument) return null;
 
   const now = serverNow(view);
   const s = view?.state ?? null;
+  const testRows = process.env.NODE_ENV === "development" && s ? [
+    ...cityTestTasks(s, now).map(({ id, label, endsAt }) => ({ id, label, endsAt, action: { type: "finishTask", id } as const })),
+    ...recruits.map(({ id, name, endsAt }) => ({
+      id: `recruit:${id}`, label: `경당 · ${name} 육성`, endsAt, action: { type: "finishRecruit", id, endsAt } as const,
+    })),
+  ].sort((a, b) => a.endsAt - b.endsAt) : [];
   const siege = s?.siege;
   const activeSiege = siege && !siege.conquered && siege.castleKey === view?.home?.castleKey &&
     now - siege.at < CITY_SIEGE_DURATION_MS ? siege : null;
@@ -227,15 +266,23 @@ export function CityView({ open, onClose }: CityViewProps) {
       })
     : [];
 
+  if (s) {
+    const recruiting = recruitEndsAt !== null && recruitEndsAt > now;
+    sceneLots.push({ key: "gyeongdang", name: "경당", level: 1, building: false, researching: false,
+      training: recruiting, operating: recruiting,
+      progress: recruiting ? progress(recruitEndsAt - UNIT_TRAINING_DURATION_MS, recruitEndsAt) : 0,
+      remain: recruiting ? fmtRemain(recruitEndsAt - now) : null });
+  }
   return createPortal(
     <div data-city-interface className="fixed inset-0 z-[3800] isolate flex flex-col overflow-hidden text-[#2b2118]" role="dialog" aria-label="영주성">
       {s ? (
         <CityScene3D
           lots={sceneLots}
+          patrol={patrol}
           district={tab}
           siege={{ active: !!activeSiege, wallLevel: s.buildings.wall }}
           selected={selected}
-          onSelect={setSelected}
+          onSelect={selectBuilding}
         />
       ) : null}
       <header data-city-surface="gatehouse" className="relative z-10 mx-1.5 mt-[max(0.25rem,env(safe-area-inset-top))] grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 pt-[21px] pb-3 text-[#fff0cc] sm:mx-3 md:grid-cols-[minmax(0,1fr)_minmax(19rem,32rem)_auto] md:px-5">
@@ -266,22 +313,28 @@ export function CityView({ open, onClose }: CityViewProps) {
         </dl>
       </header>
 
-      <nav aria-label="성 내부" className="relative z-10 mx-3 flex shrink-0 gap-1 sm:mx-5 md:w-fit md:gap-1.5">
+      <nav aria-label="성 내부" className="relative z-10 mx-3 flex shrink-0 gap-1 overflow-x-auto sm:mx-5 md:w-fit md:gap-1.5">
         {CITY_TABS.map(([key, label]) => (
           <button
             key={key}
             type="button"
-            aria-pressed={tab === key}
+            aria-pressed={tab === key && (key !== "buildings" || !selected)}
             onClick={() => {
               setTab(key);
               setSelected(null);
             }}
-            data-city-surface={tab === key ? "sealTag" : "woodTag"}
-            className="city-sign-title flex min-h-11 flex-1 items-center justify-center gap-1.5 px-2 pt-1 text-sm text-[#fff0cd] md:min-w-24 md:px-4"
+            data-city-surface={tab === key && (key !== "buildings" || !selected) ? "sealTag" : "woodTag"}
+            className="city-sign-title flex min-h-11 min-w-fit flex-1 items-center justify-center gap-1.5 px-2 pt-1 text-sm text-[#fff0cd] md:min-w-24 md:px-4"
           >
             <span aria-hidden="true" className={`size-1.5 rotate-45 border border-[#dbc394] ${tab === key ? "bg-[#f6d798]" : ""}`} />
             {label}
           </button>
+        ))}
+        {([["keep", "본관"], ["gyeongdang", "경당"], ["storehouse", "창고"], ["wall", "성벽"]] as const).map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={tab === "buildings" && selected === key}
+            onClick={() => selectBuilding(key)}
+            data-city-surface={tab === "buildings" && selected === key ? "sealTag" : "woodTag"}
+            className="city-sign-title min-h-11 shrink-0 px-3 text-sm text-[#fff0cd]">{label}</button>
         ))}
       </nav>
 
@@ -319,9 +372,21 @@ export function CityView({ open, onClose }: CityViewProps) {
                 </div>
               ) : null}
             </div>
-            {tab === "buildings" && selected ? (
+            {tab === "buildings" && selected === "gyeongdang" && (
+              <section aria-label="경당" data-city-surface="sheet" data-city-scroll className={PANEL_CLASS}>
+                <header className="flex items-center justify-between">
+                  <h2 className="font-serif text-xl font-black">경당</h2>
+                  <button type="button" onClick={() => setSelected(null)} data-city-surface="row" className="min-h-10 px-3 text-xs font-bold">닫기</button>
+                </header>
+                <p className={META_CLASS}>글과 활쏘기를 익힌 부하에게 부대의 지휘를 맡깁니다.</p>
+                {offices.gyeongdang}
+              </section>
+            )}
+            {tab === "buildings" && selected && selected !== "gyeongdang" ? (
               <BuildingSheet
                 key={selected}
+                footer={selected === "keep" ? keepFooter : null}
+                services={selected === "keep" || selected === "storehouse" || selected === "wall" ? offices[selected] : null}
                 k={selected}
                 view={view}
                 now={now}
@@ -392,7 +457,7 @@ export function CityView({ open, onClose }: CityViewProps) {
                       })}
                     </div>
                   ) : tab === "troops" ? (
-                    <TroopsTab view={view} busy={busy} onAssign={(id, troops) => void act({ type: "assign", commanderId: id, troops })} />
+                    <TroopsTab view={view} busy={busy} onAssign={(id, troops) => act({ type: "assign", commanderId: id, troops })} />
                   ) : (
                     <div className="flex flex-col gap-1.5">
                       <p className={META_CLASS}>
@@ -440,9 +505,36 @@ export function CityView({ open, onClose }: CityViewProps) {
         )}
       </main>
 
-      {toast ? (
+      {process.env.NODE_ENV === "development" && view?.home && (
+        <aside aria-label="성내 테스트 도구" data-city-surface="sheet"
+          className="relative z-10 mr-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] w-[min(20rem,calc(100%_-_1rem))] shrink-0 self-end px-3 py-2 text-[#392b1c] md:mr-3">
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" aria-expanded={testPanelOpen} aria-controls="city-test-jobs"
+              onClick={() => setTestPanelOpen((open) => !open)} className="min-h-9 font-bold">
+              테스트 작업 <span className="text-xs tabular-nums">{testRows.length}건 {testPanelOpen ? "▾" : "▸"}</span>
+            </button>
+            <button type="button" data-city-surface="action" disabled={busy} onClick={() => void testAction({ type: "grantResources" })}
+              className={ACTION_CLASS}>모든 자원 +1,000</button>
+          </div>
+          {testPanelOpen && (
+            <div id="city-test-jobs" data-city-scroll className="mt-1 max-h-[22dvh] overflow-y-auto overscroll-contain border-t border-[#af9469]">
+              {testRows.length ? <ul className="divide-y divide-[#c8b58c]">
+                {testRows.map((row) => (
+                  <li key={row.id} className="flex items-center justify-between gap-2 py-1">
+                    <div className="min-w-0 text-xs"><p className="font-bold">{row.label}</p>
+                      <p className="tabular-nums text-[#634f37]">{fmtRemain(row.endsAt - now)} 남음</p></div>
+                    <button type="button" data-city-surface="row" disabled={busy} aria-label={`${row.label} 즉시 완료`}
+                      onClick={() => void testAction(row.action)} className="min-h-9 shrink-0 px-2 text-xs font-bold">즉시 완료</button>
+                  </li>
+                ))}
+              </ul> : <p className="py-2 text-xs text-[#634f37]">진행 중인 작업이 없습니다.</p>}
+            </div>
+          )}
+        </aside>
+      )}
+      {notice || toast ? (
         <div role="status" data-city-surface="frame" className="pointer-events-none absolute top-1/3 left-1/2 z-20 w-max max-w-[calc(100%_-_2rem)] -translate-x-1/2 px-4 py-3 text-center text-sm font-bold text-[#fff4d8]">
-          {toast}
+          {notice || toast}
         </div>
       ) : null}
     </div>,
@@ -459,6 +551,8 @@ function CityProgress({ value, label }: { value: number; label: string }): React
 }
 
 function BuildingSheet({
+  services,
+  footer,
   k,
   view,
   now,
@@ -471,6 +565,8 @@ function BuildingSheet({
   onTrain,
   onResearch,
 }: {
+  services: ReactNode;
+  footer: ReactNode;
   k: BuildingKey;
   view: CityViewData;
   now: number;
@@ -496,7 +592,7 @@ function BuildingSheet({
     if (def.produces) return `${RESOURCE_LABEL[def.produces]} ${fmtNum(productionPerHour(at)[def.produces])}/시간`;
     if (k === "storehouse") return `석재·나무·철광석 각 ${fmtNum(storageCap(level))}까지`;
     if (k === "camp") return `일꾼 부대 ${gatherParties(level)} · 운반 ${fmtNum(gatherLoad(level))}`;
-    if (k === "keep") return `지휘관 병력 상한 +${Math.max(0, level - 1) * 30} · 병력 체력 +${Math.max(0, level - 1) * KEEP_HP_PCT}% (건물 최대 Lv.${level})`;
+    if (k === "keep") return `일반 지휘관 병력 상한 +${Math.max(0, level - 1) * 30} · 병력 체력 +${Math.max(0, level - 1) * KEEP_HP_PCT}% (건물 최대 Lv.${level})`;
     if (k === "wall") {
       const w = wallDefense(level);
       return `본거지 수비 지휘관 체력 +${w.hp} · 공격 +${w.atk}`;
@@ -524,6 +620,7 @@ function BuildingSheet({
           닫기
         </button>
       </div>
+      {services}
       <div data-city-surface="row" className="mt-3 px-3 py-2 text-xs">
         <p className="font-bold text-slate-700">현재: {lv > 0 ? effect(lv) : "없음"}</p>
         {!maxed ? <p className="font-bold text-[#354b3c]">Lv.{lv + 1}: {effect(lv + 1)}</p> : null}
@@ -554,7 +651,7 @@ function BuildingSheet({
       {def.trains && lv > 0 ? (
         <div data-city-surface="row" className={`mt-3 ${ROW_CLASS}`}>
           <p className="text-sm font-black text-[#8e2f2f]">
-            {TROOP_LABEL[def.trains]} 훈련 <span className="text-xs text-slate-600">예비 {fmtNum(s.reserve[def.trains])}명</span>
+            {TROOP_LABEL[def.trains]} 훈련 <span className="text-xs text-slate-600">대기 병력 {s.reserve[def.trains].toLocaleString("ko-KR")}명</span>
           </p>
           {trainJob ? (
             <>
@@ -575,7 +672,7 @@ function BuildingSheet({
                   className="flex-1"
                   aria-label="훈련 인원"
                 />
-                <span className="w-12 text-right text-sm font-black tabular-nums">{Math.min(count, batchMax)}명</span>
+                <span className="shrink-0 text-right text-sm font-black tabular-nums">훈련할 인원 {Math.min(count, batchMax)}명</span>
               </div>
               <div className="mt-1 flex items-center justify-between gap-2">
                 <div className="text-xs">
@@ -595,6 +692,7 @@ function BuildingSheet({
           )}
         </div>
       ) : null}
+      {footer}
     </section>
   );
 }
@@ -607,21 +705,15 @@ function TroopsTab({
 }: {
   view: CityViewData;
   busy: boolean;
-  onAssign: (commanderId: string, troops: TroopCounts) => void;
+  onAssign: (commanderId: string, troops: TroopCounts) => Promise<boolean>;
 }) {
   const s = view.state;
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<TroopCounts>(emptyTroops());
   const cmd = view.commanders.find((c) => c.id === editing) ?? null;
-  const cap = cmd ? commanderTroopCap(s.buildings.keep, cmd.level) : 0;
-  const avail = useMemo(() => {
-    const out = emptyTroops();
-    if (!cmd) return out;
-    for (const k of TROOP_KINDS) out[k] = s.reserve[k] + cmd.troops[k];
-    return out;
-  }, [cmd, s.reserve]);
+  const cap = cmd?.cap ?? 0;
   const total = troopTotal(draft);
-  const bonus = troopBonus(draft, s.tech, s.buildings);
+  const bonus = armyStats(cmd?.id ?? "", draft, s.tech, s.buildings);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -630,16 +722,16 @@ function TroopsTab({
         <p className="mt-0.5 flex flex-wrap gap-x-3 text-sm font-black tabular-nums">
           {TROOP_KINDS.map((k) => (
             <span key={k}>
-              {TROOP_LABEL[k]} {fmtNum(s.reserve[k])}
+              {TROOP_LABEL[k]} {s.reserve[k].toLocaleString("ko-KR")}명
             </span>
           ))}
         </p>
         <p className={META_CLASS}>
-          지휘관에게 병력을 맡기면 전투에서 체력·공격력이 오릅니다. 전투에서 입은 피해만큼 병력을 잃습니다.
+          영주는 레벨마다 {LORD_TROOPS_PER_LEVEL}명을 지휘할 수 있습니다. 배치한 병종과 인원이 영주 부대의 전투력을 결정합니다. 전투에서 입은 피해만큼 병력을 잃습니다.
         </p>
       </div>
       {view.commanders.map((c) => {
-        const b = troopBonus(c.troops, s.tech, s.buildings);
+        const b = armyStats(c.id, c.troops, s.tech, s.buildings);
         return (
           <div key={c.id} data-city-surface="row" className={ROW_CLASS}>
             <div className="flex items-center justify-between gap-2">
@@ -663,7 +755,7 @@ function TroopsTab({
                 .map((k) => `${TROOP_LABEL[k]} ${c.troops[k]}`)
                 .join(" · ") || "병력 없음"}
             </p>
-            {troopTotal(c.troops) > 0 ? <p className="text-[11px] font-bold text-[#354b3c]">전투 체력 +{b.hp} · 공격력 +{b.atk}</p> : null}
+            {troopTotal(c.troops) > 0 ? <p className="text-[11px] font-bold text-[#354b3c]">전투 체력 {c.id === "lord" ? "" : "+"}{b.hp} · 공격력 {c.id === "lord" ? "" : "+"}{b.atk}</p> : null}
             {cmd?.id === c.id ? (
               <div className="mt-3 border-t border-[#baa075] pt-2">
                 <div className="flex items-center justify-between">
@@ -673,12 +765,14 @@ function TroopsTab({
                   </button>
                 </div>
                 <p className="text-xs font-bold text-slate-600">
-                  {total}/{cap}명 · 전투 체력 +{bonus.hp} · 공격력 +{bonus.atk}
+                  {total}/{cap}명 · 전투 체력 {cmd.id === "lord" ? "" : "+"}{bonus.hp} · 공격력 {cmd.id === "lord" ? "" : "+"}{bonus.atk}
                 </p>
                 {TROOP_KINDS.map((k: TroopKind) => {
-                  const max = Math.min(avail[k], draft[k] + Math.max(0, cap - total));
+                  const available = s.reserve[k] + cmd.troops[k];
+                  const remaining = available - draft[k];
+                  const max = Math.min(available, draft[k] + Math.max(0, cap - total));
                   return (
-                    <label key={k} className="mt-1.5 flex items-center gap-2 text-sm font-bold">
+                    <label key={k} className="mt-1.5 grid grid-cols-[3rem_minmax(0,1fr)_auto] items-center gap-x-2 text-sm font-bold">
                       <span className="w-12 shrink-0">{TROOP_LABEL[k]}</span>
                       <input
                         type="range"
@@ -687,10 +781,14 @@ function TroopsTab({
                         value={draft[k]}
                         disabled={max <= 0 && draft[k] === 0}
                         onChange={(e) => setDraft((d) => ({ ...d, [k]: Number(e.target.value) }))}
-                        className="flex-1"
+                        aria-label={`${TROOP_LABEL[k]} 배치 인원`}
+                        className="w-full"
                       />
-                      <span className="w-16 text-right tabular-nums">
-                        {draft[k]}/{avail[k]}
+                      <span className="text-right tabular-nums">
+                        배치 {draft[k].toLocaleString("ko-KR")}명
+                      </span>
+                      <span className="col-span-3 text-right text-xs text-[#64553e]">
+                        {remaining >= 0 ? `배치 후 예비 ${remaining.toLocaleString("ko-KR")}명` : `예비 ${(-remaining).toLocaleString("ko-KR")}명 부족`}
                       </span>
                     </label>
                   );
@@ -698,9 +796,8 @@ function TroopsTab({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => {
-                    onAssign(cmd.id, draft);
-                    setEditing(null);
+                  onClick={async () => {
+                    if (await onAssign(cmd.id, draft)) setEditing(null);
                   }}
                   data-city-surface="action" className={`mt-2 w-full ${ACTION_CLASS}`}
                 >

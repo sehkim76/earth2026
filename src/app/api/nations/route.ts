@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { DeclarationError, declarationInbox, proposeNation, voteOnNation } from "@/lib/nation-declarations";
+import { DeclarationError, declarationInbox, dissolveNation, proposeNation, voteOnNation } from "@/lib/nation-declarations";
 import { settleExpiredDeclarations } from "@/lib/nation-ratification";
 import { getMyNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
@@ -42,7 +42,9 @@ export async function POST(request: Request): Promise<NextResponse> {
       setRasterBaseUrl(new URL(request.url).origin);
       await ensureDongBoundary();
       await proposeNation(userId, ctx.missionKey, body.castleKey, name);
-    } else throw new DeclarationError(400, "선포 또는 투표 내용을 확인해 주세요.");
+    } else if (body?.action === "dissolve" && typeof body.nationId === "string" && body.nationId) {
+      await dissolveNation(userId, ctx.missionKey, body.nationId);
+    } else throw new DeclarationError(400, "국가 요청 내용을 확인해 주세요.");
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof DeclarationError) return NextResponse.json({ ok: false, message: error.message }, { status: error.status });
@@ -50,6 +52,6 @@ export async function POST(request: Request): Promise<NextResponse> {
       return NextResponse.json({ ok: false, message: "동시에 접수된 선포와 중복됩니다. 국호와 지역을 확인해 주세요." }, { status: 409 });
     }
     console.error("[nation-declaration]", error);
-    return NextResponse.json({ ok: false, message: "국가 선포 내용을 저장하지 못했습니다." }, { status: 500 });
+    return NextResponse.json({ ok: false, message: "국가 요청을 처리하지 못했습니다." }, { status: 500 });
   }
 }

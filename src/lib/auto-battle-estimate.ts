@@ -1,9 +1,12 @@
-// 오토배틀 예상 승률 (순수, 클라 전용 계산에 쓴다).
+// ATB 전투 예상 승률 (순수, 클라 전용 계산에 쓴다).
 // 지도 무법자 이름표 색·편성 화면이 같은 방식으로 계산한다.
 
-import { resolveAutoBattle, type AutoFormation, type AutoUnitKind } from "@/lib/auto-battle";
+import type { TroopCounts } from "@/lib/city";
+import { issueCommand, startAtb } from "@/lib/atb";
+import { type AutoFormation, type AutoUnitKind } from "@/lib/auto-battle";
 
 export interface EstimateCommander {
+  troops?: TroopCounts;
   kind: AutoUnitKind;
   name: string;
   level: number;
@@ -19,11 +22,11 @@ export function recommendFormation(list: EstimateCommander[]): AutoFormation {
   const lead = sorted.shift();
   const out: AutoFormation = [null, null, null, null, null];
   if (!lead) return out;
-  out[0] = { kind: lead.kind, name: lead.name, level: lead.level, bonusHp: lead.bonusHp, bonusAtk: lead.bonusAtk };
+  out[0] = { troops: lead.troops, kind: lead.kind, name: lead.name, level: lead.level, bonusHp: lead.bonusHp, bonusAtk: lead.bonusAtk };
   const melee = sorted.filter((c) => !RANGED.has(c.kind));
   const ranged = sorted.filter((c) => RANGED.has(c.kind));
   const put = (idx: number, c: EstimateCommander | undefined): void => {
-    if (c) out[idx] = { kind: c.kind, name: c.name, level: c.level, bonusHp: c.bonusHp, bonusAtk: c.bonusAtk };
+    if (c) out[idx] = { troops: c.troops, kind: c.kind, name: c.name, level: c.level, bonusHp: c.bonusHp, bonusAtk: c.bonusAtk };
   };
   put(3, ranged.shift());
   put(4, ranged.shift());
@@ -34,26 +37,24 @@ export function recommendFormation(list: EstimateCommander[]): AutoFormation {
   return out;
 }
 
-/** 모의전 승률(%) — 선두 병종 스킬을 3턴째에 쓴다고 가정 */
+/** 모의전 승률(%) — 리미트 기술과 화염술을 우선 사용하는 편성 기준 */
 export function estimateWinRate(
   attacker: AutoFormation,
   defender: AutoFormation,
-  opts: { runs?: number; skillKind?: AutoUnitKind; skillTick?: number } = {},
+  opts: { runs?: number } = {},
 ): number | null {
   const lead = attacker.find((s) => s !== null);
   if (!lead) return null;
   const runs = opts.runs ?? 120;
-  const skillKind = opts.skillKind ?? lead.kind;
+
   let wins = 0;
   for (let i = 0; i < runs; i++) {
-    const r = resolveAutoBattle({
-      seed: (Math.imul(i + 1, 2654435761) ^ 0x5bd1) >>> 0,
-      attacker,
-      defender,
-      attackerSkillTick: opts.skillTick ?? 2,
-      attackerSkillKind: skillKind,
-    });
-    if (r.winner === 0) wins++;
+    const battle = startAtb(attacker, defender, Math.imul(i + 1, 2654435761) >>> 0);
+    while (battle.winner === null) {
+      const actor = battle.teams[0][battle.actor];
+      issueCommand(battle, actor.limit >= 100 ? "limit" : actor.mp >= 3 ? "magic" : "attack", battle.teams[1].findIndex(u => u.alive));
+    }
+    if (battle.winner === 0) wins++;
   }
   return Math.round((wins / runs) * 100);
 }

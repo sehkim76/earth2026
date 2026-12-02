@@ -129,7 +129,7 @@ export const neutralPositionAt = (
   leg: NeutralLegState,
   now: number,
 ): { lat: number; lon: number; arrived: boolean } => {
-  if (now >= leg.endsAt || leg.endsAt <= leg.startedAt) {
+  if (now >= leg.endsAt || leg.endsAt <= leg.startedAt || (leg.fromLat === leg.destLat && leg.fromLon === leg.destLon)) {
     return { lat: leg.destLat, lon: leg.destLon, arrived: true };
   }
   const sub = neutralLegSubpath(leg.fromLat, leg.fromLon, leg.destLat, leg.destLon, leg.path, leg.pathIdx);

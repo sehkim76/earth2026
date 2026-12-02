@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 
+import { changeCastleGarrison, GarrisonError } from "@/lib/castle-garrison";
 import prisma from "@/lib/prismadb";
 import { storedUnitArray } from "@/lib/unit-query";
 import {
   UNIT_CAP_BY_CLASS,
   loadUnits,
+  lordGarrisonCastle,
   positionAtMoveTarget,
   settleExpiredMoveTarget,
   withUnits,
@@ -12,13 +14,12 @@ import {
 import type { Unit } from "@/lib/units";
 import {
   getUserClass,
-  loadCastle,
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
   withNamedLock,
 } from "@/lib/territory";
-import { setRasterBaseUrl, snapToWalkableServer } from "@/lib/server-walkable";
+import { finishUnitTraining } from "@/lib/finish-unit-training";
 
 /** 부대 목록 조회 (클라 동기화용). 쓰기 경로는 act/dispatch/garrison만 사용한다. */
 export async function GET(request: Request) {
@@ -33,9 +34,9 @@ export async function GET(request: Request) {
 
   // 락 없이 먼저 읽고, 확정(훈련 완료·만료 주문서)할 부대가 있을 때만 락을 잡는다.
   // 확정 대상이 없으면 락 안 경로도 쓰기 없이 같은 목록을 돌려주므로 응답이 동일하다.
-  const loadSettledUnits = async (): Promise<Unit[]> => {
-    const [snapshot] = await prisma.$queryRaw<{ units: unknown }[]>`
-      SELECT ${storedUnitArray} AS units FROM "MissionUser" WHERE "userId" = ${userId}
+  const loadSettledUnits = async (): Promise<{ units: Unit[]; lordCastle: string | null }> => {
+    const [snapshot] = await prisma.$queryRaw<{ units: unknown; lordGarrisonCastle: string | null }[]>`
+      SELECT ${storedUnitArray} AS units, data->>'lordGarrisonCastle' AS "lordGarrisonCastle" FROM "MissionUser" WHERE "userId" = ${userId}
     `;
     const snapUnits = loadUnits(snapshot);
     const snapNow = Date.now();
@@ -47,7 +48,7 @@ export async function GET(request: Request) {
         (!!unit.moveTarget && unit.moveTarget.endsAt <= snapNow),
     );
     if (!needsSettle) {
-      return snapUnits;
+      return { units: snapUnits, lordCastle: lordGarrisonCastle(snapshot) };
     }
     return withNamedLock(`unit:${userId}`, async (tx) => {
       const row = await tx.missionUser.findUnique({
@@ -57,7 +58,10 @@ export async function GET(request: Request) {
       const units = loadUnits(row?.data);
       const now = Date.now();
       let changed = false;
-      const updatedUnits = [];
+      const lordCastle = lordGarrisonCastle(row?.data);
+      let updatedUnits: Unit[] = [];
+      const returns: { unitId: string; castleKey: string }[] = [];
+      const trained: string[] = [];
       for (const unit of units) {
         if (
           unit.state === "training" &&
@@ -65,28 +69,8 @@ export async function GET(request: Request) {
           unit.trainingCompleteAt <= now
         ) {
           changed = true;
-          // 완료 전환 시 생성 위치 보정: 이동가능영역 밖이면 가장 가까운 위로.
-          // (영토전 조회 경로이므로 영토전에만 적용된다. 실패 시 기존 좌표 유지.)
-          let lat = unit.lat;
-          let lon = unit.lon;
-          let hq = unit.hq;
-          if (unit.castleKey) {
-            try {
-              const castle = await loadCastle(tx, unit.castleKey, ctx.missionKey);
-              if (castle) {
-                setRasterBaseUrl(new URL(request.url).origin);
-                const snapped = await snapToWalkableServer(castle.meta.dong, castle.lat, castle.lon, 500);
-                if (snapped) {
-                  lat = snapped.lat;
-                  lon = snapped.lon;
-                  hq = { lat: snapped.lat, lon: snapped.lon };
-                }
-              }
-            } catch {
-              // 스냅 실패해도 전환은 계속한다.
-            }
-          }
-          updatedUnits.push({ ...unit, state: "field" as const, castleKey: null, trainingCompleteAt: null, lat, lon, hq });
+          trained.push(unit.id);
+          updatedUnits.push(unit);
           continue;
         }
         // 목적지 반경 제한은 폐지했다.
@@ -95,6 +79,7 @@ export async function GET(request: Request) {
           const settled = settleExpiredMoveTarget(unit.moveTarget, unit.lat, unit.lon, now);
           if (settled) {
             changed = true;
+            if (unit.moveTarget.returnCastleKey && !settled.moveTarget) returns.push({ unitId: unit.id, castleKey: unit.moveTarget.returnCastleKey });
             updatedUnits.push({
               ...unit,
               lat: settled.lat,
@@ -109,6 +94,23 @@ export async function GET(request: Request) {
         }
         updatedUnits.push(unit);
       }
+      // 육성이 끝난 부하는 육성한 성에 바로 주둔한다.
+      for (const unitId of trained) {
+        updatedUnits = await finishUnitTraining(tx, updatedUnits, unitId, {
+          userId, missionKey: ctx.missionKey, origin: new URL(request.url).origin, lordCastle,
+        });
+      }
+      for (const arrival of returns) {
+        try {
+          const change = await changeCastleGarrison(tx, {
+            ...arrival, userId, missionKey: ctx.missionKey, mode: "in", units: updatedUnits, lordCastle,
+          });
+          updatedUnits = change.units;
+        } catch (error) {
+          // 성을 잃었거나 정원이 찼으면 성 앞 야전에 도착한다.
+          if (!(error instanceof GarrisonError)) throw error;
+        }
+      }
       if (changed) {
         await tx.missionUser.update({
           where: { userId },
@@ -116,11 +118,11 @@ export async function GET(request: Request) {
           select: { userId: true },
         });
       }
-      return updatedUnits;
+      return { units: updatedUnits, lordCastle };
     });
   };
 
-  const [klass, units] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);
+  const [klass, { units, lordCastle }] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);
 
   const unitList = units.map((s) => {
     // 이동 중이면 서버 권위 보간 위치를 반환한다 (클라 재계산 불필요).
@@ -145,6 +147,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     ok: true,
+    lordGarrisonCastle: lordCastle,
     cap: UNIT_CAP_BY_CLASS[klass],
     units: unitList,
     servants: unitList,

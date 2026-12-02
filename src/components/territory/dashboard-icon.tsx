@@ -1,11 +1,17 @@
 import type { ReactElement } from "react";
 
-type Emblem = "scroll" | "gate" | "soldier" | "victory" | "chief" | "vassal" | "king";
+type Emblem = "heart" | "scroll" | "gate" | "soldier" | "victory" | "chief" | "vassal" | "king";
 
 /** Small painted emblems for the map HUD. Text alongside each emblem provides its name. */
 export function DashboardIcon({ kind, size = 18 }: { kind: Emblem; size?: number }): ReactElement {
   let art: ReactElement;
   switch (kind) {
+    case "heart":
+      art = <>
+        <path d="M12 21C9 19 2 14 2 8.5 2 3 9 2 12 7c3-5 10-4 10 1.5C22 14 15 19 12 21Z" fill="#d77c69" />
+        <path d="M5 9q0-3 3-3" fill="none" stroke="#ffe2bd" />
+      </>;
+      break;
     case "scroll":
       art = <>
         <path d="M4 4h15v15H5z" fill="#ffe3a9" />

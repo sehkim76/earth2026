@@ -200,5 +200,10 @@ export type TerritoryCity = Prisma.TerritoryCityModel
  * 해당 미션의 은행 금광. 예약된 물량은 일꾼이 실제로 캔 시각에 정산한다.
  */
 export type TerritoryGoldMine = Prisma.TerritoryGoldMineModel
+/**
+ * Model TerritoryEncounter
+ * 
+ */
+export type TerritoryEncounter = Prisma.TerritoryEncounterModel
 
 

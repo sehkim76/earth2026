@@ -1,7 +1,8 @@
-import { proclamationLock, ratify, VOTING_PERIOD_MS, votingClosed } from "@/lib/nation-ratification";
+import { hasFoundedNation, proclamationLock, ratify, VOTING_PERIOD_MS, votingClosed } from "@/lib/nation-ratification";
+import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 import { dongBboxServer, isInDongServer } from "@/lib/server-walkable";
-import { currentSeasonId, parseCastleMeta, withNamedLock } from "@/lib/territory";
+import { clearAllianceReinforcements, currentSeasonId, isCastleInSeason, parseCastleMeta, withNamedLock } from "@/lib/territory";
 
 export class DeclarationError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -10,12 +11,14 @@ export class DeclarationError extends Error {
 export async function proposeNation(userId: string, missionKey: string, castleKey: string, name: string): Promise<void> {
   const seasonId = currentSeasonId();
   await withNamedLock(proclamationLock(missionKey, seasonId), async tx => {
+    if (await hasFoundedNation(tx, missionKey, seasonId, userId))
+      throw new DeclarationError(409, "국왕은 현재 국가를 해체한 뒤 새 국가를 선포할 수 있습니다.");
     const events = await tx.aRMissionEvent.findMany({
       where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } },
       select: { EventKey: true, string_param1: true },
     });
     const castles = events.map(e => ({ key: e.EventKey, meta: parseCastleMeta(e.string_param1) }))
-      .filter(c => c.meta?.seasonId === seasonId && c.meta.status === "active");
+      .filter(c => c.meta && isCastleInSeason(c.meta, seasonId) && c.meta.status === "active");
     const castle = castles.find(c => c.key === castleKey)?.meta;
     if (!castle || castle.owner !== userId) throw new DeclarationError(403, "자신이 보유한 성에서 선포할 수 있습니다.");
     const dong = castle.dong;
@@ -54,6 +57,25 @@ export async function proposeNation(userId: string, missionKey: string, castleKe
       votes: { create: voters.map(v => ({ userId: v.userId, consent: v.userId === userId ? true : null })) },
     } });
     if (voters.length === 1) await ratify(tx, proposal.id);
+  });
+}
+
+export async function dissolveNation(userId: string, missionKey: string, nationId: string): Promise<void> {
+  const seasonId = currentSeasonId();
+  await withNamedLock(proclamationLock(missionKey, seasonId), async tx => {
+    const nation = await tx.territoryNation.findFirst({
+      where: { ...approvedNation(missionKey, seasonId), id: nationId, leaderUserId: userId },
+      select: { id: true },
+    });
+    if (!nation) throw new DeclarationError(403, "현재 자신이 다스리는 국가만 해체할 수 있습니다.");
+    const alliances = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "TerritoryDiplomacy" WHERE "missionKey" = ${missionKey} AND type = 'alliance'
+        AND ("fromNationId" = ${nationId} OR "toNationId" = ${nationId}) ORDER BY id FOR UPDATE
+    `;
+    for (const alliance of alliances) await clearAllianceReinforcements(tx, alliance.id);
+    await tx.territoryDeclaration.update({ where: { nationId }, data: { nationId: null, status: "dissolved" } });
+    await tx.territorySiege.deleteMany({ where: { missionKey, attackerNationId: nationId } });
+    await tx.territoryNation.delete({ where: { id: nationId } });
   });
 }
 

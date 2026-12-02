@@ -407,6 +407,9 @@ def chibi(sp: Sprite, spec: dict[str, object], ox: int = 0, oy: int = 0) -> None
         orb = str(g("orb", "magic"))
         sp.ellipse(*P(24.5, 4.5), 2.6, 2.6, orb)
         sp.px(*P(24, 3), "glow")
+    elif weapon == "hammer":
+        sp.line(*P(23, 11), *P(23, 24), "wood", 2)
+        sp.rect(*P(20, 9), *P(26, 13), "dark_steel")
     elif weapon == "torch":
         sp.line(*P(24, 12), *P(22, 24), "wood")
         sp.ellipse(*P(24.5, 9), 2.6, 3.4, "fire")
@@ -576,31 +579,29 @@ def art_spur_on() -> Image.Image:
     return sp.render()
 
 
-def art_mana_bolt() -> Image.Image:
+def art_siege_shot(volley: bool = False) -> Image.Image:
     sp = Sprite(32, 32)
-    sp.poly([(1, 31), (15, 10), (24, 19)], "magic")
-    sp.poly([(6, 27), (16, 13), (20, 17)], "arcane")
-    sp.ellipse(20, 12, 7, 7, "magic")
-    sp.ellipse(20.5, 11.5, 4, 4, "glow")
-    for (x, y) in ((4, 22), (9, 28), (2, 26)):
-        sp.px(x, y, "glow")
-    for (x, y) in ((28, 3), (30, 18), (12, 6), (26, 24)):
-        sp.rect(x, y - 1, x, y + 1, "magic")
-        sp.rect(x - 1, y, x + 1, y, "magic")
+    shots = [(11, 10, 4), (22, 8, 4), (21, 22, 5)] if volley else [(20, 11, 8)]
+    for x, y, r in shots:
+        sp.line(x - r - 6, y + r + 8, x - 2, y + 2, "dirt", 2)
+        sp.poly([(x-r,y), (x-r+2,y-r+1), (x+2,y-r), (x+r,y-2),
+                 (x+r-1,y+r-2), (x,y+r), (x-r+1,y+3)], "stone")
+        sp.line(x-r+3, y-r+3, x-1, y-r+2, "white", 1)
     return sp.render()
 
 
-def art_thunder_net() -> Image.Image:
+def siege_crew(veteran: bool = False, captain: bool = False) -> Image.Image:
     sp = Sprite(32, 32)
-    # 번개 그물
-    pts = [(2, 4), (9, 2), (16, 5), (23, 2), (30, 6)]
-    for (x, y) in pts:
-        sp.line(x, y, 16, 26, "lightning")
-    sp.line(2, 4, 30, 6, "lightning")
-    sp.line(5, 13, 27, 14, "lightning")
-    sp.line(10, 20, 22, 21, "lightning")
-    sp.poly([(14, 0), (19, 0), (16, 9), (21, 9), (12, 22), (14, 12), (10, 12)], "lightning")
-    sp.ellipse(16, 27, 6, 3, "magic")
+    chibi(sp, {"helm": "conical", "helm_mat": "dark_steel", "body": "navy" if captain else "leather",
+               "trim": "bronze", "plume": "red" if captain else "cloth_tan",
+               "beard": "beard_white" if veteran else None, "weapon": "hammer"}, -4, 0)
+    sp.rect(15, 23, 30, 26, "wood")
+    sp.poly([(18,23),(21,15),(24,23)], "bronze")
+    sp.line(16, 22, 27, 12, "wood", 3)
+    sp.ellipse(27, 11, 3, 3, "stone")
+    for x in (18, 28):
+        sp.ellipse(x, 27, 3, 3, "dark_steel")
+        sp.px(x, 27, "gold")
     return sp.render()
 
 
@@ -724,12 +725,8 @@ CARD_ARTS: dict[str, Callable[[], Image.Image]] = {
         "horse_dark",
         "red",
     ),
-    "soldier-ward-weaver": art_soldier(
-        {"helm": "hood", "helm_mat": "purple", "body": "purple", "robe": True, "trim": "gold", "weapon": "staff", "orb": "arcane"}
-    ),
-    "soldier-elder-sorcerer": art_soldier(
-        {"helm": "wizard", "helm_mat": "navy", "helm_band": "gold", "beard": "beard_white", "skin": "skin_old", "body": "navy", "robe": True, "trim": "gold", "weapon": "staff", "orb": "magic", "blush": False}
-    ),
+    "soldier-shield-engineer": siege_crew,
+    "soldier-siege-master": lambda: siege_crew(veteran=True),
     "soldier-militia": art_soldier(
         {"helm": "straw", "body": "cloth_tan", "weapon": "pitchfork", "legs": "cloth_tan", "boots": "straw"}
     ),
@@ -742,8 +739,8 @@ CARD_ARTS: dict[str, Callable[[], Image.Image]] = {
     "tactic-fire-arrow": art_fire_arrow,
     "tactic-arrow-storm": art_arrow_storm,
     "tactic-spur-on": art_spur_on,
-    "tactic-mana-bolt": art_mana_bolt,
-    "tactic-thunder-net": art_thunder_net,
+    "tactic-stone-shot": art_siege_shot,
+    "tactic-stone-volley": lambda: art_siege_shot(volley=True),
     "tactic-spare-mana": art_spare_mana,
     "equip-battle-axe": art_battle_axe,
     "equip-cavalry-lance": art_cavalry_lance,
@@ -841,9 +838,7 @@ COMMANDER_ARTS: dict[str, Callable[[], Image.Image]] = {
         {"helm": "crested", "helm_mat": "gold", "plume": "red", "body": "red", "weapon": "lance", "angry": True},
         rider="horse_white",
     ),
-    "cmd-mage": commander_proc(
-        {"helm": "wizard", "helm_mat": "purple", "helm_band": "gold", "body": "purple", "robe": True, "trim": "gold", "weapon": "staff", "orb": "arcane", "cape": "navy"},
-    ),
+    "cmd-siege": lambda: siege_crew(captain=True),
     "cmd-garrison": commander_proc(
         {
             "helm": "conical",
@@ -1132,7 +1127,7 @@ def main() -> None:
         "// scripts/build-battle-art.py 가 생성한 파일 — 직접 수정하지 말 것.\n"
         "// 전투 픽셀 아트 아틀라스 좌표표.\n\n"
         "export interface AtlasRect {\n  x: number;\n  y: number;\n  w: number;\n  h: number;\n}\n\n"
-        f'export const BATTLE_ATLAS_URL = "/battle/battle-atlas.png";\n'
+        f'export const BATTLE_ATLAS_URL = "/battle/battle-atlas.png?v=siege1";\n'
         f"export const BATTLE_ATLAS_WIDTH = {atlas.width};\n"
         f"export const BATTLE_ATLAS_HEIGHT = {atlas.height};\n\n"
         f"export const BATTLE_ATLAS: Readonly<Record<string, AtlasRect>> = {{\n{entries},\n}};\n"

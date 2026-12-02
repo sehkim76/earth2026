@@ -889,14 +889,13 @@ export const isWalkableGridSync = (lat: number, lon: number): boolean | null => 
     return false;
   }
   let covered = false;
+  let missing = false;
   for (const id of ids) {
-    if (!dongRoads.has(id)) {
-      void loadDong(id);
-      return null;
-    }
-    const grids = dongGrids.get(id);
+    const grids = dongGrids.get(id) ?? routeGrids.get(id);
     if (!grids) {
-      return null;
+      missing = true;
+      if (!dongRoads.has(id)) void loadDong(id);
+      continue;
     }
     for (const grid of grids) {
       const ix = Math.floor((lon - grid.west) / grid.cellLon);
@@ -910,7 +909,7 @@ export const isWalkableGridSync = (lat: number, lon: number): boolean | null => 
       }
     }
   }
-  return covered ? false : null;
+  return covered && !missing ? false : null;
 };
 
 export interface WalkableLocationCorrection {
@@ -1588,6 +1587,9 @@ const searchLoadedGrids = async (
   if (!start || !goal) {
     return null;
   }
+  if (startX === goalX && startY === goalY && isFilled(startX, startY)) {
+    return [{ lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon }];
+  }
   // 수치 키 (문자열 할당 없음 — 탐색 중 GC 압박 제거).
   // x*2^24+y, 오프셋으로 음수 셀도 처리 (한반도 범위 충분히 포함).
   const KEY_M = 16777216;
@@ -1827,7 +1829,7 @@ const searchLoadedGrids = async (
         }
         return false;
       };
-      const simplified: Array<{ x: number; y: number }> = [];
+      const simplified: Array<{ x: number; y: number }> = [cells[0]];
       let anchor = 0;
       for (let i = 1; i < cells.length; i += 1) {
         if ((i & 511) === 0) {
@@ -1837,12 +1839,12 @@ const searchLoadedGrids = async (
         const b = cells[i];
         if (!a || !b || lineBlocked(a.x, a.y, b.x, b.y)) {
           const kept = cells[i - 1];
-          if (kept) simplified.push(kept);
+          if (kept && kept !== simplified[simplified.length - 1]) simplified.push(kept);
           anchor = i - 1;
         }
       }
       const last = cells[cells.length - 1];
-      if (last) simplified.push(last);
+      if (last && last !== simplified[simplified.length - 1]) simplified.push(last);
       // 되돌아갔다 나오는 중복 구간 제거: 이전 지점 근처로 복귀하면
       // 그 사이를 직선으로 대체한다 (직선이 이동가능할 때만).
       const pruned: Array<{ x: number; y: number }> = [];
@@ -2072,9 +2074,10 @@ const loadIndex = (): Promise<Record<string, BBox> | null> => {
     return Promise.resolve(index);
   }
   // 인덱스 404(데이터 배포 전)면 60초 후 재시도한다.
-  if (indexPromise && Date.now() - indexFailedAt < INDEX_RETRY_MS) {
+  if (indexPromise && (indexFailedAt === 0 || Date.now() - indexFailedAt < INDEX_RETRY_MS)) {
     return indexPromise;
   }
+  indexFailedAt = 0;
   // 인접 목록은 같은 체인에서 로드해 race를 없앤다.
   indexPromise = (async (): Promise<Record<string, BBox> | null> => {
     // 1) IDB 먼저 (620KB+229KB 재검증 회피).
@@ -2404,7 +2407,7 @@ const pendingRouteLoads = new Map<string, Promise<GridFull[] | null>>();
 const ROUTE_CACHE_LIMIT = 32;
 
 const loadRouteDong = (dongId: string): Promise<GridFull[] | null> => {
-  const hit = routeGrids.get(dongId);
+  const hit = routeGrids.get(dongId) ?? dongGrids.get(dongId);
   if (hit && hit.length > 0) {
     return Promise.resolve(hit);
   }

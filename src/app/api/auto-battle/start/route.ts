@@ -1,3 +1,4 @@
+import { beginEncounter, resumeEncounter, type EncounterSetup } from "@/lib/atb-server";
 import { NextResponse } from "next/server";
 
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
@@ -24,14 +25,16 @@ import {
   type AutoFormation,
   type AutoUnitKind,
 } from "@/lib/auto-battle";
-import { troopLosses, troopTotal, wallDefense, type TroopCounts } from "@/lib/city";
+import { troopTotal, wallDefense, type TroopCounts } from "@/lib/city";
 import { applyTroopLosses, findHomeCastle, readTroopBonuses, recordSiegeOnHome } from "@/lib/city-server";
-import { loadUnits } from "@/lib/units";
+import { CASTLE_DEFENDER_CAP, castleDefenderIds, stationedCommanderIds, loadUnits, lordGarrisonCastle } from "@/lib/units";
 import { recordBattleResult } from "@/lib/records";
 import {
+  troopLossesFor,
   attackerSkillKind,
   buildAttackerFormation,
   formationFromList,
+  applyLordAppearance,
   neutralGarrisonFormation,
   outlawFormation,
   outlawTierForId,
@@ -152,7 +155,7 @@ export async function POST(request: Request) {
   const ctx = await resolveTerritoryContext(userId);
   if (!ctx) return territoryDisabledResponse();
 
-  let body: { slots?: unknown; target?: unknown; skillTick?: unknown; skillKind?: unknown };
+  let body: { mode?: unknown; requestId?: unknown; slots?: unknown; target?: unknown; skillTick?: unknown; skillKind?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -175,6 +178,13 @@ export async function POST(request: Request) {
   try {
     const result = await withNamedLock(`autobattle:${userId}`, async (tx: Tx) => {
       const now = Date.now();
+      const requestId = typeof body.requestId === "string" ? body.requestId.slice(0, 64) : "";
+      const interactive = body.mode === "atb";
+      const previous = await resumeEncounter(tx, userId, ctx.missionKey, requestId, now);
+      if (previous) {
+        if (interactive) return { encounter: previous };
+        throw new BattleError("active", 409, "진행 중인 전투가 있습니다.");
+      }
       const user = await tx.missionUser.findUnique({
         where: { userId },
         select: { data: true, nickname: true, lat: true, lon: true, location_updated_at: true },
@@ -193,9 +203,12 @@ export async function POST(request: Request) {
         now,
       );
       // 병력 보정 (영주성 내정): 지휘관별 배치 병력 → 체력·공격력
-      const myTroops = await readTroopBonuses(tx, userId);
+      const myTroops = await readTroopBonuses(tx, userId, ctx.missionKey);
       const atkIds = (slots as Array<unknown>).map((v) => (typeof v === "string" && v.trim() ? v.trim() : null));
-      applyTroopBonuses(atk.formation, atkIds, myTroops.bonus);
+      if (atkIds.includes("lord") && !troopTotal(myTroops.troops.lord)) {
+        throw new BattleError("no_troops", 409, "영주에게 훈련된 병사를 배치해야 출전할 수 있습니다.");
+      }
+      applyTroopBonuses(atk.formation, atkIds, myTroops);
       const skill = attackerSkillKind(atk.resolved, skillKind);
       const seed = makeBattleSeed();
       const battleId = makeBattleId();
@@ -207,6 +220,12 @@ export async function POST(request: Request) {
       let siege: { gauge: number; conquered: boolean; prevOwner?: string | null } | null = null;
       let influence = 0;
       const vsOutlaw = target.type === "outlaw";
+
+      const openEncounter = (extra: Pick<EncounterSetup, "defOwner" | "defIds" | "defTroops" | "defLead" | "reinforced" | "home">) =>
+        beginEncounter(tx, userId, ctx.missionKey, battleId, requestId, seed, now, {
+          target, attacker: atk.formation, resolved: atk.resolved, atkIds, atkTroops: myTroops.troops,
+          defender, defenderName, tier: defenderTier, ...extra,
+        });
 
       if (target.type === "outlaw") {
         const peek = await tx.territoryNeutralUnit.findUnique({ where: { id: target.wildId }, select: { dong: true } });
@@ -242,6 +261,7 @@ export async function POST(request: Request) {
             quizKey: makeClaim({ userId, battleId, until: now + OUTLAW_HOLD_MS }),
           },
         });
+        if (interactive) return openEncounter({ defOwner: null, defIds: [], defTroops: {}, defLead: null, reinforced: [], home: false });
         const settled = await runAndSettle(tx, userId, data, atk, defender, skill, skillTick, seed, vsOutlaw, now);
         if (settled.victory) {
           const current = await tx.territoryNeutralUnit.findUnique({ where: { id: row.id }, select: { quizKey: true } });
@@ -292,17 +312,21 @@ export async function POST(request: Request) {
           const gate = await canAttack(tx, ctx.missionKey, mine.id, ownerNation.nationId);
           if (!gate.ok) throw new BattleError("blocked", 409, "외교 관계상 공격할 수 없습니다.");
         }
+        const ownerTroops = await readTroopBonuses(tx, target.targetOwnerId, ctx.missionKey);
+        const hasLordArmy = troopTotal(ownerTroops.troops.lord) > 0;
+        if (target.type === "lord" && !hasLordArmy) throw new BattleError("target_unavailable", 409, "상대 영주에게 출전 병력이 없습니다.");
         const built = formationFromList(
-          listCommanders(snap.ownerData, snap.ownerNickname, now),
+          listCommanders(snap.ownerData, snap.ownerNickname, now).filter((c) => c.id !== "lord" || hasLordArmy),
           target.targetId,
         );
         defender = built.formation;
-        const ownerTroops = await readTroopBonuses(tx, target.targetOwnerId);
-        applyTroopBonuses(defender, built.ids, ownerTroops.bonus);
+        applyLordAppearance(defender, snap.ownerData);
+        applyTroopBonuses(defender, built.ids, ownerTroops);
         const isLord = target.type === "lord";
         defenderName = isLord || !snap.ownerName ? snap.defender.name : `${snap.ownerName}의 ${snap.defender.name}`;
         if (!built.leadId) throw new BattleError("target_unavailable", 409, "상대 편성을 구성할 수 없습니다.");
         defenderSkill = { tick: 12, kind: "infantry" };
+        if (interactive) return openEncounter({ defOwner: target.targetOwnerId, defIds: built.ids, defTroops: ownerTroops.troops, defLead: built.leadId, reinforced: [], home: false });
         const settled = await runAndSettle(tx, userId, data, atk, defender, skill, skillTick, seed, false, now, defenderSkill);
         if (settled.victory) {
           influence = PVP_AUTO_INFLUENCE;
@@ -334,7 +358,8 @@ export async function POST(request: Request) {
         };
       }
 
-      // castle
+      // 성벽 배치와 같은 시점의 주둔 명단으로 공성을 시작한다.
+      await acquirePgLock(tx, `castle:${target.castleKey}`);
       const castle = await ensureCastleSeason(tx, target.castleKey, ctx.missionKey);
       if (!castle) throw new BattleError("not_found", 404, "성을 찾을 수 없습니다.");
       if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 유효하지 않은 성입니다.");
@@ -356,13 +381,19 @@ export async function POST(request: Request) {
           select: { data: true, nickname: true },
         });
         if (ownerRow) {
-          const built = formationFromList(listCommanders(toJsonObject(ownerRow.data), ownerRow.nickname, now));
+          const ownerTroops = await readTroopBonuses(tx, castle.meta.owner, ctx.missionKey);
+          const stationed = stationedCommanderIds(loadUnits(ownerRow.data), lordGarrisonCastle(ownerRow.data), target.castleKey);
+          const defenders = castleDefenderIds(stationed, castle.meta.defenderIds);
+          const ready = listCommanders(toJsonObject(ownerRow.data), ownerRow.nickname, now)
+            .filter(c => defenders.includes(c.id) && !c.injuredUntil && (c.id !== "lord" || troopTotal(ownerTroops.troops.lord) > 0))
+            .map(c => ({ ...c, available: true }));
+          const built = formationFromList(ready);
           defender = built.formation;
+          applyLordAppearance(defender, ownerRow.data);
           defenderLeadId = built.leadId;
           castleDefIds = built.ids;
-          const ownerTroops = await readTroopBonuses(tx, castle.meta.owner);
           castleOwnerTroops = ownerTroops.troops;
-          applyTroopBonuses(defender, castleDefIds, ownerTroops.bonus);
+          applyTroopBonuses(defender, castleDefIds, ownerTroops);
           // 성벽: 본거지 영주성을 지킬 때 성주 편성(원군 제외)에 체력·공격력 가산
           if (ownerTroops.wallLevel > 0 && home?.castleKey === target.castleKey) {
             const w = wallDefense(ownerTroops.wallLevel);
@@ -380,12 +411,12 @@ export async function POST(request: Request) {
             const gate = await canAttack(tx, ctx.missionKey, mine.id, holder.nationId);
             if (!gate.ok) throw new BattleError("blocked", 409, "외교 관계상 공격할 수 없습니다.");
           }
-          // 원군 합류: 성주 편성이 5기 미만이면 빈 칸을 원군으로 채운다.
+          // 원군 합류: 성주의 방어 부대가 차지하지 않은 방어 슬롯만 사용한다.
           const filled = defender.filter(Boolean).length;
-          if (filled < 5) {
+          if (filled < CASTLE_DEFENDER_CAP) {
             const reinforcements = await listReinforcements(tx, ctx.missionKey, target.castleKey);
             for (const rec of reinforcements) {
-              if (defender.filter(Boolean).length >= 5) break;
+              if (defender.filter(Boolean).length >= CASTLE_DEFENDER_CAP) break;
               const slot = await buildLenderSlot(tx, rec.lenderUserId, rec.unitId, target.castleKey);
               if (!slot) continue;
               const idx = defender.findIndex((s) => s === null);
@@ -402,6 +433,7 @@ export async function POST(request: Request) {
       }
       defenderName = castle.name;
       defenderSkill = { tick: 12, kind: "infantry" };
+      if (interactive) return openEncounter({ defOwner: ownerId ?? null, defIds: castleDefIds, defTroops: castleOwnerTroops, defLead: null, reinforced: reinforcedLenders, home: home?.castleKey === target.castleKey });
       const settled = await runAndSettle(tx, userId, data, atk, defender, skill, skillTick, seed, false, now, defenderSkill);
       const gain = siegeGain(mine.isSolo, settled.victory);
       const existing = await tx.territorySiege.findUnique({
@@ -448,6 +480,11 @@ export async function POST(request: Request) {
       };
     });
 
+    if ("encounter" in result) {
+      const resumedBattleId = result.encounter?.battleId;
+      if (!resumedBattleId) throw new BattleError("active", 409, "진행 중인 전투가 있습니다.");
+      return NextResponse.json({ ok: true, battleId: resumedBattleId });
+    }
     const { _troopLoss: troopLoss, _siegeHome: siegeHome, ...publicResult } = result;
     if (siegeHome) {
       try {
@@ -458,8 +495,8 @@ export async function POST(request: Request) {
     }
     // 병력 손실 반영 (전투 트랜잭션이 끝난 뒤 각자 성 잠금으로)
     try {
-      await applyTroopLosses(userId, troopLoss.atk);
-      if (troopLoss.defOwner && troopLoss.defOwner !== userId) await applyTroopLosses(troopLoss.defOwner, troopLoss.def);
+      await applyTroopLosses(userId, ctx.missionKey, troopLoss.atk);
+      if (troopLoss.defOwner && troopLoss.defOwner !== userId) await applyTroopLosses(troopLoss.defOwner, ctx.missionKey, troopLoss.def);
     } catch (error) {
       console.error(`[auto-battle] troop loss failed user=${userId}`, error);
     }
@@ -554,7 +591,7 @@ async function runAndSettle(
     defenderSkillTick: defenderSkill?.tick,
     defenderSkillKind: defenderSkill?.kind,
   });
-  const settled = settleAutoBattle({ data, resolved: atk.resolved, result, vsOutlaw, now });
+  const settled = settleAutoBattle({ data, resolved: atk.resolved, winner: result.winner, kills: result.events.filter(e => e.attackerSide === 0 && e.killed).length, vsOutlaw, now });
   await tx.missionUser.update({ where: { userId }, data: { data: settled.data } });
   return { ...settled, result };
 }
@@ -563,30 +600,15 @@ async function runAndSettle(
 function applyTroopBonuses(
   formation: AutoFormation,
   ids: Array<string | null>,
-  bonus: Record<string, { hp: number; atk: number }>,
+  army: Awaited<ReturnType<typeof readTroopBonuses>>,
 ): void {
   formation.forEach((slot, i) => {
     const id = ids[i];
-    const b = id ? bonus[id] : undefined;
-    if (slot && b && (b.hp > 0 || b.atk > 0)) {
+    const b = id ? army.bonus[id] : undefined;
+    if (slot && id && b) {
+      if (id === "lord") slot.troops = army.troops[id];
       slot.bonusHp = b.hp;
       slot.bonusAtk = b.atk;
     }
   });
-}
-
-/** 전투 결과 → 지휘관별 잃은 병력 */
-function troopLossesFor(
-  remaining: Array<{ maxHp: number; hp: number; alive: boolean }>,
-  ids: Array<string | null>,
-  troops: Record<string, TroopCounts>,
-): Record<string, TroopCounts> {
-  const out: Record<string, TroopCounts> = {};
-  remaining.forEach((u, i) => {
-    const id = ids[i];
-    const t = id ? troops[id] : undefined;
-    if (!id || !t || u.maxHp <= 0 || troopTotal(t) === 0) return;
-    out[id] = troopLosses(t, (u.maxHp - u.hp) / u.maxHp, !u.alive);
-  });
-  return out;
 }

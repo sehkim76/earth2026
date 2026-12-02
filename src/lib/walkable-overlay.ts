@@ -1,3 +1,5 @@
+import type * as Leaflet from "leaflet";
+import { bufferLeafletRenderer } from "@/lib/leaflet-buffered-renderer";
 import { GRID_TILE_CELLS, type GridFull } from "@/lib/walkable-client";
 import { buildWalkableSurface, type SurfaceInput, type WalkableSurface } from "@/lib/walkable-surface";
 
@@ -5,6 +7,12 @@ import { buildWalkableSurface, type SurfaceInput, type WalkableSurface } from "@
 export const WALKABLE_BORDER_WIDTH_PX = 0.65;
 export const WALKABLE_BORDER_COLOR = "#1491ff";
 export const WALKABLE_FILL_COLOR = "#a78bfa";
+
+/** Keep the already clipped SVG paths while a short pan stays inside their padded canvas. */
+export function createRoadRenderer(L: typeof Leaflet, map: Leaflet.Map): Leaflet.SVG {
+  const padding = 0.42;
+  return bufferLeafletRenderer(L.svg({ padding }), map, padding);
+}
 
 export function loadWalkableSurface(grids: GridFull[], signal: AbortSignal): Promise<WalkableSurface | null> {
   const input: SurfaceInput = {

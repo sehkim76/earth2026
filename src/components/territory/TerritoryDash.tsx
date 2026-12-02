@@ -6,12 +6,12 @@ import { CITY_EVENT, fmtNum, lastCityView, type CityViewData } from "@/component
 import { ResourceIcon } from "@/components/city/CityIcons";
 import { DashboardIcon } from "@/components/territory/dashboard-icon";
 
-interface TerritoryMe {
+import type { ArmyCount } from "@/lib/units";
+
+interface TerritoryMe extends ArmyCount {
   class: string;
   influence: number;
   ownedCastles: number;
-  unitsAlive: number;
-  unitCap: number;
   contribution: number;
 }
 
@@ -53,7 +53,7 @@ function RollingNumber({ value }: { value: number }) {
 }
 
 /** 영토전 모드 좌상단 플레이어 대시. */
-export default function TerritoryDash({ title }: { title: string }) {
+export default function TerritoryDash({ title, army }: { title: string; army: ArmyCount | null }) {
   const [me, setMe] = useState<TerritoryMe | null>(null);
   // 금·석재·나무·철광석 (성 내정 갱신 알림으로 받는다)
   const [res, setRes] = useState<{ gold: number; stone: number; wood: number; iron: number } | null>(null);
@@ -118,18 +118,18 @@ export default function TerritoryDash({ title }: { title: string }) {
           {title}
         </span>
       </header>
-      <div className="flex items-stretch gap-1 bg-[#263631] p-1">
-        <div className="flex min-w-0 flex-col justify-center whitespace-nowrap px-2 py-1" title="보유 성">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#263631] px-2.5 py-1">
+        <div className="inline-flex items-center gap-1 whitespace-nowrap" title="보유 성">
           <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="gate" />성</span>
-          <span className="mt-1 text-sm font-black leading-none tabular-nums">{me.ownedCastles}</span>
+          <span className="text-sm font-black leading-none tabular-nums">{me.ownedCastles}</span>
         </div>
-        <div className="flex min-w-0 flex-col justify-center whitespace-nowrap px-2 py-1" title="부대">
+        <div className="inline-flex items-center gap-1 whitespace-nowrap" title="부대">
           <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="soldier" />부대</span>
-          <span className="mt-1 text-sm font-black leading-none tabular-nums">{me.unitsAlive}/{me.unitCap}</span>
+          <span className="text-sm font-black leading-none tabular-nums">{(army ?? me).unitsAlive}/{(army ?? me).unitCap}</span>
         </div>
-        <div className="flex min-w-0 flex-col justify-center whitespace-nowrap px-2 py-1" title="전투 승리">
+        <div className="inline-flex items-center gap-1 whitespace-nowrap" title="전투 승리">
           <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="victory" />승리</span>
-          <span className="mt-1 text-sm font-black leading-none tabular-nums"><RollingNumber value={me.contribution} /></span>
+          <span className="text-sm font-black leading-none tabular-nums"><RollingNumber value={me.contribution} /></span>
         </div>
       </div>
       <div className="grid grid-cols-2 items-center gap-x-2 gap-y-0.5 border-t border-[#b9995d]/30 bg-[#1c2c28] px-2.5 py-1 text-[11px] font-black tabular-nums min-[540px]:flex" aria-label="자원">

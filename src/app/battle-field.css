@@ -1,0 +1,365 @@
+.field-shell {
+  --line: #7394a45e;
+  --ink: #e7eff1;
+  --gold: #f4cc82;
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: #0c1d29;
+  color: var(--ink);
+  font-family: system-ui, sans-serif;
+  overflow: auto;
+  color-scheme: dark;
+}
+.field-title {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: clamp(0.55rem, 2vw, 1.1rem) max(4vw, env(safe-area-inset-right)) 0.7rem
+    max(4vw, env(safe-area-inset-left));
+  background: linear-gradient(95deg, #152e39, #182c3a);
+  border-bottom: 2px solid #ae9261;
+}
+.field-title-icon {
+  border: 1px solid #a38a60;
+  color: var(--gold);
+  padding: 0.55rem;
+  transform: rotate(-3deg);
+}
+.field-title p,
+.field-title h1,
+.field-console h2,
+.field-result h2 {
+  margin: 0;
+}
+.field-title p,
+.field-console h2 {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #b6cbc9;
+}
+.field-title h1,
+.field-result h2 {
+  font:
+    700 clamp(1.2rem, 3vw, 1.8rem) / 1.25 Georgia,
+    "Nanum Myeongjo",
+    serif;
+  color: #fff1d6;
+}
+.field-retreat,
+.field-log,
+.field-enemies button {
+  border: 1px solid var(--line);
+  background: #132733df;
+}
+.field-retreat {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  margin-left: auto;
+  padding: 0.48rem 0.8rem;
+  border-radius: 3px;
+  font-size: 0.82rem;
+}
+.field-viewport {
+  position: relative;
+  min-height: 160px;
+  flex: 1;
+  isolation: isolate;
+  background: linear-gradient(#586e80, #c5b794 73%, #6e795c);
+}
+.field-stage,
+.field-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.field-enemies {
+  position: absolute;
+  top: 0.7rem;
+  right: 3vw;
+  left: 3vw;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  color: #f9d49f;
+  pointer-events: none;
+}
+.field-enemies button {
+  position: relative;
+  overflow: hidden;
+  pointer-events: auto;
+  padding: 0.35rem 0.55rem 0.45rem;
+  border-radius: 2px;
+  color: white;
+  font-weight: 600;
+  font-size: 0.72rem;
+}
+.field-enemies button[aria-pressed="true"] {
+  border-color: #ffcd71;
+}
+.field-enemies button:disabled {
+  opacity: 0.45;
+}
+.field-enemies i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: #df956d;
+}
+.field-enemies span {
+  color: #c6d6da;
+  font-variant-numeric: tabular-nums;
+}
+.field-log {
+  position: absolute;
+  bottom: 0.7rem;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 3px;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.77rem;
+  white-space: nowrap;
+}
+.field-damage {
+  pointer-events: none;
+  position: absolute;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  font:
+    bold 1.75rem/1 Georgia,
+    serif;
+  color: #fff4cc;
+  text-shadow:
+    0 2px 2px #462d23,
+    1px 0 #462d23;
+}
+.field-console {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(220px, 1fr);
+  gap: 1.4rem;
+  padding: 0.8rem 4vw max(0.9rem, env(safe-area-inset-bottom));
+  border-top: 2px solid #ad9160;
+  background: linear-gradient(125deg, #1d3949, #101e30 80%);
+}
+.field-console h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.5rem;
+  color: var(--gold);
+}
+.field-member {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0.24rem 0.5rem;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid #fff1;
+}
+.field-member.acting {
+  border-left-color: #efcb7a;
+  background: #759aa724;
+}
+.field-member.fallen {
+  opacity: 0.45;
+}
+.field-member-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 4.5rem;
+  max-width: 28%;
+  font-size: 0.79rem;
+  line-height: 1.1;
+}
+.field-member-name small,
+.field-command-grid small {
+  font-size: 0.63rem;
+  color: #a7b9c6;
+}
+.field-gauges {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px 0.9rem;
+}
+.field-meter {
+  display: flex;
+  align-items: center;
+  gap: 0.26rem;
+  font-size: 0.6rem;
+  color: #c6d7dd;
+  font-variant-numeric: tabular-nums;
+}
+.field-meter span {
+  width: 2rem;
+  letter-spacing: 0.03em;
+}
+.field-meter i {
+  flex: 1;
+  background: #06131e;
+  height: 4px;
+  min-width: 16px;
+}
+.field-meter b {
+  display: block;
+  height: 100%;
+  background: #88c5a3;
+}
+.field-meter[data-stat="MP"] b {
+  background: #81b7ea;
+}
+.field-meter[data-stat="ATB"] b {
+  background: #e3c276;
+}
+.field-meter[data-stat="LIMIT"] b {
+  background: #ed9b99;
+}
+.field-command-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+}
+.field-command-grid button {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  text-align: left;
+  padding: 0.4rem 0.7rem;
+  min-height: 44px;
+  border: 1px solid #7892a3;
+  border-radius: 3px;
+  background: linear-gradient(120deg, #30556a, #20384b);
+  color: #eef7f5;
+}
+.field-command-grid button:enabled:hover,
+.field-command-grid button:focus-visible {
+  border-color: #f4cc82;
+  background: #385e6a;
+}
+.field-command-grid button:disabled {
+  opacity: 0.47;
+}
+.field-command-grid strong,
+.field-command-grid small {
+  display: block;
+}
+.field-command-grid strong {
+  font-size: 0.85rem;
+}
+.field-scrim,
+.field-loading {
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+.field-scrim {
+  position: fixed;
+  inset: 0;
+  background: #07121ac9;
+  z-index: 3;
+}
+.field-result {
+  padding: 2rem;
+  min-width: min(340px, 90vw);
+  background: linear-gradient(130deg, #294654, #142837);
+  border: 1px solid #b69c72;
+  box-shadow: 0 10px 50px #0008;
+}
+.field-result svg,
+.field-loading svg {
+  margin: 0 auto 0.7rem;
+  color: var(--gold);
+}
+.field-result h2 {
+  font-size: 2rem;
+  margin: 0.6rem 0 1rem;
+}
+.field-result p {
+  margin: 0.35rem 0;
+  font-size: 0.85rem;
+}
+.field-link,
+.field-result button,
+.field-loading button {
+  display: inline-block;
+  padding: 0.55rem 1rem;
+  border: 1px solid #9e8b69;
+  background: #223a43;
+  color: #ffe6b4;
+  margin-top: 0.9rem;
+}
+.field-no-gl {
+  position: absolute;
+  top: 45%;
+  width: 100%;
+  text-align: center;
+  color: white;
+  text-shadow: 0 1px 4px black;
+}
+@media (max-width: 640px) {
+  .field-console {
+    grid-template-columns: 1fr;
+    gap: 0.65rem;
+    padding: 0.6rem 3vw max(0.6rem, env(safe-area-inset-bottom));
+  }
+  .field-member {
+    min-height: 1.65rem;
+  }
+  .field-enemies button {
+    font-size: 0.65rem;
+  }
+  .field-member-name {
+    min-width: 4.2rem;
+  }
+  .field-title h1 {
+    font-size: 1.25rem;
+  }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .field-shell {
+    display: grid;
+    grid-template-columns: 60% 40%;
+    grid-template-rows: auto 1fr;
+  }
+  .field-title {
+    grid-column: 1/-1;
+    padding: 0.23rem 2vw;
+  }
+  .field-title-icon {
+    padding: 0.27rem;
+  }
+  .field-title h1 {
+    font-size: 1rem;
+  }
+  .field-console {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.5rem;
+    overflow: auto;
+  }
+  .field-viewport {
+    height: 100%;
+  }
+}
+
+.field-no-gl {
+  display: none;
+}
+.field-stage[data-unavailable="true"] .field-no-gl {
+  display: block;
+}
+
+.field-sound + .field-retreat {
+  margin-left: 0;
+}

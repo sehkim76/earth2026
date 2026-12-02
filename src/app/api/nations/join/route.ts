@@ -11,7 +11,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (!ctx) return territoryDisabledResponse();
   const body = await request.json().catch(() => null);
   if (typeof body?.declarationId !== "string") {
-    return NextResponse.json({ ok: false, message: "성 메뉴에서 국가 선포 요청에 응답해 주세요." }, { status: 409 });
+    return NextResponse.json({ ok: false, message: "성 내부 본관에서 국가 선포 요청에 응답해 주세요." }, { status: 409 });
   }
   try {
     await voteOnNation(userId, ctx.missionKey, body.declarationId, true);

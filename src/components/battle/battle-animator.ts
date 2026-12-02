@@ -23,7 +23,7 @@ export interface AnimHost {
   log(text: string): void;
 }
 
-type FxStyle = "arrow" | "fire" | "orb" | "arcane" | "lightning" | "heal" | "gold" | "slash";
+type FxStyle = "arrow" | "fire" | "orb" | "stone" | "heal" | "gold" | "slash";
 
 interface EffectSource {
   origin: Point;
@@ -35,7 +35,7 @@ const CLASS_COLORS: Readonly<Record<CardClass, string[]>> = {
   infantry: ["#7da2e8", "#dfe7f0", "#3a5cae"],
   archer: ["#80b852", "#f2e3a0", "#3c7a3a"],
   cavalry: ["#ec6d5c", "#ffe682", "#b02c38"],
-  mage: ["#a77bdc", "#bfe8ff", "#3f8cff"],
+  mage: ["#b18d58", "#dbc6a4", "#80674a"],
   neutral: ["#ffe682", "#e8d9ac", "#d9a423"],
 };
 
@@ -43,8 +43,7 @@ const STYLE_COLOR: Readonly<Record<FxStyle, string>> = {
   arrow: "#f5ecd0",
   fire: "#f27a18",
   orb: "#3f8cff",
-  arcane: "#9a4dff",
-  lightning: "#f2e94a",
+  stone: "#978872",
   heal: "#3fc46a",
   gold: "#ffd34a",
   slash: "#ffffff",
@@ -59,12 +58,11 @@ function cardStyle(cardId: string): FxStyle {
     case "novice_archer":
       return "arrow";
     case "mana_bolt":
-      return "orb";
     case "elder_sorcerer":
-    case "ward_weaver":
-      return "arcane";
     case "thunder_net":
-      return "lightning";
+      return "stone";
+    case "ward_weaver":
+      return "gold";
     case "field_medic":
       return "heal";
     default:
@@ -77,7 +75,7 @@ function powerStyle(kind: CommanderKind): FxStyle {
     case "archer":
       return "arrow";
     case "mage":
-      return "arcane";
+      return "gold";
     case "lord":
     case "cavalry":
       return "gold";
@@ -250,9 +248,8 @@ export class BattleAnimator {
     if (!src || !to) return;
     const st = style ?? src.style;
     const color = STYLE_COLOR[st];
-    if (st === "lightning") {
-      this.h.fx.lightning(src.origin, to);
-      await this.wait(120);
+    if (st === "stone") {
+      await this.h.fx.projectile(src.origin, to, "stone", color, this.h.reduced ? 0.15 : 0.34, 60);
       return;
     }
     if (st === "heal") {
@@ -384,7 +381,7 @@ export class BattleAnimator {
         if (c && el) {
           const def = safeCard(ev.cardId);
           const r = el.getBoundingClientRect();
-          h.fx.pillar({ x: c.x, y: r.bottom }, r.width * 0.9, def?.cardClass === "mage" ? "rgba(190,150,255,0.9)" : "rgba(255,240,180,0.9)");
+          h.fx.pillar({ x: c.x, y: r.bottom }, r.width * 0.9, def?.cardClass === "mage" ? "rgba(202,174,125,0.9)" : "rgba(255,240,180,0.9)");
           h.fx.dust({ x: c.x, y: r.bottom - 4 }, r.width);
           this.pop(el, "brightness(1.5)");
         }
@@ -459,7 +456,7 @@ export class BattleAnimator {
         this.hitFlash(el);
         if (this.source && p) {
           const st = this.source.style;
-          h.fx.burst(p, st === "fire" ? ["#f27a18", "#ffe46a", "#a8300e"] : st === "lightning" ? ["#fff27a", "#ffffff"] : [STYLE_COLOR[st], "#ffffff"], 18, {
+          h.fx.burst(p, st === "fire" ? ["#f27a18", "#ffe46a", "#a8300e"] : st === "stone" ? ["#ae9c84", "#756a5d"] : [STYLE_COLOR[st], "#ffffff"], 18, {
             speed: 180,
             gravity: st === "fire" ? -60 : 100,
           });

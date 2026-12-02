@@ -19,6 +19,7 @@ import {
   UNIT_TRAINING_COST,
   withNamedLock,
 } from "@/lib/territory";
+import { randomHistoricalName } from "@/lib/historical-names";
 import { setRasterBaseUrl, snapToWalkableServer } from "@/lib/server-walkable";
 
 type TrainingBody = {
@@ -44,9 +45,8 @@ export async function POST(request: Request) {
   }
 
   const castleKey = typeof body.castleKey === "string" ? body.castleKey.trim().slice(0, 255) : "";
-  const name = typeof body.name === "string" && body.name.trim()
-    ? body.name.trim().slice(0, 12)
-    : "부대";
+  // 이름을 비우면 역사 인물 이름을 무작위로 붙인다(아래에서 보유 부하와 겹치지 않게 고른다).
+  const typedName = typeof body.name === "string" ? body.name.trim().slice(0, 12) : "";
   if (!castleKey) {
     return NextResponse.json({ ok: false, code: "training_castle_required" }, { status: 400 });
   }
@@ -102,7 +102,7 @@ export async function POST(request: Request) {
       }
       const nextUnit: Unit = {
         id: makeUnitId(),
-        name,
+        name: typedName || randomHistoricalName(units.map((candidate) => candidate.name)),
         lat: spawnLat,
         lon: spawnLon,
         state: "training",

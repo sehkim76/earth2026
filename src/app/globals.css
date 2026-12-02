@@ -135,10 +135,18 @@
     overflow-x: clip;
     overscroll-behavior: none;
   }
+  html:has(.territory-home), body:has(.territory-home) {
+    overflow-y: visible;
+  }
   body {
     @apply bg-background text-foreground;
     font-family: "Malgun Gothic", "맑은 고딕", sans-serif;
   }
+}
+
+/* Axis-aligned tiles share their zoom layer. Fractional zooms and rotated tiles retain Leaflet's seam blending. */
+.leaflet-container:not(.leaflet-zoom-anim) .satellite-aligned-tiles img.leaflet-tile {
+  mix-blend-mode: normal;
 }
 
 .three-player-marker {
@@ -293,6 +301,14 @@
   background-image: url("/markers/soldier_walk_sheet.png");
 }
 
+.unit-pin > .territory-soldier-idle {
+  background-image: url("/markers/joseon-officer-idle.webp");
+}
+
+.unit-pin > .territory-soldier-idle[data-walk="1"] {
+  background-image: url("/markers/joseon-officer-walk.webp");
+}
+
 .outlaw-animal-sprite {
   background-repeat: no-repeat;
   background-size: 800% 100%;
@@ -314,24 +330,24 @@
   .territory-outlaw { animation: none; }
 }
 
-/* 영주 캐릭터 24프레임 시트 (프레임 198px, 표시 66px). 90ms/프레임 = 2160ms 주기. */
+/* 삼국 영주 걷기 시트 · 12프레임 */
 .player-walk-sprite {
   display: block;
   width: 100%;
   height: 100%;
   background-repeat: no-repeat;
-  background-size: 2400% 100%;
+  background-size: 1200% 100%;
   background-position: 0 0;
-  animation: player-walk-frames 2160ms steps(24) infinite;
+  animation: player-walk-frames 960ms steps(12) infinite;
 }
 
-/* 시트 폭 = 24×요소 폭이므로 퍼센트 위치 k/23이 k번째 프레임이다 (steps(24) → 0..23/23). */
+@media (prefers-reduced-motion: reduce) { .player-walk-sprite { animation: none; } }
 @keyframes player-walk-frames {
   from {
     background-position: 0 0;
   }
   to {
-    background-position: calc(2400% / 23) 0;
+    background-position: calc(1200% / 11) 0;
   }
 }
 
@@ -566,7 +582,7 @@
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.32);
 }
 
-.leaflet-tooltip.map-poi-label {
+.map-poi-caption {
   border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 0.25rem;
   background: rgba(2, 6, 23, 0.72);
@@ -575,9 +591,14 @@
   font-weight: 700;
   line-height: 1.2;
   padding: 4px 8px;
-  backdrop-filter: blur(6px);
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 8px);
+  width: max-content;
+  white-space: nowrap;
+  pointer-events: none;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32);
-  transform: rotate(var(--map-counter-rotation, 0deg)) scale(var(--map-counter-scale, 1));
+  transform: translateX(-50%);
   transform-origin: 50% 50%;
 }
 
@@ -778,7 +799,7 @@
 }
 
 :is(.player-injured, .lord-injured .three-player-marker .player-marker-root) > .player-walk-sprite {
-  animation-duration: 4320ms;
+  animation-duration: 1920ms;
 }
 
 /* 붉은 기운은 캐릭터 그림에만 (배지가 물들지 않게). 스프라이트의 인라인 그림자보다 우선해야 해서 !important. */
@@ -1091,3 +1112,98 @@ button.gather-worker { border:0; background:transparent; padding:0; cursor:point
 .farmer--idle .farmer-sprite { animation:none; }
 
 .joseon-side-actions button { border: 1px solid #aa8957; border-radius: 3px; padding-inline: .15rem; font-size: .75rem; }
+
+/* 지도에서 성을 눌렀을 때 여는 작은 현판. */
+.joseon-sheet.castle-info {
+  border-top-width: 3px;
+  border-radius: 12px;
+  padding: 0 8px 8px;
+}
+.castle-info-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid #c9ad7c;
+  color: #493922;
+}
+.castle-info-kind {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid #b49a62;
+  border-radius: 5px;
+  background: #eee2bd;
+  color: #535d3e;
+  font-size: 10px;
+  font-weight: 800;
+}
+.castle-info-close {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 42px;
+  height: 32px;
+  place-items: center;
+  color: #fff5d6;
+  cursor: pointer;
+}
+.castle-info-close::before {
+  content: "";
+  position: absolute;
+  width: 24px;
+  height: 22px;
+  border: 1.5px solid #784034;
+  border-radius: 8px 7px 9px 7px;
+  background: linear-gradient(#d78368,#b45946);
+  box-shadow: inset 0 1.5px #efaa87, 0 2px #754331;
+  transform: rotate(4deg);
+}
+.castle-info-close svg { position: relative; }
+.castle-info-command {
+  --sign-top: #54826c;
+  --sign-base: #355e4d;
+  --sign-foot: #273e31;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 3px 34px;
+  border: 2px solid var(--sign-foot);
+  border-radius: 13px;
+  background: linear-gradient(var(--sign-top),var(--sign-base));
+  box-shadow: inset 0 2px #fff5c349, inset 0 -1px #0002, 0 3px var(--sign-foot);
+  color: #fff6d9;
+  font: 800 14px/1.25 var(--palace-serif);
+  cursor: pointer;
+}
+.castle-info-command[data-emblem="soldier"] {
+  --sign-top: #b96f59; --sign-base: #8a483b; --sign-foot: #663c32;
+}
+.castle-info-command[data-emblem="vassal"] {
+  --sign-top: #986c43; --sign-base: #805634; --sign-foot: #5b432c;
+}
+.castle-command-emblem {
+  display: grid;
+  width: 29px;
+  height: 27px;
+  place-items: center;
+  border: 1px solid #664e32;
+  border-radius: 9px;
+  background: #f6dfac;
+  box-shadow: inset 0 2px #fff1cb;
+}
+.castle-command-arrow { position: absolute; right: 14px; color: #f3d593; }
+@media (hover: hover) {
+  .castle-info-command:hover:not(:disabled), .castle-info-close:hover::before { filter: brightness(1.08); }
+}
+.castle-info-command:active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 1px #fff5c349, 0 1px var(--sign-foot); }
+.castle-info-close:active { transform: translateY(1px); }
+@media (pointer: coarse) {
+  .castle-info-close { width: 44px; height: 36px; }
+  .castle-info-command { min-height: 44px; }
+}

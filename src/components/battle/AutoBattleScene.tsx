@@ -13,14 +13,14 @@ import {
 import type { AutoBattleStartResult } from "@/components/battle/auto-battle-api";
 import { loadSfxMuted, playSfx, setSfxMuted } from "@/components/battle/auto-battle-sfx";
 import { FxEngine, type Point } from "@/components/battle/fx";
-import { PixelArt } from "@/components/battle/PixelArt";
+import { PixelArt, commanderArtKey } from "@/components/battle/PixelArt";
 
 const KIND_LABEL: Record<AutoUnitKind, string> = {
   lord: "영주",
   infantry: "보병",
   archer: "궁병",
   cavalry: "기병",
-  mage: "마법",
+  mage: "공성병",
 };
 
 /** 병종별 효과 색 (피격 입자·스킬 빛기둥) */
@@ -29,7 +29,7 @@ const KIND_FX: Record<AutoUnitKind, string[]> = {
   infantry: ["#cfe3ff", "#8fb6ea", "#ffffff"],
   archer: ["#f2e2b0", "#c9a35c", "#ffffff"],
   cavalry: ["#ffb27a", "#ff7f45", "#ffe0c2"],
-  mage: ["#d1a8ff", "#9a6bff", "#f3e6ff"],
+  mage: ["#bb9366", "#826e59", "#e3d2aa"],
 };
 
 export function autoSkillName(kind: AutoUnitKind): string {
@@ -37,7 +37,7 @@ export function autoSkillName(kind: AutoUnitKind): string {
   if (kind === "infantry") return "방벽";
   if (kind === "archer") return "조준 사격";
   if (kind === "cavalry") return "돌격";
-  return "마법 작렬";
+  return "일제 투석";
 }
 
 export function skillEffectText(kind: AutoUnitKind): string {
@@ -324,15 +324,15 @@ export function AutoBattleScene({ result, onFinished }: AutoBattleSceneProps) {
           [{ transform: "translateY(0)" }, { transform: `translateY(${aSide === 0 ? 4 : -4}px)` }, { transform: "translateY(0)" }],
           { duration: ms(200) },
         );
-        playSfx(kind === "archer" ? "arrow" : "magic");
+        playSfx(kind === "archer" ? "arrow" : "siege");
         if (from && to && fxRef.current) {
           await fxRef.current.projectile(
             from,
             to,
-            kind === "archer" ? "arrow" : "orb",
-            kind === "archer" ? "#f4e4b0" : "#b48cff",
+            kind === "archer" ? "arrow" : "stone",
+            kind === "archer" ? "#f4e4b0" : "#918472",
             Math.max(0.12, ms(340) / 1000),
-            kind === "archer" ? 36 : 12,
+            kind === "archer" ? 36 : 72,
           );
         } else {
           await sleep(ms(300));
@@ -382,15 +382,14 @@ export function AutoBattleScene({ result, onFinished }: AutoBattleSceneProps) {
           const to = centerOf(cell(foeSide, ev.targetIdx));
           if (caster && to && fxRef.current) {
             if (sk.kind === "mage") {
-              fxRef.current.lightning(caster, to, "#c9a2ff", 0.4);
-              await sleep(ms(120));
+              await fxRef.current.projectile(caster, to, "stone", "#918472", Math.max(0.15, ms(330) / 1000), 72);
             } else {
               await fxRef.current.projectile(caster, to, "fire", "#ffb84d", Math.max(0.15, ms(320) / 1000), 50);
             }
           }
           if (!cancelled) impact(ev, seq, null);
         });
-        if (sk.kind === "mage") playSfx("magic");
+        if (sk.kind === "mage") playSfx("siege");
         await Promise.all(shots);
       } else {
         // 아군 강화·회복: 발동 직후 상태를 그대로 반영
@@ -511,7 +510,7 @@ export function AutoBattleScene({ result, onFinished }: AutoBattleSceneProps) {
         >
           {side === 1 && enemyIsOutlaw ? (
             <span aria-hidden="true" className="outlaw-animal-sprite inline-block size-16" data-outlaw-tier={result.defenderTier} />
-          ) : <PixelArt name={`cmd-${u.kind}`} scale={2} />}
+          ) : <PixelArt name={commanderArtKey(u.kind)} scale={2} />}
           {isLead ? (
             <span className="absolute -right-1 -top-1 rounded bg-amber-300 px-1 text-[9px] font-black leading-tight text-black">선두</span>
           ) : null}

@@ -1,25 +1,30 @@
 // 성 안 3D 장면 엔진: 렌더러·카메라(비스듬한 내려다보기)·끌기/집기 확대·건물 고르기·이름표 위치·백성·연기.
 
 import * as THREE from "three";
+import { toonMaterial } from "@/lib/toon-lighting";
 
-import type { BuildingKey } from "@/lib/city";
-import { LOTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, type Mats } from "@/components/city/city-scene-models";
+import { makeLord } from "@/components/battle/lord-model";
+import type { CityPatrolMember } from "@/components/city/CityScene3D";
+import { wallStage } from "@/lib/city";
+import type { CityLotKey } from "@/components/city/city-scene-models";
+import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, type Mats } from "@/components/city/city-scene-models";
 import { createCityInterface } from "@/components/city/city-scene-interface";
 import { createSiegeScene } from "@/components/city/city-scene-siege";
 
 import { createCityOperation, type CityOperation } from "@/components/city/city-scene-operations";
 
 export interface SceneLotState {
-  key: BuildingKey;
+  key: CityLotKey;
   level: number;
   building: boolean;
   operating: boolean;
 }
 
 export interface CityWorldOptions {
-  onPick: (key: BuildingKey) => void;
+  onPick: (key: CityLotKey) => void;
   /** 건물 이름표 요소 (엔진이 매 프레임 위치를 옮긴다) */
-  labelFor: (key: BuildingKey) => HTMLElement | null;
+  patrolLabelFor: (id: string) => HTMLElement | null;
+  labelFor: (key: CityLotKey) => HTMLElement | null;
 }
 
 export type CityDistrict = "buildings" | "research" | "troops" | "workers";
@@ -28,15 +33,16 @@ const DISTRICT_LOTS = {
   research: "academy",
   troops: "barracks",
   workers: "camp",
-} satisfies Record<Exclude<CityDistrict, "buildings">, BuildingKey>;
+} satisfies Record<Exclude<CityDistrict, "buildings">, CityLotKey>;
 
 export interface CityWorld {
   setDistrict: (district: CityDistrict) => void;
   setSiege: (active: boolean, wallLevel: number) => void;
+  setPatrol: (members: CityPatrolMember[], wallLevel: number) => void;
   setLots: (lots: SceneLotState[]) => void;
-  setSelected: (key: BuildingKey | null) => void;
+  setSelected: (key: CityLotKey | null) => void;
   /** 그 건물로 카메라를 옮긴다 */
-  focus: (key: BuildingKey) => void;
+  focus: (key: CityLotKey) => void;
   dispose: () => void;
 }
 
@@ -84,11 +90,11 @@ function disposeTree(root: THREE.Object3D, keepMats: Set<THREE.Material>): void 
   });
 }
 
-function makeWalker(m: Mats, rnd: () => number): Pick<Walker, "obj" | "arms" | "legs"> {
+function makeWalker(m: Mats, gradientMap: THREE.Texture, rnd: () => number, officer = false): Pick<Walker, "obj" | "arms" | "legs"> {
   const obj = new THREE.Group();
   const robes = [0xe9ddbf, 0xd6dfe3, 0xb3c1a3, 0xc9a297, 0xd6bc8c];
-  const robe = new THREE.MeshLambertMaterial({ color: robes[Math.floor(rnd() * robes.length)] });
-  const skin = new THREE.MeshLambertMaterial({ color: 0xdcae83 });
+  const robe = toonMaterial({ gradientMap, color: officer ? 0x344f6c : robes[Math.floor(rnd() * robes.length)] });
+  const skin = toonMaterial({ gradientMap, color: 0xdcae83 });
   const part = (
     parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number,
   ): THREE.Mesh => {
@@ -122,7 +128,12 @@ function makeWalker(m: Mats, rnd: () => number): Pick<Walker, "obj" | "arms" | "
     obj.add(leg);
     legs.push(leg);
   }
-  if (rnd() < 0.45) {
+  if (officer) {
+    part(obj, new THREE.CylinderGeometry(0.15, 0.16, 0.06, 12), m.red, 0, 1.44, 0);
+    part(obj, new THREE.SphereGeometry(0.1, 8, 6), m.red, -0.09, 1.64, -0.04).scale.set(1.5, 0.4, 0.5);
+    part(obj, new THREE.BoxGeometry(0.07, 0.62, 0.09), m.woodDark, -0.29, 0.64, -0.07).rotation.x = 0.55;
+    part(obj, new THREE.BoxGeometry(0.15, 0.04, 0.12), m.gold, -0.29, 0.86, 0.06);
+  } else if (rnd() < 0.45) {
     for (const side of [-1, 1]) {
       part(obj, new THREE.BoxGeometry(0.075, 0.85, 0.09), m.wood, side * 0.19, 0.88, -0.29).rotation.x = 0.12;
     }
@@ -135,12 +146,14 @@ function makeWalker(m: Mats, rnd: () => number): Pick<Walker, "obj" | "arms" | "
 
 export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): CityWorld {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const nativeRatio = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(nativeRatio);
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMapping = THREE.NoToneMapping;
   const canvas = renderer.domElement;
   canvas.style.display = "block";
   canvas.style.width = "100%";
@@ -156,9 +169,9 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
 
   const camera = new THREE.PerspectiveCamera(FOV, 1, 1, 900);
 
-  const hemi = new THREE.HemisphereLight(0xe9f1ee, 0x697858, 1.48);
+  const hemi = new THREE.HemisphereLight(0xe5eeff, 0xaa9c86, 0.95);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffe5be, 2.7);
+  const sun = new THREE.DirectionalLight(0xffefd7, 2.65);
   sun.position.set(52, 75, 40);
   sun.shadow.radius = 2;
   sun.castShadow = true;
@@ -185,15 +198,29 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   // ── 건물 자리 ──
   const lotRoot = new THREE.Group();
   scene.add(lotRoot);
-  const lots = new Map<BuildingKey, LotEntry>();
+  const lots = new Map<CityLotKey, LotEntry>();
   const pickRoot = new THREE.Group();
+  // Raycasting uses the pick meshes directly. They need no draw calls.
+  pickRoot.visible = false;
   scene.add(pickRoot);
   const pickMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
-  for (const [key, lot] of Object.entries(LOTS) as Array<[BuildingKey, (typeof LOTS)[BuildingKey]]>) {
+  for (const [key, lot] of Object.entries(LOTS) as Array<[CityLotKey, (typeof LOTS)[CityLotKey]]>) {
     const pb = new THREE.Mesh(new THREE.BoxGeometry(lot.w * 0.9, 9, lot.d * 0.9), pickMat);
     pb.position.set(lot.x, 4.5, lot.z);
     pb.userData.key = key;
     pickRoot.add(pb);
+  }
+
+  // 정문 표지 외에도 실제 성곽의 네 면을 눌러 배치 창을 열 수 있다.
+  for (const [x, z, width, depth] of [
+    [0, WALL.z0, WALL.x1 - WALL.x0, WALL.t], [0, WALL.z1, WALL.x1 - WALL.x0, WALL.t],
+    [WALL.x0, (WALL.z0 + WALL.z1) / 2, WALL.t, WALL.z1 - WALL.z0],
+    [WALL.x1, (WALL.z0 + WALL.z1) / 2, WALL.t, WALL.z1 - WALL.z0],
+  ]) {
+    const side = new THREE.Mesh(new THREE.BoxGeometry(width, WALL.h, depth), pickMat);
+    side.position.set(x, WALL.h / 2, z);
+    side.userData.key = "wall";
+    pickRoot.add(side);
   }
 
   const smokeMatBase = new THREE.SpriteMaterial({ map: tex.smoke, color: 0xdedad2, transparent: true, depthWrite: false, opacity: 0.6 });
@@ -215,7 +242,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   ring.position.y = 0.12;
   ring.visible = false;
   scene.add(ring);
-  let selected: BuildingKey | null = null;
+  let selected: CityLotKey | null = null;
 
   // ── 백성 ──
   const rnd = (() => {
@@ -237,9 +264,49 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       lens.push(l);
       total += l;
     }
-    const body = makeWalker(mats, rnd);
+    const body = makeWalker(mats, tex.gradient, rnd);
     walkerRoot.add(body.obj);
     walkers.push({ ...body, path, lens, total, s: rnd() * total, dir: rnd() < 0.5 ? 1 : -1, speed: 1.3 + rnd() * 0.9, offset: (rnd() - 0.5) * 2.2 });
+  }
+
+  interface Guard {
+    root: THREE.Group;
+    lordCharacter: CityPatrolMember["lordCharacter"];
+    post: number;
+    defending: boolean;
+    stride: (phase: number) => void;
+    dispose: () => void;
+  }
+  const guards = new Map<string, Guard>();
+  let patrolDeck = 0;
+  let patrolInset = 0;
+
+  // 정문 밖까지 이어지는 백성의 첫 경로는 제외하고 성 안의 도로만 걷는다.
+  const courtyardRoutes = WALK_PATHS.filter(points => points.every(([x, z]) =>
+    x > WALL.x0 && x < WALL.x1 && z > WALL.z0 && z < WALL.z1)).map(points => {
+    const path = new THREE.Path(points.map(([x, z]) => new THREE.Vector2(x, z)));
+    return { path, length: path.getLength() };
+  });
+  const streetPoint = new THREE.Vector2();
+  const streetAhead = new THREE.Vector2();
+
+  function createGuard(member: CityPatrolMember, post: number): Guard {
+    if (member.lordCharacter) {
+      const lord = makeLord(member.lordCharacter, tex.gradient);
+      lord.root.scale.setScalar(1.2);
+      return { ...lord, lordCharacter: member.lordCharacter, post, defending: member.defending };
+    }
+    const { obj, arms, legs } = makeWalker(mats, tex.gradient, rnd, true);
+    obj.scale.setScalar(1.65);
+    return {
+      root: obj, lordCharacter: undefined, post, defending: member.defending,
+      stride(phase) {
+        const step = Math.sin(phase) * 0.45;
+        legs[0].rotation.x = arms[1].rotation.x = step;
+        legs[1].rotation.x = arms[0].rotation.x = -step;
+      },
+      dispose() { disposeTree(obj, sharedMats); },
+    };
   }
 
   // ── 카메라 조작 ──
@@ -254,12 +321,20 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     return w / h < 0.75 ? 135 : 100;
   };
   cam.dist = fitDist();
+  let w = 1;
+  let h = 1;
+  let offsetX = NaN;
+  let offsetY = NaN;
   const placeCamera = (): void => {
-    const w = Math.max(1, host.clientWidth);
-    const h = Math.max(1, host.clientHeight);
     const narrow = w < 768;
     const panelOpen = district !== "buildings" || selected !== null;
-    camera.setViewOffset(w, h, panelOpen && !narrow ? w * 0.17 : 0, panelOpen && narrow ? h * 0.16 : -h * 0.075, w, h);
+    const x = panelOpen && !narrow ? w * 0.17 : 0;
+    const y = panelOpen && narrow ? h * 0.16 : -h * 0.075;
+    if (offsetX !== x || offsetY !== y) {
+      camera.setViewOffset(w, h, x, y, w, h);
+      offsetX = x;
+      offsetY = y;
+    }
     cam.dist = Math.max(MIN_DIST, Math.min(MAX_DIST, cam.dist));
     cam.tx = Math.max(WALL.x0 - 4, Math.min(WALL.x1 + 4, cam.tx));
     cam.tz = Math.max(WALL.z0 - 4, Math.min(WALL.z1 + 10, cam.tz));
@@ -269,14 +344,14 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   };
 
   const resize = (): void => {
-    const w = Math.max(1, host.clientWidth);
-    const h = Math.max(1, host.clientHeight);
+    w = Math.max(1, host.clientWidth);
+    h = Math.max(1, host.clientHeight);
+    offsetX = NaN;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     placeCamera();
   };
   resize();
-  placeCamera();
   const ro = new ResizeObserver(resize);
   ro.observe(host);
 
@@ -285,8 +360,9 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   let pinchDist = 0;
   let vel = { x: 0, z: 0 };
   let lastMoveAt = 0;
+  let lastCameraMotion = -Infinity;
 
-  const worldPerPx = (): number => (2 * cam.dist * Math.tan(THREE.MathUtils.degToRad(FOV / 2))) / Math.max(1, host.clientHeight);
+  const worldPerPx = (): number => (2 * cam.dist * Math.tan(THREE.MathUtils.degToRad(FOV / 2))) / h;
   const panBy = (dx: number, dy: number): { x: number; z: number } => {
     const k = worldPerPx();
     // 화면 오른쪽 = (cos, -sin), 화면 위 = (-sin, -cos) (땅 위)
@@ -309,8 +385,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
     const hit = raycaster.intersectObjects(pickRoot.children, false)[0];
-    const key = hit?.object.userData.key as BuildingKey | undefined;
-    if (key && district === "buildings") opts.onPick(key);
+    const key = hit?.object.userData.key as CityLotKey | undefined;
+    if (key) opts.onPick(key);
   };
 
   const onDown = (e: PointerEvent): void => {
@@ -330,6 +406,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     if (!p) return;
     const dx = e.clientX - p.x;
     const dy = e.clientY - p.y;
+    if (dx || dy) lastCameraMotion = performance.now();
     p.x = e.clientX;
     p.y = e.clientY;
     if (pointers.size === 1) {
@@ -352,7 +429,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const onUp = (e: PointerEvent): void => {
     const wasSingle = pointers.size === 1;
     pointers.delete(e.pointerId);
-    if (wasSingle && moved < 8) {
+    if (e.type === "pointerup" && wasSingle && moved < 8) {
       vel = { x: 0, z: 0 };
       pickAt(e.clientX, e.clientY);
     }
@@ -361,6 +438,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   };
   const onWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    lastCameraMotion = performance.now();
     framing = null;
     cam.dist *= Math.exp(e.deltaY * 0.0012);
     placeCamera();
@@ -374,17 +452,27 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   // ── 이름표 ──
   const tmp = new THREE.Vector3();
   const placeLabels = (): void => {
-    const w = host.clientWidth;
-    const h = host.clientHeight;
     const hideAll = cam.dist > 150;
-    const districtLot = district === "buildings" ? null : DISTRICT_LOTS[district];
-    for (const key of Object.keys(LOTS) as BuildingKey[]) {
+    for (const [id, guard] of guards) {
+      const el = opts.patrolLabelFor(id);
+      if (!el) continue;
+      tmp.copy(guard.root.position);
+      tmp.y += 3.3;
+      tmp.project(camera);
+      const x = (tmp.x + 1) * w / 2;
+      const y = (1 - tmp.y) * h / 2;
+      const visible = Math.abs(tmp.x) <= 1 && Math.abs(tmp.y) <= 1 && Math.abs(tmp.z) <= 1 &&
+        !cityInterface?.overlapsLabel(x, y, el.offsetWidth, el.offsetHeight);
+      el.style.visibility = visible ? "visible" : "hidden";
+      el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+    }
+    for (const key of Object.keys(LOTS) as CityLotKey[]) {
       const el = opts.labelFor(key);
       if (!el) continue;
       const lot = LOTS[key];
       const entry = lots.get(key);
       tmp.set(lot.x, (entry?.top ?? 3) + 0.8, lot.z).project(camera);
-      if (hideAll || (districtLot && key !== districtLot) || tmp.z > 1 || tmp.x < -1.3 || tmp.x > 1.3 || tmp.y < -1.3 || tmp.y > 1.3) {
+      if (hideAll || tmp.z > 1 || tmp.x < -1.3 || tmp.x > 1.3 || tmp.y < -1.3 || tmp.y > 1.3) {
         el.style.visibility = "hidden";
         continue;
       }
@@ -401,6 +489,10 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   let raf = 0;
   let last = performance.now();
   const clock0 = last;
+  let lastShadow = -Infinity;
+  let shadowFrames = 0;
+  let slowFrames = 0;
+  let dragRatio = nativeRatio;
   const animate = (): void => {
     raf = requestAnimationFrame(animate);
     const now = performance.now();
@@ -409,6 +501,29 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     last = now;
     const t = (now - clock0) / 1000;
     siege?.animate(t);
+    for (const guard of guards.values()) {
+      const time = reducedMotion.matches ? 0 : t;
+      guard.stride(reducedMotion.matches ? 0 : time * 5 + guard.post);
+      if (!guard.defending) {
+        const { path, length } = courtyardRoutes[guard.post % courtyardRoutes.length];
+        const phase = (time * 1.8 / length + (guard.post + 1) * 0.37) % 2;
+        const progress = phase <= 1 ? phase : 2 - phase;
+        path.getPoint(progress, streetPoint);
+        path.getTangent(progress, streetAhead);
+        const direction = phase < 1 ? 1 : -1;
+        guard.root.position.set(streetPoint.x, 0.05, streetPoint.y);
+        guard.root.rotation.y = Math.atan2(streetAhead.x * direction, streetAhead.y * direction);
+        continue;
+      }
+      const post = PATROL_POSTS[guard.post];
+      const angle = time * 0.22 + guard.post * 2;
+      const along = 6.2 * Math.sin(angle);
+      const across = 0.25 * Math.cos(angle) - patrolInset * (post.alongX ? 1 : Math.sign(post.x));
+      const forward = 6.2 * Math.cos(angle);
+      const turn = -0.25 * Math.sin(angle);
+      guard.root.position.set(post.x + (post.alongX ? along : across), patrolDeck, post.z + (post.alongX ? across : along));
+      guard.root.rotation.y = post.alongX ? Math.atan2(forward, turn) : Math.atan2(turn, forward);
+    }
 
     if (framing) {
       const weight = reducedMotion.matches ? 1 : 1 - Math.exp(-frameTime * 8);
@@ -497,6 +612,29 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     }
 
     if (!renderer.getContext().isContextLost()) {
+      // Keep full detail at rest. Reduce fill cost only during slow camera movement.
+      if (framing || (!pointers.size && Math.abs(vel.x) + Math.abs(vel.z) > 0.005)) lastCameraMotion = now;
+      const cameraMoving = now - lastCameraMotion < 350;
+      if (cameraMoving) {
+        slowFrames = frameTime > 0.028 ? slowFrames + 1 : 0;
+        if (slowFrames >= 3) {
+          dragRatio = Math.max(Math.min(nativeRatio, 0.6), dragRatio * 0.75);
+          slowFrames = 0;
+        }
+      } else {
+        slowFrames = 0;
+        dragRatio = nativeRatio;
+      }
+      if (renderer.getPixelRatio() !== dragRatio) renderer.setPixelRatio(dragRatio);
+      // The sun is fixed in world space. Reuse its depth map between actor shadow updates.
+      shadowFrames++;
+      if (shadowFrames >= (cameraMoving ? 5 : 2) && now - lastShadow >= (cameraMoving ? 220 : 100)) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+      if (renderer.shadowMap.needsUpdate) {
+        shadowFrames = 0;
+        lastShadow = now;
+      }
       renderer.render(scene, camera);
       cityInterface?.render(renderer);
       placeLabels();
@@ -544,10 +682,38 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       }
       placeCamera();
     },
+    setPatrol(members, wallLevel) {
+      const stage = wallStage(wallLevel);
+      renderer.shadowMap.needsUpdate = true;
+      patrolDeck = wallLevel > 0 ? { palisade: 2.45, earth: 2.8, stone: WALL.h, grand: 4.8 }[stage] : 0;
+      patrolInset = stage === "palisade" ? 1 : stage === "earth" ? 0.9 : 0.25;
+      for (const [id, guard] of guards) {
+        const member = members.find((item) => item.id === id);
+        if (member && member.lordCharacter === guard.lordCharacter) continue;
+        scene.remove(guard.root);
+        guard.dispose();
+        guards.delete(id);
+      }
+      let wallPost = 0;
+      let street = 0;
+      members.forEach((member) => {
+        const post = member.defending ? wallPost++ : street++;
+        const existing = guards.get(member.id);
+        if (existing) {
+          existing.post = post;
+          existing.defending = member.defending;
+          return;
+        }
+        const guard = createGuard(member, post);
+        scene.add(guard.root);
+        guards.set(member.id, guard);
+      });
+    },
     setSiege(active, wallLevel) {
+      renderer.shadowMap.needsUpdate = true;
       const wasActive = siege !== null;
       siege?.dispose();
-      siege = active ? createSiegeScene(wallLevel, tex.smoke) : null;
+      siege = active ? createSiegeScene(wallLevel, tex.smoke, tex.gradient) : null;
       if (!siege) return;
       scene.add(siege.group);
       if (!wasActive && district === "buildings") {
@@ -566,6 +732,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
           setOperation(cur, l);
           continue;
         }
+        renderer.shadowMap.needsUpdate = true;
         if (cur) clearLot(cur);
         const built = buildLot(l.key, l.level, l.building, mats);
         const lot = LOTS[l.key];
@@ -586,7 +753,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       selected = key;
       if (district === "buildings" && key !== previous) {
         if (key) {
-          if (!previous) overview = { ...cam };
+          if (!previous && !framing) overview = { ...cam };
           const lot = LOTS[key];
           framing = { x: lot.x, z: lot.z, distance: Math.min(cam.dist, 68) };
         } else {
@@ -621,6 +788,11 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       for (const entry of lots.values()) clearLot(entry);
       lots.clear();
       siege?.dispose();
+      for (const guard of guards.values()) {
+        scene.remove(guard.root);
+        guard.dispose();
+      }
+      guards.clear();
       cityInterface?.dispose();
       disposeTree(scene, new Set());
       smokeMatBase.dispose();

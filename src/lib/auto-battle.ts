@@ -2,6 +2,10 @@
 // 규칙: 전위 3 + 후위 2, 자동 진행, 지휘관 스킬 1회 타이밍 개입.
 // 순수 함수 + JSON 직렬화 가능. React/Next/Prisma import 금지.
 
+import { commanderLevelCap } from "@/lib/battle/commanders";
+import { armyStats, commanderTroopCap, emptyTroops, TROOP_KINDS, troopTotal, type TroopCounts } from "@/lib/city";
+import type { LordId } from "@/lib/lord-roster";
+
 /** 무법자·상대 부대·영주 공격 가능 거리 (m). 멀면 지도에서 먼저 다가간 뒤 전투한다. */
 export const ATTACK_RANGE_M = 20;
 /** 서버 판정 여유 (영주 위치 기록 주기·이동 보간 오차) */
@@ -10,10 +14,12 @@ export const ATTACK_RANGE_SLACK_M = 10;
 export type AutoUnitKind = "lord" | "infantry" | "archer" | "cavalry" | "mage";
 
 export interface AutoSlot {
+  lordId?: LordId;
+  troops?: TroopCounts;
   kind: AutoUnitKind;
   name: string;
   level: number;
-  /** 병력(보병·궁병·기병·마법병)이 더하는 체력·공격력 (영주성 내정) */
+  /** 병력(보병·궁병·기병·공성병)이 더하는 체력·공격력 (영주성 내정) */
   bonusHp?: number;
   bonusAtk?: number;
 }
@@ -21,6 +27,8 @@ export interface AutoSlot {
 export type AutoFormation = Array<AutoSlot | null>;
 
 export interface AutoResolvedUnit {
+  lordId?: LordId;
+  troops?: TroopCounts;
   kind: AutoUnitKind;
   name: string;
   level: number;
@@ -57,7 +65,7 @@ export interface AutoBattleResult {
   remaining: [AutoResolvedUnit[], AutoResolvedUnit[]];
 }
 
-const clampLevel = (lv: number): number => Math.max(1, Math.min(10, Math.floor(lv)));
+const clampLevel = (lv: number, kind: AutoUnitKind): number => Math.max(1, Math.min(commanderLevelCap(kind), Math.floor(lv)));
 
 const baseStats = (kind: AutoUnitKind): { hp: number; atk: number } => {
   switch (kind) {
@@ -74,7 +82,7 @@ const baseStats = (kind: AutoUnitKind): { hp: number; atk: number } => {
   }
 };
 
-/** 상성: 보병>궁병>기병>마법>보병, 영주는 중립. 우위면 피해 +30%. */
+/** 상성: 보병>궁병>기병>공성>보병, 영주는 중립. 우위면 피해 +30%. */
 export function counterBonusOf(atk: AutoUnitKind, def: AutoUnitKind): boolean {
   if (atk === "lord" || def === "lord") return false;
   return (
@@ -86,8 +94,13 @@ export function counterBonusOf(atk: AutoUnitKind, def: AutoUnitKind): boolean {
 }
 
 export const unitStats = (slot: AutoSlot): { maxHp: number; atk: number } => {
+  if (slot.kind === "lord" && slot.troops) {
+    if (slot.bonusHp !== undefined && slot.bonusAtk !== undefined) return { maxHp: slot.bonusHp, atk: slot.bonusAtk };
+    const army = armyStats("lord", slot.troops);
+    return { maxHp: army.hp, atk: army.atk };
+  }
   const base = baseStats(slot.kind);
-  const lv = clampLevel(slot.level);
+  const lv = clampLevel(slot.level, slot.kind);
   const bonusHp = typeof slot.bonusHp === "number" && Number.isFinite(slot.bonusHp) ? Math.max(0, Math.floor(slot.bonusHp)) : 0;
   const bonusAtk = typeof slot.bonusAtk === "number" && Number.isFinite(slot.bonusAtk) ? Math.max(0, Math.floor(slot.bonusAtk)) : 0;
   return {
@@ -212,7 +225,7 @@ const deploy = (formation: AutoFormation): AutoResolvedUnit[] =>
       return { kind: "infantry" as AutoUnitKind, name: "", level: 1, maxHp: 0, hp: 0, atk: 0, alive: false };
     }
     const stats = unitStats(slot);
-    return { kind: slot.kind, name: slot.name, level: clampLevel(slot.level), maxHp: stats.maxHp, hp: stats.maxHp, atk: stats.atk, alive: true };
+    return { kind: slot.kind, name: slot.name, level: clampLevel(slot.level, slot.kind), maxHp: stats.maxHp, hp: stats.maxHp, atk: stats.atk, alive: stats.maxHp > 0 };
   });
 
 export function resolveAutoBattle(opts: AutoBattleOptions): AutoBattleResult {
@@ -315,9 +328,23 @@ export function validateFormation(formation: unknown): AutoFormation | null {
       return null;
     }
     const level = typeof rec.level === "number" && Number.isFinite(rec.level) ? Math.floor(rec.level) : NaN;
-    if (!Number.isInteger(level) || level < 1 || level > 10) return null;
+    if (!Number.isInteger(level) || level < 1 || level > commanderLevelCap(kind)) return null;
     const name = typeof rec.name === "string" ? rec.name.slice(0, 12) : "";
-    out.push({ kind, name, level });
+    const unit: AutoSlot = { kind, name, level };
+    if (rec.troops !== undefined) {
+      if (kind !== "lord" || !rec.troops || typeof rec.troops !== "object" || Array.isArray(rec.troops)) return null;
+      const input = rec.troops as Record<string, unknown>;
+      const troops = emptyTroops();
+      for (const k of TROOP_KINDS) {
+        const n = input[k] === undefined ? 0 : input[k];
+        if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return null;
+        troops[k] = n;
+      }
+      const total = troopTotal(troops);
+      if (total < 1 || total > commanderTroopCap(1, level, "lord")) return null;
+      unit.troops = troops;
+    }
+    out.push(unit);
     count++;
   }
   if (count === 0) return null;
@@ -378,7 +405,7 @@ export function neutralGarrisonFormation(kind: "lord" | "noble"): AutoFormation 
     { kind: "lord", name: "성주 대리", level: 3 },
     { kind: "infantry", name: "성 수비대", level: 2 },
     { kind: "archer", name: "성 수비대", level: 2 },
-    { kind: "cavalry", name: "성 수비대", level: 2 },
-    { kind: "mage", name: "성 수비대", level: 1 },
+    null,
+    null,
   ];
 }

@@ -116,9 +116,12 @@ export function BuildingIcon({ kind, size = 44 }: { kind: BuildingKey; size?: nu
       case "tower":
         return (
           <>
-            <rect x="16" y="18" width="16" height="24" fill="#6c5a8e" {...S} />
-            <path d="M12 18 L24 4 L36 18z" fill="#3f2f63" {...S} />
-            <path d="M24 24 l2 4 4 0 -3 3 1 4 -4 -2 -4 2 1 -4 -3 -3 4 0z" fill="#f5d76e" stroke="#2b2118" strokeWidth={1} />
+            <path d="M8 31h31v6H8z M16 31l8-17 5 17" fill="#b78045" {...S} />
+            <path d="M13 27L35 11l4 4-23 16z" fill="#d8a45f" {...S} />
+            <circle cx="36" cy="9" r="4.5" fill="#80878b" {...S} />
+            <circle cx="14" cy="38" r="5" fill="#986638" {...S} />
+            <circle cx="34" cy="38" r="5" fill="#986638" {...S} />
+            <path d="M14 37v2m20-2v2" {...S} />
           </>
         );
     }

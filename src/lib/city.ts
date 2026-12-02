@@ -1,3 +1,5 @@
+import { LORD_MAX_LEVEL } from "@/lib/battle/commanders";
+import { WORKER_BASE_SPEED_MPS } from "@/lib/map-movement";
 import { createRouteSampler } from "@/lib/route-sampler";
 
 // 영주성 내정 (순수 모듈: 서버·화면 공용). React/Next/Prisma import 금지.
@@ -5,7 +7,7 @@ import { createRouteSampler } from "@/lib/route-sampler";
 // - 자원: 금(MissionUser.score, 옛 영향력) + 석재·나무·철광석(TerritoryCity.data.res)
 // - 건물: 본관이 다른 건물 레벨 상한. 생산 건물은 시간당 자원 생산(lazy 정산).
 // - 연구: 학당 레벨까지 기술 레벨.
-// - 병력: 보병·궁병·기병·마법. 군사 건물에서 훈련 → 예비 병력 → 지휘관(영주·부대)에 배치.
+// - 병력: 보병·궁병·기병·공성. 군사 건물에서 훈련 → 예비 병력 → 지휘관(영주·부대)에 배치.
 // - 자원지: 약 1km 격자 칸마다 0~2곳, 6시간마다 새로 생성(결정적). 일꾼 부대를 보내 채집.
 
 export type ResourceKind = "gold" | "stone" | "wood" | "iron";
@@ -19,15 +21,22 @@ export const RESOURCE_LABEL: Readonly<Record<ResourceKind, string>> = {
 
 export type Cost = Partial<Record<ResourceKind, number>>;
 
+// Existing cities, training queues and battle records store siege troops as "mage" and their workshop as "tower".
 export type TroopKind = "infantry" | "archer" | "cavalry" | "mage";
 export const TROOP_KINDS: readonly TroopKind[] = ["infantry", "archer", "cavalry", "mage"];
 export const TROOP_LABEL: Readonly<Record<TroopKind, string>> = {
   infantry: "보병",
   archer: "궁병",
   cavalry: "기병",
-  mage: "마법병",
+  mage: "공성병",
 };
 export type TroopCounts = Record<TroopKind, number>;
+/** Soldiers newly attached to the lord by a confirmed city assignment. */
+export interface LordReinforcement {
+  origin: { lat: number; lon: number };
+  troops: TroopCounts;
+}
+
 export const emptyTroops = (): TroopCounts => ({ infantry: 0, archer: 0, cavalry: 0, mage: 0 });
 export const troopTotal = (t: Partial<TroopCounts> | null | undefined): number =>
   t ? TROOP_KINDS.reduce((s, k) => s + Math.max(0, Math.floor(t[k] ?? 0)), 0) : 0;
@@ -67,12 +76,13 @@ export interface BuildingDef {
 }
 
 export const MAX_BUILDING_LEVEL = 10;
+export const MAX_WORKER_PARTIES = 3;
 
 export const BUILDINGS: readonly BuildingDef[] = [
-  { key: "keep", name: "본관", category: "core", desc: "영주성의 중심. 다른 건물은 본관 레벨까지만 올릴 수 있고, 지휘관 병력 상한과 모든 병력의 체력이 늘어납니다.", baseCost: { wood: 300, stone: 300, gold: 100 }, baseSec: 90 },
+  { key: "keep", name: "본관", category: "core", desc: "영주성의 중심. 다른 건물은 본관 레벨까지만 올릴 수 있고, 일반 지휘관 병력 상한과 모든 병력의 체력이 늘어납니다.", baseCost: { wood: 300, stone: 300, gold: 100 }, baseSec: 90 },
   { key: "wall", name: "성벽", category: "core", desc: "영주성을 두른 성벽. 본거지 영주성을 지킬 때 수비 지휘관의 체력·공격력이 늘어납니다. 목책 → 토성 → 석성으로 바뀝니다.", baseCost: { stone: 260, wood: 160 }, baseSec: 75 },
   { key: "storehouse", name: "창고", category: "core", desc: "석재·나무·철광석을 쌓아 둘 수 있는 양이 늘어납니다.", baseCost: { wood: 200, stone: 150 }, baseSec: 60 },
-  { key: "camp", name: "일꾼 막사", category: "core", desc: "자원지로 보낼 수 있는 일꾼 부대 수와 한 번에 나르는 양이 늘어납니다.", baseCost: { wood: 180, stone: 120 }, baseSec: 60 },
+  { key: "camp", name: "일꾼 막사", category: "core", desc: `막사 3레벨에 일꾼 2부대, 6레벨에 최대 ${MAX_WORKER_PARTIES}부대를 운용합니다. 레벨마다 한 번에 나르는 양이 늘어납니다.`, baseCost: { wood: 180, stone: 120 }, baseSec: 60 },
   { key: "sawmill", name: "벌목장", category: "production", desc: "시간마다 나무를 생산합니다.", baseCost: { wood: 100, stone: 120 }, baseSec: 45, produces: "wood" },
   { key: "quarry", name: "채석장", category: "production", desc: "시간마다 석재를 생산합니다.", baseCost: { wood: 140, stone: 80 }, baseSec: 45, produces: "stone" },
   { key: "forge", name: "제철소", category: "production", desc: "시간마다 철광석을 생산하고, 무기를 벼려 모든 병력의 공격력이 늘어납니다.", baseCost: { wood: 160, stone: 160 }, baseSec: 60, produces: "iron" },
@@ -81,7 +91,7 @@ export const BUILDINGS: readonly BuildingDef[] = [
   { key: "barracks", name: "병영", category: "military", desc: "보병을 훈련합니다. 레벨이 오르면 한 번에 더 많이, 더 빨리 훈련하고 보병이 강해집니다.", baseCost: { wood: 200, stone: 150 }, baseSec: 60, trains: "infantry" },
   { key: "range", name: "궁술장", category: "military", desc: "궁병을 훈련합니다. 레벨이 오르면 궁병이 강해집니다.", baseCost: { wood: 240, stone: 120 }, baseSec: 60, trains: "archer" },
   { key: "stable", name: "마구간", category: "military", desc: "기병을 훈련합니다. 레벨이 오르면 기병이 강해집니다.", baseCost: { wood: 220, stone: 160, iron: 60 }, baseSec: 75, trains: "cavalry" },
-  { key: "tower", name: "마탑", category: "military", desc: "마법병을 훈련합니다. 레벨이 오르면 마법병이 강해집니다.", baseCost: { stone: 260, iron: 80, gold: 60 }, baseSec: 90, trains: "mage" },
+  { key: "tower", name: "공성 공방", category: "military", desc: "투석기를 운용하는 공성병을 훈련합니다. 레벨이 오르면 공성병이 강해집니다.", baseCost: { stone: 260, iron: 80, gold: 60 }, baseSec: 90, trains: "mage" },
 ];
 export const BUILDING_BY_KEY: Readonly<Record<BuildingKey, BuildingDef>> = Object.fromEntries(
   BUILDINGS.map((b) => [b.key, b]),
@@ -156,8 +166,11 @@ export function troopTrainMs(kind: TroopKind, buildingLevel: number): number {
 /** 한 번에 훈련할 수 있는 최대 인원 */
 export const trainBatchMax = (buildingLevel: number): number => Math.max(0, buildingLevel) * 30;
 
-/** 지휘관 1명이 이끌 수 있는 병력 상한: 본관·지휘관 레벨에 따라 */
-export function commanderTroopCap(keepLevel: number, commanderLevel: number): number {
+/** 영주의 레벨당 지휘 병력 */
+export const LORD_TROOPS_PER_LEVEL = 100;
+
+export function commanderTroopCap(keepLevel: number, commanderLevel: number, id: string): number {
+  if (id === "lord") return LORD_TROOPS_PER_LEVEL * Math.max(1, Math.min(LORD_MAX_LEVEL, Math.floor(commanderLevel)));
   return 60 + Math.max(0, keepLevel - 1) * 30 + Math.max(0, commanderLevel - 1) * 20;
 }
 
@@ -176,8 +189,9 @@ export const FORGE_ATK_PCT = 2;
 
 type BonusBuildings = Partial<Pick<Record<BuildingKey, number>, "keep" | "forge" | "barracks" | "range" | "stable" | "tower">>;
 
-/** 병력 → 지휘관 칸 추가 체력·공격력 (연구·건물 보정 포함) */
-export function troopBonus(
+/** 배치 병력의 체력·공격력 (연구·건물 보정 포함) */
+export function armyStats(
+  id: string,
   troops: Partial<TroopCounts> | null | undefined,
   tech?: { drill?: number; armor?: number },
   buildings?: BonusBuildings,
@@ -193,7 +207,9 @@ export function troopBonus(
   }
   hp *= 1 + ((tech?.armor ?? 0) * TECH_BY_KEY.armor.perLevel) / 100 + (Math.max(0, (buildings?.keep ?? 1) - 1) * KEEP_HP_PCT) / 100;
   atk *= 1 + ((tech?.drill ?? 0) * TECH_BY_KEY.drill.perLevel) / 100 + ((buildings?.forge ?? 0) * FORGE_ATK_PCT) / 100;
-  return { hp: Math.round(hp), atk: Math.round(atk) };
+  const scale = id === "lord" ? 2 : 1;
+  const floor = id === "lord" && troopTotal(troops) > 0 ? 1 : 0;
+  return { hp: Math.max(floor, Math.round(hp * scale)), atk: Math.max(floor, Math.round(atk * scale)) };
 }
 
 /** 성벽: 본거지 수비 지휘관 한 칸에 더하는 체력·공격력 */
@@ -253,21 +269,23 @@ export interface GatherMovement {
   kind: ResourceKind;
   lat: number;
   lon: number;
-  /** 출발 위치 (영주성) */
+  /** 이번 명령이 출발한 위치 */
   fromLat: number;
   fromLon: number;
   startedAt: number;
   arriveAt: number;
   doneAt: number;
   returnAt: number;
-  /** 도로 경로 [lat, lon][] (영주성 → 채집 지점). 없으면 직선 (옛 데이터) */
+  /** 도로 경로 [lat, lon][] (출발점 → 목적지) */
   path?: Array<[number, number]>;
+  /** 영주성에서 현재 이동 명령의 출발점까지 밟은 길. */
+  homeTrail?: Array<[number, number]>;
 }
 
 export interface GatherJob extends GatherMovement {
   slot?: number;
-  /** 영주성에서 현재 이동 명령의 출발점까지 밟은 길. */
-  homeTrail?: Array<[number, number]>;
+  /** 이번 채집 전에 이미 싣고 있던 자원. */
+  packed?: Cost;
   id: string;
   nodeId: string;
   /** 실어 오는 양 (회수하면 채집한 만큼으로 줄어든다) */
@@ -291,7 +309,9 @@ export interface CitySiege {
 }
 
 export interface CityState {
-  v: 1;
+  lastCompletion?: { at: number; messages: string[] };
+  gatheredBefore?: boolean;
+  v: 2;
   res: { stone: number; wood: number; iron: number };
   buildings: Record<BuildingKey, number>;
   tech: Record<TechKey, number>;
@@ -322,7 +342,7 @@ export function newCityState(now: number): CityState {
   buildings.forge = 1;
   buildings.wall = 1;
   return {
-    v: 1,
+    v: 2,
     res: { stone: 500, wood: 500, iron: 200 },
     buildings,
     tech: { husbandry: 0, gathering: 0, drill: 0, armor: 0, marching: 0 },
@@ -330,7 +350,7 @@ export function newCityState(now: number): CityState {
     research: null,
     training: {},
     reserve: emptyTroops(),
-    assigned: {},
+    assigned: { lord: { ...emptyTroops(), infantry: LORD_TROOPS_PER_LEVEL } },
     gathers: [],
     nodeUsed: {},
     settledAt: now,
@@ -385,7 +405,7 @@ export function parseCityState(raw: unknown, now: number): CityState {
     g.slot = nextSlot++;
   }
   return {
-    v: 1,
+    v: 2,
     res: { stone: Math.max(0, num(res.stone, base.res.stone)), wood: Math.max(0, num(res.wood, base.res.wood)), iron: Math.max(0, num(res.iron, base.res.iron)) },
     buildings,
     tech,
@@ -398,6 +418,9 @@ export function parseCityState(raw: unknown, now: number): CityState {
     nodeUsed,
     settledAt: num(raw.settledAt, now),
     goldAcc: Math.max(0, num(raw.goldAcc)),
+    ...(isObj(raw.lastCompletion) && typeof raw.lastCompletion.at === "number" && Array.isArray(raw.lastCompletion.messages)
+      ? { lastCompletion: { at: raw.lastCompletion.at, messages: raw.lastCompletion.messages.filter((m): m is string => typeof m === "string").slice(-6) } } : {}),
+    gatheredBefore: raw.gatheredBefore === true || gathers.some(g => !g.order) || Object.keys(nodeUsed).length > 0,
     ...(siege ? { siege } : {}),
   };
 }
@@ -420,13 +443,13 @@ export function productionPerHour(state: Pick<CityState, "buildings" | "tech">):
 }
 
 /** 일꾼 부대 수 / 1회 운반량 / 채집 속도(초당) / 이동 속도(m/s) */
-export const gatherParties = (campLevel: number): number => 1 + Math.floor(Math.max(0, campLevel) / 3);
+export const gatherParties = (campLevel: number): number => Math.min(MAX_WORKER_PARTIES, 1 + Math.floor(Math.max(0, campLevel) / 3));
 export const gatherLoad = (campLevel: number): number => 300 + Math.max(0, campLevel) * 250;
 export function gatherRatePerSec(state: Pick<CityState, "tech">): number {
   return 1.5 * (1 + (state.tech.gathering * TECH_BY_KEY.gathering.perLevel) / 100);
 }
 export function workerSpeedMps(state: Pick<CityState, "tech">): number {
-  return 4 * (1 + (state.tech.marching * TECH_BY_KEY.marching.perLevel) / 100);
+  return WORKER_BASE_SPEED_MPS * (1 + (state.tech.marching * TECH_BY_KEY.marching.perLevel) / 100);
 }
 
 /**
@@ -475,13 +498,21 @@ export function settleCity(state: CityState, now: number): { state: CityState; g
   const keep: GatherJob[] = [];
   for (const g of s.gathers) {
     if (g.returnAt <= now) {
-      if (g.kind === "gold") goldGain += Math.floor(g.amount);
-      else s.res[g.kind] = Math.min(Math.max(cap, s.res[g.kind]), s.res[g.kind] + g.amount);
-      events.push(g.amount > 0 ? `일꾼 귀환: ${RESOURCE_LABEL[g.kind]} +${Math.floor(g.amount)}` : "일꾼이 영주성에 귀환했습니다.");
+      const cargo = workerInventory(g, now);
+      const labels: string[] = [];
+      for (const kind of RESOURCE_KINDS) {
+        const amount = cargo[kind] ?? 0;
+        if (!amount) continue;
+        if (kind === "gold") goldGain += amount;
+        else s.res[kind] = Math.min(Math.max(cap, s.res[kind]), s.res[kind] + amount);
+        labels.push(`${RESOURCE_LABEL[kind]} ${amount.toLocaleString("ko-KR")}`);
+      }
+      events.push(labels.length ? `일꾼이 ${labels.join(", ")} 운반을 마치고 귀환했습니다.` : "일꾼이 영주성에 귀환했습니다.");
     } else {
       keep.push(g);
     }
   }
+  if (events.length) s.lastCompletion = { at: now, messages: events.slice(-6) };
   s.gathers = keep;
   return { state: s, goldGain, events };
 }
@@ -580,13 +611,47 @@ export function workerCargo(g: Pick<GatherJob, "order" | "doneAt" | "recalled" |
   return Math.min(g.amount, Math.floor(g.amount * share));
 }
 
+export function workerInventory(g: GatherJob, now: number): Cost {
+  const cargo = { ...g.packed };
+  cargo[g.kind] = (cargo[g.kind] ?? 0) + workerCargo(g, now);
+  return cargo;
+}
+
+export interface GatherWorker {
+  slot: number;
+  gatherId: string | null;
+}
+
+export function availableGatherWorkers(state: CityState, now: number): GatherWorker[] {
+  const workers: GatherWorker[] = [];
+  const limit = gatherParties(state.buildings.camp);
+  const active = state.gathers.filter(g => g.returnAt > now);
+  for (let slot = 0; slot < limit; slot++) {
+    const job = active.find(g => g.slot === slot);
+    if (!job) {
+      if (active.length < limit) workers.push({ slot, gatherId: null });
+      continue;
+    }
+    if (job.order === "move" && !job.recalled && now >= job.arriveAt && now < job.doneAt &&
+        Object.values(workerInventory(job, now)).reduce((sum, amount) => sum + amount, 0) < gatherLoad(state.buildings.camp)) {
+      workers.push({ slot, gatherId: job.id });
+    }
+  }
+  return workers;
+}
+
+export function workerPath(g: GatherMovement, fromHome: boolean): Array<[number, number]> {
+  const leg: Array<[number, number]> = g.path?.length ? g.path : [[g.fromLat, g.fromLon], [g.lat, g.lon]];
+  return fromHome && g.homeTrail?.length ? [...g.homeTrail, ...leg] : leg;
+}
+
 /** 일꾼 부대의 현재 위치·단계 (화면 표시용). 도로 경로가 있으면 경로를 따라 움직인다. */
 export function gatherPhase(g: GatherMovement, now: number): { phase: GatherPhaseKind; lat: number; lon: number; dir: 1 | -1 } {
-  const key = g.path ?? g;
+  const returningFromField = now >= g.doneAt && !!g.homeTrail?.length;
+  const key = returningFromField ? g.homeTrail! : (g.path ?? g);
   let sample = workerSamplers.get(key);
   if (!sample) {
-    const points = g.path && g.path.length >= 2 ? g.path.map(([lat, lon]) => ({ lat, lon })) :
-      [{ lat: g.fromLat, lon: g.fromLon }, { lat: g.lat, lon: g.lon }];
+    const points = workerPath(g, returningFromField).map(([lat, lon]) => ({ lat, lon }));
     sample = createRouteSampler(points, distanceM);
     workerSamplers.set(key, sample);
   }

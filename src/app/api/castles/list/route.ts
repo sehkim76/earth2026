@@ -4,6 +4,7 @@ import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 import {
   currentSeasonId,
+  isCastleInSeason,
   parseCastleMeta,
   requireSessionUserId,
   resolveTerritoryContext,
@@ -49,7 +50,7 @@ export async function GET() {
         continue;
       }
       const meta = parseCastleMeta(event.string_param1);
-      if (!meta || meta.seasonId !== seasonId) {
+      if (!meta || !isCastleInSeason(meta, seasonId)) {
         continue;
       }
       parsed.push({ key, meta });

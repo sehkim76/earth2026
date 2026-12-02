@@ -41,5 +41,5 @@ export function PixelArt({ name, scale, className, style, title }: PixelArtProps
 }
 
 export function commanderArtKey(kind: CommanderKind): string {
-  return `cmd-${kind}`;
+  return kind === "mage" ? "cmd-siege" : `cmd-${kind}`;
 }

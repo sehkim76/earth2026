@@ -1,4 +1,6 @@
-export type PlayerCharacter = "walking" | "fallenAngel";
+import { LORDS, lordDesign, type LordId } from "@/lib/lord-roster";
+
+export type PlayerCharacter = LordId;
 
 export type MapStyle = "satellite" | "globe" | "cesium";
 
@@ -10,7 +12,7 @@ export type MapUserSettings = {
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
-const DEFAULT_SELECTED_CHARACTER: PlayerCharacter = "fallenAngel";
+const DEFAULT_SELECTED_CHARACTER: PlayerCharacter = LORDS[0].id;
 
 export const DEFAULT_MAP_STYLE: MapStyle = "satellite";
 
@@ -44,11 +46,7 @@ const isJsonObject = (value: unknown): value is { [key: string]: JsonValue } => 
 };
 
 export const parsePlayerCharacter = (value: unknown): PlayerCharacter => {
-  if (value === "walking" || value === "fallenAngel") {
-    return value;
-  }
-
-  return DEFAULT_SELECTED_CHARACTER;
+  return lordDesign(value).id;
 };
 
 export const parseMapStyle = (value: unknown): MapStyle => {

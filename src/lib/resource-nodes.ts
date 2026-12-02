@@ -10,17 +10,17 @@ type RoadsideBand = Readonly<Record<string, string>>;
 interface BandData {
   roads: RoadsideBand;
   woodland: RoadsideBand;
+  districtSites: Readonly<Record<string, ReadonlyArray<{ lon: number; lat: number }>>>;
 }
 const BLOCK = 32;
 const decoded = new Map<string, Map<number, Site[]>>();
 
 async function loadBand(row: number): Promise<BandData> {
-  if (!availableBands.includes(row)) return { roads: {}, woodland: {} };
   const [roads, woodland] = await Promise.all([
-    import(`./resource-roadsides/${row}.json`),
+    availableBands.includes(row) ? import(`./resource-roadsides/${row}.json`) : { default: {} },
     import("../../public/map-assets/wooded-roadsides.json"),
   ]);
-  return { roads: roads.default, woodland: woodland.default.blocks };
+  return { roads: roads.default, woodland: woodland.default.blocks, districtSites: woodland.default.districtSites };
 }
 
 function sitesInCell(cx: number, cy: number, band: BandData): Site[] {
@@ -69,21 +69,21 @@ const rand01 = (seed: number, salt: number): number => hash32(seed, salt) / 4294
 
 const NODE_AMOUNT: Readonly<Record<ResourceKind, number>> = { gold: 500, stone: 1200, wood: 1500, iron: 900 };
 
-/** 한 격자 칸의 자원지 (0~2곳) */
+/** 기존 무작위 자원 슬롯 0·1과 읍면동별로 보장된 벌목지를 함께 반환한다. */
 function nodesInCell(cx: number, cy: number, epoch: number, band: BandData): ResourceNode[] {
   const sites = sitesInCell(cx, cy, band);
-  if (!sites.length) return [];
+  const districtSites = band.districtSites[`${cx}:${cy}`] ?? [];
+  if (!sites.length && !districtSites.length) return [];
   const seed = hash32(cx, cy, epoch, 0x7f4a);
   const count = rand01(seed, 1) < 0.25 ? 0 : rand01(seed, 2) < 0.55 ? 1 : 2;
   const out: ResourceNode[] = [];
-  const first = hash32(seed, 30) % sites.length;
   for (let i = 0; i < Math.min(count, sites.length); i++) {
     const r = rand01(seed, 10 + i);
     const kind: ResourceKind = r < 0.32 ? "wood" : r < 0.6 ? "stone" : r < 0.85 ? "iron" : "gold";
     if (kind === "gold") continue; // 금은 은행 영업점의 고정 광맥에서만 생성한다.
     const lr = rand01(seed, 20 + i);
     const level = (lr < 0.6 ? 1 : lr < 0.9 ? 2 : 3) as 1 | 2 | 3;
-    const site = sites[(first + i) % sites.length];
+    const site = sites[(hash32(seed, 30) + i) % sites.length];
     if (kind === "wood" && !site.wooded) continue;
     const lat = (cy + (site.y + 0.5) / 256) * NODE_CELL_LAT;
     const lon = (cx + (site.x + 0.5) / 256) * NODE_CELL_LON;
@@ -94,6 +94,17 @@ function nodesInCell(cx: number, cy: number, epoch: number, band: BandData): Res
       lat,
       lon,
       amount: NODE_AMOUNT[kind] * level,
+      expiresAt: (epoch + 1) * NODE_EPOCH_MS,
+    });
+  }
+  for (const [index, site] of districtSites.entries()) {
+    out.push({
+      id: `${cx}:${cy}:${epoch}:${2 + index}`,
+      kind: "wood",
+      level: 1,
+      lat: site.lat,
+      lon: site.lon,
+      amount: NODE_AMOUNT.wood,
       expiresAt: (epoch + 1) * NODE_EPOCH_MS,
     });
   }
@@ -133,8 +144,8 @@ export async function nodesInBounds(
 export async function nodeById(id: string, now: number): Promise<ResourceNode | null> {
   const m = /^(-?\d+):(-?\d+):(\d+):(\d+)$/.exec(id);
   if (!m) return null;
-  const [cx, cy, epoch, idx] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
-  if (epoch !== nodeEpoch(now) || idx > 1 || ![cx, cy].every(Number.isSafeInteger)) return null;
+  const [cx, cy, epoch] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (epoch !== nodeEpoch(now) || ![cx, cy].every(Number.isSafeInteger)) return null;
   const band = await loadBand(Math.floor(cy / BLOCK));
   return nodesInCell(cx, cy, epoch, band).find(node => node.id === id) ?? null;
 }

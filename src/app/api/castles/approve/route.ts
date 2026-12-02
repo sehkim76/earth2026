@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import {
+  activeCastleMembers,
   CASTLE_MEMBER_CAP,
   JOIN_APPROVAL_EXPIRE_HOURS,
   ensureCastleSeason,
@@ -140,11 +141,7 @@ export async function POST(request: Request) {
         where: { teamId: castleKey },
         select: { userId: true, Features: true },
       });
-      const active = members.filter(
-        (m) =>
-          m.userId !== targetUserId &&
-          !(typeof m.Features === "string" && m.Features.startsWith("join-pending:")),
-      ).length;
+      const active = activeCastleMembers(members, castle.meta.owner).length;
       if (active >= CASTLE_MEMBER_CAP[castle.meta.kind]) {
         throw new Error("capacity");
       }

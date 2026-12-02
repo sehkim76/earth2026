@@ -1,3 +1,4 @@
+import { MAP_MOVEMENT_SPEED_MULTIPLIER, UNIT_SPEED_MPS } from "@/lib/map-movement";
 import { createRouteSampler } from "@/lib/route-sampler";
 
 import type { CastleClass } from "@/lib/territory";
@@ -32,6 +33,7 @@ export interface UnitHQ {
  *  positionAtMoveTarget()으로 시각 기준 결정적 위치를 계산한다 (서버 권위).
  *  구 주문서(path 없음)는 via 경유점 직선 보간으로 fallback한다. */
 export interface UnitMoveTarget {
+  returnCastleKey?: string;
   fromLat: number;
   fromLon: number;
   lat: number;
@@ -74,7 +76,7 @@ interface UnitRecord {
 }
 
 export const UNIT_RECALL_RADIUS_M = 3000;
-export const UNIT_SPEED_MPS = 10 / 3.6; // 10km/h
+export { UNIT_SPEED_MPS };
 export const UNIT_IDLE_STOP_MIN = 10;
 
 export const UNIT_CAP_BY_CLASS: Record<CastleClass, number> = {
@@ -85,6 +87,19 @@ export const UNIT_CAP_BY_CLASS: Record<CastleClass, number> = {
   lord: 5,
 };
 
+export interface ArmyCount {
+  unitsAlive: number;
+  unitCap: number;
+}
+
+/** 영주는 항상 한 부대를 지휘한다. 계급별 훈련 한도는 추가 부하에게 적용한다. */
+export function armyCount(servantsAlive: number, servantCap: number): ArmyCount {
+  return {
+    unitsAlive: 1 + servantsAlive,
+    unitCap: 1 + servantCap,
+  };
+}
+
 /** 본체 최근 7일 최고점 대비 부대 전투력 비율 */
 export const UNIT_POWER_BY_CLASS: Record<CastleClass, number> = {
   slave: 0,
@@ -94,7 +109,8 @@ export const UNIT_POWER_BY_CLASS: Record<CastleClass, number> = {
   lord: 0.5,
 };
 
-export const UNIT_GARRISON_CAP_PER_CASTLE = 3;
+export const UNIT_GARRISON_CAP_PER_CASTLE = 6;
+export const CASTLE_DEFENDER_CAP = 3;
 export const UNIT_GARRISON_DEFENSE_EACH = 2;
 export const UNIT_GARRISON_COOLDOWN_BONUS_SEC = 900; // 주둔 1명당 공성 쿨다운 연장
 export const UNIT_REVIVE_HOURS = 24;
@@ -144,6 +160,7 @@ function normalizeMoveTarget(v: unknown): UnitMoveTarget | null {
         .map((point) => ({ lat: point.lat, lon: point.lon }))
     : null;
   return {
+    ...(typeof r.returnCastleKey === "string" ? { returnCastleKey: r.returnCastleKey } : {}),
     fromLat: r.fromLat,
     fromLon: r.fromLon,
     lat: r.lat,
@@ -206,6 +223,21 @@ export function isUnitInjured(unit: Pick<Unit, "injuredUntil">, now: number): bo
   return typeof unit.injuredUntil === "number" && unit.injuredUntil > now;
 }
 
+export function lordGarrisonCastle(data: unknown): string | null {
+  const key = data && typeof data === "object" && "lordGarrisonCastle" in data && data.lordGarrisonCastle;
+  return typeof key === "string" && key.length > 0 ? key : null;
+}
+
+export function stationedCommanderIds(units: Pick<Unit, "id" | "state" | "castleKey">[], lordCastle: string | null, castleKey: string): string[] {
+  const officers = units.filter(unit => unit.state === "garrisoned" && unit.castleKey === castleKey).map(unit => unit.id);
+  return lordCastle === castleKey ? ["lord", ...officers] : officers;
+}
+
+export function castleDefenderIds(stationed: string[], assigned?: string[] | null): string[] {
+  // 기존 성은 이미 주둔한 지휘관을 수비대로 승계한다. 빈 명단은 명시적인 전원 대기다.
+  return [...new Set((assigned ?? stationed).filter(id => stationed.includes(id)))].slice(0, CASTLE_DEFENDER_CAP);
+}
+
 export function withUnits(
   data: unknown,
   units: Unit[],
@@ -225,7 +257,7 @@ export function makeUnitId(): string {
   return `s-${timePart}${randomPart}`.slice(0, 24);
 }
 
-export function activeUnits(units: Unit[]): Unit[] {
+export function activeUnits<T extends Pick<Unit, "state">>(units: readonly T[]): T[] {
   return units.filter((s) => s.state !== "dead");
 }
 
@@ -261,8 +293,8 @@ export function positionAtMoveTarget(
   if (now >= target.endsAt) {
     return { lat: target.lat, lon: target.lon, arrived: true };
   }
-  const elapsedSec = Math.max(0, (now - target.startedAt) / 1000);
-  if (elapsedSec <= 0) {
+  const elapsedMs = now - target.startedAt;
+  if (elapsedMs <= 0) {
     return { lat: target.fromLat, lon: target.fromLon, arrived: false };
   }
   let sample = motionSamplers.get(target);
@@ -272,7 +304,7 @@ export function positionAtMoveTarget(
     sample = createRouteSampler(line, (a, b) => distM(a.lat, a.lon, b.lat, b.lon));
     motionSamplers.set(target, sample);
   }
-  const pos = sample(elapsedSec / Math.max(1, (target.endsAt - target.startedAt) / 1000));
+  const pos = sample(elapsedMs / (target.endsAt - target.startedAt));
   return { lat: pos.lat, lon: pos.lon, arrived: false };
 }
 
@@ -300,7 +332,7 @@ export function settleExpiredMoveTarget(
     lastMoveAt: now,
     moveTarget: {
       ...target,
-      endsAt: now + Math.max(60000, (remaining / UNIT_SPEED_MPS) * 1000),
+      endsAt: now + Math.max(60_000 / MAP_MOVEMENT_SPEED_MULTIPLIER, (remaining / UNIT_SPEED_MPS) * 1000),
     },
   };
 }

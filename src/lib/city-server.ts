@@ -1,12 +1,14 @@
 // 영주성 내정 서버 연결부. 서버 전용.
 // 잠금: city:<userId> (성 상태만 다룬다). 다른 사용자 잠금과 함께 잡을 땐 사용자 잠금 → city 순서.
 
+import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
-import { availableGold, bankNodeById, loadBankStock, lockBankMine, releaseGold, reserveGold, saveBankStock } from "@/lib/bank-mines";
+import { availableGold, finishGoldReservation, bankNodeById, loadBankStock, lockBankMine, releaseGold, reserveGold, saveBankStock } from "@/lib/bank-mines";
+import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { nodeById } from "@/lib/resource-nodes";
 import { findServerRoute } from "@/lib/server-graph";
-import { listCommanders, toJsonObject } from "@/lib/battle-server";
-import type { CommanderListItem } from "@/lib/battle";
+import { listCommanders, readCommanders, toJsonObject } from "@/lib/battle-server";
+import { levelFromXp, type CommanderListItem } from "@/lib/battle";
 import {
   BUILDING_BY_KEY,
   GOLD_CAP,
@@ -21,6 +23,10 @@ import {
   commanderTroopCap,
   distanceM,
   emptyTroops,
+  availableGatherWorkers,
+  type GatherWorker,
+  workerInventory,
+  workerPath,
   gatherLoad,
   gatherPhase,
   type GatherJob,
@@ -39,7 +45,8 @@ import {
   researchMs,
   settleCity,
   trainBatchMax,
-  troopBonus,
+  armyStats,
+  LORD_TROOPS_PER_LEVEL,
   troopTotal,
   troopTrainMs,
   upgradeCost,
@@ -48,13 +55,13 @@ import {
   type BuildingKey,
   type CitySiege,
   type CityState,
+  type LordReinforcement,
   type Cost,
   type TechKey,
   type TroopCounts,
   type TroopKind,
 } from "@/lib/city";
 import {
-  currentSeasonId,
   getInfluence,
   parseCastleMeta,
   parseLatLon,
@@ -115,21 +122,47 @@ function thinRoute(points: ReadonlyArray<{ lat: number; lon: number }>): Array<[
  * 일꾼 파견 전 도로 경로 찾기 (잠금 밖, 수 초 걸릴 수 있다).
  * 무법자·부대와 같은 서버 도로 그래프를 쓴다. 호출 전 setGraphBaseUrl·setRasterBaseUrl 주입 필요.
  */
-export async function planGatherRoute(userId: string, missionKey: string, nodeId: string): Promise<Array<[number, number]>> {
+interface GatherRoute {
+  worker: GatherWorker;
+  startedAt: number | null;
+  homeKey: string;
+  path: Array<[number, number]>;
+}
+
+async function planGatherRoute(userId: string, missionKey: string, node: ResourceNode, requested?: GatherWorker): Promise<GatherRoute> {
   const now = Date.now();
   const home = await findHomeCastle(prisma, userId, missionKey);
   if (!home) throw new CityError("no_home", 409, "먼저 영주성을 세우세요.");
-  const node = bankNodeById(nodeId) ?? await nodeById(nodeId, now);
-  if (!node) throw new CityError("gone", 404, "자원지가 사라졌습니다.");
+  const row = await prisma.territoryCity.findUnique({ where: { userId }, select: { data: true } });
+  const state = parseCityState(row?.data, now);
+  const candidates = availableGatherWorkers(state, now);
+  const choices = candidates.map(worker => {
+    const job = state.gathers.find(g => g.id === worker.gatherId);
+    const from = job ?? home;
+    return { worker, job, from, distance: distanceM(from, node) };
+  });
+  const choice = requested
+    ? choices.find(c => c.worker.slot === requested.slot && c.worker.gatherId === requested.gatherId)
+    : choices.sort((a, b) => a.distance - b.distance)[0];
+  if (!choice) {
+    if (requested) throw new CityError("changed", 409, "선택한 일꾼은 현재 채집을 떠날 수 없습니다.");
+    throw new CityError("parties", 409, "채집을 보낼 수 있는 대기 일꾼이 없습니다.");
+  }
   const dist = distanceM(home, node);
   if (dist > GATHER_MAX_DISTANCE_M) {
     throw new CityError("too_far", 400, `영주성에서 너무 멉니다 (${(dist / 1000).toFixed(1)}km, 최대 ${GATHER_MAX_DISTANCE_M / 1000}km).`);
   }
-  const result = await findServerRoute(home.lat, home.lon, node.lat, node.lon);
+  const origin = { worker: choice.worker, startedAt: choice.job?.startedAt ?? null, homeKey: home.castleKey };
+  // 자원지 바로 옆 도로에서 대기 중이면 같은 도로 정점으로 길을 다시 찾을 필요가 없다.
+  if (choice.job && choice.distance <= 25) {
+    const at: [number, number] = [choice.from.lat, choice.from.lon];
+    return { ...origin, path: [at, at] };
+  }
+  const result = await findServerRoute(choice.from.lat, choice.from.lon, node.lat, node.lon);
   if (!result.ok || result.path.length < 2) {
     throw new CityError("no_road", 409, "자원지까지 가는 길을 찾지 못했습니다.");
   }
-  return thinRoute(result.path);
+  return { ...origin, path: thinRoute(result.path) };
 }
 
 export class CityError extends Error {
@@ -149,17 +182,16 @@ export interface HomeCastle {
   lon: number;
 }
 
-/** 내 영주성 (이번 시즌, 가장 먼저 세운 것). 없으면 null. */
+/** 현재 소유한 영주성 중 가장 먼저 세운 성. 없으면 null. */
 export async function findHomeCastle(db: Tx | typeof prisma, userId: string, missionKey: string): Promise<HomeCastle | null> {
   const client = db as typeof prisma;
-  const seasonId = currentSeasonId();
   const events = await client.aRMissionEvent.findMany({
     where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } },
     select: { EventKey: true, string_param1: true },
   });
   const mine = events
     .map((e) => ({ key: e.EventKey ?? "", meta: parseCastleMeta(e.string_param1) }))
-    .filter((c) => c.key && c.meta && c.meta.owner === userId && c.meta.kind === "lord" && c.meta.seasonId === seasonId)
+    .filter((c) => c.key && c.meta?.kind === "lord" && c.meta.owner === userId)
     .sort((a, b) => String(a.meta?.createdAt ?? "").localeCompare(String(b.meta?.createdAt ?? "")) || a.key.localeCompare(b.key));
   const first = mine[0];
   if (!first) return null;
@@ -172,6 +204,10 @@ export async function findHomeCastle(db: Tx | typeof prisma, userId: string, mis
   return { castleKey: first.key, name: gps?.locationname ?? first.key, lat: pos.lat, lon: pos.lon };
 }
 
+function hasStartingArmy(data: unknown): boolean {
+  return typeof data === "object" && data !== null && "v" in data && data.v === 2;
+}
+
 async function loadCityRow(tx: Tx, userId: string, missionKey: string, now: number): Promise<CityState> {
   const row = await tx.territoryCity.findUnique({ where: { userId } });
   if (!row) {
@@ -179,7 +215,23 @@ async function loadCityRow(tx: Tx, userId: string, missionKey: string, now: numb
     await tx.territoryCity.create({ data: { userId, missionKey, data: state as unknown as object } });
     return state;
   }
-  return parseCityState(row.data, now);
+  const state = parseCityState(row.data, now);
+  if (!hasStartingArmy(row.data)) {
+    const owner = await tx.missionUser.findUniqueOrThrow({ where: { userId }, select: { data: true } });
+    const level = levelFromXp(readCommanders(toJsonObject(owner.data)).lord?.xp ?? 0, "lord");
+    const troops = state.assigned.lord ?? emptyTroops();
+    troops.infantry += Math.max(0, LORD_TROOPS_PER_LEVEL - troopTotal(troops));
+    let excess = Math.max(0, troopTotal(troops) - commanderTroopCap(state.buildings.keep, level, "lord"));
+    for (const kind of TROOP_KINDS) {
+      const transferred = Math.min(troops[kind], excess);
+      troops[kind] -= transferred;
+      state.reserve[kind] += transferred;
+      excess -= transferred;
+    }
+    state.assigned.lord = troops;
+    await saveCityRow(tx, userId, state, now);
+  }
+  return state;
 }
 
 async function saveCityRow(tx: Tx, userId: string, state: CityState, now: number): Promise<void> {
@@ -196,7 +248,7 @@ async function grantGold(tx: Tx, userId: string, amount: number): Promise<void> 
   if (gain <= 0) return;
   await tx.$executeRaw`
     UPDATE "MissionUser"
-    SET score = LEAST(${GOLD_CAP}, COALESCE(score, 0) + ${gain})
+    SET score = GREATEST(COALESCE(score, 0), LEAST(${GOLD_CAP}, COALESCE(score, 0) + ${gain}))
     WHERE "userId" = ${userId}
   `;
 }
@@ -217,6 +269,7 @@ function reconcileAssigned(state: CityState, validIds: Set<string>): void {
 }
 
 export interface CityView {
+  reinforcement?: LordReinforcement;
   now: number;
   home: HomeCastle | null;
   gold: number;
@@ -247,7 +300,7 @@ function view(
         level: c.level,
         state: c.state,
         troops: state.assigned[c.id] ?? emptyTroops(),
-        cap: commanderTroopCap(state.buildings.keep, c.level),
+        cap: commanderTroopCap(state.buildings.keep, c.level, c.id),
       })),
     events,
   };
@@ -288,11 +341,12 @@ async function planWorkerRoute(userId: string, missionKey: string, action: Worke
 
 /** 영주성부터 현재 위치까지 실제로 지나온 길. 새 이동·귀환은 이 지점에서 이어진다. */
 function travelledTrail(g: GatherJob, now: number): Array<[number, number]> {
-  const path: Array<[number, number]> = g.path?.length ? g.path : [[g.fromLat, g.fromLon], [g.lat, g.lon]];
+  const returning = now >= g.doneAt;
+  const path = workerPath(g, returning);
   const fraction = now < g.arriveAt ? (now - g.startedAt) / Math.max(1, g.arriveAt - g.startedAt) :
     now < g.doneAt ? 1 : (g.returnAt - now) / Math.max(1, g.returnAt - g.doneAt);
   const leg = truncatePath(path, pathLengthM(path) * Math.max(0, Math.min(1, fraction)));
-  const points = [...(g.homeTrail ?? []), ...leg].map(([lat, lon]) => ({ lat, lon }));
+  const points = (returning ? leg : [...(g.homeTrail ?? []), ...leg]).map(([lat, lon]) => ({ lat, lon }));
   return thinRoute(points);
 }
 
@@ -301,22 +355,36 @@ export type CityAction =
   | { type: "research"; tech: TechKey }
   | { type: "train"; troop: TroopKind; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }
-  | { type: "gather"; nodeId: string; route?: Array<[number, number]> }
+  | { type: "gather"; nodeId: string; worker?: GatherWorker }
   | WorkerMove
   | { type: "recall"; gatherId: string };
 
+type CityDebugAction = Exclude<CityTestAction, { type: "finishRecruit" }>;
+
 /** 잠금 안에서 정산 → (행동) → 저장. 행동이 없으면 조회. */
-export async function runCity(userId: string, missionKey: string, action: CityAction | null): Promise<CityView> {
+export async function runCity(userId: string, missionKey: string, action: CityAction | CityDebugAction | null): Promise<CityView> {
   const workerRoute = action?.type === "workerMove" ? await planWorkerRoute(userId, missionKey, action) : null;
   const gatherNode = action?.type === "gather" ? (bankNodeById(action.nodeId) ?? await nodeById(action.nodeId, Date.now())) : null;
+  if (action?.type === "gather" && !gatherNode) throw new CityError("gone", 404, "자원지가 사라졌습니다.");
+  const gatherRoute = action?.type === "gather" && gatherNode ? await planGatherRoute(userId, missionKey, gatherNode, action.worker) : null;
   return withNamedLock(`city:${userId}`, async (tx) => {
     const loaded = await loadCityRow(tx, userId, missionKey, Date.now());
+    const debug = action?.type === "grantResources" || action?.type === "finishTask";
+    if (debug && process.env.NODE_ENV !== "development") throw new CityError("disabled", 404, "사용할 수 없습니다.");
+    const task = action?.type === "finishTask" ? cityTestTasks(loaded, Date.now()).find((job) => job.id === action.id) : undefined;
     const priorJob = action?.type === "recall" || action?.type === "workerMove"
       ? loaded.gathers.find(job => job.id === action.gatherId) : undefined;
-    const mineId = gatherNode?.mine ? gatherNode.id : priorJob?.nodeId.startsWith("bank:") ? priorJob.nodeId : null;
+    const mineId = task?.mineId ?? (gatherNode?.mine ? gatherNode.id : priorJob?.nodeId.startsWith("bank:") ? priorJob.nodeId : null);
     if (mineId) await lockBankMine(tx, missionKey, mineId);
     const now = Date.now();
     const stock = mineId ? await loadBankStock(tx, missionKey, mineId, now) : null;
+    if (action?.type === "finishTask" && task && task.endsAt > now) {
+      task.finish(now);
+      if (stock && mineId && task.gatherId) {
+        finishGoldReservation(stock, task.gatherId, now);
+        await saveBankStock(tx, missionKey, mineId, stock);
+      }
+    }
     const settled = settleCity(loaded, now);
     const state = settled.state;
     await grantGold(tx, userId, settled.goldGain);
@@ -324,8 +392,16 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
     const commanders = await commanderList(tx, userId, now);
     reconcileAssigned(state, new Set(commanders.filter((c) => c.state !== "dead").map((c) => c.id)));
     const events = [...settled.events];
+    const previousLordTroops = state.assigned.lord;
 
-    if (action) {
+    if (debug && !home) throw new CityError("no_home", 409, "먼저 영주성을 세우세요.");
+    if (action?.type === "grantResources") {
+      for (const kind of ["stone", "wood", "iron"] as const) state.res[kind] += 1000;
+      await tx.$executeRaw`UPDATE "MissionUser" SET score = COALESCE(score, 0) + 1000 WHERE "userId" = ${userId}`;
+      events.push("모든 자원이 1,000씩 증가했습니다.");
+    } else if (action?.type === "finishTask") {
+      if (events.length === 0) events.push(task ? `${task.label} 완료` : "이미 종료되었거나 변경된 작업입니다.");
+    } else if (action) {
       if (!home && action.type !== "assign") {
         throw new CityError("no_home", 409, "먼저 영주성을 세우세요.");
       }
@@ -334,7 +410,7 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
         if (stock.respawnAt !== null) throw new CityError("cooldown", 409, "금광이 고갈됐습니다. 재생성된 뒤 파견하세요.");
         if (!gatherNode.mine.available) throw new CityError("reserved", 409, "남은 금은 다른 일꾼이 채굴 중입니다.");
       }
-      const goldCost = applyAction(state, action, now, home, commanders, events, gatherNode, workerRoute);
+      const goldCost = applyAction(state, action, now, home, commanders, events, gatherNode, workerRoute, gatherRoute);
       if (stock && mineId) {
         if (action.type === "gather") reserveGold(stock, state.gathers[state.gathers.length - 1]!);
         else if (priorJob) releaseGold(stock, priorJob.id, now);
@@ -348,7 +424,15 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
     }
     await saveCityRow(tx, userId, state, now);
     const gold = await getInfluence(tx, userId);
-    return view(now, home, gold, state, commanders, events);
+    const result = view(now, home, gold, state, commanders, events);
+    if (home && action?.type === "assign" && action.commanderId === "lord") {
+      const added = emptyTroops();
+      for (const kind of TROOP_KINDS) {
+        added[kind] = Math.max(0, (state.assigned.lord?.[kind] ?? 0) - (previousLordTroops?.[kind] ?? 0));
+      }
+      if (troopTotal(added) > 0) result.reinforcement = { origin: { lat: home.lat, lon: home.lon }, troops: added };
+    }
+    return result;
   });
 }
 
@@ -357,6 +441,13 @@ function charge(state: CityState, cost: Cost): number {
   if (!canPayNonGold(state, cost)) throw new CityError("funds", 402, "자원이 부족합니다.");
   payNonGold(state, cost);
   return cost.gold ?? 0;
+}
+
+function requireFreeWorkerParty(state: CityState): void {
+  const limit = gatherParties(state.buildings.camp);
+  if (state.gathers.length >= limit) {
+    throw new CityError("parties", 409, `일꾼 ${limit}부대가 모두 파견 중입니다. 일꾼이 귀환하면 다시 보내세요.`);
+  }
 }
 
 /** 상태 변경 + 검증. 낼 금을 돌려준다. */
@@ -369,6 +460,7 @@ function applyAction(
   events: string[],
   gatherNode: ResourceNode | null,
   workerRoute: WorkerRoute | null,
+  gatherRoute: GatherRoute | null,
 ): number {
   switch (action.type) {
     case "upgrade": {
@@ -412,7 +504,7 @@ function applyAction(
       if (!cmd) throw new CityError("invalid", 404, "지휘관을 찾을 수 없습니다.");
       const want = emptyTroops();
       for (const k of TROOP_KINDS) want[k] = Math.max(0, Math.floor(action.troops[k] ?? 0));
-      const cap = commanderTroopCap(state.buildings.keep, cmd.level);
+      const cap = commanderTroopCap(state.buildings.keep, cmd.level, cmd.id);
       if (troopTotal(want) > cap) throw new CityError("cap", 400, `이 지휘관은 최대 ${cap}명까지 이끌 수 있습니다.`);
       const cur = state.assigned[cmd.id] ?? emptyTroops();
       for (const k of TROOP_KINDS) {
@@ -427,8 +519,12 @@ function applyAction(
     }
     case "gather": {
       if (!home) throw new CityError("no_home", 409, "먼저 영주성을 세우세요.");
-      if (state.gathers.length >= gatherParties(state.buildings.camp)) {
-        throw new CityError("parties", 409, "보낼 수 있는 일꾼 부대가 없습니다. 일꾼 막사를 올리세요.");
+      const worker = gatherRoute?.worker;
+      const previous = state.gathers.find(g => g.slot === worker?.slot);
+      if (!gatherRoute || !worker || gatherRoute.homeKey !== home.castleKey ||
+          (previous?.startedAt ?? null) !== gatherRoute.startedAt ||
+          !availableGatherWorkers(state, now).some(w => w.slot === worker.slot && w.gatherId === worker.gatherId)) {
+        throw new CityError("changed", 409, "일꾼 상태가 바뀌었습니다. 다시 선택하세요.");
       }
       const node = gatherNode;
       if (!node || node.expiresAt <= now) throw new CityError("gone", 404, "자원지가 사라졌습니다.");
@@ -439,43 +535,48 @@ function applyAction(
       if (dist > GATHER_MAX_DISTANCE_M) {
         throw new CityError("too_far", 400, `영주성에서 너무 멉니다 (${(dist / 1000).toFixed(1)}km, 최대 ${GATHER_MAX_DISTANCE_M / 1000}km).`);
       }
-      // 일꾼은 도로로만 다닌다: 잠금 밖에서 찾은 도로 경로가 영주성·자원지 양끝에 닿는지 확인한다.
-      const route = action.route;
+      const route = gatherRoute.path;
       if (!route || route.length < 2) throw new CityError("no_road", 409, "자원지까지 가는 길을 찾지 못했습니다.");
       const head = route[0] as [number, number];
       const tail = route[route.length - 1] as [number, number];
       if (
-        distanceM(home, { lat: head[0], lon: head[1] }) > ROUTE_END_TOLERANCE_M ||
+        distanceM(previous ?? home, { lat: head[0], lon: head[1] }) > (previous ? 100 : ROUTE_END_TOLERANCE_M) ||
         distanceM(node, { lat: tail[0], lon: tail[1] }) > ROUTE_END_TOLERANCE_M
       ) {
         throw new CityError("no_road", 409, "자원지 근처에 길이 없습니다.");
       }
+      const homeTrail = previous ? travelledTrail(previous, now) : [];
+      if (previous && (previous.lat !== head[0] || previous.lon !== head[1])) route.unshift([previous.lat, previous.lon]);
       const roadM = pathLengthM(route);
       if (roadM > GATHER_MAX_ROAD_M) {
         throw new CityError("too_far", 400, `길로 ${(roadM / 1000).toFixed(1)}km라 너무 멉니다 (최대 ${GATHER_MAX_ROAD_M / 1000}km).`);
       }
       const travelMs = Math.round((roadM / workerSpeedMps(state)) * 1000);
-      const load = Math.min(gatherLoad(state.buildings.camp), remain);
+      const packed = previous ? workerInventory(previous, now) : {};
+      const packedAmount = Object.values(packed).reduce((sum, amount) => sum + amount, 0);
+      const load = Math.min(gatherLoad(state.buildings.camp) - packedAmount, remain);
       const gatherMs = Math.round((load / gatherRatePerSec(state)) * 1000);
       if (!node.mine) state.nodeUsed[node.id] = (state.nodeUsed[node.id] ?? 0) + load;
       const arriveAt = now + travelMs;
       const doneAt = arriveAt + gatherMs;
-      let slot = 0;
-      while (state.gathers.some(g => g.slot === slot)) slot++;
+      if (previous) state.gathers.splice(state.gathers.indexOf(previous), 1);
+      state.gatheredBefore = true;
       state.gathers.push({
-        slot,
+        slot: worker.slot,
         id: crypto.randomUUID(),
+        homeTrail,
+        packed,
         nodeId: node.id,
         kind: node.kind,
         // 채집 지점 = 자원지 옆 도로 끝
         lat: tail[0],
         lon: tail[1],
-        fromLat: head[0],
-        fromLon: head[1],
+        fromLat: route[0]![0],
+        fromLon: route[0]![1],
         startedAt: now,
         arriveAt,
         doneAt,
-        returnAt: doneAt + travelMs,
+        returnAt: doneAt + travelMs + Math.round(pathLengthM(homeTrail) / workerSpeedMps(state) * 1000),
         amount: load,
         path: route,
       });
@@ -487,6 +588,7 @@ function applyAction(
       if (action.slot >= gatherParties(state.buildings.camp) || (g?.id ?? null) !== action.gatherId ||
           !workerRoute || workerRoute.homeKey !== home?.castleKey || (g?.startedAt ?? null) !== workerRoute.startedAt ||
           !!g?.recalled !== workerRoute.recalled) throw new CityError("changed", 409, "일꾼 상태가 바뀌었습니다. 다시 선택하세요.");
+      if (!g) requireFreeWorkerParty(state);
       const path = workerRoute.path;
       const head = path[0]!;
       if (g && distanceM(gatherPhase(g, now), { lat: head[0], lon: head[1] }) > 100) throw new CityError("changed", 409, "일꾼의 현재 위치에서 다시 명령하세요.");
@@ -512,40 +614,20 @@ function applyAction(
       const g = state.gathers.find((x) => x.id === action.gatherId);
       if (!g) throw new CityError("invalid", 404, "일꾼 부대를 찾을 수 없습니다.");
       if (now >= g.doneAt) return 0; // 이미 돌아오는 중
-      if (g.order === "move") {
-        const path = travelledTrail(g, now);
-        const current = path[path.length - 1]!;
-        const start = path[0]!;
-        Object.assign(g, { fromLat: start[0], fromLon: start[1], lat: current[0], lon: current[1],
-          path, homeTrail: [], startedAt: now, arriveAt: now, doneAt: now,
-          returnAt: now + Math.round(pathLengthM(path) / workerSpeedMps(state) * 1000), recalled: true });
-        events.push("일꾼 부대 귀환 명령");
-        return 0;
+      const path = travelledTrail(g, now);
+      const current = path[path.length - 1]!;
+      const carried = workerCargo(g, now);
+      if (g.nodeId && !g.nodeId.startsWith("bank:")) {
+        state.nodeUsed[g.nodeId] = Math.max(0, (state.nodeUsed[g.nodeId] ?? 0) - (g.amount - carried));
       }
-      let carried = 0;
-      let backMs: number;
-      if (now < g.arriveAt) {
-        backMs = now - g.startedAt;
-        // 가는 길에 돌아서면 지금 위치에서 온 길을 되짚어 돌아온다
-        const t = (now - g.startedAt) / Math.max(1, g.arriveAt - g.startedAt);
-        if (g.path && g.path.length >= 2) {
-          g.path = truncatePath(g.path, pathLengthM(g.path) * t);
-          const end = g.path[g.path.length - 1] as [number, number];
-          g.lat = end[0];
-          g.lon = end[1];
-        } else {
-          g.lat = g.fromLat + (g.lat - g.fromLat) * t;
-          g.lon = g.fromLon + (g.lon - g.fromLon) * t;
-        }
-      } else {
-        carried = workerCargo(g, now);
-        backMs = g.arriveAt - g.startedAt;
-      }
-      if (!g.nodeId.startsWith("bank:")) state.nodeUsed[g.nodeId] = Math.max(0, (state.nodeUsed[g.nodeId] ?? 0) - (g.amount - carried));
+      g.path = path;
+      g.homeTrail = [];
+      [g.fromLat, g.fromLon] = path[0]!;
+      [g.lat, g.lon] = current;
       g.amount = carried;
-      g.doneAt = now;
       g.arriveAt = Math.min(g.arriveAt, now);
-      g.returnAt = now + backMs;
+      g.doneAt = now;
+      g.returnAt = now + Math.round(pathLengthM(path) / workerSpeedMps(state) * 1000);
       g.recalled = true;
       events.push("일꾼 부대 귀환 명령");
       return 0;
@@ -553,46 +635,76 @@ function applyAction(
   }
 }
 
-/** 전투용: 지휘관별 병력 보정 (잠금 없이 읽기). 성 데이터가 없으면 빈 값. */
+/** Existing armies need only one read. Initialize or migrate under the same lock as assignments. */
 export async function readTroopBonuses(
   db: Tx | typeof prisma,
   userId: string,
+  missionKey: string,
 ): Promise<{ troops: Record<string, TroopCounts>; bonus: Record<string, { hp: number; atk: number }>; wallLevel: number }> {
-  const row = await (db as typeof prisma).territoryCity.findUnique({ where: { userId }, select: { data: true } });
-  if (!row) return { troops: {}, bonus: {}, wallLevel: 0 };
-  const state = parseCityState(row.data, Date.now());
+  const row = await db.territoryCity.findUnique({ where: { userId }, select: { data: true } });
+  const now = Date.now();
+  let state: CityState;
+  if (row && hasStartingArmy(row.data)) {
+    state = parseCityState(row.data, now);
+  } else if (db === prisma) {
+    state = await withNamedLock(`city:${userId}`, (tx) => loadCityRow(tx, userId, missionKey, now));
+  } else {
+    await acquirePgLock(db, `city:${userId}`);
+    state = await loadCityRow(db, userId, missionKey, now);
+  }
   const bonus: Record<string, { hp: number; atk: number }> = {};
-  for (const [id, t] of Object.entries(state.assigned)) bonus[id] = troopBonus(t, state.tech, state.buildings);
+  for (const [id, t] of Object.entries(state.assigned)) bonus[id] = armyStats(id, t, state.tech, state.buildings);
   return { troops: state.assigned, bonus, wallLevel: state.buildings.wall };
 }
 
 /** 전투 손실 반영 (지휘관별 잃은 병력). 지금 배치된 병력에서 뺀다. */
-export async function applyTroopLosses(userId: string, losses: Record<string, TroopCounts>): Promise<void> {
+export async function applyTroopLosses(userId: string, missionKey: string, losses: Record<string, TroopCounts>): Promise<void> {
+  if (!Object.values(losses).some((troops) => troopTotal(troops) > 0)) return;
+  await prisma.$transaction((tx) => applyTroopLossesInTx(tx, userId, missionKey, losses), { maxWait: 10000, timeout: 20000 });
+}
+
+export async function applyTroopLossesInTx(tx: Tx, userId: string, missionKey: string, losses: Record<string, TroopCounts>): Promise<void> {
   const ids = Object.keys(losses).filter((id) => troopTotal(losses[id]) > 0);
   if (ids.length === 0) return;
-  await withNamedLock(`city:${userId}`, async (tx) => {
-    const row = await tx.territoryCity.findUnique({ where: { userId }, select: { data: true } });
-    if (!row) return;
-    const now = Date.now();
-    const state = parseCityState(row.data, now);
-    for (const id of ids) {
-      const cur = state.assigned[id];
-      const lost = losses[id];
-      if (!cur || !lost) continue;
-      for (const k of TROOP_KINDS) cur[k] = Math.max(0, cur[k] - lost[k]);
-      if (troopTotal(cur) === 0) delete state.assigned[id];
+  await acquirePgLock(tx, `city:${userId}`);
+  const now = Date.now();
+  const state = await loadCityRow(tx, userId, missionKey, now);
+  const moved = emptyTroops();
+  for (const id of ids) {
+    const assigned = state.assigned[id];
+    for (const kind of TROOP_KINDS) {
+      const lost = losses[id][kind];
+      const deployedLoss = Math.min(assigned?.[kind] ?? 0, lost);
+      if (assigned) assigned[kind] -= deployedLoss;
+      moved[kind] += lost - deployedLoss;
     }
-    await tx.territoryCity.update({ where: { userId }, data: { data: state as unknown as object, updatedAt: new Date(now) } });
-  });
+  }
+  // Players may have reassigned these same soldiers since the battle started.
+  if (troopTotal(moved) > 0) {
+    for (const group of [state.reserve, ...Object.values(state.assigned)]) {
+      for (const kind of TROOP_KINDS) {
+        const loss = Math.min(group[kind], moved[kind]);
+        group[kind] -= loss;
+        moved[kind] -= loss;
+      }
+    }
+  }
+  for (const [id, troops] of Object.entries(state.assigned)) {
+    if (troopTotal(troops) === 0) delete state.assigned[id];
+  }
+  await saveCityRow(tx, userId, state, now);
 }
 
 /** 최근 본거지 공격을 전투 정산과 같은 성 잠금 아래 기록한다. */
 export async function recordSiegeOnHome(userId: string, missionKey: string, siege: CitySiege): Promise<void> {
-  await withNamedLock(`city:${userId}`, async (tx) => {
-    const now = Date.now();
-    const state = await loadCityRow(tx, userId, missionKey, now);
-    if (state.siege && state.siege.at > siege.at) return;
-    state.siege = siege;
-    await saveCityRow(tx, userId, state, now);
-  });
+  await prisma.$transaction((tx) => recordSiegeOnHomeInTx(tx, userId, missionKey, siege), { maxWait: 10000, timeout: 20000 });
+}
+
+export async function recordSiegeOnHomeInTx(tx: Tx, userId: string, missionKey: string, siege: CitySiege): Promise<void> {
+  await acquirePgLock(tx, `city:${userId}`);
+  const now = Date.now();
+  const state = await loadCityRow(tx, userId, missionKey, now);
+  if (state.siege && state.siege.at > siege.at) return;
+  state.siege = siege;
+  await saveCityRow(tx, userId, state, now);
 }

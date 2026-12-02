@@ -1,0 +1,93 @@
+.game-result {
+  --trim: #efc478;
+  --ribbon: #216052;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(25rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 3px double var(--trim);
+  border-radius: 14px;
+  color: #382918;
+  color-scheme: light;
+  background: #fff1d3;
+  box-shadow: 0 15px 55px #13191480;
+  text-align: center;
+}
+.game-result[open] { animation: result-unfold .42s cubic-bezier(.18,.78,.32,1.1) both; }
+.game-result::backdrop { background: rgb(15 24 24 / 72%); }
+.game-result[data-outcome="victory"] { --ribbon: #87412c; }
+.game-result:is([data-outcome="defeat"], [data-outcome="draw"], [data-outcome="pending"]) {
+  --trim: #ced4bc;
+  --ribbon: #435967;
+  background: #f2efdf;
+}
+.game-result-interior { padding: 0 1.3rem 1.35rem; }
+.game-result-emblem {
+  display: grid;
+  position: relative;
+  place-items: center;
+  margin-inline: -1.3rem;
+  height: clamp(94px, 16vh, 136px);
+  background: var(--ribbon);
+  border-bottom: 3px double var(--trim);
+  overflow: hidden;
+}
+.game-result-emblem span {
+  display: grid;
+  place-items: center;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  color: #fff2c4;
+  border: 3px double var(--trim);
+  background: #152e2e66;
+  animation: result-rise .65s ease-out both;
+}
+.game-result-emblem img { width: 72px; height: 72px; object-fit: contain; }
+.game-result-emblem i {
+  position: absolute;
+  width: 5px;
+  height: 9px;
+  background: var(--trim);
+  opacity: 0;
+  animation: result-sparks .95s .16s ease-out both;
+}
+.game-result-emblem i:nth-child(3n) { background: #fff3d3; }
+.game-result[data-outcome="defeat"] .game-result-emblem span { animation: result-settle .85s ease-out both; }
+.game-result h2 {
+  margin: 1rem 0 .15rem;
+  color: #342817;
+  font: 800 clamp(1.6rem, 6vw, 2.25rem)/1.2 Georgia, "Nanum Myeongjo", serif;
+}
+.game-result-subject { font-weight: 700; color: #61513a; overflow-wrap: anywhere; }
+.game-result-details { margin-top: .8rem; font-size: .94rem; line-height: 1.55; }
+.game-result-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: 1.15rem; }
+.game-result-actions :is(button, a) {
+  display: inline-grid;
+  place-items: center;
+  min-height: 44px;
+  padding: .45rem 1rem;
+  margin: 0;
+  background: var(--ribbon);
+  border: 1px solid #8a7758;
+  border-radius: 7px;
+  color: #fff8e7;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+.game-result-actions :is(button, a):focus-visible { outline: 3px solid #854918; outline-offset: 2px; }
+@keyframes result-unfold { from { opacity: 0; transform: translateY(14px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes result-rise { from { opacity: 0; transform: translateY(12px) scale(.8); } to { opacity: 1; transform: none; } }
+@keyframes result-settle { from { opacity: .1; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+@keyframes result-sparks {
+  0% { opacity: 0; transform: rotate(var(--angle)) translateY(-28px) scale(.4); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(var(--angle)) translateY(calc(-1 * var(--reach))) scale(.5); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-result[open], .game-result .game-result-emblem span, .game-result .game-result-emblem i { animation: none; }
+}

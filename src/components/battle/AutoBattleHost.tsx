@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { milestone } from "@/lib/first-play";
 import { createPortal } from "react-dom";
 
 import {
@@ -21,11 +22,12 @@ import {
   type AutoUnitKind,
 } from "@/lib/auto-battle";
 
+import type { TroopCounts } from "@/lib/city";
 import { estimateWinRate } from "@/lib/auto-battle-estimate";
 
-import { startAutoBattle, type AutoBattleStartResult } from "@/components/battle/auto-battle-api";
-import { AutoBattleScene, autoSkillName, skillEffectText } from "@/components/battle/AutoBattleScene";
-import { PixelArt } from "@/components/battle/PixelArt";
+import { startFieldBattle } from "@/components/battle/auto-battle-api";
+import { lordImage, type LordId } from "@/lib/lord-roster";
+import { PixelArt, commanderArtKey } from "@/components/battle/PixelArt";
 import type { BattleTargetRequest, OutlawBattleRequest } from "@/components/battle/BattleHost";
 
 /** 성 공성 요청 (성 패널에서 진입). */
@@ -42,16 +44,16 @@ export interface CastleBattleRequest {
 }
 
 interface AutoBattleHostProps {
+  lordId: LordId;
   enabled: boolean;
   outlawRequest: OutlawBattleRequest | null;
   onOutlawRequestDone: () => void;
   castleRequest: CastleBattleRequest | null;
   onCastleRequestDone: () => void;
-  onBattleStarted: (wildId: number | null) => void;
-  onBattleFinished: () => void;
 }
 
 interface PickerOption {
+  troops?: TroopCounts;
   id: string;
   bonusHp: number;
   bonusAtk: number;
@@ -90,6 +92,7 @@ async function loadOptions(): Promise<PickerOption[]> {
     id: c.id,
     bonusHp: c.bonusHp ?? 0,
     bonusAtk: c.bonusAtk ?? 0,
+    troops: c.troops,
     troopCount: c.troopCount ?? 0,
     name: c.id === "lord" ? `영주 ${c.name}` : c.name,
     detail: `${COMMANDER_KIND_LABEL[c.kind]} · Lv.${c.level}`,
@@ -97,16 +100,17 @@ async function loadOptions(): Promise<PickerOption[]> {
     level: c.level,
     available: c.available,
     injuredUntil: c.injuredUntil === null ? null : c.injuredUntil + skew,
-    reason: c.state === "field" ? null : "출전 불가",
+    reason: c.id === "lord" && c.troopCount === 0 ? "배치 병력 없음" : c.state === "field" ? null : "출전 불가",
   }));
 }
 
 interface PickerProps {
+  lordId: LordId;
   target: AutoBattleTarget;
   /** 선두로 세울 지휘관 (가능할 때만) */
   leadId?: string;
+  firstSortie?: boolean;
   onCancel: () => void;
-  onStarted: (r: AutoBattleStartResult, wildId: number | null) => void;
 }
 
 const SLOT_LABEL = ["전위 1", "전위 2", "전위 3", "후위 1", "후위 2"];
@@ -116,7 +120,7 @@ const KIND_SHORT: Record<AutoUnitKind, string> = {
   infantry: "보병",
   archer: "궁병",
   cavalry: "기병",
-  mage: "마법",
+  mage: "공성병",
 };
 /** 모의전 횟수 (예상 승률) */
 const SIM_RUNS = 120;
@@ -159,14 +163,13 @@ function recommendSlots(current: Array<string | null>, avail: PickerOption[]): A
 }
 
 /** 편성 선택: 전위3+후위2 배치(누르면 선택·교체), 상성 미리보기, 스킬 종류·시점. */
-function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
+function FormationPicker({ lordId, target, leadId, firstSortie, onCancel }: PickerProps) {
   const wildId = target.type === "outlaw" ? target.wildId : 0;
   const isOutlaw = target.type === "outlaw";
   const [options, setOptions] = useState<PickerOption[] | null>(null);
   const [slots, setSlots] = useState<Array<string | null>>([null, null, null, null, null]);
   const [selected, setSelected] = useState<number | null>(null);
-  const [skillTick, setSkillTick] = useState(2);
-  const [skillPick, setSkillPick] = useState<AutoUnitKind | null>(null);
+  const requestId = useRef("");
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -180,31 +183,43 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
   useEffect(() => {
     let alive = true;
     void loadOptions()
-      .then((list) => {
+      .then(async (list) => {
         if (!alive) return;
         setOptions(list);
         const avail = list.filter((o) => o.available && (o.injuredUntil === null || o.injuredUntil <= Date.now()) && o.reason === null);
         const preferred = leadId && avail.some((o) => o.id === leadId) ? leadId : (avail[0]?.id ?? null);
-        setSlots(recommendSlots([preferred], avail));
+        const formation = recommendSlots([preferred], avail);
+        setSlots(formation);
+        if (firstSortie && preferred === "lord" && target.type === "outlaw") {
+          setStarting(true);
+          requestId.current ||= crypto.randomUUID();
+          const result = await startFieldBattle({ target, slots: formation, requestId: requestId.current });
+          if (!alive) return;
+          if (result.ok && result.battleId) {
+            window.location.assign(`/battle/${encodeURIComponent(result.battleId)}`);
+          } else {
+            setStarting(false);
+            setError(result.message);
+          }
+        }
       })
       .catch(() => {
-        if (alive) setOptions([]);
+        if (alive) {
+          setOptions([]);
+          setStarting(false);
+          setError("출전 지휘관을 불러오지 못했습니다. 지도로 돌아가 다시 시도해 주세요.");
+        }
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [leadId, firstSortie, target]);
 
   const byId = new Map((options ?? []).map((o) => [o.id, o]));
   const usable = (o: PickerOption): boolean =>
     o.available && !(o.injuredUntil !== null && o.injuredUntil > now) && o.reason === null;
   const filled = slots.filter(Boolean).length;
   const leadSlot = slots.findIndex((id) => id !== null);
-  const lead = leadSlot >= 0 ? byId.get(slots[leadSlot] as string) : undefined;
-  const pickedKinds = [...new Set(slots.map((id) => (id ? byId.get(id)?.kind : undefined)).filter((k): k is AutoUnitKind => !!k))];
-  const skillKind: AutoUnitKind | null =
-    skillPick && pickedKinds.includes(skillPick) ? skillPick : (lead?.kind ?? null);
-
   // 상대 편성: 무법자는 서버와 같은 함수로 미리 본다.
   const tier = isOutlaw ? baseTier : null;
   const enemy: AutoFormation | null = tier !== null ? outlawFormation(tier, OUTLAW_TIER_LABEL[tier]) : null;
@@ -212,15 +227,15 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
 
   const formation: AutoFormation = slots.map((id) => {
     const o = id ? byId.get(id) : undefined;
-    return o ? { kind: o.kind, name: o.name, level: o.level, bonusHp: o.bonusHp, bonusAtk: o.bonusAtk } : null;
+    return o ? { troops: o.troops, kind: o.kind, name: o.name, level: o.level, bonusHp: o.bonusHp, bonusAtk: o.bonusAtk } : null;
   });
   const formationKey = formation.map((f) => (f ? `${f.kind}${f.level}+${f.bonusHp ?? 0}/${f.bonusAtk ?? 0}` : "-")).join(",");
   const winRate = useMemo(() => {
-    if (!enemy || filled === 0 || !skillKind) return null;
-    return estimateWinRate(formation, enemy, { runs: SIM_RUNS, skillKind, skillTick });
+    if (!enemy || filled === 0) return null;
+    return estimateWinRate(formation, enemy, { runs: SIM_RUNS });
     // formationKey가 편성 내용을 대신한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formationKey, tier, skillKind, skillTick, filled]);
+  }, [formationKey, tier, filled]);
 
   /** 칸 누르기: 선택 → 다른 칸 누르면 자리 바꿈 */
   const tapSlot = (idx: number): void => {
@@ -277,6 +292,7 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
 
   const start = async (): Promise<void> => {
     if (starting || filled === 0) return;
+    milestone("sortie");
     setStarting(true);
     setError(null);
     const tgt =
@@ -287,14 +303,14 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
           : target.type === "lord"
             ? { type: "lord" as const, targetId: "lord", targetOwnerId: target.ownerId }
             : { type: "unit" as const, targetId: target.targetId, targetOwnerId: target.ownerId };
-    const res = await startAutoBattle({
+    requestId.current ||= Array.from(crypto.getRandomValues(new Uint32Array(4)), (word) => word.toString(16).padStart(8, "0")).join("");
+    const res = await startFieldBattle({
       slots,
       target: tgt,
-      skillTick,
-      skillKind: skillKind ?? lead?.kind ?? "infantry",
+      requestId: requestId.current,
     });
-    if (res.ok && res.result) {
-      onStarted(res.result, isOutlaw ? wildId : null);
+    if (res.ok && res.battleId) {
+      window.location.assign(`/battle/${encodeURIComponent(res.battleId)}`);
       return;
     }
     setStarting(false);
@@ -305,7 +321,7 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
     const id = slots[idx];
     const o = id ? byId.get(id) : undefined;
     const isSel = selected === idx;
-    const stats = o ? unitStats({ kind: o.kind, name: o.name, level: o.level, bonusHp: o.bonusHp, bonusAtk: o.bonusAtk }) : null;
+    const stats = o ? unitStats({ troops: o.troops, kind: o.kind, name: o.name, level: o.level, bonusHp: o.bonusHp, bonusAtk: o.bonusAtk }) : null;
     const mu = o && enemy ? matchup(o.kind, enemyKinds) : null;
     return (
       <button
@@ -329,7 +345,7 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
             {idx === leadSlot ? (
               <span className="absolute -right-1 -top-2 rounded bg-amber-300 px-1 text-[9px] font-black text-black">선두</span>
             ) : null}
-            <PixelArt name={`cmd-${o.kind}`} scale={1} className="my-0.5" />
+            {o.kind === "lord" ? <img src={lordImage(lordId)} width={32} height={32} alt="" /> : <PixelArt name={commanderArtKey(o.kind)} scale={1} className="my-0.5" />}
             <span className="w-full truncate text-[11px] font-bold leading-tight">{o.name}</span>
             <span className="text-[9px] leading-tight text-amber-100/70">
               {KIND_SHORT[o.kind]} Lv.{o.level}
@@ -355,6 +371,11 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
   };
 
   const selectedHasUnit = selected !== null && slots[selected] !== null;
+  if (firstSortie && !error && (!options || starting)) {
+    return <div role="status" className="fixed inset-0 z-[3900] grid place-items-center bg-black/55">
+      <p className="joseon-sheet p-4 font-bold">영주가 아기 멧돼지 토벌에 나섭니다…</p>
+    </div>;
+  }
 
   return (
     <div
@@ -372,7 +393,7 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
                 <span className="text-red-300">{target.name}</span> 공성 — 편성
               </p>
               <p className="mt-0.5 text-sm text-amber-100/70">
-                60초 자동전투. 이기면 공성 게이지가 오르고 100%가 되면 점령합니다. 져도 게이지는 조금 오릅니다.
+                이기면 공성 게이지가 오르고 100%가 되면 점령합니다. 져도 게이지는 조금 오릅니다.
               </p>
             </>
           ) : target.type === "outlaw" ? (
@@ -390,7 +411,7 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
                 <span className="text-red-300">{target.name}</span> 공격 — 편성
               </p>
               <p className="mt-0.5 text-sm text-amber-100/70">
-                60초 자동전투. 상대는 자기 지휘관들로 맞서며, 서버가 대신 싸웁니다. 선두가 {ATTACK_RANGE_M}m 안에 있어야 합니다.
+                상대는 자기 지휘관들로 맞서며, 서버가 대신 싸웁니다. 선두가 {ATTACK_RANGE_M}m 안에 있어야 합니다.
               </p>
             </>
           )}
@@ -402,10 +423,11 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
               <span>상대 편성{tier !== null ? ` — ${OUTLAW_TIER_LABEL[tier]} Lv.${OUTLAW_AUTO_LEVEL[tier]}` : ""}</span>
               {winRate !== null ? (
                 <span className={winRate >= 70 ? "text-emerald-300" : winRate >= 40 ? "text-amber-300" : "text-red-300"}>
-                  예상 승률 {winRate}%
+                  기술 사용 시 예상 승률 {winRate}%
                 </span>
               ) : null}
             </p>
+            {tier === 2 && <p className="mb-2 text-xs text-amber-100">아기곰은 기술 사용을 권장합니다. 시작 병력으로 기본 공격만 하면 어렵습니다.</p>}
             {enemy ? (
               <div className="flex flex-wrap justify-center gap-1">
                 {enemy.map((e, i) =>
@@ -423,13 +445,13 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
             ) : (
               <p className="py-1 text-center text-xs text-amber-100/60">상대 편성은 전투가 시작되면 공개됩니다.</p>
             )}
-            {winRate !== null ? <p className="mt-1 text-center text-[10px] text-amber-100/45">모의전 {SIM_RUNS}회 기준 · 실제 결과는 매번 다릅니다</p> : null}
+            {winRate !== null ? <p className="mt-1 text-center text-[10px] text-amber-100/45">모의전 {SIM_RUNS}회 기준 · 명령과 대상에 따라 달라집니다</p> : null}
           </div>
 
           {/* 상성 안내 */}
           <p className="mb-2 rounded-md bg-black/30 px-2 py-1 text-center text-[11px] text-amber-100/80">
             상성 <b className="text-sky-200">보병</b> ▶ <b className="text-emerald-200">궁병</b> ▶ <b className="text-orange-200">기병</b> ▶{" "}
-            <b className="text-violet-200">마법</b> ▶ <b className="text-sky-200">보병</b> · 우위면 피해 +30% · 영주는 중립
+            <b className="text-amber-200">공성병</b> ▶ <b className="text-sky-200">보병</b> · 우위면 피해 +30% · 영주는 중립
           </p>
 
           {/* 배치판 */}
@@ -488,7 +510,7 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
                     onClick={() => tapOption(o)}
                     className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1 text-left text-sm ${picked ? "border-amber-300 bg-amber-300/15" : "border-amber-200/25 bg-black/30"} enabled:hover:border-amber-200/60 disabled:opacity-45`}
                   >
-                    <PixelArt name={`cmd-${o.kind}`} scale={1} />
+                    {o.kind === "lord" ? <img src={lordImage(lordId)} width={32} height={32} alt="" /> : <PixelArt name={commanderArtKey(o.kind)} scale={1} />}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold">{o.name}</span>
                       <span className="block text-xs text-amber-100/70">
@@ -511,41 +533,7 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
             </div>
           )}
 
-          {/* 스킬 */}
-          <div className="mt-2 rounded-lg bg-black/30 p-2">
-            <p className="mb-1 text-sm font-bold text-amber-200">지휘관 스킬 (1회)</p>
-            {pickedKinds.length > 0 ? (
-              <div className="mb-1 flex flex-wrap gap-1">
-                {pickedKinds.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    disabled={starting}
-                    onClick={() => setSkillPick(k)}
-                    className={`rounded-full px-2 py-0.5 text-xs font-bold ${skillKind === k ? "bg-amber-300 text-black" : "bg-white/10 text-amber-100"}`}
-                  >
-                    {autoSkillName(k)}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <p className="text-xs text-amber-100/75">
-              {skillKind ? `${skillEffectText(skillKind)} · ` : ""}
-              <b className="text-amber-200">{skillTick + 1}턴째</b> 발동
-            </p>
-            <input
-              type="range"
-              min={0}
-              max={14}
-              value={Math.min(skillTick, 14)}
-              disabled={starting}
-              onChange={(e) => setSkillTick(Number(e.target.value))}
-              className="w-full"
-              aria-label="스킬 발동 턴"
-            />
-            <p className="text-[10px] text-amber-100/45">강화는 일찍, 회복은 피해를 입은 뒤가 좋습니다. 전투는 보통 4~10턴 안에 끝납니다.</p>
-          </div>
-          {error ? <p className="mt-1 text-center text-sm font-semibold text-red-300">{error}</p> : null}
+          {error && <p role="alert" className="text-sm text-red-200">{error}</p>}
           <div className="mt-2 flex justify-end gap-2">
             <button
               type="button"
@@ -570,107 +558,12 @@ function FormationPicker({ target, leadId, onCancel, onStarted }: PickerProps) {
   );
 }
 
-function ResultPanel({ result, onClose }: { result: AutoBattleStartResult; onClose: () => void }) {
-  const lead = result.progress[0];
-  return (
-    <div className="p-4">
-      <p className={`text-center text-2xl font-bold ${result.victory ? "text-amber-300" : result.winner === "draw" ? "text-slate-200" : "text-red-300"}`}>
-        {result.victory ? "승리!" : result.winner === "draw" ? "무승부" : "패배…"}
-      </p>
-      <p className="mt-1 text-center text-sm text-amber-100/70">vs {result.defenderName}</p>
-      {result.reinforced.length > 0 ? (
-        <p className="mt-0.5 text-center text-xs font-bold text-sky-300">
-          원군 {result.reinforced.length}기 참전
-        </p>
-      ) : null}
-      <div className="mt-3 space-y-1 rounded-lg bg-black/30 p-2 text-sm">
-        {result.progress.map((p) => (
-          <p key={p.id} className="flex justify-between text-amber-50">
-            <span>
-              {p.id === lead?.id ? "선두" : "참전"} · Lv.{p.levelBefore} → Lv.{p.levelAfter}
-              {p.levelAfter > p.levelBefore ? " ⬆" : ""}
-            </span>
-            <span>+{p.xpAfter - p.xpBefore} XP · {p.wins}승</span>
-          </p>
-        ))}
-        {result.influence > 0 ? <p className="flex justify-between text-amber-200"><span>금</span><span>+{result.influence}</span></p> : null}
-        {result.siege ? (
-          <p className="flex justify-between text-amber-200">
-            <span>공성 게이지</span>
-            <span>
-              {result.siege.gauge}%{result.siege.conquered ? " · 점령!" : ""}
-            </span>
-          </p>
-        ) : null}
-        {result.troopsLost ? (
-          <p className="flex justify-between text-red-200">
-            <span>잃은 병력</span>
-            <span>-{result.troopsLost}명</span>
-          </p>
-        ) : null}
-        {result.injuredUntil ? <p className="text-center text-sm font-semibold text-red-300">선두 부상 30분</p> : null}
-      </div>
-      <button type="button" onClick={onClose} className="mt-3 w-full rounded-lg bg-amber-300 px-4 py-2 text-base font-bold text-black">
-        확인
-      </button>
-    </div>
-  );
-}
-
-/** 지도 전투 진입점: 편성 → 자동전투 재생 → 결과. 카드 전투(BattleHost)와 같은 props + 성 공성. */
-export function AutoBattleHost({ enabled, outlawRequest, onOutlawRequestDone, castleRequest, onCastleRequestDone, onBattleStarted, onBattleFinished }: AutoBattleHostProps) {
-  const [playing, setPlaying] = useState<AutoBattleStartResult | null>(null);
-  const [finished, setFinished] = useState<AutoBattleStartResult | null>(null);
-  const active = !playing && !finished ? (outlawRequest ?? castleRequest) : null;
-  const target = active?.target ?? null;
-
-  const onStarted = useCallback(
-    (r: AutoBattleStartResult, wildId: number | null) => {
-      onOutlawRequestDone();
-      onCastleRequestDone();
-      onBattleStarted(wildId);
-      setPlaying(r);
-    },
-    [onOutlawRequestDone, onCastleRequestDone, onBattleStarted],
-  );
-
-  const closeAll = useCallback(() => {
-    setPlaying(null);
-    setFinished(null);
-    onBattleFinished();
-  }, [onBattleFinished]);
-
-  if (!enabled || typeof document === "undefined") return null;
-
+export function AutoBattleHost({ lordId, enabled, outlawRequest, onOutlawRequestDone, castleRequest, onCastleRequestDone }: AutoBattleHostProps) {
+  const request = outlawRequest ?? castleRequest;
+  if (!enabled || !request || typeof document === "undefined") return null;
   return createPortal(
-    <>
-      {target && !playing && !finished ? (
-        <FormationPicker
-          key={active?.nonce ?? JSON.stringify(target)}
-          target={target}
-          leadId={outlawRequest?.leadId}
-          onCancel={() => {
-            onOutlawRequestDone();
-            onCastleRequestDone();
-          }}
-          onStarted={onStarted}
-        />
-      ) : null}
-      {playing && !finished ? (
-        <div className="fixed inset-0 z-[3900] flex items-end justify-center bg-black/55 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:items-center">
-          <div className="joseon-war-panel w-full max-w-md overflow-hidden rounded-2xl border-2 border-amber-200/40 bg-[linear-gradient(135deg,#2a2016_0%,#120c08_100%)] text-amber-50 shadow-[0_20px_50px_rgba(0,0,0,0.6)]">
-            <AutoBattleScene result={playing} onFinished={() => setFinished(playing)} />
-          </div>
-        </div>
-      ) : null}
-      {finished ? (
-        <div className="fixed inset-0 z-[3900] flex items-end justify-center bg-black/55 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:items-center">
-          <div className="joseon-war-panel w-full max-w-md overflow-hidden rounded-2xl border-2 border-amber-200/40 bg-[linear-gradient(135deg,#2a2016_0%,#120c08_100%)] text-amber-50 shadow-[0_20px_50px_rgba(0,0,0,0.6)]">
-            <ResultPanel result={finished} onClose={closeAll} />
-          </div>
-        </div>
-      ) : null}
-    </>,
+    <FormationPicker lordId={lordId} key={request.nonce} target={request.target} firstSortie={outlawRequest?.firstSortie} leadId={outlawRequest?.leadId}
+      onCancel={outlawRequest ? onOutlawRequestDone : onCastleRequestDone} />,
     document.body,
   );
 }

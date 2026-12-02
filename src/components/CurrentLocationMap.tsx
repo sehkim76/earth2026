@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { milestone, watchFirstPlay } from "@/lib/first-play";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
-import type { Circle, LayerGroup, Map as LeafletMap, MapOptions, Marker } from "leaflet";
+import type { Circle, LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileEvent } from "leaflet";
 import type * as ThreeTypes from "three";
 
 import Supercluster from "supercluster";
 import type * as CesiumTypes from "cesium";
+import { adminFeaturesInBounds, getAdminFeatureBbox } from "@/lib/admin-feature-index";
+import { bufferLeafletRenderer } from "@/lib/leaflet-buffered-renderer";
 
 // three.js는 나침반 아이콘 1회 렌더에만 쓰므로 필요할 때 동적으로 불러온다 (초기 번들 축소).
 let threeModulePromise: Promise<typeof import("three")> | null = null;
@@ -67,19 +70,23 @@ import {
   gatherRatePerSec,
   type ResourceNode,
   workerSpeedMps,
+  workerPath,
+  type GatherWorker,
   type ResourceKind,
+  type LordReinforcement,
   type VisibleWorker,
 } from "@/lib/city";
-import { CITY_EVENT, cityAction, lastCityView, type CityViewData } from "@/components/city/city-client";
+import { CITY_EVENT, cityAction, fetchCity, lastCityView, type CityViewData } from "@/components/city/city-client";
 import { OUTLAW_AUTO_ADVICE, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { difficultyOf } from "@/lib/auto-battle-estimate";
-import { positionAtMoveTarget, type UnitMoveTarget } from "@/lib/units";
+import { positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib/units";
 import { neutralLegSubpath } from "@/lib/neutral-leg";
 import { OUTLAW_TIER_LABEL, OUTLAW_TIER_STARS, outlawTierForId } from "@/lib/battle/outlaw";
+import { GameResultPanel } from "@/components/game-result-panel";
 import { AutoBattleHost } from "@/components/battle/AutoBattleHost";
-import { WorkerPanel } from "@/components/territory/worker-panel";
-import type { MapDialog, MarkerPanel } from "@/components/territory/map-dialog";
-import type { OutlawBattleRequest } from "@/components/battle/BattleHost";
+import { ReinforcementMarch } from "@/components/territory/reinforcement-march";
+import { GatherDispatch, WorkerPanel } from "@/components/territory/worker-panel";
+import { showsCastleMembership, type MapDialog, type MarkerPanel } from "@/components/territory/map-dialog";
 import { serverNow } from "@/lib/server-clock";
 import {
   ADMIN_LEVEL_LABEL,
@@ -96,10 +103,12 @@ import {
 } from "@/lib/admin-boundaries";
 import {
   DEFAULT_MAP_USER_SETTINGS,
+  parsePlayerCharacter,
   type MapStyle,
   type MapUserSettings,
   type PlayerCharacter,
 } from "@/lib/map-settings";
+import { LORDS, lordDesign, lordImage } from "@/lib/lord-roster";
 import { cn } from "@/lib/utils";
 import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
 
@@ -120,6 +129,7 @@ import {
   type GridFull,
 } from "@/lib/walkable-client";
 import {
+  createRoadRenderer,
   loadWalkableSurface,
   WALKABLE_FILL_COLOR,
   WALKABLE_BORDER_COLOR,
@@ -187,6 +197,8 @@ type GlobeLayerSpecLike = {
 };
 
 type GlobeMapLike = {
+  project: (lngLat: [number, number]) => { x: number; y: number };
+  fitBounds: (bounds: [[number, number], [number, number]], options: { padding: number; maxZoom: number; duration: number }) => void;
   remove: () => void;
   setCenter: (center: [number, number]) => void;
   getCenter: () => { lng: number; lat: number };
@@ -385,108 +397,13 @@ type CurrentLocationMapProps = {
 const isLeafletMapLoaded = (map: unknown): boolean =>
   !!map && (map as { _loaded?: unknown })._loaded === true;
 
-// 플레이어 캐릭터 걷기 프레임 (정적 에셋, CDN 캐시). 파일명은 000~023 고정.
-const WALKING_FRAMES_STATIC_DIR = "/map-assets/walking";
-const FALLEN_ANGEL_FRAMES_STATIC_DIR = "/map-assets/fallen-angel";
-// 영주 걷기 스프라이트 시트 (24프레임 × 198px, scripts/build-sprite-sheets.py로 생성). 90ms/프레임.
-const OGRE_WALK_SHEET_URL = `${WALKING_FRAMES_STATIC_DIR}/ogre_walk_sheet.png`;
-const FALLEN_ANGEL_WALK_SHEET_URL = `${FALLEN_ANGEL_FRAMES_STATIC_DIR}/fallen_angel_walk_sheet.png`;
-const PLAYER_WALK_CYCLE_MS = 24 * 90;
-const PLAYER_WALK_FRAME_COUNT = 24;
-
-// 영주 시트를 한 번만 받아 브라우저 안에서 프레임별 blob URL로 잘라 낸다
-// (프레임 PNG 24장을 각각 요청하지 않는다). 지구본 빌보드·선택 썸네일·로드 완료 판단에 쓴다.
-const slicePlayerWalkSheet = async (sheetUrl: string, signal: AbortSignal): Promise<string[]> => {
-  const response = await fetch(sheetUrl, { credentials: "include", signal });
-  if (!response.ok) {
-    return [];
-  }
-  const bitmap = await createImageBitmap(await response.blob());
-  try {
-    const frameW = Math.floor(bitmap.width / PLAYER_WALK_FRAME_COUNT);
-    const frameH = bitmap.height;
-    if (frameW <= 0 || frameH <= 0) {
-      return [];
-    }
-    const canvas = document.createElement("canvas");
-    canvas.width = frameW;
-    canvas.height = frameH;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      return [];
-    }
-    const urls: string[] = [];
-    for (let i = 0; i < PLAYER_WALK_FRAME_COUNT; i += 1) {
-      ctx.clearRect(0, 0, frameW, frameH);
-      ctx.drawImage(bitmap, i * frameW, 0, frameW, frameH, 0, 0, frameW, frameH);
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-      if (!blob) {
-        urls.forEach((url) => URL.revokeObjectURL(url));
-        return [];
-      }
-      urls.push(URL.createObjectURL(blob));
-    }
-    return urls;
-  } finally {
-    bitmap.close();
-  }
-};
-
-// 행정경계 피처별 경계 상자 캐시 (피처 객체는 adminGeoJson이 바뀌기 전까지 동일하다).
-type AdminFeatureBbox = { minLon: number; maxLon: number; minLat: number; maxLat: number };
-const adminFeatureBboxCache = new WeakMap<object, AdminFeatureBbox | null>();
-const getAdminFeatureBbox = (feature: object): AdminFeatureBbox | null => {
-  const cached = adminFeatureBboxCache.get(feature);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const geometry = (feature as { geometry?: unknown }).geometry as { type?: unknown; coordinates?: unknown } | null | undefined;
-  if (!geometry || (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon")) {
-    adminFeatureBboxCache.set(feature, null);
-    return null;
-  }
-  const polys = (geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates) as number[][][][];
-  let minLon = Infinity;
-  let maxLon = -Infinity;
-  let minLat = Infinity;
-  let maxLat = -Infinity;
-  for (const poly of polys) {
-    if (!Array.isArray(poly)) {
-      continue;
-    }
-    for (const ring of poly) {
-      if (!Array.isArray(ring)) {
-        continue;
-      }
-      for (const pt of ring as number[][]) {
-        const x = pt[0];
-        const y = pt[1];
-        if (!Number.isFinite(x) || !Number.isFinite(y)) {
-          continue;
-        }
-        if (x < minLon) {
-          minLon = x;
-        }
-        if (x > maxLon) {
-          maxLon = x;
-        }
-        if (y < minLat) {
-          minLat = y;
-        }
-        if (y > maxLat) {
-          maxLat = y;
-        }
-      }
-    }
-  }
-  const bbox = Number.isFinite(minLon) ? { minLon, maxLon, minLat, maxLat } : null;
-  adminFeatureBboxCache.set(feature, bbox);
-  return bbox;
-};
+const PLAYER_WALK_CYCLE_MS = 960;
 
 // 병사(대기·걷기)·무법자 8프레임 스프라이트 시트 (프레임당 156px, 표시 52px).
 // 프레임 전환은 globals.css의 CSS 애니메이션(steps(8), 120ms/프레임)이 담당한다.
 const TERRITORY_SPRITE_SHEET_URLS = [
+  "/markers/joseon-officer-idle.webp",
+  "/markers/joseon-officer-walk.webp",
   "/markers/soldier_idle_sheet.png",
   "/markers/soldier_walk_sheet.png",
   "/markers/boar-piglet-walk.webp",
@@ -673,17 +590,18 @@ const getSavedZoomForStyle = (cacheKey: string, style: MapStyle): number | null 
   }
 };
 
-/** 일꾼(조선 농부) 스프라이트 — 병사·무법자와 같은 8프레임 시트 (scripts/build-farmer-sprites.mjs) */
-function moveLeafletSprite(map: LeafletMap, marker: Marker, lat: number, lon: number): void {
+function moveLeafletSprite(map: LeafletMap, marker: Marker, lat: number, lon: number, projected = map.project([lat, lon])): void {
   marker.setLatLng([lat, lon]);
   const el = marker.getElement();
   if (!el) return;
   // Leaflet rounds markers to whole pixels. Preserve the subpixel offset even on a rotated map.
-  const projected = map.project([lat, lon]);
   const dx = projected.x - Math.round(projected.x);
   const dy = projected.y - Math.round(projected.y);
   const angle = (map.getBearing?.() || 0) * Math.PI / 180;
-  el.style.translate = `${dx * Math.cos(angle) - dy * Math.sin(angle)}px ${dx * Math.sin(angle) + dy * Math.cos(angle)}px`;
+  const x = Math.round((dx * Math.cos(angle) - dy * Math.sin(angle)) * 8) / 8;
+  const y = Math.round((dx * Math.sin(angle) + dy * Math.cos(angle)) * 8) / 8;
+  const translate = `${x}px ${y}px`;
+  if (el.style.translate !== translate) el.style.translate = translate;
 }
 
 type FarmerMode = "walk_pick" | "walk_axe" | "mine" | "chop" | "carry_ore" | "carry_wood";
@@ -902,8 +820,9 @@ const outlawTierLines = (wildId: number, winRate: number | null | undefined): st
   return [
     `등급: ${OUTLAW_TIER_LABEL[tier]} ${OUTLAW_TIER_STARS[tier]} · Lv.${OUTLAW_AUTO_LEVEL[tier]}`,
     `권장: ${OUTLAW_AUTO_ADVICE[tier]}`,
+    ...(tier === 2 ? ["기술 사용 권장 · 시작 병력으로는 기본 공격만 하면 어렵습니다."] : []),
     ...(typeof winRate === "number"
-      ? [`예상 승률: ${winRate}% (${diff === "easy" ? "쉬움" : diff === "even" ? "보통" : "어려움"})`]
+      ? [`기술 사용 시 예상 승률: ${winRate}% (${diff === "easy" ? "쉬움" : diff === "even" ? "보통" : "어려움"})`]
       : []),
   ];
 };
@@ -930,9 +849,6 @@ const buildNeutralPanel = (label?: string, eventKey?: string, lat?: number, lon?
   lat: Number.isFinite(lat) ? lat : undefined,
   lon: Number.isFinite(lon) ? lon : undefined,
 });
-
-/** 무법자 인식 범위 반경 (m). */
-const WILD_ATTACK_RANGE_M = 15;
 
 /** 중립성 인식 범위 반경 (m). */
 const NEUTRAL_RANGE_RADIUS_M = 15;
@@ -1276,6 +1192,7 @@ export default function CurrentLocationMap({
   missionKey,
 }: CurrentLocationMapProps) {
   const router = useRouter();
+  useEffect(() => territoryEnabled ? watchFirstPlay(JSON.stringify([missionKey, locationCacheKey]), false, missionKey) : undefined, [territoryEnabled, missionKey, locationCacheKey]);
   const council = useNationCouncil(territoryEnabled);
   const locationStorageKey = `${LOCATION_CACHE_KEY_PREFIX}${locationCacheKey}`;
   const [status, setStatus] = useState<Status>("idle");
@@ -1286,10 +1203,16 @@ export default function CurrentLocationMap({
   const [isMapReady, setIsMapReady] = useState(false);
   const [dialog, setDialog] = useState<MapDialog | null>(null);
   const openDialog = useCallback((next: MapDialog, onlyIfIdle = false): void => {
-    setDialog((current) => current?.kind === "battle" || (onlyIfIdle && current !== null) ? current : next);
+    setDialog((current) => {
+      if (current?.kind === "battle" || (onlyIfIdle && current !== null)) return current;
+      // 비동기 응답이 이미 닫은 목록 위에 상세 화면을 다시 열지 않게 한다.
+      if (next.parent && next.parent !== current) return current;
+      if (next.kind === "action" && current?.kind === "sheet") return { ...next, parent: current };
+      return next;
+    });
   }, []);
   const closeDialog = useCallback((kind: MapDialog["kind"]): void => {
-    setDialog((current) => current?.kind === kind ? null : current);
+    setDialog((current) => current?.kind === kind ? current.parent ?? null : current);
   }, []);
   const markerPanel = dialog?.kind === "marker" ? dialog.panel : null;
   const [showPanelEventKey, setShowPanelEventKey] = useState(false);
@@ -1298,7 +1221,7 @@ export default function CurrentLocationMap({
     if (initialSettings.mapStyle === "cesium") return 15;
     return DEFAULT_ZOOM_LEVEL;
   });
-  // 점령 지역(소유 동 색 채우기)은 줌 15 미만에서만 보인다 (가까이서는 무법자·자원지 등이 잘 보이게).
+  const showNationColors = zoomLevel >= 1 && zoomLevel < 15;
 
   const [isHeadingUpMode, setIsHeadingUpMode] = useState(false);
   const [mapRotationDeg, setMapRotationDeg] = useState(0);
@@ -1306,6 +1229,7 @@ export default function CurrentLocationMap({
   const [edgeIndicatorIconDataUrl, setEdgeIndicatorIconDataUrl] = useState<string | null>(null);
   // 영토전 시작 위치 (GPS 미사용 모드). 없으면 선택 모달이 뜬다.
   const [territoryStart, setTerritoryStart] = useState<TerritoryStart | null>(null);
+  const [startRestored, setStartRestored] = useState(false);
   const startPickerOpen = dialog?.kind === "start";
   useEffect(() => {
     try {
@@ -1313,6 +1237,7 @@ export default function CurrentLocationMap({
     } catch {
       setTerritoryStart(null);
     }
+    setStartRestored(true);
     setDialog(null);
   }, [locationCacheKey]);
   // 영주(플레이어) 이동 주문 (부대와 동일한 이동 지시 방식, 클라이언트 권위).
@@ -1344,11 +1269,12 @@ export default function CurrentLocationMap({
       ) {
         return null;
       }
-      if (Date.now() >= parsed.endsAt) return null;
+      if (Date.now() >= parsed.endsAt && !parsed.returnCastleKey) return null;
       return {
         fromLat: parsed.fromLat, fromLon: parsed.fromLon,
         lat: parsed.lat, lon: parsed.lon,
         startedAt: parsed.startedAt, endsAt: parsed.endsAt,
+        returnCastleKey: typeof parsed.returnCastleKey === "string" ? parsed.returnCastleKey : undefined,
         via: null,
         path: Array.isArray(parsed.path) ? parsed.path : null,
       };
@@ -1356,6 +1282,7 @@ export default function CurrentLocationMap({
       return null;
     }
   };
+  const [lordGarrisonCastle, setLordGarrisonCastle] = useState<string | null>(null);
   const [playerMoveTarget, setPlayerMoveTarget] = useState<UnitMoveTarget | null>(null);
   const [playerManualBase, setPlayerManualBase] = useState<{ lat: number; lon: number } | null>(null);
   useEffect(() => {
@@ -1379,30 +1306,51 @@ export default function CurrentLocationMap({
     if (!playerMoveTarget) {
       return;
     }
-    const settle = (): void => {
-      try {
-        window.sessionStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: playerMoveTarget.lat, lon: playerMoveTarget.lon }));
-        window.sessionStorage.removeItem(LORD_ORDER_STORAGE_KEY);
-      } catch {
-        // 무시
+    let cancelled = false;
+    let timer: number;
+    const settle = async (): Promise<void> => {
+      let base = { lat: playerMoveTarget.lat, lon: playerMoveTarget.lon };
+      if (playerMoveTarget.returnCastleKey) {
+        try {
+          const response = await fetch("/api/units/garrison", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ unitId: "lord", castleKey: playerMoveTarget.returnCastleKey, mode: "in", ...base }),
+          });
+          if (cancelled) return;
+          if (response.status >= 500) throw new Error("retry");
+          const result = await response.json();
+          if (cancelled) return;
+          if (response.ok && result.ok) {
+            setLordGarrisonCastle(result.lordGarrisonCastle);
+            base = { lat: result.lat, lon: result.lon };
+            setPlacementNotice({ id: Date.now(), message: "영주가 성에 도착해 주둔합니다." });
+          } else {
+            setPlacementNotice({ id: Date.now(), message: result.code === "garrison_full"
+              ? "주둔 정원이 가득 차 영주가 성 앞에서 대기합니다." : "영주가 주둔할 수 없어 성 밖에서 대기합니다." });
+          }
+        } catch {
+          if (!cancelled) timer = window.setTimeout(() => void settle(), 15000);
+          return;
+        }
       }
-      setPlayerManualBase({ lat: playerMoveTarget.lat, lon: playerMoveTarget.lon });
+      try {
+        window.sessionStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify(base));
+        window.sessionStorage.removeItem(LORD_ORDER_STORAGE_KEY);
+      } catch { /* 저장소가 비활성화되어도 현재 위치는 유지한다. */ }
+      setPlayerManualBase(base);
       setPlayerMoveTarget(null);
     };
-    if (Date.now() >= playerMoveTarget.endsAt) {
-      settle();
-      return;
-    }
-    const id = window.setInterval(() => {
+    const tick = (): void => {
       if (Date.now() >= playerMoveTarget.endsAt) {
-        window.clearInterval(id);
-        settle();
+        void settle();
         return;
       }
       noteMapActivity();
       setPlayerMoveTick((t) => t + 1);
-    }, 500);
-    return () => window.clearInterval(id);
+      timer = window.setTimeout(tick, Math.min(500, playerMoveTarget.endsAt - Date.now()));
+    };
+    tick();
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, [playerMoveTarget]);
   // 플레이어 위치 단일 진실 공급원.
   // - 영주 이동 주문이 있으면 주문 경로를 따라 이동 (부대와 동일한 보간).
@@ -1504,7 +1452,7 @@ export default function CurrentLocationMap({
     };
   }, []);
   const [clusterUnits, setClusterUnits] = useState<ClusterUnit[]>([]);
-  const territoryCastleKey = dialog?.kind === "castle" || dialog?.kind === "manage" ? dialog.castleKey : null;
+  const territoryCastleKey = dialog?.kind === "castle" ? dialog.castleKey : null;
   const openCastle = useCallback((castleKey: string): void => openDialog({ kind: "castle", castleKey }), [openDialog]);
 
   // 영토 색칠용 성 소유 현황 (동 → 소유자). 30초 폴링.
@@ -1633,13 +1581,16 @@ export default function CurrentLocationMap({
   }, [territoryEnabled]);
 
   const ownedDongMap = useMemo(() => new Map<string, TerritoryDongOwner>(
-    regions.map(r => [r.dong, { colorKey: r.id, label: r.name, relation: r.relation }]),
-  ), [regions]);
+    showNationColors ? regions.map(r => [r.dong, { colorKey: r.id, label: r.name, relation: r.relation }]) : [],
+  ), [regions, showNationColors]);
   // 행정경계 레이어 생성 시 최신 소유 현황을 읽기 위한 ref (소유 변경은 setStyle 이펙트가 반영).
   const ownedDongMapRef = useRef(ownedDongMap);
   useLayoutEffect(() => {
     ownedDongMapRef.current = ownedDongMap;
   }, [ownedDongMap]);
+  const joinableCastleKeys = useMemo(() => new Set(territoryCastles
+    .filter(c => showsCastleMembership(c.kind, c.owner, c.mine))
+    .map(c => c.castleKey)), [territoryCastles]);
   // 내가 주인인 성 키 (성 메뉴 "나의 성" 목록용).
   const ownedCastleKeys = useMemo(
     () => territoryCastles.filter((c) => c.mine).map((c) => c.castleKey),
@@ -1678,13 +1629,12 @@ export default function CurrentLocationMap({
     [territoryCastles],
   );
   const [castlePlacement, setCastlePlacement] = useState<CastlePlacement | null>(null);
+  const [builtCastle, setBuiltCastle] = useState<{ name: string; kind: CastlePlacement["kind"]; pending: boolean } | null>(null);
   const [placementBusy, setPlacementBusy] = useState(false);
   const [placementNotice, setPlacementNotice] = useState<{ id: number; message: string } | null>(null);
   const [placementReason, setPlacementReason] = useState<string | null>(null);
   const [myTerritory, setMyTerritory] = useState<{ klass: string; contribution: number } | null>(null);
-  // 영주 부상 해제 시각 (카드 전투 패배). territoryMeNonce를 올리면 /api/territory/me를 다시 읽는다.
   const [lordInjuredUntil, setLordInjuredUntil] = useState<number | null>(null);
-  const [territoryMeNonce, setTerritoryMeNonce] = useState(0);
   const [dongCastleCounts, setDongCastleCounts] = useState<{ lord: number; noble: number } | null>(null);
   const [walkableTick, setWalkableTick] = useState(0);
   const prefetchedWalkableIds = useRef<string[] | null>(null);
@@ -1803,7 +1753,7 @@ export default function CurrentLocationMap({
     return () => {
       cancelled = true;
     };
-  }, [territoryEnabled, territoryMeNonce]);
+  }, [territoryEnabled]);
 
   // 영주 부상 표시: 부상 중이면 body에 lord-injured를 달아 CSS가 내 영주 마커에 부상 애니메이션을 입힌다.
   // 해제 시각이 지나면 자동으로 뗀다.
@@ -1990,9 +1940,9 @@ export default function CurrentLocationMap({
             ? (data as { ok?: unknown; pending?: unknown; code?: unknown })
             : null;
         if (payload?.ok === true) {
+          if (current.home) milestone("castle");
           setCastlePlacement(null);
-          // 새로 지은 성을 지도에 반영한다.
-          window.location.reload();
+          setBuiltCastle({ name: current.name.trim(), kind: current.kind, pending: payload.pending === true });
         } else {
           const code = typeof payload?.code === "string" ? payload.code : "";
           backToPlacement(codeMessage[code] ?? "축성에 실패했습니다. 다시 시도하세요.");
@@ -2006,6 +1956,7 @@ export default function CurrentLocationMap({
       });
   }, [location?.lat, location?.lon, location?.accuracy, playerLocation?.lat, playerLocation?.lon, placementBusy]);
   const [lordSelected, setLordSelected] = useState(false);
+  const [army, setArmy] = useState<ArmyCount | null>(null);
   const [unitMarks, setUnitMarks] = useState<
     { id: string; name: string; lat: number; lon: number; mine: boolean; moving: boolean; selected: boolean; injured?: boolean; ownerId?: string; ownerName?: string; outlawTier?: 1 | 2 | 3; outlawWinRate?: number | null; moveTarget: UnitMoveTargetMark | null }[]
   >([]);
@@ -2042,7 +1993,7 @@ interface UnitMoveAnimation {
   done: boolean;
   lastLon: number;
   img: HTMLElement | null;
-
+  painted?: { marker: Marker; point: Point; time: number };
 }
   const unitLayerRef = useRef<LayerGroup | null>(null);
   const unitMarkerMapRef = useRef<Map<string, Marker>>(new Map());
@@ -2058,7 +2009,7 @@ interface UnitMoveAnimation {
   const unitFacingRef = useRef<Map<string, { lon: number; left: boolean }>>(new Map());
   const [unitMovePath, setUnitMovePath] = useState<Array<{ lat: number; lon: number }> | null>(null);
   // 무법자 이동경로 (클릭 시 빨간 점선).
-  const wildRouteId = markerPanel?.isProximity ? undefined : markerPanel?.wildId;
+  const wildRouteId = markerPanel?.wildId;
   const wildRoutePath = useMemo(() => {
     if (wildRouteId === undefined) return null;
     const mark = unitMarks.find((unit) => unit.id === `neutral-${wildRouteId}`);
@@ -2295,7 +2246,7 @@ interface UnitMoveAnimation {
       return inside;
     };
     let best: string | null = null;
-    for (const feature of adminGeoJson.features) {
+    for (const feature of adminFeaturesInBounds(adminGeoJson, { minLat: lat, maxLat: lat, minLon: lon, maxLon: lon })) {
       const geometry = feature.geometry as { type?: unknown; coordinates?: unknown } | null;
       if (!geometry || (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon")) {
         continue;
@@ -2332,16 +2283,14 @@ interface UnitMoveAnimation {
   // 화면에 보이는 동들의 중립 부대 시드 (동 코드 + 대표 좌표, 12개 상한).
   // 중립성과 동일 조건: 플레이어 20km 이내 동 또는 선택 동만.
   const [wildSeeds, setWildSeeds] = useState<Array<{ dong: string; lat: number; lon: number }>>([]);
-  const [neutralRefreshNonce, setNeutralRefreshNonce] = useState(0);
   const outlawBattleRequest = dialog?.kind === "outlawFormation" ? dialog.request : null;
   const clearOutlawBattleRequest = useCallback(() => closeDialog("outlawFormation"), [closeDialog]);
-  // 「토벌」·「공격」: 공격 거리 밖이면 지휘관이 먼저 다가간다 (TerritoryUI가 처리 후 onAttackReady).
+  // 「토벌」·「공격」: 공격 거리 밖이면 지휘관이 먼저 다가간다 (TerritoryUI가 도착 후 편성 창을 연다).
   const [attackApproach, setAttackApproach] = useState<AttackApproachRequest | null>(null);
   const clearAttackApproach = useCallback(() => setAttackApproach(null), []);
   // 성 공성(오토배틀) 요청 + 전투 후 성 상세 갱신.
   const castleBattleRequest = dialog?.kind === "castleFormation" ? dialog.request : null;
   const clearCastleBattleRequest = useCallback(() => closeDialog("castleFormation"), [closeDialog]);
-  const [castleRefreshNonce, setCastleRefreshNonce] = useState(0);
   useEffect(() => {
     if (!territoryEnabled || !isMapReady || !adminGeoJson || !Array.isArray(adminGeoJson.features) || !playerLocationRef.current) {
       return;
@@ -2375,7 +2324,7 @@ interface UnitMoveAnimation {
       const east = bounds.getEast();
       const seen = new Set<string>();
       const list: Array<{ dong: string; lat: number; lon: number; d: number }> = [];
-      for (const feature of adminGeoJson.features) {
+      for (const feature of adminFeaturesInBounds(adminGeoJson, { minLat: south, maxLat: north, minLon: west, maxLon: east })) {
         const props = feature.properties as Record<string, unknown> | null;
         const raw = props?.["_normCode"] ?? props?.["code"];
         if (typeof raw !== "string" || !raw || seen.has(raw)) {
@@ -2390,9 +2339,6 @@ interface UnitMoveAnimation {
         const seedLat = (minLat + maxLat) / 2;
         const seedLon = (minLon + maxLon) / 2;
         if (raw !== selectedAdminCode && calculateDistance(playerSeedLat, playerSeedLon, seedLat, seedLon) > 20000) {
-          continue;
-        }
-        if (maxLon < west || minLon > east || maxLat < south || minLat > north) {
           continue;
         }
         seen.add(raw);
@@ -2659,96 +2605,11 @@ interface UnitMoveAnimation {
     };
   }, []);
 
-  const [walkingFrameObjectUrls, setWalkingFrameObjectUrls] = useState<string[]>([]);
-  const [fallenAngelFrameObjectUrls, setFallenAngelFrameObjectUrls] = useState<string[]>([]);
-  const [walkingFramesFailed, setWalkingFramesFailed] = useState(false);
-  const [fallenAngelFramesFailed, setFallenAngelFramesFailed] = useState(false);
-  const [isWalkingFramesLoading, setIsWalkingFramesLoading] = useState(true);
-  const [isFallenAngelFramesLoading, setIsFallenAngelFramesLoading] = useState(true);
   const hasSyncedSettingsRef = useRef(false);
   const hasRestoredZoomRef = useRef(false);
   const mapRotationDegRef = useRef(0);
   const updateEdgeIndicatorsRef = useRef<(() => void) | null>(null);
   const lastMapRotationCommitTimeRef = useRef<number | null>(null);
-  // 영주 캐릭터 프레임: 캐릭터별 스프라이트 시트 1장만 받아 프레임으로 잘라 쓴다.
-  useEffect(() => {
-    let isCancelled = false;
-    const controller = new AbortController();
-    const createdObjectUrls: string[] = [];
-
-    const load = async (
-      sheetUrl: string,
-      setUrls: (urls: string[]) => void,
-      setFailed: (failed: boolean) => void,
-      setLoading: (loading: boolean) => void,
-    ): Promise<void> => {
-      try {
-        const urls = await slicePlayerWalkSheet(sheetUrl, controller.signal);
-        if (isCancelled) {
-          urls.forEach((url) => URL.revokeObjectURL(url));
-          return;
-        }
-        createdObjectUrls.push(...urls);
-        setUrls(urls);
-        setFailed(urls.length === 0);
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") {
-          return;
-        }
-        if (!isCancelled) {
-          setUrls([]);
-          setFailed(true);
-        }
-      } finally {
-        if (!isCancelled) {
-          setLoading(false);
-        }
-      }
-    };
-
-    void load(OGRE_WALK_SHEET_URL, setWalkingFrameObjectUrls, setWalkingFramesFailed, setIsWalkingFramesLoading);
-    void load(
-      FALLEN_ANGEL_WALK_SHEET_URL,
-      setFallenAngelFrameObjectUrls,
-      setFallenAngelFramesFailed,
-      setIsFallenAngelFramesLoading,
-    );
-
-    return () => {
-      isCancelled = true;
-      controller.abort();
-      for (const objectUrl of createdObjectUrls) {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-  }, []);
-
-  const walkingFrameUrls = useMemo(() => {
-    return walkingFrameObjectUrls;
-  }, [walkingFrameObjectUrls]);
-
-  const fallenAngelFrameUrls = useMemo(() => {
-    return fallenAngelFrameObjectUrls;
-  }, [fallenAngelFrameObjectUrls]);
-
-  const activePlayerCharacter = useMemo<PlayerCharacter | null>(() => {
-    if (selectedCharacter === "walking") {
-      if (walkingFrameUrls.length > 0) {
-        return "walking";
-      }
-      return walkingFramesFailed ? "fallenAngel" : null;
-    }
-
-    if (selectedCharacter === "fallenAngel") {
-      if (fallenAngelFrameUrls.length > 0) {
-        return "fallenAngel";
-      }
-      return fallenAngelFramesFailed ? "fallenAngel" : null;
-    }
-
-    return selectedCharacter;
-  }, [selectedCharacter, walkingFrameUrls, fallenAngelFrameUrls, walkingFramesFailed, fallenAngelFramesFailed]);
-
   const [neutralPoints, setNeutralPoints] = useState<MapPoint[]>([]);
   const [walkablePointLocations, setWalkablePointLocations] = useState<Map<string, { lat: number; lon: number }>>(
     () => new Map(),
@@ -3057,7 +2918,7 @@ interface UnitMoveAnimation {
   const markerRef = useRef<Marker | null>(null);
   const circleRef = useRef<Circle | null>(null);
   // 기반 타일 레이어 (팬 방향 프리페치용).
-  const baseTileLayersRef = useRef<Array<{ getTileUrl: (coords: { x: number; y: number; z: number }) => string }>>([]);
+  const imageryLayerRef = useRef<import("leaflet").TileLayer | null>(null);
   const pointsLayerRef = useRef<LayerGroup | null>(null);
   const nearbyPlayersLayerRef = useRef<LayerGroup | null>(null);
   const nearbyPlayerMarkerMapRef = useRef<Map<string, NearbyPlayerMarkerEntry>>(new Map());
@@ -3065,9 +2926,9 @@ interface UnitMoveAnimation {
   const leafletRef = useRef<typeof import("leaflet") | null>(null);
   const leafletRotateLoadedRef = useRef(false);
   const adminSelectedRef = useRef<string | null>(null);
-  const adminLeafletLayerRef = useRef<import("leaflet").GeoJSON | null>(null);
-  const adminCanvasRendererRef = useRef<import("leaflet").Canvas | null>(null);
-  const adminCanvasRendererMapRef = useRef<unknown>(null);
+  const adminHoverRef = useRef<string | null>(null);
+  const syncAdminFeaturesRef = useRef<(() => void) | null>(null);
+  const restyleAdminRef = useRef<((codes: Set<string | null>) => void) | null>(null);
   const playerMarkerDisposeRef = useRef<(() => void) | null>(null);
   const playerMarkerCharacterRef = useRef<PlayerCharacter | null>(null);
   const playerMarkerApplyFacingRef = useRef<((facingLeft: boolean) => void) | null>(null);
@@ -3121,7 +2982,7 @@ interface UnitMoveAnimation {
       });
       (globePlayerMarkerRef.current as unknown as { getElement?: () => Element | null })?.getElement?.()?.classList?.toggle?.("lord-selected", lordSelected);
     } catch {}
-  }, [lordSelected, activePlayerCharacter]);
+  }, [lordSelected, selectedCharacter]);
   const globePlayerDisposeRef = useRef<(() => void) | null>(null);
   const globePlayerCharacterRef = useRef<PlayerCharacter | null>(null);
   const globePlayerApplyFacingRef = useRef<((facingLeft: boolean) => void) | null>(null);
@@ -3435,11 +3296,8 @@ interface UnitMoveAnimation {
     return canvas.toDataURL("image/png");
   }, []);
 
-  // 영주 캐릭터: 24프레임 스프라이트 시트를 CSS steps(24)로 재생한다 (globals.css .player-walk-sprite).
-  // 프레임마다 img.src(blob URL)를 바꾸던 방식은 0.09초마다 이미지 요청·디코드가 발생했다.
-  // 프레임 목록(walkingFrameUrls 등)은 로드 완료 여부 판단·글로브 빌보드·선택 썸네일에 계속 쓴다.
-  const createSheetPlayerMarkerElement = useCallback(
-    (sheetUrl: string, framesReady: boolean, label: string): PlayerMarkerVisual => {
+  const createPlayerMarkerElement = useCallback(
+    (character: PlayerCharacter): PlayerMarkerVisual => {
       const size = 66;
       const root = document.createElement("div");
       // 부상 표시 CSS가 영주 마커 상자를 찾는 데 쓴다 (.player-injured / .lord-injured).
@@ -3452,16 +3310,13 @@ interface UnitMoveAnimation {
       const sprite = document.createElement("div");
       sprite.className = "player-walk-sprite";
       sprite.setAttribute("role", "img");
-      sprite.setAttribute("aria-label", label);
+      sprite.setAttribute("aria-label", lordDesign(character).name);
       // 그림자는 기존 img와 같이 인라인으로 둔다 (선택 시 .lord-selected filter보다 우선하던 동작 유지).
       sprite.style.filter = "drop-shadow(0 6px 10px rgba(2, 6, 23, 0.35))";
       sprite.style.transformOrigin = "center";
       sprite.style.transform = "scaleX(1)";
-      if (framesReady) {
-        sprite.style.backgroundImage = `url("${sheetUrl}")`;
-        // 모든 영주 마커가 같은 위상으로 걷도록 전역 시계에 맞춘다.
-        sprite.style.animationDelay = `-${Math.round(performance.now() % PLAYER_WALK_CYCLE_MS)}ms`;
-      }
+      sprite.style.backgroundImage = `url("${lordImage(character, true)}")`;
+      sprite.style.animationDelay = `-${Math.round(performance.now() % PLAYER_WALK_CYCLE_MS)}ms`;
       root.appendChild(sprite);
 
       return {
@@ -3475,33 +3330,6 @@ interface UnitMoveAnimation {
       };
     },
     [],
-  );
-
-  const createWalkingPlayerMarkerElement = useCallback(
-    (): PlayerMarkerVisual =>
-      createSheetPlayerMarkerElement(OGRE_WALK_SHEET_URL, walkingFrameUrls.length > 0, "오크 캐릭터"),
-    [createSheetPlayerMarkerElement, walkingFrameUrls.length],
-  );
-
-  const createFallenAngelPlayerMarkerElement = useCallback(
-    (): PlayerMarkerVisual =>
-      createSheetPlayerMarkerElement(FALLEN_ANGEL_WALK_SHEET_URL, fallenAngelFrameUrls.length > 0, "타락천사 캐릭터"),
-    [createSheetPlayerMarkerElement, fallenAngelFrameUrls.length],
-  );
-
-  const createPlayerMarkerElement = useCallback(
-    (character: PlayerCharacter): PlayerMarkerVisual => {
-      if (character === "walking") {
-        return createWalkingPlayerMarkerElement();
-      }
-
-      if (character === "fallenAngel") {
-        return createFallenAngelPlayerMarkerElement();
-      }
-
-      return createFallenAngelPlayerMarkerElement();
-    },
-    [createFallenAngelPlayerMarkerElement, createWalkingPlayerMarkerElement]
   );
 
   const showMarkerPanel = useCallback((panel: MarkerPanel) => {
@@ -3809,14 +3637,6 @@ interface UnitMoveAnimation {
     return nearbyPlayersLayerRef.current;
   }, []);
 
-  const parseNearbyPlayerCharacter = useCallback((value: unknown): PlayerCharacter => {
-    if (value === "walking" || value === "fallenAngel") {
-      return value;
-    }
-
-    return "fallenAngel";
-  }, []);
-
   const createNearbyPlayerMarkerVisual = useCallback((character: PlayerCharacter) => {
     const L = leafletRef.current;
     if (!L) {
@@ -3916,6 +3736,8 @@ interface UnitMoveAnimation {
       });
       nearbyPlayerMarkerMapRef.current.clear();
       lastLocationWriteRef.current = null;
+      markerBuildRunRef.current++;
+      markerBuildSigRef.current = null;
       pointsLayerRef.current = null;
       markerRef.current = null;
       setIsMapReady(false);
@@ -3996,15 +3818,28 @@ interface UnitMoveAnimation {
           setTileError("지도 타일을 불러오지 못했습니다.");
         };
 
+        // Tiles stay fixed within a zoom level. Composite the level as a whole when panning.
+        const placeTile = ({ tile }: TileEvent): void => {
+          const pos = L.DomUtil.getPosition(tile);
+          tile.style.left = `${pos.x}px`;
+          tile.style.top = `${pos.y}px`;
+          tile.style.transform = "none";
+        };
+        const tilePane = map.getPane("tilePane");
+        const updateTileBlend = (): void => {
+          tilePane?.classList.toggle("satellite-aligned-tiles", !map.getBearing() && Number.isInteger(window.devicePixelRatio));
+        };
+        updateTileBlend();
+        map.on("zoomstart", () => tilePane?.classList.remove("satellite-aligned-tiles"));
+        map.on("rotate zoomend resize", updateTileBlend);
+        satelliteTileLayer.on("tileloadstart", placeTile);
+        labelTileLayer.on("tileloadstart", placeTile);
         satelliteTileLayer.on("tileerror", handleTileError);
         labelTileLayer.on("tileerror", handleTileError);
 
         satelliteTileLayer.addTo(map);
         labelTileLayer.addTo(map);
-        baseTileLayersRef.current = [
-          satelliteTileLayer as unknown as { getTileUrl: (coords: { x: number; y: number; z: number }) => string },
-          labelTileLayer as unknown as { getTileUrl: (coords: { x: number; y: number; z: number }) => string },
-        ];
+        imageryLayerRef.current = satelliteTileLayer;
       }
 
       if (!isMapReady) {
@@ -4018,8 +3853,8 @@ interface UnitMoveAnimation {
         return markerRef.current ? map.getZoom() : DEFAULT_ZOOM_LEVEL;
       })();
       
-      let centerLat = baseLoc.lat;
-      let centerLon = baseLoc.lon;
+      const centerLat = baseLoc.lat;
+      const centerLon = baseLoc.lon;
       
       const previousFollow = satelliteFollowPositionRef.current;
       const isNewMap = previousFollow?.map !== map;
@@ -4057,8 +3892,8 @@ interface UnitMoveAnimation {
         circleRef.current = null;
       }
 
-      let markerLat = baseLoc.lat;
-      let markerLon = baseLoc.lon;
+      const markerLat = baseLoc.lat;
+      const markerLon = baseLoc.lon;
 
       const syncPlayerMarkerFacingDirection = (nextLon: number) => {
         const previousLon = playerMarkerLastLonRef.current;
@@ -4074,10 +3909,16 @@ interface UnitMoveAnimation {
         playerMarkerApplyFacingRef.current?.(playerMarkerFacingLeftRef.current);
       };
 
-      if (!markerRef.current && activePlayerCharacter !== null) {
-        const playerMarker = createPlayerMarkerElement(activePlayerCharacter);
+      if (lordGarrisonCastle) {
+        markerRef.current?.remove();
+        markerRef.current = null;
+        playerMarkerDisposeRef.current?.();
+        playerMarkerDisposeRef.current = null;
+        playerMarkerApplyFacingRef.current = null;
+      } else if (!markerRef.current) {
+        const playerMarker = createPlayerMarkerElement(selectedCharacter);
         playerMarkerDisposeRef.current = playerMarker.dispose;
-        playerMarkerCharacterRef.current = activePlayerCharacter;
+        playerMarkerCharacterRef.current = selectedCharacter;
         playerMarkerApplyFacingRef.current = playerMarker.applyFacingDirection;
 
         const icon = L.divIcon({
@@ -4095,12 +3936,12 @@ interface UnitMoveAnimation {
 
         syncPlayerMarkerFacingDirection(markerLon);
       } else if (markerRef.current) {
-        if (activePlayerCharacter !== null && playerMarkerCharacterRef.current !== activePlayerCharacter) {
+        if (playerMarkerCharacterRef.current !== selectedCharacter) {
           playerMarkerDisposeRef.current?.();
 
-          const playerMarker = createPlayerMarkerElement(activePlayerCharacter);
+          const playerMarker = createPlayerMarkerElement(selectedCharacter);
           playerMarkerDisposeRef.current = playerMarker.dispose;
-          playerMarkerCharacterRef.current = activePlayerCharacter;
+          playerMarkerCharacterRef.current = selectedCharacter;
           playerMarkerApplyFacingRef.current = playerMarker.applyFacingDirection;
 
           const icon = L.divIcon({
@@ -4139,7 +3980,6 @@ interface UnitMoveAnimation {
       isCancelled = true;
     };
   }, [
-    activePlayerCharacter,
     selectedCharacter,
     createPlayerMarkerElement,
     isMapReady,
@@ -4147,6 +3987,7 @@ interface UnitMoveAnimation {
     mapRotationDeg,
     isHeadingUpMode,
     playerMapLabel,
+    lordGarrisonCastle,
     renderablePoiPoints,
     showMarkerPanel,
     mapStyle,
@@ -4519,6 +4360,15 @@ interface UnitMoveAnimation {
     }
     let isCancelled = false;
 
+    if (lordGarrisonCastle) {
+      globePlayerMarkerRef.current?.remove();
+      globePlayerMarkerRef.current = null;
+      globePlayerLabelRef.current = null;
+      globePlayerDisposeRef.current?.();
+      globePlayerDisposeRef.current = null;
+      globePlayerApplyFacingRef.current = null;
+      return;
+    }
     const syncGlobePlayerFacingDirection = (nextLon: number) => {
       const previousLon = globePlayerLastLonRef.current;
 
@@ -4549,9 +4399,8 @@ interface UnitMoveAnimation {
         map.setCenter([center.lon, center.lat]);
       }
       if (
-        activePlayerCharacter !== null &&
         globePlayerCharacterRef.current !== null &&
-        globePlayerCharacterRef.current !== activePlayerCharacter
+        globePlayerCharacterRef.current !== selectedCharacter
       ) {
         globePlayerDisposeRef.current?.();
         globePlayerDisposeRef.current = null;
@@ -4567,14 +4416,14 @@ interface UnitMoveAnimation {
           globePlayerLabelRef.current.textContent = playerMapLabel;
         }
         syncGlobePlayerFacingDirection(center.lon);
-      } else if (activePlayerCharacter !== null) {
-        const playerMarker = createPlayerMarkerElement(activePlayerCharacter);
+      } else {
+        const playerMarker = createPlayerMarkerElement(selectedCharacter);
         if (isCancelled) {
           playerMarker.dispose();
           return;
         }
         globePlayerDisposeRef.current = playerMarker.dispose;
-        globePlayerCharacterRef.current = activePlayerCharacter;
+        globePlayerCharacterRef.current = selectedCharacter;
         globePlayerApplyFacingRef.current = playerMarker.applyFacingDirection;
         const wrapper = document.createElement("div");
         // Same positioning constraint as POI markers above; explicit size keeps
@@ -4614,7 +4463,7 @@ interface UnitMoveAnimation {
     return () => {
       isCancelled = true;
     };
-  }, [mapStyle, isGlobeReady, location, playerLocation, activePlayerCharacter, createPlayerMarkerElement, playerMapLabel]);
+  }, [mapStyle, isGlobeReady, location, playerLocation, selectedCharacter, createPlayerMarkerElement, playerMapLabel, lordGarrisonCastle]);
 
   useEffect(() => {
     return () => {
@@ -4686,49 +4535,41 @@ interface UnitMoveAnimation {
       return null;
     }
 
-    if (activePlayerCharacter === "walking" || activePlayerCharacter === "fallenAngel") {
-      const frames = activePlayerCharacter === "walking" ? walkingFrameUrls : fallenAngelFrameUrls;
-      if (frames.length === 0) {
-        return null;
-      }
-      const src = frames[0];
-      if (!facingLeft) {
-        return src;
-      }
-      const cached = cesiumFlippedImageCacheRef.current.get(src);
-      if (cached) {
-        return cached;
-      }
-      try {
-        const image = await new Promise<HTMLImageElement | null>((resolve) => {
-          const element = new Image();
-          element.onload = () => resolve(element);
-          element.onerror = () => resolve(null);
-          element.src = src;
-        });
-        if (!image) {
-          return src;
-        }
-        const flipCanvas = document.createElement("canvas");
-        flipCanvas.width = image.naturalWidth || 66;
-        flipCanvas.height = image.naturalHeight || 66;
-        const flipCtx = flipCanvas.getContext("2d");
-        if (!flipCtx) {
-          return src;
-        }
-        flipCtx.translate(flipCanvas.width, 0);
-        flipCtx.scale(-1, 1);
-        flipCtx.drawImage(image, 0, 0);
-        const flipped = flipCanvas.toDataURL("image/png");
-        cesiumFlippedImageCacheRef.current.set(src, flipped);
-        return flipped;
-      } catch {
-        return src;
-      }
+    const src = lordImage(selectedCharacter);
+    if (!facingLeft) {
+      return src;
     }
-
-    return null;
-  }, [activePlayerCharacter, walkingFrameUrls, fallenAngelFrameUrls]);
+    const cached = cesiumFlippedImageCacheRef.current.get(src);
+    if (cached) {
+      return cached;
+    }
+    try {
+      const image = await new Promise<HTMLImageElement | null>((resolve) => {
+        const element = new Image();
+        element.onload = () => resolve(element);
+        element.onerror = () => resolve(null);
+        element.src = src;
+      });
+      if (!image) {
+        return src;
+      }
+      const flipCanvas = document.createElement("canvas");
+      flipCanvas.width = image.naturalWidth || 66;
+      flipCanvas.height = image.naturalHeight || 66;
+      const flipCtx = flipCanvas.getContext("2d");
+      if (!flipCtx) {
+        return src;
+      }
+      flipCtx.translate(flipCanvas.width, 0);
+      flipCtx.scale(-1, 1);
+      flipCtx.drawImage(image, 0, 0);
+      const flipped = flipCanvas.toDataURL("image/png");
+      cesiumFlippedImageCacheRef.current.set(src, flipped);
+      return flipped;
+    } catch {
+      return src;
+    }
+  }, [selectedCharacter]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -5199,13 +5040,17 @@ interface UnitMoveAnimation {
     if (!viewer || viewer.isDestroyed()) {
       return;
     }
+    if (lordGarrisonCastle) {
+      if (cesiumPlayerEntityRef.current) viewer.entities.remove(cesiumPlayerEntityRef.current);
+      cesiumPlayerEntityRef.current = null;
+      viewer.scene.requestRender();
+      return;
+    }
     const center = playerLocation;
     if (!center) {
       return;
     }
-    if (activePlayerCharacter === null) {
-      return;
-    }
+
     if (typeof window === "undefined") {
       return;
     }
@@ -5249,19 +5094,18 @@ interface UnitMoveAnimation {
         cesiumPlayerEntityRef.current = null;
       }
       const target = cesiumPlayerEntityRef.current;
-      const isLargeCharacter = activePlayerCharacter === "walking" || activePlayerCharacter === "fallenAngel";
-      const billboardSize = isLargeCharacter ? 66 : 44;
-      const labelOffsetY = isLargeCharacter ? -72 : -50;
+      const billboardSize = 66;
+      const labelOffsetY = -72;
       if (target) {
         if (!playerMoveTarget) target.position = new Cesium.ConstantPositionProperty(position);
         if (target.billboard) {
           target.billboard.image = new Cesium.ConstantProperty(image);
-          (target.billboard as unknown as { width?: unknown; height?: unknown }).width = new Cesium.ConstantProperty(billboardSize) as unknown as any;
-          (target.billboard as unknown as { width?: unknown; height?: unknown }).height = new Cesium.ConstantProperty(billboardSize) as unknown as any;
+          target.billboard.width = new Cesium.ConstantProperty(billboardSize);
+          target.billboard.height = new Cesium.ConstantProperty(billboardSize);
         }
         if (target.label) {
           target.label.text = new Cesium.ConstantProperty(playerMapLabel);
-          (target.label as unknown as { pixelOffset?: unknown }).pixelOffset = new Cesium.ConstantProperty(new Cesium.Cartesian2(0, labelOffsetY)) as unknown as any;
+          target.label.pixelOffset = new Cesium.ConstantProperty(new Cesium.Cartesian2(0, labelOffsetY));
         }
       } else {
         const entity = currentViewer.entities.add({
@@ -5309,7 +5153,7 @@ interface UnitMoveAnimation {
     return () => {
       isCancelled = true;
     };
-  }, [mapStyle, isCesiumReady, location, playerLocation, activePlayerCharacter, playerMapLabel, getCesiumPlayerImageAsync]);
+  }, [mapStyle, isCesiumReady, location, playerLocation, selectedCharacter, playerMapLabel, lordGarrisonCastle, getCesiumPlayerImageAsync]);
 
   // 지도 위치만 매 프레임 보간한다. UI·서버 위치 갱신 주기는 독립적이다.
   useEffect(() => {
@@ -5344,7 +5188,7 @@ interface UnitMoveAnimation {
     };
   }, []);
 
-  const nearbyInfoKeysRef = useRef(new Set<string>());
+  const nearbyNeutralCastleKeysRef = useRef(new Set<string>());
 
   useEffect(() => {
     const isStyleReady =
@@ -5363,114 +5207,18 @@ interface UnitMoveAnimation {
     const playerLat = playerLocation.lat;
     const playerLon = playerLocation.lon;
 
-    const NEUTRAL_PROXIMITY_THRESHOLD_M = 15;
     const nearby = new Set<string>();
     let entered: MarkerPanel | undefined;
-    // 무법자: 플레이어 본체 또는 아군 부대가 15m 이내면 공격 패널 자동 표시.
-    // 마커 좌표는 최대 15초 전이므로 다리 보간으로 현재 위치를 계산한다.
-    const nowMs = Date.now();
-    const livePos = (m: { lat: number; lon: number; moveTarget: UnitMoveTargetMark | null }): { lat: number; lon: number } => {
-      const t = m.moveTarget;
-      if (!t || !Number.isFinite(t.lat) || !Number.isFinite(t.lon)) {
-        return { lat: m.lat, lon: m.lon };
-      }
-      try {
-        const pos = positionAtMoveTarget(
-          {
-            fromLat: t.fromLat,
-            fromLon: t.fromLon,
-            lat: t.lat,
-            lon: t.lon,
-            startedAt: t.startedAt,
-            endsAt: t.endsAt,
-            via: null,
-            path: t.path ?? null,
-          },
-          nowMs,
-        );
-        return { lat: pos.lat, lon: pos.lon };
-      } catch {
-        return { lat: m.lat, lon: m.lon };
-      }
-    };
-    // 무법자 표시 위치: 저장 경로 중 현재 다리 구간을 따라 보간한다.
-    // (구간 기준이므로 전체 경로 매핑 시의 가짜 왕복이 생기지 않는다.)
-    const wildLivePos = (m: { lat: number; lon: number; moveTarget: UnitMoveTargetMark | null }): { lat: number; lon: number } => {
-      const t = m.moveTarget;
-      if (!t || !Number.isFinite(t.lat) || !Number.isFinite(t.lon)) {
-        return { lat: m.lat, lon: m.lon };
-      }
-      try {
-        const sub = neutralLegSubpath(t.fromLat, t.fromLon, t.lat, t.lon, t.path ?? null, t.pathIdx ?? null);
-        const pos = positionAtMoveTarget(
-          {
-            fromLat: t.fromLat,
-            fromLon: t.fromLon,
-            lat: t.lat,
-            lon: t.lon,
-            startedAt: t.startedAt,
-            endsAt: t.endsAt,
-            via: null,
-            path: sub,
-          },
-          // 무법자 다리 시각은 서버 시계 기준이다.
-          serverNow(),
-        );
-        return { lat: pos.lat, lon: pos.lon };
-      } catch {
-        return { lat: m.lat, lon: m.lon };
-      }
-    };
-    for (const mark of unitMarks) {
-      if (!mark.id.startsWith("neutral-")) {
-        continue;
-      }
-      if (!Number.isFinite(mark.lat) || !Number.isFinite(mark.lon)) {
-        continue;
-      }
-      const wildId = Number.parseInt(mark.id.slice("neutral-".length), 10);
-      if (!Number.isFinite(wildId)) {
-        continue;
-      }
-      const wildPos = wildLivePos(mark);
-      const playerNear =
-        calculateDistance(playerLat, playerLon, wildPos.lat, wildPos.lon) <= WILD_ATTACK_RANGE_M;
-      const unitNear =
-        !playerNear &&
-        unitMarks.some((m) => {
-          if (!m.mine || !Number.isFinite(m.lat) || !Number.isFinite(m.lon)) {
-            return false;
-          }
-          const p = livePos(m);
-          return calculateDistance(p.lat, p.lon, wildPos.lat, wildPos.lon) <= WILD_ATTACK_RANGE_M;
-        });
-      if (playerNear || unitNear) {
-        const proxDist = Math.max(0, Math.round(calculateDistance(playerLat, playerLon, wildPos.lat, wildPos.lon)));
-        const key = `wild:${wildId}`;
-        nearby.add(key);
-        if (entered || nearbyInfoKeysRef.current.has(key)) continue;
-        const name = `${OUTLAW_TIER_LABEL[outlawTierForId(wildId)]} #${wildId}`;
-        entered = {
-          title: name,
-          lines: [`이름: ${name}`, ...outlawTierLines(wildId, mark.outlawWinRate), "상태: 배회 중", `거리: 약 ${proxDist}m (플레이어)`],
-          wildId,
-          lat: wildPos.lat,
-          lon: wildPos.lon,
-          isProximity: true,
-        };
-      }
-    }
-
-    // 중립성: 15m 이내면 정보 패널 자동 표시 (성은 근접 패널을 띄우지 않는다).
+    // 산적 산채에 접근했을 때만 자동으로 정보를 연다.
     for (const point of renderablePoiPoints) {
-      if (!isNeutralEventKey(point.eventKey)) {
+      const key = point.eventKey;
+      if (!key || !isNeutralEventKey(key)) {
         continue;
       }
       const distance = calculateDistance(playerLat, playerLon, point.lat, point.lon);
-      if (distance <= NEUTRAL_PROXIMITY_THRESHOLD_M) {
-        const key = `castle:${point.eventKey}`;
+      if (distance <= NEUTRAL_RANGE_RADIUS_M) {
         nearby.add(key);
-        if (entered || nearbyInfoKeysRef.current.has(key)) continue;
+        if (entered || nearbyNeutralCastleKeysRef.current.has(key)) continue;
         entered = {
           ...buildNeutralPanel(point.label, point.eventKey, point.lat, point.lon),
           isProximity: true,
@@ -5478,16 +5226,13 @@ interface UnitMoveAnimation {
       }
     }
 
-    nearbyInfoKeysRef.current = nearby;
+    nearbyNeutralCastleKeysRef.current = nearby;
     if (entered) {
       showMarkerPanel(entered);
-    } else if (markerPanel?.isProximity) {
-      const key = markerPanel.wildId !== undefined ? `wild:${markerPanel.wildId}` : `castle:${markerPanel.eventKey}`;
-      if (!nearby.has(key)) {
-        setDialog((current) => current?.kind === "marker" && current.panel === markerPanel ? null : current);
-      }
+    } else if (markerPanel?.isProximity && !nearby.has(markerPanel.eventKey ?? "")) {
+      setDialog((current) => current?.kind === "marker" && current.panel === markerPanel ? null : current);
     }
-  }, [location, isMapReady, isGlobeReady, isCesiumReady, mapStyle, renderablePoiPoints, unitMarks, playerLocation, markerPanel, showMarkerPanel, territoryEnabled, territoryStart]);
+  }, [isMapReady, isGlobeReady, isCesiumReady, mapStyle, renderablePoiPoints, playerLocation, markerPanel, showMarkerPanel, territoryEnabled, territoryStart]);
 
   // ---- 영토전 도보 가능 영역: 현재 동 + 인접 동 + 선택 동 로드 ----
   useEffect(() => {
@@ -5619,7 +5364,7 @@ interface UnitMoveAnimation {
     const L = leafletRef.current;
     const map = mapInstanceRef.current;
     if (!showWalkable || !walkableSurface || mapStyle !== "satellite" || !isMapReady || !L || !map) return;
-    const renderer = L.svg({ padding: 0.35 });
+    const renderer = createRoadRenderer(L, map);
     const roads = L.geoJSON(walkableSurface, {
       interactive: false,
       style: {
@@ -5702,113 +5447,74 @@ interface UnitMoveAnimation {
     };
   }, [showWalkable, walkableSurface, mapStyle, isCesiumReady]);
 
-  // 기반 타일 링 프리페치: 이동이 끝난 idle에 다음 팬 방향 1링을 미리 받아둔다.
-  // (Leaflet keepBuffer는 2링으로 줄였고, 그 바깥 1링을 여기서 데워 회색 셀을 줄인다.)
+  // Warm the immediately adjacent imagery only after the viewport settles.
   useEffect(() => {
-    if (mapStyle !== "satellite" || !isMapReady || !mapInstanceRef.current) {
-      return;
-    }
     const map = mapInstanceRef.current;
-    let cancelled = false;
-    let idleHandle: number | null = null;
-    const prefetchRing = (): void => {
-      idleHandle = null;
-      if (cancelled || typeof document === "undefined" || document.hidden) {
-        return;
+    if (mapStyle !== "satellite" || !isMapReady || !map) return;
+    const warmed = new Set<string>();
+    let timer = 0;
+    let idle = 0;
+    let pending: string[] = [];
+    const cancel = (): void => {
+      window.clearTimeout(timer);
+      if (idle) window.cancelIdleCallback(idle);
+      idle = 0;
+      pending = [];
+    };
+    const warmBatch = (): void => {
+      idle = 0;
+      if (document.hidden) return;
+      for (const url of pending.splice(0, 4)) {
+        const image = new Image();
+        image.decoding = "async";
+        image.fetchPriority = "low";
+        image.src = url;
+        warmed.add(url);
       }
-      try {
-        const layers = baseTileLayersRef.current;
-        if (layers.length === 0) {
-          return;
+      if (warmed.size > 256) {
+        for (const url of warmed) {
+          warmed.delete(url);
+          if (warmed.size <= 192) break;
         }
-        const zoom = map.getZoom();
-        const bounds = map.getPixelBounds();
-        const TILE = 256;
-        const minX = bounds.min?.x ?? 0;
-        const maxX = bounds.max?.x ?? 0;
-        const minY = bounds.min?.y ?? 0;
-        const maxY = bounds.max?.y ?? 0;
-        const minTx = Math.floor(minX / TILE);
-        const maxTx = Math.floor(maxX / TILE);
-        const minTy = Math.floor(minY / TILE);
-        const maxTy = Math.floor(maxY / TILE);
-        const maxTile = 2 ** zoom - 1;
-        const ring: Array<{ x: number; y: number; z: number }> = [];
-        // 바깥 1링만 (Leaflet 버퍼와 겹치지 않게).
-        for (let x = minTx - 3; x <= maxTx + 3; x += 1) {
-          for (const y of [minTy - 3, maxTy + 3]) {
-            if (y >= 0 && y <= maxTile) {
-              ring.push({ x, y, z: zoom });
-            }
-          }
-        }
-        for (let y = minTy - 2; y <= maxTy + 2; y += 1) {
-          if (y < 0 || y > maxTile) {
-            continue;
-          }
-          for (const x of [minTx - 3, maxTx + 3]) {
-            ring.push({ x, y, z: zoom });
-          }
-        }
-        const urls: string[] = [];
-        for (const layer of layers) {
-          for (const coords of ring) {
-            if (urls.length >= 48) {
-              break;
-            }
-            try {
-              urls.push(layer.getTileUrl(coords));
-            } catch {
-              // 타일 URL 생성 실패는 건너뛴다.
-            }
-          }
-          if (urls.length >= 48) {
-            break;
-          }
-        }
-        for (const url of urls) {
-          try {
-            const img = new Image();
-            img.decoding = "async";
-            img.src = url;
-          } catch {
-            // 프리페치 실패는 무시한다 (Leaflet이 정식으로 다시 받는다).
-          }
-        }
-      } catch {
-        // bounds 계산 실패는 무시한다.
       }
+      if (pending.length) timer = window.setTimeout(queueIdle, 150);
+    };
+    const queueIdle = (): void => {
+      if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(warmBatch);
+      else warmBatch();
     };
     const schedule = (): void => {
-      if (cancelled || typeof window === "undefined") {
-        return;
-      }
-      const ric = (
-        window as unknown as {
-          requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-          cancelIdleCallback?: (id: number) => void;
+      cancel();
+      timer = window.setTimeout(() => {
+        const imagery = imageryLayerRef.current;
+        const L = leafletRef.current;
+        if (!L || !imagery || document.hidden || !isLeafletMapLoaded(map)) return;
+        const bounds = map.getPixelBounds();
+        if (!bounds.min || !bounds.max) return;
+        const z = map.getZoom();
+        const limit = 2 ** z;
+        const left = Math.floor(bounds.min.x / 256) - 1;
+        const right = Math.floor(bounds.max.x / 256) + 1;
+        const top = Math.floor(bounds.min.y / 256) - 1;
+        const bottom = Math.floor(bounds.max.y / 256) + 1;
+        for (let x = left; x <= right; x++) {
+          for (let y = Math.max(0, top); y <= Math.min(limit - 1, bottom); y++) {
+            if (x !== left && x !== right && y !== top && y !== bottom) continue;
+            const coords = L.point(((x % limit) + limit) % limit, y);
+            const url = imagery.getTileUrl(Object.assign(coords, { z }));
+            if (!warmed.has(url)) pending.push(url);
+          }
         }
-      ).requestIdleCallback;
-      if (typeof ric === "function") {
-        if (idleHandle !== null) {
-          try {
-            (
-              window as unknown as { cancelIdleCallback?: (id: number) => void }
-            ).cancelIdleCallback?.(idleHandle);
-          } catch {}
-        }
-        idleHandle = ric.call(window, prefetchRing, { timeout: 5000 });
-      } else {
-        window.setTimeout(prefetchRing, 1000);
-      }
+        if (pending.length) queueIdle();
+      }, 650);
     };
+    map.on("movestart zoomstart", cancel);
     map.on("moveend", schedule);
     schedule();
     return () => {
-      cancelled = true;
-      try {
-        map.off("moveend", schedule);
-      } catch {}
+      cancel();
+      map.off("movestart zoomstart", cancel);
+      map.off("moveend", schedule);
     };
   }, [mapStyle, isMapReady]);
 
@@ -5951,6 +5657,27 @@ interface UnitMoveAnimation {
       pointById.set(point.id, point);
     }
 
+    const edgeClusters = clusterUnits.flatMap(cluster => {
+      const candidates = cluster.id.split("-").flatMap(id => {
+        const poi = pointById.get(Number.parseInt(id, 10));
+        return poi ? [poi] : [];
+      });
+      if (!candidates.length) return [];
+      let lat = 0;
+      let lon = 0;
+      let nearest = Infinity;
+      for (const point of candidates) {
+        lat += point.lat;
+        lon += point.lon;
+        if (playerLocation) nearest = Math.min(nearest, calculateDistance(playerLocation.lat, playerLocation.lon, point.lat, point.lon));
+      }
+      return [{
+        lat: lat / candidates.length, lon: lon / candidates.length, count: candidates.length,
+        id: candidates.map(point => point.id).sort((a, b) => a - b).join("-"),
+        nearestDistanceMeters: Number.isFinite(nearest) ? nearest : null,
+      }];
+    });
+
     const updateEdgeIndicators = () => {
       // 지도 중심·줌이 정해지기 전에는 좌표 변환이 예외를 던진다 ("Set map center and zoom first").
       if (!isLeafletMapLoaded(map)) {
@@ -5967,37 +5694,9 @@ interface UnitMoveAnimation {
       const minY = padding;
       const maxY = Math.max(minY + 1, height - padding - bottomReserved);
 
-       const playerReference = playerLocation;
-
       const nextIndicators: EdgeIndicator[] = [];
-
-      for (const cluster of clusterUnits) {
-        const candidateIds = cluster.id
-          .split("-")
-          .map((value) => Number.parseInt(value, 10))
-          .filter(Number.isFinite);
-
-        const indicatorCandidates: MapPoint[] = [];
-        for (const pointId of candidateIds) {
-          const candidate = pointById.get(pointId);
-          if (!candidate) {
-            continue;
-          }
-          indicatorCandidates.push(candidate);
-        }
-
-        if (indicatorCandidates.length === 0) {
-          continue;
-        }
-
-        const representativeLat =
-          indicatorCandidates.reduce((sum, candidate) => sum + candidate.lat, 0) /
-          indicatorCandidates.length;
-        const representativeLon =
-          indicatorCandidates.reduce((sum, candidate) => sum + candidate.lon, 0) /
-          indicatorCandidates.length;
-
-        const point = map.latLngToContainerPoint([representativeLat, representativeLon]);
+      for (const cluster of edgeClusters) {
+        const point = map.latLngToContainerPoint([cluster.lat, cluster.lon]);
         const isInside = point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height;
         if (isInside) {
           continue;
@@ -6013,40 +5712,13 @@ interface UnitMoveAnimation {
           continue;
         }
 
-        let nearestDistanceMeters: number | null = null;
-        if (playerReference) {
-          for (const candidate of indicatorCandidates) {
-            const distance = calculateDistance(
-              playerReference.lat,
-              playerReference.lon,
-              candidate.lat,
-              candidate.lon
-            );
-
-            nearestDistanceMeters =
-              nearestDistanceMeters === null ? distance : Math.min(nearestDistanceMeters, distance);
-          }
-
-          if (nearestDistanceMeters === null) {
-            nearestDistanceMeters = calculateDistance(
-              playerReference.lat,
-              playerReference.lon,
-              representativeLat,
-              representativeLon
-            );
-          }
-        }
-
         nextIndicators.push({
-          id: indicatorCandidates
-            .map((candidate) => candidate.id)
-            .sort((a, b) => a - b)
-            .join("-"),
+          id: cluster.id,
           left: projected.left,
           top: projected.top,
           angle: projected.angle,
-          count: indicatorCandidates.length,
-          nearestDistanceMeters,
+          count: cluster.count,
+          nearestDistanceMeters: cluster.nearestDistanceMeters,
         });
       }
 
@@ -6413,7 +6085,7 @@ interface UnitMoveAnimation {
           }
 
           const position: [number, number] = [player.lat, player.lon];
-          const selectedCharacter = parseNearbyPlayerCharacter(player.selectedCharacter);
+          const selectedCharacter = parsePlayerCharacter(player.selectedCharacter);
           const existing = markerMap.get(player.userId);
           if (existing && existing.selectedCharacter !== selectedCharacter) {
             existing.marker.remove();
@@ -6494,7 +6166,7 @@ interface UnitMoveAnimation {
       });
       markerMap.clear();
     };
-  }, [createNearbyPlayerMarkerVisual, ensureNearbyPlayerLayer, isMapReady, parseNearbyPlayerCharacter]);
+  }, [createNearbyPlayerMarkerVisual, ensureNearbyPlayerLayer, isMapReady]);
 
   const getTerritoryCenter = useCallback((): { lat: number; lon: number } | null => {
     try {
@@ -6525,28 +6197,6 @@ interface UnitMoveAnimation {
     }
     return { lat: current.lat, lon: current.lon };
   }, []);
-  // 공격 거리 안에 들어왔다: 영주가 선두면 서버 위치 판정을 위해 현재 위치를 바로 기록한 뒤 편성 창을 연다.
-  const handleAttackReady = useCallback(
-    (target: OutlawBattleRequest["target"], leadId: string): void => {
-      const open = (): void => {
-        openDialog({ kind: "outlawFormation", request: { target, nonce: Date.now(), leadId } });
-      };
-      const pos = leadId === "lord" ? getPlayerLocation() : null;
-      if (!pos) {
-        open();
-        return;
-      }
-      void fetch("/api/player-location", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lat: pos.lat, lon: pos.lon, source: "gps", accuracy: null }),
-      })
-        .catch(() => undefined)
-        .finally(open);
-    },
-    [getPlayerLocation, openDialog],
-  );
-
   // 추적 대상(무법자·남의 부대·남의 영주)의 현재 위치. 이동 중이면 애니메이션과 같은 수식으로 계산한다
   // (화면 밖 마커는 위치 갱신을 건너뛰므로 마커 좌표만 믿지 않는다).
   const getTrackTargetPosition = useCallback((targetId: string): { lat: number; lon: number } | null => {
@@ -6982,6 +6632,7 @@ interface UnitMoveAnimation {
         unitFacingRef.current.delete(id);
       }
     }
+    wakeUnitMotion.current?.();
     if (removedOutlaws.length > 0 && isMapPerfEnabled()) {
       console.log(
         `[perf] outlaw removed=${removedOutlaws.length} marks=${unitMarks.length} zoom=${zoomLevel} ids=${removedOutlaws.slice(0, 5).join(",")}`,
@@ -7053,59 +6704,45 @@ interface UnitMoveAnimation {
     if (!territoryEnabled || !isMapReady) {
       return;
     }
+    const map = mapInstanceRef.current;
+    if (!map) return;
     let running = true;
     let raf = 0;
+    let panning = false;
+    let lastTick = -Infinity;
+    const onDrag = (): void => { panning = true; };
+    const onMoveEnd = (): void => { panning = false; };
+    map.on("dragstart", onDrag);
+    map.on("moveend", onMoveEnd);
     const start = (): void => {
       if (running && !raf) raf = window.requestAnimationFrame(tick);
     };
-    const tick = (): void => {
-      if (!running) {
+    const tick = (time: number): void => {
+      raf = 0;
+      if (!running || !isLeafletMapLoaded(map)) return;
+      if (panning && time - lastTick < 1000 / 30 - 1) {
+        start();
         return;
       }
-      const anims = unitMoveAnimationsRef.current;
-      raf = 0;
+      lastTick = time;
       let hasWork = false;
-      for (const anim of anims.values()) {
-        if (!anim.done) {
-          hasWork = true;
-          break;
-        }
-      }
-      if (!hasWork) return;
-      const map = mapInstanceRef.current;
-      let viewW = 0;
-      let viewH = 0;
-      if (map) {
-        try {
-          const size = map.getSize();
-          viewW = size.x;
-          viewH = size.y;
-        } catch {
-          viewW = 0;
-          viewH = 0;
-        }
-      }
-      // 화면 밖 판정 여유 (화면 크기의 절반).
-      const padX = viewW * 0.5;
-      const padY = viewH * 0.5;
-      for (const [id, anim] of anims) {
-        if (anim.done) {
-          continue;
-        }
+      const viewport = map.getBounds().pad(0.15);
+      const now = Date.now();
+      const neutralNow = serverNow();
+      for (const [id, anim] of unitMoveAnimationsRef.current) {
+        if (anim.done) continue;
         const marker = unitMarkerMapRef.current.get(id);
-        if (!marker) {
-          continue;
-        }
-        // 서버 권위 위치와 동일한 수식 (등속 폴리선 보간).
-        const pos = positionAtMoveTarget(
-          anim.target,
-          // 무법자 다리 시각은 서버 시계 기준 (기기 시계 오차로 앞서 걷다 되돌아가는 현상 방지).
-          id.startsWith("neutral-") ? serverNow() : Date.now(),
-        );
-        if (map) {
-          const point = map.latLngToContainerPoint([pos.lat, pos.lon]);
-          const visible = point.x >= -padX && point.x <= viewW + padX && point.y >= -padY && point.y <= viewH + padY;
-          if (visible || pos.arrived) moveLeafletSprite(map, marker, pos.lat, pos.lon);
+        if (!marker) continue;
+        const pos = positionAtMoveTarget(anim.target, id.startsWith("neutral-") ? neutralNow : now);
+        hasWork ||= !pos.arrived;
+        // Share the geographic viewport across the batch. Move stale markers out of view too.
+        if (!pos.arrived && !viewport.contains([pos.lat, pos.lon]) && !viewport.contains(marker.getLatLng())) continue;
+        const point = map.project([pos.lat, pos.lon]);
+        const prev = anim.painted;
+        if (pos.arrived || !prev || prev.marker !== marker || time - prev.time >= 200 ||
+          Math.abs(point.x - prev.point.x) >= 0.25 || Math.abs(point.y - prev.point.y) >= 0.25) {
+          moveLeafletSprite(map, marker, pos.lat, pos.lon, point);
+          anim.painted = { marker, point, time };
         }
         // 마커 엘리먼트는 재생성 전까지 동일하므로 스프라이트를 캐시해 매 프레임 querySelector를 피한다.
         let img = anim.img;
@@ -7141,12 +6778,16 @@ interface UnitMoveAnimation {
           }
         }
       }
-      raf = window.requestAnimationFrame(tick);
+      if (hasWork) start();
     };
     wakeUnitMotion.current = start;
+    map.on("load", start);
     start();
     return () => {
       running = false;
+      map.off("load", start);
+      map.off("dragstart", onDrag);
+      map.off("moveend", onMoveEnd);
       window.cancelAnimationFrame(raf);
       wakeUnitMotion.current = null;
     };
@@ -7413,6 +7054,51 @@ const isMapPerfEnabled = (): boolean => {
   }, [territoryEnabled, isMapReady, aimOriginLat, aimOriginLon, findTrackTargetAtCenter]);
 
   // ── 영주성 내정: 자원지 마커 + 일꾼 부대 ──
+  const [marches, setMarches] = useState<Array<LordReinforcement & { id: number }>>([]);
+  const marchSequence = useRef(0);
+  const getMarchTarget = useCallback(() => playerMoveTarget
+    ? positionAtMoveTarget(playerMoveTarget, Date.now())
+    : getPlayerLocation(), [playerMoveTarget, getPlayerLocation]);
+  const projectMarch = useCallback(({ lat, lon }: LordReinforcement["origin"]) => {
+    if (mapStyle === "globe") return globeMapRef.current?.project([lon, lat]) ?? null;
+    if (mapStyle === "cesium") {
+      const viewer = cesiumViewerRef.current;
+      const lib = (window as Window & { Cesium?: typeof import("cesium") }).Cesium;
+      if (!lib || !viewer || viewer.isDestroyed()) return null;
+      return viewer.scene.cartesianToCanvasCoordinates(lib.Cartesian3.fromDegrees(lon, lat)) ?? null;
+    }
+    return mapInstanceRef.current?.latLngToContainerPoint([lat, lon]) ?? null;
+  }, [mapStyle]);
+  const startReinforcement = (receipt: LordReinforcement): void => {
+    const march = { ...receipt, id: ++marchSequence.current };
+    setMarches(active => [...active, march]);
+    const lord = getMarchTarget();
+    const home = march.origin;
+    if (!lord || (isTerritoryVisible(home.lat, home.lon) && isTerritoryVisible(lord.lat, lord.lon))) return;
+    if (cityDistanceM(home, lord) < 20) {
+      panTerritoryTo(lord.lat, lord.lon);
+      return;
+    }
+    if (mapStyle === "satellite") {
+      const map = mapInstanceRef.current;
+      map?.fitBounds([[home.lat, home.lon], [lord.lat, lord.lon]], { padding: [55, 65], maxZoom: map.getZoom() });
+    } else if (mapStyle === "globe") {
+      const globe = globeMapRef.current;
+      globe?.fitBounds([[Math.min(home.lon, lord.lon), Math.min(home.lat, lord.lat)],
+        [Math.max(home.lon, lord.lon), Math.max(home.lat, lord.lat)]], { padding: 60, maxZoom: globe.getZoom(), duration: 400 });
+    } else {
+      const viewer = cesiumViewerRef.current;
+      const lib = (window as Window & { Cesium?: typeof import("cesium") }).Cesium;
+      if (viewer && !viewer.isDestroyed() && lib) {
+        viewer.camera.flyTo({ destination: lib.Rectangle.fromDegrees(Math.min(home.lon, lord.lon) - 0.0005,
+          Math.min(home.lat, lord.lat) - 0.0005, Math.max(home.lon, lord.lon) + 0.0005, Math.max(home.lat, lord.lat) + 0.0005), duration: 0.4 });
+      }
+    }
+  };
+  const finishReinforcement = useCallback((id: number): void => {
+    setMarches(active => active.filter(march => march.id !== id));
+  }, []);
+
   const [cityForMap, setCityForMap] = useState<CityViewData | null>(null);
   const cityForMapRef = useRef<CityViewData | null>(null);
   useEffect(() => {
@@ -7452,10 +7138,11 @@ const isMapPerfEnabled = (): boolean => {
     const overlay = cesiumHtmlOverlayRef.current;
     if (!(map && L) && !(globe && GlobeMarker) && !(viewer && overlay)) return;
     const cesiumMarkers = cesiumFieldMarkersRef.current;
-    const removers: Array<() => void> = [];
+    const markers = new Map<string, { signature: string; remove: () => void }>();
     let revision = 0;
     const clear = (): void => {
-      for (const remove of removers.splice(0)) remove();
+      for (const entry of markers.values()) entry.remove();
+      markers.clear();
     };
     const resourcePanel = (node: ResourceNode, label: string, remain: number, busy: boolean): MarkerPanel => {
       const c = cityForMapRef.current;
@@ -7467,7 +7154,7 @@ const isMapPerfEnabled = (): boolean => {
         const travelMin = dist / workerSpeedMps(c.state) / 60;
         const gatherMin = load / gatherRatePerSec(c.state) / 60;
         lines.push(`영주성에서 ${(dist / 1000).toFixed(1)}km${dist > 4000 ? " (4km 초과: 보낼 수 없음)" : ""}`);
-        lines.push(`일꾼 1회: ${Math.floor(load).toLocaleString("ko-KR")} 운반 · 왕복 약 ${Math.ceil(travelMin * 2 * 1.3)}분(길 따라) + 채집 ${Math.ceil(gatherMin)}분`);
+        lines.push(`일꾼 1회: ${Math.floor(load).toLocaleString("ko-KR")} 운반 · 성 출발 기준 왕복 약 ${Math.ceil(travelMin * 2 * 1.3)}분(길 따라) + 채집 ${Math.ceil(gatherMin)}분`);
       } else {
         lines.push("영주성을 세우면 일꾼을 보낼 수 있습니다.");
       }
@@ -7509,7 +7196,13 @@ const isMapPerfEnabled = (): boolean => {
         return;
       }
       if (version !== revision) return;
-      clear();
+      const visibleIds = new Set(nodes.map(node => node.id));
+      for (const [id, entry] of markers) {
+        if (!visibleIds.has(id)) {
+          entry.remove();
+          markers.delete(id);
+        }
+      }
       const city = cityForMapRef.current;
       const used = city?.state.nodeUsed ?? {};
       const working = new Set((city?.state.gathers ?? []).filter(g => !g.nodeId.startsWith("bank:") || (!g.recalled && g.doneAt > serverNow())).map(g => g.nodeId));
@@ -7521,6 +7214,11 @@ const isMapPerfEnabled = (): boolean => {
         const label = node.mine ? "금광" : `${RESOURCE_LABEL[node.kind]} Lv.${node.level}`;
         if (node.mine?.respawnAt) nextRespawn = Math.min(nextRespawn, node.mine.respawnAt);
         if (node.mine) bankPanels.set(node.id, resourcePanel(node, label, remain, busy));
+        const captionText = node.mine?.respawnAt ? `금광 · 재생성 ${Math.max(1, Math.ceil((node.mine.respawnAt - serverNow()) / 60000))}분` : label;
+        const signature = JSON.stringify([node, remain, busy, captionText]);
+        const previous = markers.get(node.id);
+        if (previous?.signature === signature) continue;
+        previous?.remove();
         const shell = document.createElement("div");
         shell.className = "resource-site" + (map ? " map-rotation-upright" : "");
         const button = document.createElement("button");
@@ -7534,7 +7232,7 @@ const isMapPerfEnabled = (): boolean => {
         image.draggable = false;
         const caption = document.createElement("span");
         caption.className = "res-node__label";
-        caption.textContent = node.mine?.respawnAt ? `금광 · 재생성 ${Math.max(1, Math.ceil((node.mine.respawnAt - serverNow()) / 60000))}분` : label;
+        caption.textContent = captionText;
         button.append(image, caption);
         button.onclick = (event): void => {
           event.stopPropagation();
@@ -7544,10 +7242,10 @@ const isMapPerfEnabled = (): boolean => {
         if (map && L) {
           const icon = L.divIcon({ className: "map-resource-node", html: shell, iconSize: [76, 56], iconAnchor: [38, 56] });
           const marker = L.marker([node.lat, node.lon], { icon, keyboard: false }).addTo(map);
-          removers.push(() => marker.remove());
+          markers.set(node.id, { signature, remove: () => marker.remove() });
         } else if (globe && GlobeMarker) {
           const marker = new GlobeMarker({ element: shell, anchor: "bottom" }).setLngLat([node.lon, node.lat]).addTo(globe);
-          removers.push(() => marker.remove());
+          markers.set(node.id, { signature, remove: () => marker.remove() });
         } else if (overlay) {
           shell.style.position = "absolute";
           shell.style.transform = "translate(-50%, -100%)";
@@ -7555,7 +7253,7 @@ const isMapPerfEnabled = (): boolean => {
           const entry = { element: shell, lon: node.lon, lat: node.lat };
           overlay.append(shell);
           cesiumMarkers.add(entry);
-          removers.push(() => { cesiumMarkers.delete(entry); shell.remove(); });
+          markers.set(node.id, { signature, remove: () => { cesiumMarkers.delete(entry); shell.remove(); } });
         }
       }
       setDialog(current => {
@@ -7628,7 +7326,7 @@ const isMapPerfEnabled = (): boolean => {
         shell.classList.add("map-rotation-upright");
         const icon = L.divIcon({ className: "map-gather-worker", html: shell, iconSize: [80, 70], iconAnchor: [40, 50] });
         const marker = L.marker([p.lat, p.lon], { icon, interactive: false, keyboard: false, zIndexOffset: 100 }).addTo(map);
-        const line: Array<[number, number]> = g.path && g.path.length >= 2 ? g.path : [[g.fromLat, g.fromLon], [g.lat, g.lon]];
+        const line = workerPath(g, true);
         const route = owner === null
           ? L.polyline(line, { color: color[g.kind], weight: 2.5, dashArray: "4 6", opacity: 0.85, interactive: false }).addTo(map)
           : null;
@@ -7720,13 +7418,16 @@ const isMapPerfEnabled = (): boolean => {
       workers.forEach((worker) => worker.remove());
     };
   }, [territoryEnabled, mapStyle, isMapReady, isGlobeReady, isCesiumReady, cityForMap, visibleWorkers, selectedWorker, openDialog]);
-  const sendWorkers = useCallback(async (panel: MarkerPanel): Promise<void> => {
+  const sendWorkers = useCallback(async (panel: MarkerPanel, worker?: GatherWorker): Promise<void> => {
     const nodeId = panel.resourceNodeId;
     if (!nodeId) return;
-    const r = await cityAction({ type: "gather", nodeId });
+    const r = await cityAction({ type: "gather", nodeId, worker });
     setPlacementNotice({ id: Date.now(), message: r.ok ? "일꾼 부대를 보냈습니다." : r.message });
     if (r.ok) {
+      milestone("gather");
       setDialog((current) => current?.kind === "marker" && current.panel.resourceNodeId === nodeId ? null : current);
+    } else if (r.code === "changed" || r.code === "parties") {
+      void fetchCity();
     }
   }, []);
 
@@ -7810,6 +7511,26 @@ const isMapPerfEnabled = (): boolean => {
     L.marker([unitMoveDestination.lat, unitMoveDestination.lon], { icon, interactive: false }).addTo(layer);
   }, [territoryEnabled, isMapReady, unitMoveDestination]);
 
+  const [poiViewport, setPoiViewport] = useState<import("leaflet").LatLngBounds | null>(null);
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !isMapReady || mapStyle !== "satellite") return;
+    let margin: import("leaflet").LatLngBounds | undefined;
+    let previousZoom = -1;
+    const sync = (): void => {
+      if (!isLeafletMapLoaded(map)) return;
+      const bounds = map.getBounds();
+      const zoom = map.getZoom();
+      if (previousZoom === zoom && margin?.contains(bounds)) return;
+      previousZoom = zoom;
+      margin = bounds.pad(0.3);
+      setPoiViewport(bounds.pad(0.7));
+    };
+    sync();
+    map.on("move zoomend rotate resize", sync);
+    return () => { map.off("move zoomend rotate resize", sync); };
+  }, [isMapReady, mapStyle]);
+
   useEffect(() => {
     // console.log("[CurrentLocationMap] marker effect start", {
     //   isMapReady,
@@ -7841,10 +7562,11 @@ const isMapPerfEnabled = (): boolean => {
     // (콜백 identity 변경 등으로 이펙트가 3연타되던 것을 스킵 — clearLayers+191개 재생성이 블로킹 주범)
     // 줌을 제외한 입력 서명. 이것이 바뀌면 전체 재빌드, 줌만 바뀌면 마커 단위로 비교한다.
     const baseSig = `${territoryEnabled}|${markerPoiPoints.map((p) => `${p.id}:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(";")}|d:${[...castleDamagedKeys].sort().join(",")}|c:${[...castleKindMap.entries()].map(([k, v]) => `${k}=${v.kind}.${v.tier}`).join(",")}`;
-    const buildSig = `${zoomLevel}|${baseSig}`;
+    if (!poiViewport) return;
+    const buildSig = `${zoomLevel}|${baseSig}|${poiViewport.toBBoxString()}`;
     if (
       markerBuildSigRef.current === buildSig &&
-      (markerPoiPoints.length === 0 || (pointsLayerRef.current.getLayers().length > 0))
+      poiMarkerEntriesLayerRef.current === pointsLayerRef.current
     ) {
       return;
     }
@@ -8117,7 +7839,11 @@ const isMapPerfEnabled = (): boolean => {
           .sort((a, b) => (a[0] as number) - (b[0] as number)),
       ]);
     };
-    const desiredClusters = clusters.map((cluster) => ({ cluster, key: keyOfCluster(cluster) }));
+    // Keep all clusters for edge indicators and proximity, mount only nearby icons and range circles.
+    const desiredClusters = clusters.filter(({ center }) =>
+      poiViewport.contains([center.lat, center.lon]) ||
+      (center.eventKey && poiMarkerByKeyRef.current.get(center.eventKey)?.getElement()?.classList.contains("hostile-selected"))
+    ).map((cluster) => ({ cluster, key: keyOfCluster(cluster) }));
     const desiredKeys = new Set(desiredClusters.map((item) => item.key));
     // 더 이상 필요 없는 마커만 제거한다 (레지스트리 정합 유지).
     for (const [key, entry] of [...poiEntries]) {
@@ -8180,21 +7906,6 @@ const isMapPerfEnabled = (): boolean => {
                   : poiIcon;
         const poiMarker = L.marker([point.lat, point.lon], { icon: poiMarkerIcon });
 
-        if (point.label) {
-          // 이름표는 마커 아래: 아이콘 기준점에서 아이콘 아래 끝까지 내린다.
-          const poiIconOpts = poiMarkerIcon.options;
-          const poiBelowY =
-            Array.isArray(poiIconOpts.iconSize) && Array.isArray(poiIconOpts.iconAnchor)
-              ? Math.max(0, poiIconOpts.iconSize[1] - poiIconOpts.iconAnchor[1]) + NAME_LABEL_BELOW_Y
-              : NAME_LABEL_BELOW_Y;
-          poiMarker.bindTooltip(point.label, {
-            permanent: true,
-            direction: "bottom",
-            offset: [0, poiBelowY],
-            className: "map-poi-label",
-          });
-        }
-
         if (point.eventKey) {
           poiMarker.on("click", () => {
             if (placeCastleAt(point.lat, point.lon)) {
@@ -8223,7 +7934,20 @@ const isMapPerfEnabled = (): boolean => {
           });
         }
 
-        pointsLayerRef.current?.addLayer(poiMarker);
+        const label = point.label;
+        if (label) {
+          // Keep the permanent name with the icon, including when Leaflet re-adds the layer.
+          poiMarker.on("add", () => {
+            const markerEl = poiMarker.getElement();
+            if (!markerEl) return;
+            const caption = document.createElement("span");
+            caption.className = "map-poi-caption";
+            caption.textContent = label;
+            markerEl.setAttribute("aria-label", label);
+            markerEl.append(caption);
+          });
+        }
+        poiLayerGroup.addLayer(poiMarker);
         const entry: PoiMarkerEntry = { marker: poiMarker, layers: [poiMarker], eventKey: null };
         poiEntries.set(entryKey, entry);
         if (point.eventKey) {
@@ -8241,7 +7965,7 @@ const isMapPerfEnabled = (): boolean => {
             fillOpacity: 0.12,
             interactive: false,
           });
-          pointsLayerRef.current?.addLayer(rangeCircle);
+          poiLayerGroup.addLayer(rangeCircle);
           entry.layers.push(rangeCircle);
         }
         addedCount += 1;
@@ -8287,7 +8011,7 @@ const isMapPerfEnabled = (): boolean => {
           });
         });
 
-        pointsLayerRef.current?.addLayer(clusterMarker);
+        poiLayerGroup.addLayer(clusterMarker);
         poiEntries.set(entryKey, { marker: clusterMarker, layers: [clusterMarker], eventKey: null });
         addedCount += count;
       }
@@ -8300,7 +8024,7 @@ const isMapPerfEnabled = (): boolean => {
     //   addedCount,
     //   layerCount: pointsLayerRef.current?.getLayers().length ?? 0,
     // });
-  }, [createThreePoiMarkerDataUrl, isMapReady, markerPoiPoints, showMarkerPanel, zoomLevel, territoryEnabled, placeCastleAt, castleKindMap, castleDamagedKeys, poiLoadRetry, openCastle]);
+  }, [createThreePoiMarkerDataUrl, isMapReady, markerPoiPoints, showMarkerPanel, zoomLevel, territoryEnabled, placeCastleAt, castleKindMap, castleDamagedKeys, poiLoadRetry, openCastle, poiViewport]);
 
   // 축성 위치 지정: 위성 지도 클릭으로 확정 단계 진입.
   useEffect(() => {
@@ -8331,7 +8055,7 @@ const isMapPerfEnabled = (): boolean => {
     const map = mapInstanceRef.current;
     const handleLordTapFallback = (e: unknown): void => {
       try {
-        if (castlePlacement) {
+        if (castlePlacement || lordGarrisonCastle) {
           return;
         }
         const raw = e as {
@@ -8370,7 +8094,7 @@ const isMapPerfEnabled = (): boolean => {
         map.off("click", handleLordTapFallback);
       } catch {}
     };
-  }, [isMapReady, mapStyle, castlePlacement]);
+  }, [isMapReady, mapStyle, castlePlacement, lordGarrisonCastle]);
 
   // 확정 단계에서 고른 위치에 성 표시를 남긴다.
   useEffect(() => {
@@ -8461,23 +8185,7 @@ const isMapPerfEnabled = (): boolean => {
   useEffect(() => {
     const L = leafletRef.current;
     const map = mapInstanceRef.current;
-    if (mapStyle !== "satellite" || !adminGeoJson || !isMapReady || !map || !L) {
-      if (adminLeafletLayerRef.current && map) {
-        try {
-          map.removeLayer(adminLeafletLayerRef.current);
-        } catch {}
-        adminLeafletLayerRef.current = null;
-      } else if (!map) {
-        adminLeafletLayerRef.current = null;
-      }
-      return;
-    }
-    if (adminLeafletLayerRef.current) {
-      try {
-        map.removeLayer(adminLeafletLayerRef.current);
-      } catch {}
-      adminLeafletLayerRef.current = null;
-    }
+    if (mapStyle !== "satellite" || !isMapReady || !map || !L) return;
     const readCode = (props: unknown): string | null => {
       if (typeof props !== "object" || props === null) {
         return null;
@@ -8505,7 +8213,7 @@ const isMapPerfEnabled = (): boolean => {
     const styleFor = (feature?: GeoJSON.Feature): import("leaflet").PathOptions => {
       const code = feature ? readCode(feature.properties) : null;
       const isSel = code !== null && code === adminSelectedRef.current;
-      const s = getBoundaryStyle(adminLevel, isSel, false);
+      const s = getBoundaryStyle(adminLevel, isSel, code !== null && code === adminHoverRef.current);
       // 건국이 성립된 동에만 국가 색을 채운다.
       if (territoryEnabled && adminLevel === "dong" && code) {
         const own = ownedDongMapRef.current.get(code);
@@ -8522,27 +8230,21 @@ const isMapPerfEnabled = (): boolean => {
       const pane = map.createPane(ADMIN_LEAFLET_PANE, map.getPane("rotatePane") ?? undefined);
       pane.style.zIndex = "450";
     }
-    let renderer = adminCanvasRendererRef.current;
-    if (!renderer || adminCanvasRendererMapRef.current !== map) {
-      renderer = L.canvas({ padding: 0.5, pane: ADMIN_LEAFLET_PANE });
-      adminCanvasRendererRef.current = renderer;
-      adminCanvasRendererMapRef.current = map;
-    }
+    const padding = 0.5;
+    const renderer = bufferLeafletRenderer(L.canvas({ padding, pane: ADMIN_LEAFLET_PANE }), map, padding);
+    const mounted = new Map<GeoJSON.Feature, import("leaflet").Layer>();
     // GeoJSON 옵션은 하위 Path 생성자에 그대로 전달되므로 renderer도 적용된다 (타입 정의에는 없음).
     const pathRenderOptions = { pane: ADMIN_LEAFLET_PANE, renderer } as import("leaflet").GeoJSONOptions;
-    const layer = L.geoJSON(adminGeoJson as GeoJSON.GeoJsonObject, {
+    const layer = L.geoJSON(undefined, {
       ...pathRenderOptions,
       style: styleFor,
       onEachFeature: (feature: GeoJSON.Feature, featureLayer: import("leaflet").Layer) => {
+        mounted.set(feature, featureLayer);
         const props = feature.properties as Record<string, unknown> | null;
         const code = readCode(props);
         const name = readName(props);
-        const interactive = featureLayer as unknown as {
-          on: (event: string, handler: (e: unknown) => void) => void;
-          bindTooltip: (content: string, options: Record<string, unknown>) => void;
-        };
         if (code !== null) {
-          interactive.on("click", (e: unknown) => {
+          featureLayer.on("click", (e: unknown) => {
             if (placementRef.current) {
               return;
             }
@@ -8560,51 +8262,82 @@ const isMapPerfEnabled = (): boolean => {
             setSelectedAdminCode(code);
             setSelectedAdminName(name);
           });
-          interactive.on("mouseover", () => setHoveredAdminCode(code));
-          interactive.on("mouseout", () => {
+          featureLayer.on("mouseover", () => setHoveredAdminCode(code));
+          featureLayer.on("mouseout", () => {
             setHoveredAdminCode((prev) => (prev === code ? null : prev));
           });
         }
       },
     });
     layer.addTo(map);
-    adminLeafletLayerRef.current = layer;
-    return () => {
-      const currentMap = mapInstanceRef.current;
-      const currentLayer = adminLeafletLayerRef.current;
-      if (currentMap && currentLayer) {
-        try {
-          currentMap.removeLayer(currentLayer);
-        } catch {}
-      }
-      adminLeafletLayerRef.current = null;
-    };
-    // 소유 현황(ownedDongMap) 변경은 아래 setStyle 이펙트가 같은 규칙으로 반영하므로
-    // 3,500여 개 피처 레이어를 다시 만들지 않는다.
-  }, [adminGeoJson, adminLevel, isMapReady, mapStyle, territoryEnabled]);
-
-  useEffect(() => {
-    const layer = adminLeafletLayerRef.current;
-    if (!layer) {
-      return;
-    }
-    layer.setStyle((feature?: GeoJSON.Feature) => {
-      const props = feature?.properties as Record<string, unknown> | null;
-      const rawCode = props?.["_normCode"] ?? props?.["code"];
-      const code = typeof rawCode === "string" ? rawCode : null;
-      const isSel = code !== null && code === selectedAdminCode;
-      const isHov = code !== null && code === hoveredAdminCode;
-      const s = getBoundaryStyle(adminLevel, isSel, isHov);
-      // 선택·호버 갱신 시에도 국가 색을 유지한다.
-      if (territoryEnabled && adminLevel === "dong" && code) {
-        const own = ownedDongMap.get(code);
-        if (own) {
-          return territoryFillStyle(own, s.strokeColor, s.strokeWeight);
+    let covered: import("leaflet").LatLngBounds | null = null;
+    let source: GeoJSON.FeatureCollection | null = null;
+    let lastZoom = -1;
+    const sync = (): void => {
+      if (!isLeafletMapLoaded(map)) return;
+      const viewport = map.getBounds();
+      const data = adminGeoJsonRef.current;
+      const zoom = map.getZoom();
+      if (source === data && lastZoom === zoom && covered?.contains(viewport)) return;
+      covered = viewport.pad(0.5);
+      source = data;
+      lastZoom = zoom;
+      const next = new Set(data ? adminFeaturesInBounds(data, {
+        minLon: covered.getWest(), maxLon: covered.getEast(), minLat: covered.getSouth(), maxLat: covered.getNorth(),
+      }) : []);
+      for (const [feature, path] of mounted) {
+        if (!next.has(feature)) {
+          layer.removeLayer(path);
+          mounted.delete(feature);
         }
       }
-      return { color: s.strokeColor, weight: s.strokeWeight, dashArray: undefined, fillColor: s.fillColor, fillOpacity: s.fillOpacity };
-    });
-  }, [selectedAdminCode, hoveredAdminCode, adminLevel, ownedDongMap, territoryEnabled]);
+      for (const feature of next) {
+        if (!mounted.has(feature)) layer.addData(feature);
+      }
+    };
+    syncAdminFeaturesRef.current = sync;
+    restyleAdminRef.current = (codes) => {
+      for (const [feature, path] of mounted) {
+        const code = readCode(feature.properties);
+        if (code !== null && codes.has(code)) layer.resetStyle(path);
+      }
+    };
+    sync();
+    map.on("move zoomend resize rotate", sync);
+    return () => {
+      map.off("move zoomend resize rotate", sync);
+      syncAdminFeaturesRef.current = null;
+      restyleAdminRef.current = null;
+      layer.remove();
+      renderer.remove();
+    };
+  }, [adminLevel, isMapReady, mapStyle, territoryEnabled]);
+
+  useEffect(() => { syncAdminFeaturesRef.current?.(); }, [adminGeoJson]);
+
+  const previousAdminStyle = useRef({ selectedAdminCode, hoveredAdminCode, ownedDongMap });
+  useEffect(() => {
+    adminHoverRef.current = hoveredAdminCode;
+    const prev = previousAdminStyle.current;
+    const changed = new Set<string | null>();
+    if (prev.selectedAdminCode !== selectedAdminCode) {
+      changed.add(prev.selectedAdminCode);
+      changed.add(selectedAdminCode);
+    }
+    if (prev.hoveredAdminCode !== hoveredAdminCode) {
+      changed.add(prev.hoveredAdminCode);
+      changed.add(hoveredAdminCode);
+    }
+    if (prev.ownedDongMap !== ownedDongMap) {
+      for (const code of new Set([...prev.ownedDongMap.keys(), ...ownedDongMap.keys()])) {
+        const before = prev.ownedDongMap.get(code);
+        const after = ownedDongMap.get(code);
+        if (before?.relation !== after?.relation || before?.colorKey !== after?.colorKey) changed.add(code);
+      }
+    }
+    if (changed.size) restyleAdminRef.current?.(changed);
+    previousAdminStyle.current = { selectedAdminCode, hoveredAdminCode, ownedDongMap };
+  }, [selectedAdminCode, hoveredAdminCode, ownedDongMap]);
 
   useEffect(() => {
     if (mapStyle !== "globe" || !isGlobeReady) {
@@ -8995,6 +8728,12 @@ const isMapPerfEnabled = (): boolean => {
         }}
       />
 
+      {marches.map(march => (
+        <ReinforcementMarch key={march.id} march={march}
+          active={dialog?.kind !== "city" && Boolean(playerLocation) && (mapStyle === "satellite" ? isMapReady : mapStyle === "globe" ? isGlobeReady : isCesiumReady)}
+          getLord={getMarchTarget} project={projectMarch} onArrival={finishReinforcement} />
+      ))}
+
       {showOverlay ? (
         <div
           className={cn(
@@ -9157,13 +8896,7 @@ const isMapPerfEnabled = (): boolean => {
                 })()
               : null}
             {territoryEnabled && markerPanel.resourceNodeId ? (
-              <button
-                type="button"
-                onClick={() => void sendWorkers(markerPanel)}
-                className="whitespace-nowrap rounded-lg border border-emerald-300/60 bg-[linear-gradient(#3f7a4a,#1f4a28)] px-4 py-1.5 text-xs font-bold text-white transition hover:brightness-110"
-              >
-                일꾼 보내기
-              </button>
+              <GatherDispatch view={cityForMap} send={(worker) => sendWorkers(markerPanel, worker)} />
             ) : null}
             {territoryEnabled && markerPanel.wildId !== undefined ? (
               <button
@@ -9171,6 +8904,7 @@ const isMapPerfEnabled = (): boolean => {
                 onClick={() => {
                   const wildId = markerPanel.wildId;
                   if (wildId !== undefined) {
+                    milestone("sortie");
                     setAttackApproach({
                       target: { type: "outlaw", wildId },
                       trackId: `neutral-${wildId}`,
@@ -9274,7 +9008,7 @@ const isMapPerfEnabled = (): boolean => {
       <div className={`pointer-events-none absolute top-3 z-1200 ${territoryEnabled ? "left-3 right-12 flex flex-col items-start gap-2" : "left-3 flex w-auto max-w-[calc(100%-6rem)] items-center gap-1.5"}`}>
         {territoryEnabled ? (
           <>
-            <TerritoryDash title={council.title} />
+            <TerritoryDash title={council.title} army={army} />
             {showAdminBoundaries && selectedAdminCode ? (
               <div
                 className={cn(
@@ -9553,7 +9287,7 @@ const isMapPerfEnabled = (): boolean => {
                   <button
                     type="button"
                     onClick={() => {
-                      openDialog({ kind: "start" });
+                      if (dialog) openDialog({ kind: "start", parent: dialog });
                     }}
                     className="flex w-full items-center justify-between rounded-2xl border border-slate-300 bg-white px-4 py-4 text-left transition"
                   >
@@ -9710,155 +9444,77 @@ const isMapPerfEnabled = (): boolean => {
                 ) : null}
               </div>
 
-              <h3 className="text-base font-semibold text-slate-900">캐릭터 선택</h3>
-
-              <div className="space-y-3">
-                <button
-                  type="button"
-                  disabled={walkingFrameUrls.length === 0}
-                  onClick={() => {
-                    setSelectedCharacter("walking");
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-4 rounded-2xl border px-4 py-4 text-left transition",
-                    selectedCharacter === "walking"
-                      ? "border-emerald-400 bg-emerald-50"
-                      : "border-slate-300 bg-white",
-                    walkingFrameUrls.length === 0 && "cursor-not-allowed opacity-55"
-                  )}
-                >
-                  <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border border-slate-300 bg-slate-50">
-                    {walkingFrameUrls.length > 0 ? (
-                      <img
-                        src={walkingFrameUrls[0]}
-                        alt="오크"
-                        className="h-full w-full object-contain"
-                      />
-                    ) : (
-                      <span className="text-[10px] font-semibold text-slate-500">N/A</span>
-                    )}
+              <h3 className="text-base font-bold text-slate-900">영주 캐릭터 선택</h3>
+              {(["고구려", "백제", "신라"] as const).map((kingdom) => (
+                <fieldset key={kingdom} className="mb-3">
+                  <legend className="mb-1.5 text-xs font-bold text-stone-600">{kingdom}</legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    {LORDS.filter((lord) => lord.kingdom === kingdom).map((lord) => (
+                      <button key={lord.id} type="button" aria-pressed={selectedCharacter === lord.id}
+                        onClick={() => setSelectedCharacter(lord.id)}
+                        className={cn("flex items-center rounded-lg border px-1.5 py-1 text-left text-xs font-semibold",
+                          selectedCharacter === lord.id ? "border-teal-700 bg-teal-50 text-teal-950" : "border-stone-300 bg-amber-50/60 text-stone-800")}>
+                        <img src={lordImage(lord.id)} alt="" width={48} height={48} className="h-12 w-12 shrink-0" />
+                        <span>{lord.name}</span>
+                        {selectedCharacter === lord.id && <span aria-hidden="true" className="ml-auto text-teal-700">✓</span>}
+                      </button>
+                    ))}
                   </div>
-
-                  <div className="flex-1">
-                    <p className="text-sm font-bold text-slate-900">오크</p>
-                    <p className="text-xs text-slate-500">
-                      {isWalkingFramesLoading
-                        ? "프레임 로딩 중..."
-                        : walkingFrameUrls.length > 0
-                          ? `${walkingFrameUrls.length}개 프레임`
-                          : "오크 PNG를 찾을 수 없음"}
-                    </p>
-                  </div>
-
-                  <div
-                    className={cn(
-                      "flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold",
-                      selectedCharacter === "walking"
-                        ? "border-emerald-500 bg-emerald-500 text-white"
-                        : "border-slate-300 bg-white text-transparent"
-                    )}
-                  >
-                    ✓
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={fallenAngelFrameUrls.length === 0}
-                  onClick={() => {
-                    setSelectedCharacter("fallenAngel");
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-4 rounded-2xl border px-4 py-4 text-left transition",
-                    selectedCharacter === "fallenAngel"
-                      ? "border-fuchsia-400 bg-fuchsia-50"
-                      : "border-slate-300 bg-white",
-                    fallenAngelFrameUrls.length === 0 && "cursor-not-allowed opacity-55"
-                  )}
-                >
-                  <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border border-slate-300 bg-slate-50">
-                    {fallenAngelFrameUrls.length > 0 ? (
-                      <img
-                        src={fallenAngelFrameUrls[0]}
-                        alt="타락천사"
-                        className="h-full w-full object-contain"
-                      />
-                    ) : (
-                      <span className="text-[10px] font-semibold text-slate-500">N/A</span>
-                    )}
-                  </div>
-
-                  <div className="flex-1">
-                    <p className="text-sm font-bold text-slate-900">타락천사</p>
-                    <p className="text-xs text-slate-500">기본 캐릭터</p>
-                  </div>
-
-                  <div
-                    className={cn(
-                      "flex h-6 w-6 items-center justify-center rounded-full border text-xs font-bold",
-                      selectedCharacter === "fallenAngel"
-                        ? "border-fuchsia-500 bg-fuchsia-500 text-white"
-                        : "border-slate-300 bg-white text-transparent"
-                    )}
-                  >
-                    ✓
-                  </div>
-                </button>
-              </div>
+                </fieldset>
+              ))}
             </div>
           </div>
         </div>
       ) : null}
-      {territoryEnabled && (!territoryStart || startPickerOpen) ? (
+      {territoryEnabled && startRestored && (!territoryStart || startPickerOpen) ? (
         <TerritoryStartPicker
           required={!territoryStart}
           initial={territoryStart}
           onPick={(start) => {
+            milestone("town");
             try {
               writeTerritoryStart(locationCacheKey, start);
             } catch {}
             setTerritoryStart(start);
-            closeDialog("start");
+            setDialog((current) => current?.kind === "start" ? null : current);
           }}
           onClose={() => closeDialog("start")}
         />
       ) : null}
       <AutoBattleHost
+        lordId={selectedCharacter}
         enabled={territoryEnabled}
         outlawRequest={outlawBattleRequest}
         onOutlawRequestDone={clearOutlawBattleRequest}
         castleRequest={castleBattleRequest}
         onCastleRequestDone={clearCastleBattleRequest}
-        onBattleStarted={() => openDialog({ kind: "battle" })}
-        onBattleFinished={() => {
-          closeDialog("battle");
-          setNeutralRefreshNonce((n) => n + 1);
-          // 전투 결과(부상·승리 수)를 반영한다.
-          setTerritoryMeNonce((n) => n + 1);
-          // 공성 게이지·점령 결과를 성 상세에 반영한다.
-          setCastleRefreshNonce((n) => n + 1);
-        }}
       />
       {territoryEnabled ? (
         <TerritoryUI
+          firstLord={myTerritory ? myTerritory.contribution === 0 : null}
+          guideKey={JSON.stringify([missionKey, locationCacheKey])}
           council={council}
+          selectedCharacter={selectedCharacter}
           playerNickname={playerLabel}
           castleKey={territoryCastleKey}
           dialog={dialog}
           openDialog={openDialog}
           closeDialog={closeDialog}
-          onOpenCastle={openCastle}
           castlePoints={castlePoints}
           myLocation={playerLocation}
           getMapCenter={getTerritoryCenter}
           getPlayerLocation={getPlayerLocation}
           isLocationVisible={isTerritoryVisible}
+          army={army}
+          onArmyChange={setArmy}
           onUnitMarks={setUnitMarks}
           workerCity={cityForMap}
+          onReinforce={startReinforcement}
           onVisibleWorkers={setVisibleWorkers}
           panToLocation={panTerritoryTo}
           territoryStart={territoryStart}
           ownedCastleKeys={ownedCastleKeys}
+          joinableCastleKeys={joinableCastleKeys}
           castleNames={castleNameMap}
           unitMarkerSelection={unitMarkerSelection}
           onUnitMarkerSelectionHandled={clearUnitMarkerSelection}
@@ -9871,18 +9527,17 @@ const isMapPerfEnabled = (): boolean => {
           getTrackTargetPosition={getTrackTargetPosition}
           attackApproach={attackApproach}
           onAttackApproachHandled={clearAttackApproach}
-          onAttackReady={handleAttackReady}
           onLordSelectedChange={setLordSelected}
           onCastleBattle={(castleKey, name) =>
-            openDialog({ kind: "castleFormation", request: { target: { type: "castle", castleKey, name }, nonce: Date.now() } })
+            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name }, nonce: Date.now() } })
           }
-          castleRefreshNonce={castleRefreshNonce}
           choosingStart={!territoryStart}
           dongCode={selectedAdminCode}
           playerDongCode={playerDongCode}
           wildSeeds={wildSeeds}
-          neutralRefreshNonce={neutralRefreshNonce}
           onExit={() => void handleExit()}
+          lordGarrisonCastle={lordGarrisonCastle}
+          onLordGarrisonChange={setLordGarrisonCastle}
           lordMoveTarget={playerMoveTarget}
           onLordMoveOrder={(target) => {
             try {
@@ -9922,6 +9577,7 @@ const isMapPerfEnabled = (): boolean => {
             }
             setPlayerManualBase({ lat: pos.lat, lon: pos.lon });
           }}
+          placingCastle={castlePlacement !== null}
           onStartPlacement={(draft) => {
             closeMarkerPanel();
             setCastlePlacement({ ...draft, lat: null, lon: null, confirming: false });
@@ -9988,6 +9644,15 @@ const isMapPerfEnabled = (): boolean => {
           </div>
         </div>
       ) : null}
+      {builtCastle && (
+        <GameResultPanel outcome={builtCastle.pending ? "pending" : "castle"}
+          title={builtCastle.pending ? "귀족성 승인 대기" : "축성 완료"}
+          subject={builtCastle.name} image={CASTLE_IMAGE_BY_KIND[builtCastle.kind]}
+          onDismiss={() => window.location.reload()}
+          actions={<button type="button" onClick={() => window.location.reload()}>지도로 돌아가기</button>}>
+          <p>{builtCastle.pending ? "축성 요청을 보냈습니다. 영주의 승인을 기다립니다." : "새 영주성이 문을 열었습니다!"}</p>
+        </GameResultPanel>
+      )}
       {placementReason ? (
         <div className="fixed inset-0 z-[1350] flex items-end justify-center bg-black/40 p-4">
           <div className="w-full max-w-xl rounded-[24px] border border-white/30 bg-white/95 p-4 shadow-[0_24px_80px_rgba(15,23,42,0.45)]">

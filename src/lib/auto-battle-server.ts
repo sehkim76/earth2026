@@ -17,6 +17,7 @@ import {
   type JsonObject,
   type LordSnapshot,
 } from "@/lib/battle-server";
+import { troopLosses, troopTotal, type TroopCounts } from "@/lib/city";
 import { battleXp, levelFromXp } from "@/lib/battle";
 import { OUTLAW_TIER_LABEL, effectiveOutlawTier, outlawTierForId } from "@/lib/battle/outlaw";
 import {
@@ -25,6 +26,7 @@ import {
   type AutoSlot,
   type AutoUnitKind,
 } from "@/lib/auto-battle";
+import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { loadUnits, withUnits } from "@/lib/units";
 
 export { outlawFormation, neutralGarrisonFormation } from "@/lib/auto-battle";
@@ -91,12 +93,18 @@ export function buildAttackerFormation(
   const lead = resolved[0];
   const leadPos = lead ? byId.get(lead.commanderId)?.pos : undefined;
   if (!lead || !leadPos) throw new BattleError("invalid", 400, "편성이 비었습니다.");
+  applyLordAppearance(formation, data);
   return { formation, resolved, leadId: lead.commanderId, leadPos };
 }
 
 export function attackerSkillKind(resolved: ResolvedSlot[], wanted?: AutoUnitKind): AutoUnitKind {
   if (wanted && resolved.some((r) => r.kind === wanted)) return wanted;
   return resolved[0].kind;
+}
+
+export function applyLordAppearance(formation: AutoFormation, ownerData: unknown): void {
+  const lord = formation.find((slot) => slot?.kind === "lord");
+  if (lord) lord.lordId = extractMapUserSettingsFromData(ownerData).selectedCharacter;
 }
 
 /** 상대 성주 data → 수비 편성 (가용 지휘관 최대 5기) + 선두 id. */
@@ -132,7 +140,8 @@ export function formationFromList(
 export interface AutoSettleInput {
   data: ReturnType<typeof toJsonObject>;
   resolved: ResolvedSlot[];
-  result: AutoBattleResult;
+  winner: AutoBattleResult["winner"];
+  kills: number;
   vsOutlaw: boolean;
   now: number;
 }
@@ -147,9 +156,8 @@ export function settleAutoBattle(input: AutoSettleInput): {
   injuredUntil: number | null;
   victory: boolean;
 } {
-  const { resolved, result, vsOutlaw, now } = input;
-  const victory = result.winner === 0;
-  const kills = result.events.filter((e) => e.attackerSide === 0 && e.killed).length;
+  const { resolved, winner, kills, vsOutlaw, now } = input;
+  const victory = winner === 0;
   const fullXp = battleXp({ won: victory, kills, vsOutlaw });
   const commanders = { ...((input.data.commanders ?? {}) as Record<string, { xp?: unknown; kind?: unknown; wins?: unknown; battles?: unknown }>) };
   const progress: SettledCommander[] = [];
@@ -167,8 +175,8 @@ export function settleAutoBattle(input: AutoSettleInput): {
       wins: winsBefore + (idx === 0 && victory ? 1 : 0),
       battles: battlesBefore + 1,
     };
-    const levelBefore = levelFromXp(xpBefore);
-    const levelAfter = levelFromXp(xpAfter);
+    const levelBefore = levelFromXp(xpBefore, r.commanderId);
+    const levelAfter = levelFromXp(xpAfter, r.commanderId);
     progress.push({
       id: r.commanderId,
       xpBefore,
@@ -181,7 +189,7 @@ export function settleAutoBattle(input: AutoSettleInput): {
   });
 
   let out: JsonObject = { ...input.data, commanders: commanders as unknown as JsonObject[string], lastBattleAt: now };
-  const injuredUntil = result.winner === 1 ? now + INJURY_MS : null;
+  const injuredUntil = winner === 1 ? now + INJURY_MS : null;
   const lead = resolved[0];
   if (!lead) throw new BattleError("invalid", 400, "편성이 비었습니다.");
   const leadId = lead.commanderId;
@@ -270,4 +278,20 @@ export async function settleDefenderLead(
   }
   await tx.missionUser.update({ where: { userId: ownerId }, data: { data: out } });
   return { injuredUntil };
+}
+
+/** 전투 결과 → 지휘관별 잃은 병력 */
+export function troopLossesFor(
+  remaining: Array<{ maxHp: number; hp: number; alive: boolean }>,
+  ids: Array<string | null>,
+  troops: Record<string, TroopCounts>,
+): Record<string, TroopCounts> {
+  const out: Record<string, TroopCounts> = {};
+  remaining.forEach((u, i) => {
+    const id = ids[i];
+    const t = id ? troops[id] : undefined;
+    if (!id || !t || u.maxHp <= 0 || troopTotal(t) === 0) return;
+    out[id] = troopLosses(t, (u.maxHp - u.hp) / u.maxHp, !u.alive);
+  });
+  return out;
 }

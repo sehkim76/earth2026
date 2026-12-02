@@ -3,8 +3,10 @@
 // 정적인 부분은 재질별로 합쳐(bake) 그리기 호출을 줄이고, 깃발·불빛 같은 움직이는 부분만 따로 둔다.
 
 import * as THREE from "three";
+import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
+import { makeSiegeCart } from "@/lib/siege-cart-model";
 import type { BuildingKey } from "@/lib/city";
 
 // ───────── 재질 ─────────
@@ -60,7 +62,7 @@ const MAT_COLORS = {
   red: 0xb8322a,
 } as const;
 
-export type MatKey = keyof typeof MAT_COLORS | "flagRed" | "flagBlue" | "flagYellow" | "flagGreen" | "flagWhite" | "fire" | "orb";
+export type MatKey = keyof typeof MAT_COLORS | "flagRed" | "flagBlue" | "flagYellow" | "flagGreen" | "flagWhite" | "fire";
 export type Mats = Record<MatKey, THREE.Material>;
 
 function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, repeat = true): THREE.CanvasTexture {
@@ -97,7 +99,7 @@ function noiseTex(base: string, spots: string[], n: number, size = 128): THREE.C
     g.fillRect(0, 0, size, size);
     for (let i = 0; i < n; i++) {
       g.fillStyle = spots[i % spots.length];
-      g.globalAlpha = 0.35 + r() * 0.4;
+      g.globalAlpha = 0.25 + r() * 0.25;
       const x = r() * size;
       const y = r() * size;
       const s = 1 + r() * 3;
@@ -108,6 +110,7 @@ function noiseTex(base: string, spots: string[], n: number, size = 128): THREE.C
 }
 
 export interface SceneTextures {
+  gradient: THREE.DataTexture;
   grass: THREE.CanvasTexture;
   road: THREE.CanvasTexture;
   smoke: THREE.CanvasTexture;
@@ -132,11 +135,6 @@ export function createMaterials(): { mats: Mats; tex: SceneTextures } {
       g.fillRect(14, 0, 4, 32);
       g.fillStyle = "#4c565f";
       for (let y = 0; y < 32; y += 8) g.fillRect(0, y, 32, 1);
-      const random = rng(41);
-      for (let i = 0; i < 240; i++) {
-        g.fillStyle = i % 2 ? "#b3b8ae2c" : "#1d28273a";
-        g.fillRect(random() * 32, random() * 32, 0.4 + random() * 1.4, 0.35);
-      }
     }),
   );
   // 문살: 창호지 + 살
@@ -233,9 +231,9 @@ export function createMaterials(): { mats: Mats; tex: SceneTextures } {
       }
     }),
   );
-  const grass = keep(noiseTex("#829458", ["#75894f", "#8e9e5d", "#6e814b", "#9ca76a"], 1500, 256));
+  const grass = keep(noiseTex("#829458", ["#75894f", "#8e9e5d", "#6e814b", "#9ca76a"], 710, 256));
   grass.repeat.set(80, 80);
-  const road = keep(noiseTex("#d9c49a", ["#c9b184", "#e6d3ac", "#bfa678"], 700));
+  const road = keep(noiseTex("#d9c49a", ["#c9b184", "#e6d3ac", "#bfa678"], 350));
   const smoke = keep(
     canvasTex(
       64,
@@ -251,9 +249,10 @@ export function createMaterials(): { mats: Mats; tex: SceneTextures } {
     ),
   );
 
-  const lam = (color: number, extra: THREE.MeshLambertMaterialParameters = {}): THREE.MeshLambertMaterial =>
-    new THREE.MeshLambertMaterial({ color, ...extra });
-  const base = Object.fromEntries(Object.entries(MAT_COLORS).map(([k, c]) => [k, lam(c)])) as Record<keyof typeof MAT_COLORS, THREE.MeshLambertMaterial>;
+  const gradient = keep(createToonGradient());
+  const paint = (color: number, extra: THREE.MeshToonMaterialParameters = {}): THREE.MeshToonMaterial =>
+    toonMaterial({ gradientMap: gradient, color, ...extra });
+  const base = Object.fromEntries(Object.entries(MAT_COLORS).map(([k, c]) => [k, paint(c)])) as Record<keyof typeof MAT_COLORS, THREE.MeshToonMaterial>;
   base.tile.map = tileTex;
   base.tile.color.set(0xffffff);
   base.tileUnder.side = THREE.BackSide;
@@ -273,7 +272,7 @@ export function createMaterials(): { mats: Mats; tex: SceneTextures } {
   base.water.opacity = 0.9;
   base.water.emissive = new THREE.Color(0x1d4f66);
 
-  const flag = (c: number): THREE.MeshLambertMaterial => lam(c, { side: THREE.DoubleSide });
+  const flag = (c: number): THREE.MeshToonMaterial => paint(c, { side: THREE.DoubleSide });
   const mats: Mats = {
     ...base,
     flagRed: flag(0xc8352b),
@@ -282,9 +281,8 @@ export function createMaterials(): { mats: Mats; tex: SceneTextures } {
     flagGreen: flag(0x3d8b4f),
     flagWhite: flag(0xf3efe2),
     fire: new THREE.MeshBasicMaterial({ color: 0xff8a2a }),
-    orb: new THREE.MeshBasicMaterial({ color: 0x8fd8ff, transparent: true, opacity: 0.9 }),
   };
-  return { mats, tex: { grass, road, smoke, all } };
+  return { mats, tex: { gradient, grass, road, smoke, all } };
 }
 
 // ───────── 기본 도형 ─────────
@@ -652,8 +650,17 @@ export interface LotDef {
 
 export const WALL = { x0: -36, x1: 36, z0: -34, z1: 38, t: 2.6, h: 3.8, gate: 6 } as const;
 
+// 정문 옆과 양쪽 성벽의 보행 구간. 목책의 발판과 순찰 경로가 같은 위치를 쓴다.
+export const PATROL_POSTS = [
+  { x: WALL.x0, z: -6, alongX: false },
+  { x: -17, z: WALL.z1, alongX: true },
+  { x: WALL.x1, z: 0, alongX: false },
+] as const;
+
 /** 성 안 건물 자리 (정문은 +z 쪽) */
-export const LOTS: Record<BuildingKey, LotDef> = {
+export type CityLotKey = BuildingKey | "gyeongdang";
+
+export const LOTS: Record<CityLotKey, LotDef> = {
   keep: { x: 0, z: -21, w: 20, d: 14 },
   academy: { x: -21, z: -20, w: 12, d: 12 },
   storehouse: { x: 21, z: -20, w: 12, d: 12 },
@@ -665,8 +672,9 @@ export const LOTS: Record<BuildingKey, LotDef> = {
   quarry: { x: -10, z: 13.5, w: 11, d: 10 },
   barracks: { x: 10, z: 13.5, w: 11, d: 10 },
   range: { x: 24, z: 13.5, w: 11, d: 10 },
+  gyeongdang: { x: -9, z: 28, w: 9, d: 9 },
   stable: { x: 20, z: 29, w: 13, d: 10 },
-  // 성벽은 둘레 전체, 이름표·고르기는 정문 자리
+  // 성벽은 둘레 전체, 이름표는 정문 자리
   wall: { x: 0, z: WALL.z1, w: 16, d: 7 },
 };
 
@@ -733,7 +741,20 @@ function handcart(c: Ctx, x: number, z: number): void {
   for (const dx of [-0.34, 0.33]) ball(c, 0.37, m.hay, x + dx, 0.96, z, 0.91, 0.77, 1.15, 8);
 }
 
-const BUILDERS: Record<BuildingKey, Builder> = {
+const BUILDERS: Record<CityLotKey, Builder> = {
+  gyeongdang: (c) => {
+    const m = c.m;
+    const classroom = hall(c, { x: -1.8, z: -0.7, w: 4.4, d: 4.2, h: 2.2, base: 0.4, open: true, roof: "giwa", keepGiwa: true, roofH: 1.7, over: 0.75, lift: 0.65 });
+    for (const x of [-3, -1]) {
+      box(c, 1.25, 0.45, 0.72, m.plank, x, 0.4, 0.55);
+      box(c, 0.55, 0.09, 0.42, m.plaster, x, 0.85, 0.55);
+    }
+    box(c, 2.4, 0.05, 7.6, m.dirt, 2.75, 0, 0);
+    box(c, 0.20, 1.0, 0.20, m.woodDark, 2.75, 0, -2.6);
+    box(c, 1.6, 1.6, 0.18, m.target, 2.75, 0.75, -2.6);
+    flag(c, -4, 3.3, 3, m.flagBlue, 1.4);
+    return classroom.top;
+  },
   // 본관: 초가 관아 → 월대 위 기와 정전 → 중층 정전 → 행각 두른 금빛 정전
   keep: (c) => {
     const m = c.m;
@@ -1128,38 +1149,23 @@ const BUILDERS: Record<BuildingKey, Builder> = {
     }
     return top;
   },
-  // 마탑: 층수가 단계마다 늘어나는 목탑 (2→3→4→5층) + 상륜부 + 빛 구슬
   tower: (c) => {
-    const m = c.m;
-    const t = c.tier;
-    box(c, 7.4, 0.8, 7.4, m.stone, 0, 0, 0);
-    box(c, 2.4, 0.4, 1.0, m.stoneLight, 0, 0, 4.2);
-    const floors = t + 1;
-    let y = 0.8;
-    let top = 0;
-    for (let i = 0; i < floors; i++) {
-      const s = 5.0 - i * 0.72;
-      const h = i === 0 ? 2.4 : 1.55;
-      const r = hall(c, { x: 0, z: 0, y, w: s, d: s, h, base: 0, roofH: 0.95, over: 1.15, lift: 0.7, doors: i === 0, roof: t === 1 ? "giwa" : undefined, keepGiwa: true });
-      y = r.ry + 0.5;
-      top = r.top;
+    const { m, tier } = c;
+    const shop = hall(c, { x: 0, z: -2, w: 5.4, d: 2.9, h: 2.3 + tier * 0.15, open: true, roofH: 1.35 });
+    flagstone(c, 0, 1.7, 7.6, 3.9, 53);
+    const { cart } = makeSiegeCart({ timber: m.plank, iron: m.iron, bronze: m.copper });
+    cart.position.set(-1.6, 0.14, 1.8);
+    cart.rotation.y = 0.45;
+    cart.scale.setScalar(1.45 + tier * 0.13);
+    c.s.add(cart);
+    for (let i = 0; i < tier + 1; i++) rock(c, 0.43, m.stoneDark, 2.45 + (i % 2) * 0.64, 0.09, 1.2 + Math.floor(i / 2) * 0.64);
+    if (tier >= 2) {
+      logPiece(c, 0.22, 2.8, m.trunk, 0.7, 0.08, -0.2);
+      flag(c, 3.8, 2.8, 3.3, m.flagYellow, 0.8);
     }
-    cyl(c, 0.1, 0.14, 2.6, m.gold, 0, top - 0.2, 0, 6);
-    for (let i = 0; i < 5; i++) {
-      const tg = new THREE.TorusGeometry(0.32 - i * 0.03, 0.06, 5, 12);
-      tg.rotateX(Math.PI / 2);
-      put(c, tg, m.gold, 0, top + 0.5 + i * 0.32, 0);
-    }
-    glow(c, 0.3 + t * 0.07, m.orb, 0, top + 2.6, 0, 0.2);
-    if (t >= 2) {
-      flag(c, -3.4, 3.4, 3.4, m.flagBlue, 0.9);
-      flag(c, 3.4, 3.4, 3.4, m.flagBlue, 2.0);
-    }
-    if (t >= 4) {
-      lantern(c, -3.0, -3.0);
-      lantern(c, 3.0, -3.0);
-    }
-    return top + 3.0;
+    if (tier >= 3) hall(c, { x: 3.4, z: -1.5, w: 1.5, d: 1.7, h: 1.5, open: true, roofH: 0.7 });
+    if (tier >= 4) lantern(c, -3.6, 2.7);
+    return shop.top;
   },
   // 성벽: buildWall에서 따로 만든다
   wall: () => 0,
@@ -1193,6 +1199,14 @@ function buildWall(c: Ctx, lv: number): number {
       });
       const alongX = Math.abs(bx - ax) > Math.abs(bz - az);
       box(c, alongX ? Math.abs(bx - ax) : 0.2, 0.2, alongX ? 0.2 : Math.abs(bz - az), m.wood, (ax + bx) / 2, 1.6, (az + bz) / 2);
+    }
+    for (const post of PATROL_POSTS) {
+      const x = post.x - (post.alongX ? 0 : Math.sign(post.x));
+      const z = post.z - (post.alongX ? 1 : 0);
+      box(c, post.alongX ? 15 : 1.8, 0.24, post.alongX ? 1.8 : 15, m.plank, x, 2.21, z);
+      for (const offset of [-6, 0, 6]) {
+        box(c, 0.3, 2.21, 0.3, m.wood, x + (post.alongX ? offset : -Math.sign(post.x) * 0.58), 0, z + (post.alongX ? -0.58 : offset));
+      }
     }
     // 나무 망루 (정문 양쪽·모서리)
     const watch = (x: number, z: number): void => {
@@ -1398,16 +1412,19 @@ function scaffold(c: Ctx, lot: LotDef, h: number): void {
 // ───────── 합치기 ─────────
 
 /** 그룹 안 메시를 재질별로 하나로 합친다 (원본 도형은 정리) */
-export function bake(src: THREE.Group, shadows = true): THREE.Group {
+export function bake(src: THREE.Group, shadows = true, cellSize = 0): THREE.Group {
   src.updateMatrixWorld(true);
-  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const buckets = new Map<string, { material: THREE.Material; geometries: THREE.BufferGeometry[] }>();
   const used = new Set<THREE.BufferGeometry>();
   src.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const mat = o.material as THREE.Material;
     const srcGeo = o.geometry as THREE.BufferGeometry;
     used.add(srcGeo);
-    const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+    const g = srcGeo.clone();
+    if (!g.index) {
+      g.setIndex(Array.from({ length: g.attributes.position.count }, (_, index) => index));
+    }
     g.applyMatrix4(o.matrixWorld);
     for (const name of Object.keys(g.attributes)) {
       if (name !== "position" && name !== "normal" && name !== "uv") g.deleteAttribute(name);
@@ -1415,17 +1432,22 @@ export function bake(src: THREE.Group, shadows = true): THREE.Group {
     if (!g.attributes.normal) g.computeVertexNormals();
     if (!g.attributes.uv) g.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
     g.clearGroups();
-    const list = buckets.get(mat);
-    if (list) list.push(g);
-    else buckets.set(mat, [g]);
+    // 큰 지형과 성벽은 화면 밖 구간을 별도로 컬링할 수 있게 나눈다.
+    const pos = o.matrixWorld.elements;
+    const key = cellSize ? `${mat.uuid}/${Math.floor(pos[12] / cellSize)}/${Math.floor(pos[14] / cellSize)}` : mat.uuid;
+    const bucket = buckets.get(key);
+    if (bucket) bucket.geometries.push(g);
+    else buckets.set(key, { material: mat, geometries: [g] });
   });
   for (const g of used) g.dispose();
   const out = new THREE.Group();
-  for (const [mat, list] of buckets) {
+  for (const { material: mat, geometries: list } of buckets.values()) {
     const merged = mergeGeometries(list, false);
     for (const g of list) g.dispose();
     if (!merged) continue;
+    merged.computeBoundingSphere();
     const me = new THREE.Mesh(merged, mat);
+    me.matrixAutoUpdate = false;
     me.castShadow = shadows;
     me.receiveShadow = true;
     out.add(me);
@@ -1441,7 +1463,7 @@ export interface BuiltLot {
 }
 
 /** 건물 한 자리 만들기 (자리 중심이 원점, 성벽만 성 중심이 원점) */
-export function buildLot(key: BuildingKey, level: number, building: boolean, m: Mats): BuiltLot {
+export function buildLot(key: CityLotKey, level: number, building: boolean, m: Mats): BuiltLot {
   const tier = tierOf(level);
   const c = newCtx(m, Math.max(1, tier));
   const lot = LOTS[key];
@@ -1473,7 +1495,7 @@ export function buildLot(key: BuildingKey, level: number, building: boolean, m: 
     if (building) scaffold(c, lot, Math.min(top * 0.8, 6));
   }
   const group = new THREE.Group();
-  group.add(bake(c.s));
+  group.add(bake(c.s, true, key === "wall" ? 24 : 0));
   group.add(c.d);
   group.scale.setScalar(scale);
   const offset = key === "wall" ? new THREE.Vector3(-lot.x, 0, -lot.z) : new THREE.Vector3();
@@ -1643,7 +1665,7 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     const rad = 175 + r() * 60;
     cone(mc, 38 + r() * 30, 28 + r() * 26, m.mountain, Math.cos(a) * rad - 30, -1, Math.sin(a) * rad - 30, 9);
   }
-  out.add(bake(c.s));
+  out.add(bake(c.s, true, 32));
   out.add(bake(mc.s, false));
 
   return { group: out, flags: new THREE.Group(), smoke: [] };

@@ -1,3 +1,4 @@
+import type { CityOffice } from "@/components/city/CityView";
 import type { CastleBattleRequest } from "@/components/battle/AutoBattleHost";
 import type { OutlawBattleRequest } from "@/components/battle/BattleHost";
 
@@ -21,17 +22,25 @@ export interface ScoutResult {
   castles: { castleKey: string; name: string; distance: number; mine: boolean }[];
 }
 
-export type TerritorySheet = "castles" | "units" | "move" | "build" | "rank";
+export type TerritorySheet = "units" | "move" | "rank" | "build";
 
 export type WorkerSelection = { slot: number } | { foreignId: string };
 
-export type MapDialog =
+type MapDialogView =
   | { kind: "worker"; selection: WorkerSelection }
   | { kind: "marker"; panel: MarkerPanel }
-  | { kind: "castle" | "manage"; castleKey: string }
+  | { kind: "castle"; castleKey: string }
   | { kind: "sheet"; sheet: TerritorySheet }
   | { kind: "action"; title: string; message: string }
   | { kind: "scout"; result: ScoutResult }
   | { kind: "outlawFormation"; request: OutlawBattleRequest }
   | { kind: "castleFormation"; request: CastleBattleRequest }
-  | { kind: "city" | "homePrompt" | "settings" | "start" | "battle" };
+  | { kind: "city"; office?: CityOffice; castleKey?: string }
+  | { kind: "homePrompt" | "settings" | "start" | "battle" };
+
+/** 목록에서 연 상세 화면만 닫을 때 돌아갈 화면을 가진다. */
+export type MapDialog = MapDialogView & { parent?: MapDialog };
+
+export function showsCastleMembership(kind: string, owner: string | null, isOwner: boolean): boolean {
+  return !isOwner && (kind !== "lord" || owner === null);
+}

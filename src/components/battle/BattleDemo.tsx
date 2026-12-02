@@ -2,59 +2,65 @@
 
 import { useState } from "react";
 
-import type { OutlawTier } from "@/lib/battle";
-
-import { BattleScene } from "@/components/battle/BattleScene";
-import { createLocalBattle } from "@/components/battle/local-source";
-import type { LocalBattle, LocalBattleOptions } from "@/components/battle/local-source";
+import { BattleScreen, type FieldOrder } from "@/components/battle/battle-screen";
+import { issueCommand, startAtb, type EncounterView } from "@/lib/atb";
+import { armyStats, emptyTroops, LORD_TROOPS_PER_LEVEL, newCityState } from "@/lib/city";
+import { commanderLevelCap } from "@/lib/battle/commanders";
+import { outlawFormation, type AutoUnitKind } from "@/lib/auto-battle";
 
 interface BattleDemoProps {
+  drill?: boolean;
   kind: string;
   level: number;
   tier: number;
   seed: number;
 }
 
-const KINDS: ReadonlyArray<LocalBattleOptions["commanderKind"]> = ["lord", "infantry", "archer", "cavalry", "mage"];
-const KIND_NAME: Readonly<Record<LocalBattleOptions["commanderKind"], string>> = {
-  lord: "시험 영주",
-  infantry: "제1 보병대",
-  archer: "제2 궁병대",
-  cavalry: "제3 기병대",
-  mage: "제4 마법대",
-};
+const KINDS: readonly AutoUnitKind[] = ["lord", "infantry", "archer", "cavalry", "mage"];
 
-function makeBattle(props: BattleDemoProps, seed: number): LocalBattle {
-  const kind = KINDS.find((k) => k === props.kind) ?? "lord";
-  const tier = (Math.max(1, Math.min(3, Math.floor(props.tier) || 2)) as OutlawTier);
-  return createLocalBattle({
-    seed,
-    commanderKind: kind,
-    commanderLevel: Math.max(1, Math.min(10, Math.floor(props.level) || 3)),
-    commanderName: KIND_NAME[kind],
-    outlawTier: tier,
-    // 서울 시청 앞 (배경 위성 타일용)
-    lat: 37.5663,
-    lon: 126.9779,
-  });
+function createPractice(props: BattleDemoProps): (order?: FieldOrder) => EncounterView {
+  const kind = props.kind === "siege" ? "mage" : KINDS.find((value) => value === props.kind) ?? "lord";
+  const level = Math.max(1, Math.min(commanderLevelCap(kind), Math.floor(props.level) || 3));
+  const tier = Math.max(1, Math.min(3, Math.floor(props.tier) || 2)) as 1 | 2 | 3;
+  const name = ["아기 멧돼지", "아기곰", "아기호랑이"][tier - 1];
+  const troops = kind === "lord" ? { ...emptyTroops(), infantry: LORD_TROOPS_PER_LEVEL } : undefined;
+  const starter = newCityState(0);
+  const stats = props.drill ? armyStats("lord", troops, starter.tech, starter.buildings) : null;
+  const state = startAtb(
+    [{ kind, level, troops, bonusHp: stats?.hp, bonusAtk: stats?.atk, name: kind === "mage" ? "공성 선봉장" : "선봉장" }, null, null, props.drill ? null : { kind: "archer", level: Math.min(level, commanderLevelCap("archer")), name: "궁수" }, null],
+    outlawFormation(tier, name),
+    props.seed,
+  );
+  let readyAt = 0;
+  return (order?: FieldOrder): EncounterView => {
+    const now = Date.now();
+    if (!readyAt) readyAt = now + state.time;
+    if (order && order.turn === state.turn && state.winner === null) {
+      const previous = state.time;
+      if (order.command === "retreat") {
+        state.winner = 1;
+        state.turn++;
+        state.moves = [];
+      } else if (now < readyAt || !issueCommand(state, order.command, order.target)) {
+        throw new Error("지금 사용할 수 없는 명령입니다.");
+      }
+      readyAt = now + Math.max(420 * state.moves.length, state.time - previous);
+    }
+    return {
+      ...structuredClone(state),
+      battleId: "practice",
+      defenderName: name,
+      tier,
+      castle: false,
+      readyAt,
+      serverNow: now,
+      expiresAt: now + 600000,
+      reward: props.drill ? ["모의 훈련 · 실제 병력과 전적은 유지됩니다."] : [],
+    };
+  };
 }
 
-/** 같은 BattleScene 을 로컬 엔진 공급원으로 띄운다. */
 export function BattleDemo(props: BattleDemoProps) {
-  const [seed, setSeed] = useState(Number.isFinite(props.seed) ? props.seed : 20261117);
-  const [battle, setBattle] = useState<LocalBattle>(() => makeBattle(props, seed));
-  const [round, setRound] = useState(0);
-
-  const restart = (): void => {
-    const next = seed + 1;
-    setSeed(next);
-    setBattle(makeBattle(props, next));
-    setRound((r) => r + 1);
-  };
-
-  return (
-    <main style={{ position: "fixed", inset: 0, background: "#0d0f0c" }}>
-      <BattleScene key={round} initial={battle.initial} source={battle.source} onExit={restart} onFinished={restart} />
-    </main>
-  );
+  const [practice] = useState(() => createPractice(props));
+  return <BattleScreen battleId="practice" practice={practice} drill={props.drill} />;
 }

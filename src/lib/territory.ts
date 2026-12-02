@@ -8,6 +8,10 @@ import { levelFromXp } from "@/lib/battle/commanders";
 import { recordConquest } from "@/lib/records";
 import {
   UNIT_GARRISON_COOLDOWN_BONUS_SEC,
+  CASTLE_DEFENDER_CAP,
+  castleDefenderIds,
+  stationedCommanderIds,
+  lordGarrisonCastle,
   loadUnits,
   withUnits,
 } from "@/lib/units";
@@ -262,7 +266,7 @@ export function readBattleProgress(data: unknown): { wins: number; maxCommanderL
     const record = data as Record<string, unknown>;
     const commanders = record.commanders;
     if (commanders && typeof commanders === "object" && !Array.isArray(commanders)) {
-      for (const value of Object.values(commanders as Record<string, unknown>)) {
+      for (const [id, value] of Object.entries(commanders as Record<string, unknown>)) {
         if (!value || typeof value !== "object") {
           continue;
         }
@@ -271,7 +275,7 @@ export function readBattleProgress(data: unknown): { wins: number; maxCommanderL
           wins += Math.max(0, Math.floor(entry.wins));
         }
         if (typeof entry.xp === "number" && Number.isFinite(entry.xp)) {
-          maxCommanderLevel = Math.max(maxCommanderLevel, levelFromXp(Math.max(0, entry.xp)));
+          maxCommanderLevel = Math.max(maxCommanderLevel, levelFromXp(Math.max(0, entry.xp), id));
         }
       }
     }
@@ -433,6 +437,7 @@ export interface CastleMeta {
   hp: number;
   maxHp: number;
   garrison: number;
+  defenderIds?: string[];
   siegeWins: number;
   seasonId: number;
   status: "active" | "pending";
@@ -465,6 +470,7 @@ export function parseCastleMeta(raw: string | null | undefined): CastleMeta | nu
       hp: Math.min(hp, maxHp),
       maxHp,
       garrison: Math.max(0, Math.trunc(Number(v.garrison ?? 0))),
+      defenderIds: Array.isArray(v.defenderIds) ? v.defenderIds.filter((id): id is string => typeof id === "string").slice(0, CASTLE_DEFENDER_CAP) : undefined,
       siegeWins: Math.max(0, Math.trunc(Number(v.siegeWins ?? 0))),
       seasonId: Math.max(1, Math.trunc(Number(v.seasonId ?? currentSeasonId()))),
       status: v.status === "pending" ? "pending" : "active",
@@ -473,6 +479,11 @@ export function parseCastleMeta(raw: string | null | undefined): CastleMeta | nu
   } catch {
     return null;
   }
+}
+
+/** 영주성은 다음 시즌에도 같은 소유권과 주둔 상태로 존속한다. */
+export function isCastleInSeason(meta: CastleMeta, seasonId: number): boolean {
+  return meta.kind === "lord" || meta.seasonId === seasonId;
 }
 
 export function serializeCastleMeta(meta: CastleMeta): string {
@@ -546,7 +557,7 @@ export async function loadCastle(
   };
 }
 
-/** 시즌이 바뀌면 중립화(주인 해제·HP 복구). 조회 시점에 lazy 수행한다. */
+/** 이전 시즌의 귀족성은 처음 조회할 때 중립화한다. */
 export async function ensureCastleSeason(
   tx: Tx,
   castleKey: string,
@@ -557,7 +568,7 @@ export async function ensureCastleSeason(
     return null;
   }
   const seasonId = currentSeasonId();
-  if (castle.meta.seasonId === seasonId) {
+  if (isCastleInSeason(castle.meta, seasonId)) {
     return castle;
   }
   const reset: CastleMeta = {
@@ -565,6 +576,7 @@ export async function ensureCastleSeason(
     owner: null,
     hp: castle.meta.maxHp,
     garrison: 0,
+    defenderIds: [],
     siegeWins: 0,
     seasonId,
     status: "active",
@@ -573,6 +585,7 @@ export async function ensureCastleSeason(
     where: { EventKey: castleKey, ARMissionKey: missionKey },
     data: { int_param1: reset.maxHp, string_param1: serializeCastleMeta(reset) },
   });
+  if (castle.meta.owner && castle.meta.garrison > 0) await returnGarrisonedUnitsHome(tx, castle.meta.owner, castleKey);
   return { ...castle, meta: reset, hpMirrored: reset.maxHp };
 }
 
@@ -582,11 +595,12 @@ export async function ensureCastleSeason(
 
 export const SIEGE_DAILY_CAP = 5;
 
-async function countGarrisoned(
+async function countCastleDefenders(
   db: Tx | typeof prisma,
-  ownerId: string | null,
+  meta: CastleMeta,
   castleKey: string,
 ): Promise<number> {
+  const ownerId = meta.owner;
   if (!ownerId) {
     return 0;
   }
@@ -595,7 +609,7 @@ async function countGarrisoned(
     select: { data: true },
   });
   const units = loadUnits(owner?.data);
-  return units.filter((s) => s.state === "garrisoned" && s.castleKey === castleKey).length;
+  return castleDefenderIds(stationedCommanderIds(units, lordGarrisonCastle(owner?.data), castleKey), meta.defenderIds).length;
 }
 
 /** 쿨다운 잔여(초) = 기본 1h + 주둔 1명당 15분. GPS·부대 합산 기준. */
@@ -622,10 +636,10 @@ export async function getSiegeCooldownRemainingSecTx(
     return 0;
   }
   const castle = await loadCastle(client, castleKey, missionKey);
-  const garrison = castle ? await countGarrisoned(client, castle.meta.owner, castleKey) : 0;
+  const garrison = castle ? await countCastleDefenders(client, castle.meta, castleKey) : 0;
   // 원군 1슬롯: 동맹 원군도 주둔 1명분 쿨다운 연장을 준다.
   const reinforced = castle ? await countReinforced(client, missionKey, castleKey) : 0;
-  const total = SIEGE_COOLDOWN_SEC + (garrison + reinforced) * UNIT_GARRISON_COOLDOWN_BONUS_SEC;
+  const total = SIEGE_COOLDOWN_SEC + Math.min(CASTLE_DEFENDER_CAP, garrison + reinforced) * UNIT_GARRISON_COOLDOWN_BONUS_SEC;
   const elapsed = Math.floor((Date.now() - last.scoredate.getTime()) / 1000);
   return Math.max(0, total - elapsed);
 }
@@ -651,6 +665,18 @@ export async function getSiegeAttemptsLast24h(
 // 입성 공통 (join route + 부대 join action 공용)
 // ---------------------------------------------------------------------------
 
+/** 승인된 플레이어만 한 명씩 집계한다. 신하 정원을 셀 때는 성주를 제외한다. */
+export function activeCastleMembers<T extends { userId: string | null; Features: string | null }>(
+  rows: readonly T[], excludeUserId?: string | null,
+): T[] {
+  const seen = new Set<string>();
+  return rows.filter(({ userId, Features }) => {
+    if (!userId || userId === excludeUserId || Features?.startsWith("join-pending:") || seen.has(userId)) return false;
+    seen.add(userId);
+    return true;
+  });
+}
+
 export async function performJoin(
   tx: Tx,
   missionKey: string,
@@ -659,6 +685,7 @@ export async function performJoin(
   castle: LoadedCastle,
   opts: { transfer: boolean; fromCastle: string | null },
 ): Promise<{ pending: boolean }> {
+  if (castle.meta.owner === userId) throw new Error("own_castle_membership");
   if (opts.fromCastle) {
     const lastMove = await tx.aRMissionUserScore.findFirst({
       where: {
@@ -683,11 +710,9 @@ export async function performJoin(
 
   const members = await tx.missionTeam.findMany({
     where: { teamId: castle.castleKey },
-    select: { Features: true },
+    select: { userId: true, Features: true },
   });
-  const active = members.filter(
-    (m) => !(typeof m.Features === "string" && m.Features.startsWith("join-pending:")),
-  ).length;
+  const active = activeCastleMembers(members, castle.meta.owner).length;
   if (active >= CASTLE_MEMBER_CAP[castle.meta.kind]) {
     throw new Error("capacity");
   }
@@ -761,13 +786,14 @@ export interface CastleDamageResult {
 }
 
 /** 정복 시 이전 주인의 해당 성 주둔 부대를 본거지로 자동 귀환시킨다. */
-async function returnGarrisonedUnitsHome(tx: Tx, ownerId: string, castleKey: string): Promise<void> {
+export async function returnGarrisonedUnitsHome(tx: Tx, ownerId: string, castleKey: string): Promise<void> {
   const prev = await tx.missionUser.findUnique({
     where: { userId: ownerId },
     select: { data: true },
   });
   const units = loadUnits(prev?.data);
-  let changed = false;
+  const releaseLord = lordGarrisonCastle(prev?.data) === castleKey;
+  let changed = releaseLord;
   const next = units.map((s) => {
     if (s.state === "garrisoned" && s.castleKey === castleKey) {
       changed = true;
@@ -785,7 +811,7 @@ async function returnGarrisonedUnitsHome(tx: Tx, ownerId: string, castleKey: str
   if (changed) {
     await tx.missionUser.update({
       where: { userId: ownerId },
-      data: { data: withUnits(prev?.data, next) },
+      data: { data: { ...withUnits(prev?.data, next), ...(releaseLord ? { lordGarrisonCastle: null } : {}) } },
     });
   }
 }
@@ -915,7 +941,8 @@ export async function listReinforcements(
   castleKey: string,
 ): Promise<ReinforcementRecord[]> {
   const rows = await (db as typeof prisma).territoryDiplomacy.findMany({
-    where: { missionKey, type: "alliance", status: "active" },
+    where: { missionKey, type: "alliance", status: "active", payload: { contains: JSON.stringify(castleKey) } },
+    orderBy: { id: "asc" },
     select: { id: true, payload: true },
   });
   const out: ReinforcementRecord[] = [];
@@ -929,15 +956,7 @@ export async function listReinforcements(
 
 /** 해당 성에 주둔 중인 원군 수 (공성 쿨다운 가산용). */
 export async function countReinforced(db: Tx | typeof prisma, missionKey: string, castleKey: string): Promise<number> {
-  const rows = await (db as typeof prisma).territoryDiplomacy.findMany({
-    where: { missionKey, type: "alliance", status: "active" },
-    select: { payload: true },
-  });
-  let count = 0;
-  for (const row of rows) {
-    count += parseReinforcements(row.payload).filter((r) => r.castleKey === castleKey).length;
-  }
-  return count;
+  return (await listReinforcements(db, missionKey, castleKey)).length;
 }
 
 /** 해당 성의 모든 공성 게이지 초기화 (정복·시즌 리셋용). */
@@ -971,6 +990,7 @@ export async function conquerCastle(
     owner: attackerId,
     hp: castle.meta.maxHp,
     garrison: 0,
+    defenderIds: [],
     siegeWins: 0,
     seasonId: currentSeasonId(),
     status: "active" as const,

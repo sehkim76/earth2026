@@ -1,10 +1,10 @@
 'use client';
 
+import { watchFirstPlay } from "@/lib/first-play";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { User, Sparkles, ArrowRight, RotateCcw } from 'lucide-react';
+import { ArrowRight, Shuffle } from "lucide-react";
 import { signIn } from 'next-auth/react';
-import { THEME_CONFIG } from '@/lib/armissionwebconfig';
 import {
   AUTH_DEVICE_STORAGE_KEY,
   AUTH_MAX_NICKNAME_LENGTH,
@@ -24,6 +24,7 @@ type NicknameInputProps = {
    * 서버에서 전달한 ARMissionKey 초기값 (URL 쿼리에서 추출)
    */
   initialMissionKey?: string;
+  trackTerritoryVisit?: Promise<boolean>;
 
   /**
    * localStorage 저장 키
@@ -47,6 +48,7 @@ export default function NicknameInput({
     storageKey = AUTH_NICKNAME_STORAGE_KEY,
     allowRegex = AUTH_NICKNAME_REGEX,
     initialMissionKey = '',
+    trackTerritoryVisit,
 }: NicknameInputProps) {
     const searchParams = useSearchParams();
     const rawCallbackUrl = searchParams?.get('callbackUrl') ?? null;
@@ -84,9 +86,19 @@ export default function NicknameInput({
     
     console.log("[NicknameInput] ARMissionKey from URL:", ARMissionKey);
     
+    useEffect(() => {
+        if (!trackTerritoryVisit) return;
+        try { if (localStorage.getItem(storageKey)) return; } catch { return; }
+        let cancelled = false;
+        let stop: (() => void) | undefined;
+        void Promise.resolve(trackTerritoryVisit).then(enabled => {
+            if (enabled && !cancelled) stop = watchFirstPlay(ARMissionKey, true);
+        }).catch(() => {});
+        return () => { cancelled = true; stop?.(); };
+    }, [ARMissionKey, trackTerritoryVisit, storageKey]);
     const [value, setValue] = useState(defaultValue);
     const [touched, setTouched] = useState(false);
-    const [availableNick, setAvailableNick] = useState<boolean>(false);  
+    const [nicknameCheck, setNicknameCheck] = useState<{ nickname: string; available: boolean } | null>(null);
 
     // ✅ LocalStorage에 저장된 닉네임
     const [savedNickname, setSavedNickname] = useState<string>('');
@@ -212,16 +224,10 @@ export default function NicknameInput({
         
         console.log("[checkNickname] 결과:", data);
 
-        if (data.result === 'duplicate' || data.result === 'invalid') {
-            console.log("[checkNickname] 중복/유효하지 않음 -> false");
-            setAvailableNick(false);
-        } else {
-            console.log("[checkNickname] 사용 가능 -> true");
-            setAvailableNick(true);
-        }
+        setNicknameCheck({ nickname, available: data.result === "unique" || data.result === "owned" });
     } catch (e) {
         console.log("[checkNickname] 에러:", e);
-        setAvailableNick(false);
+        setNicknameCheck(null);
     }
     }, [ensureDeviceId]);
 
@@ -274,7 +280,7 @@ export default function NicknameInput({
         
         setValue(rn);
         setTouched(true);
-        setAvailableNick(data.result === 'unique' || data.result === 'owned');
+        setNicknameCheck({ nickname: rn, available: data.result === 'unique' || data.result === 'owned' });
     };
 
     const changeNickname = () => {
@@ -283,7 +289,7 @@ export default function NicknameInput({
         setValue('');
         setTouched(false);
         setAuthError('');
-        setAvailableNick(false);
+        setNicknameCheck(null);
 
         try {
             window.localStorage.removeItem(storageKey);
@@ -291,191 +297,62 @@ export default function NicknameInput({
         }
     };
 
-    // =========================
-    // 1) 저장된 닉네임 뷰
-    // =========================
+    const primaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-sm bg-[#184b3c] px-5 font-bold text-white hover:bg-[#10382d] disabled:cursor-not-allowed disabled:bg-[#56695d]";
+    const secondaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-sm px-3 font-bold text-[#274e41] hover:bg-[#e5e8d9]";
+
     if (useSavedView && savedNickname) {
         return (
-            <div className="flex-1 flex flex-col items-center justify-center p-4">
-                <div className="w-full max-w-md rounded-[50px] bg-white shadow-2xl border-b-[16px] border-slate-100 p-8">
-                <div className="flex flex-col items-center text-center gap-4">
-                    <div className="w-20 h-20 rounded-full bg-slate-900 text-white flex items-center justify-center shadow-2xl ring-[14px] ring-slate-100">
-                    <User size={40} strokeWidth={3} />
-                    </div>
-
-                    <h1 className="text-3xl font-black text-slate-800 tracking-tighter italic uppercase">
-                        환영합니다!
-                    </h1>
-
-                    <div
-                        className="
-                        w-full p-5 bg-slate-50 rounded-[35px]
-                        text-center text-2xl font-black
-                        shadow-inner uppercase italic
-                        border-b-[12px] border-slate-100
-                        text-slate-800
-                        "
-                    >
-                        {savedNickname}
-                    </div>
-
-                    <div className="w-full grid grid-cols-2 gap-3 pt-2">
-                    <button
-                        type="button"
-                        onClick={changeNickname}
-                        className="
-                        w-full py-5 rounded-[28px]
-                        bg-slate-100 text-slate-700
-                        font-black text-lg
-                        shadow-xl active:translate-y-2 transition-all
-                        uppercase italic border-b-[10px] border-slate-200
-                        flex items-center justify-center gap-2
-                        "
-                    >
-                        <RotateCcw size={20} strokeWidth={3} />
-                        변경
+            <div className="space-y-3">
+                <p className="text-lg font-bold">{savedNickname} 님, 다시 오셨군요.</p>
+                <div className="flex flex-wrap gap-2">
+                    <button type="button" className={primaryButton} onClick={() => onConfirmedNickname(savedNickname)}>
+                        계속하기 <ArrowRight size={18} aria-hidden="true" />
                     </button>
-
-                    <button
-                        type="button"
-                        onClick={() => onConfirmedNickname(savedNickname)}
-                        className={`
-                            w-full py-5 rounded-[28px]
-                            text-white font-black text-lg
-                            shadow-xl active:translate-y-2 transition-all
-                            uppercase italic border-b-[10px] border-black/20
-                            flex items-center justify-center gap-2                            
-                            ${THEME_CONFIG.pythagoras.bgClass}
-                        `}
-                    >
-                        계속하기
-                        <ArrowRight size={20} strokeWidth={3} />
-                    </button>
-                    </div>
+                    <button type="button" className={secondaryButton} onClick={changeNickname}>닉네임 변경</button>
                 </div>
-                </div>
+                {authError && <p role="alert" className="text-sm text-red-800">{authError}</p>}
             </div>
         );
     }
 
-    // =========================
-    // 2) 입력 뷰
-    // =========================
     return (
-        <div className="flex-1 flex flex-col items-center justify-center p-4">
-            <div className="w-full max-w-md rounded-[50px] bg-white shadow-2xl border-b-[16px] border-slate-100 p-8">
-                <div className="flex flex-col items-center text-center gap-4">
-                <div className="w-20 h-20 rounded-full bg-slate-900 text-white flex items-center justify-center shadow-2xl ring-[14px] ring-slate-100">
-                    <User size={40} strokeWidth={3} />
-                </div>
-
-                <div className="space-y-1">
-                    <h1 className="text-3xl font-black text-slate-800 tracking-tighter italic uppercase">
-                    {title}
-                    </h1>
-                    <p className="text-slate-400 font-black text-base italic uppercase tracking-widest">
-                    {subtitle}
-                    </p>
-                </div>
-
-                <div className="w-full mt-4 space-y-3">
-                    <input
-                        value={value}
-                        onChange={(e) => {
-                            const next = e.target.value;
-                            setValue(next);
-                            if (!touched) setTouched(true);
-
-                            if (debounceRef.current) clearTimeout(debounceRef.current);
-
-                            debounceRef.current = setTimeout(() => {
-                            const nick = next.trim();
-                            if (nick.length >= minLen && nick.length <= maxLen && allowRegex.test(nick)) {
-                                checkNickname(nick);
-                            } else {
-                                setAvailableNick(false);
-                            }
-                            }, 250);
-                        }}
-
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleSubmit();
-                        }}
-                        onBlur={() => setTouched(true)}
-                        placeholder="NICKNAME"
-                        className="
-                            w-full p-5 bg-slate-50 rounded-[35px]
-                            text-center text-2xl font-black
-                            outline-none shadow-inner uppercase italic
-                            placeholder:text-slate-200
-                            border-b-[12px] border-slate-100
-                            focus:border-indigo-100 text-slate-800
-                        "
-                        maxLength={maxLen + 10}
-                        autoComplete="off"
-                        inputMode="text"
-                    />
-
-                    <div className="flex items-center justify-between px-2">
-                    <div className="text-left min-h-[20px]">
-                        { authError ? (
-                        <p className="text-red-500 font-black italic text-xs uppercase tracking-wide">{authError}</p>
-                        ) : !availableNick && value.length > minLen ? (
-                        <p className="text-red-500 font-black italic text-xs uppercase tracking-wide">중복</p>
-                        ) : (
-                        <p className="text-slate-300 font-black italic text-xs uppercase tracking-wide">
-                            { touched ? '좋아요!' : ' '}
-                        </p>
-                        )}
-                    </div>
-
-                    <div className="text-slate-300 font-black italic text-xs">
-                        {Math.min(trimmed.length, 999)}/{maxLen}
-                    </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3 pt-1">
-                    <button
-                        type="button"
-                        onClick={randomNick}
-                        className="
-                        w-full py-5 rounded-[28px]
-                        bg-slate-100 text-slate-700
-                        font-black text-lg
-                        shadow-xl active:translate-y-2 transition-all
-                        uppercase italic border-b-[10px] border-slate-200
-                        flex items-center justify-center gap-2
-                        "
-                    >
-                        <Sparkles size={20} strokeWidth={3} />
-                        랜덤
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={handleSubmit}
-                        disabled={!canSubmit}
-                        className={`
-                            w-full py-5 rounded-[28px]
-                            text-white font-black text-lg
-                            shadow-xl active:translate-y-2 transition-all
-                            uppercase italic border-b-[10px] border-black/20
-                            flex items-center justify-center gap-2
-                            ${availableNick ? '' : 'opacity-50 cursor-not-allowed'}
-                            ${canSubmit ? THEME_CONFIG.pythagoras.bgClass : 'bg-slate-200 text-white/70 shadow-none'}
-                        `}
-                    >
-                        시작하기
-                        <ArrowRight size={20} strokeWidth={3} />
-                    </button>
-                    </div>
-                </div>
-                </div>
+        <form onSubmit={event => { event.preventDefault(); void handleSubmit(); }} className="space-y-2">
+            <label htmlFor="home-nickname" className="block font-bold">{title}</label>
+            <div className="flex max-w-md gap-2">
+                <input
+                    id="home-nickname"
+                    className="min-h-11 min-w-0 flex-1 rounded-sm border border-[#788777] bg-white px-3 text-[#18372c]"
+                    aria-describedby="nickname-help"
+                    placeholder={subtitle}
+                    maxLength={maxLen + 10}
+                    autoComplete="off"
+                    value={value}
+                    onChange={event => {
+                        const nickname = event.target.value.trim();
+                        setValue(event.target.value);
+                        setTouched(true);
+                        setAuthError("");
+                        if (debounceRef.current) clearTimeout(debounceRef.current);
+                        if (nickname.length >= minLen && nickname.length <= maxLen && allowRegex.test(nickname)) {
+                            debounceRef.current = setTimeout(() => { void checkNickname(nickname); }, 250);
+                        }
+                    }}
+                />
+                <button className={primaryButton} type="submit" disabled={!canSubmit}>
+                    시작하기 <ArrowRight size={16} aria-hidden="true" />
+                </button>
             </div>
-
-            <div className="mt-4 text-center text-slate-300 font-black italic uppercase text-xs">
-                한글/영문/숫자/공백/_(언더스코어) · {minLen}~{maxLen}자
+            <div className="flex max-w-md flex-wrap items-center justify-between gap-x-2">
+                <p id="nickname-help" className="text-sm text-[#4e6054]">한글·영문·숫자·공백·밑줄 {minLen}~{maxLen}자</p>
+                <button className={secondaryButton} type="button" onClick={randomNick}>
+                    <Shuffle size={16} aria-hidden="true" /> 랜덤 닉네임
+                </button>
             </div>
-        </div>
+            <p aria-live="polite" className="text-sm text-[#733822]">
+                {authError || (touched && canSubmit && nicknameCheck?.nickname === trimmed
+                    ? nicknameCheck.available ? "사용할 수 있는 닉네임입니다." : "이미 사용 중인 닉네임입니다."
+                    : "")}
+            </p>
+        </form>
     );
 }

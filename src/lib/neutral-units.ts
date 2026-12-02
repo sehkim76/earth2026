@@ -1,3 +1,4 @@
+import { parseClaim } from "@/lib/battle-server";
 import prisma from "@/lib/prismadb";
 import type { TerritoryNeutralUnit } from "@/generated/prisma/client";
 import { withNamedLock } from "@/lib/territory";
@@ -13,6 +14,7 @@ import {
 } from "@/lib/server-walkable";
 import { NEUTRAL_PATH_SNAP_MAX_M, neutralPositionAt, projectOntoPath } from "@/lib/neutral-leg";
 import { findServerRoute, setGraphBaseUrl } from "@/lib/server-graph";
+import { neutralTravelMs } from "@/lib/map-movement";
 import { mapConcurrent } from "@/lib/map-concurrent";
 
 /** 래스터·그래프 기준 URL (API 라우트에서 요청 origin으로 설정). */
@@ -21,11 +23,10 @@ export const setNeutralRasterBaseUrl = (origin: string): void => {
   setGraphBaseUrl(origin);
 };
 
-/** 중립 부대 규칙: 5분마다 1기 스폰, 시속 4km 배회. 상한은 이동가능면적 비례 (좌2동=20기 기준, 최대 50기). */
-export const NEUTRAL_UNIT_PER_DONG_CAP = 20;
+// 이동가능면적을 기준으로 산출하던 기존 밀도. 각 동의 정수 상한을 먼저 계산하고 절반으로 줄인다.
 const REFERENCE_DONG = "71637012B36687171546688";
-const REFERENCE_DONG_CAP = 10;
-const NEUTRAL_UNIT_MAX_PER_DONG = 25;
+const REFERENCE_AREA_POPULATION = 10;
+const NEUTRAL_UNIT_MAX_PER_DONG = 12;
 import dongWalkableArea from "../../public/boundaries/dong-walkable-area.json" assert { type: "json" };
 
 // 중립성(동사무소 등) 위치 — 스폰 기준점용. key의 동 ID와 래스터 동 ID는 동일 체계다.
@@ -60,7 +61,7 @@ const getOfficesInDong = (dong: string): Array<{ lat: number; lon: number }> => 
 };
 
 const dongCapCache = new Map<string, number>();
-/** 동별 상한: 좌2동 20기를 기준 이동가능면적 비례, 상한 50기. */
+/** 좌2동·면적 미상은 5마리. 홀수 상한은 내림하되 각 동에 최소 1마리는 허용한다. */
 export const capForDong = (dong: string): number => {
   const cached = dongCapCache.get(dong);
   if (cached !== undefined) {
@@ -69,16 +70,16 @@ export const capForDong = (dong: string): number => {
   const areas = dongWalkableArea as unknown as Record<string, unknown>;
   const refArea = Number(areas[REFERENCE_DONG]);
   const area = Number(areas[dong]);
-  let cap = REFERENCE_DONG_CAP;
-  if (Number.isFinite(refArea) && refArea > 0 && Number.isFinite(area) && area >= 0) {
-    cap = Math.round((REFERENCE_DONG_CAP * area) / refArea);
-  }
-  cap = Math.max(1, Math.min(NEUTRAL_UNIT_MAX_PER_DONG, cap));
+  const areaPopulation = Number.isFinite(refArea) && refArea > 0 && Number.isFinite(area) && area >= 0
+    ? Math.round((REFERENCE_AREA_POPULATION * area) / refArea)
+    : REFERENCE_AREA_POPULATION;
+  const cap = Math.max(1, Math.min(NEUTRAL_UNIT_MAX_PER_DONG, Math.floor(areaPopulation / 2)));
   dongCapCache.set(dong, cap);
   return cap;
 };
 export const NEUTRAL_UNIT_SPAWN_INTERVAL_MS = 5 * 60 * 1000;
-export const NEUTRAL_UNIT_SPEED_MPS = 4000 / 3600;
+export { NEUTRAL_UNIT_SPEED_MPS } from "@/lib/map-movement";
+const STATIONARY_LEG_MS = 10_000;
 const SPAWN_RADIUS_M = 200;
 const WANDER_RADIUS_M = 350;
 export const NEUTRAL_UNIT_NAME_PREFIX = "무법자";
@@ -760,10 +761,7 @@ const planNeutralLeg = async (
   }
   const dest = finalDest ?? { lat: baseLat, lon: baseLon };
   const waitMs = finalDest ? 0 : 60_000;
-  const legMs = Math.max(
-    10_000,
-    (distM(baseLat, baseLon, dest.lat, dest.lon) / NEUTRAL_UNIT_SPEED_MPS) * 1000,
-  );
+  const legMs = finalDest ? neutralTravelMs(distM(baseLat, baseLon, dest.lat, dest.lon)) : STATIONARY_LEG_MS;
   return {
     baseLat,
     baseLon,
@@ -896,12 +894,13 @@ export const listNeutralUnits = async (
       legPlans.set(r.id, plan);
     }
   });
+  const cap = capForDong(code);
   // 빠른 경로: 락 안에서 쓸 일이 전혀 없으면(스폰·다리 연결·상한 정리 모두 해당 없음)
   // 트랜잭션·advisory lock 없이 스냅샷으로 응답한다. 락 안 경로도 이 경우 쓰기 없이 같은 뷰를 만든다.
   const canSkipLock =
     spawnPlan === null &&
     legPlans.size === 0 &&
-    snapshot.length <= capForDong(code);
+    snapshot.length <= cap;
   if (canSkipLock) {
     const views = snapshot.map((r) => toNeutralView(r, ctx.positionOf(r), ctx.parsePath));
     logIfSlow();
@@ -913,18 +912,13 @@ export const listNeutralUnits = async (
       where: { dong: code },
       orderBy: { createdAt: "asc" },
     });
-    // 상한 초과분 정리: 상한이 낮아지면 초과 개체를 임의로 삭제한다.
-    // 다이얼로그로 일시정지된 개체(보고 있는 개체)는 가능한 한 남긴다.
-    const cap = capForDong(code);
+    // 진행 중인 토벌은 유지하고, 초과분은 최근 생성된 동물부터 정리한다.
     if (rows.length > cap) {
-      const isHeld = (r: TerritoryNeutralUnit): boolean =>
-        r.lat === r.destLat && r.lon === r.destLon && Number(r.legEndsAt) > now;
-      const order = rows
-        .map((r) => ({ r, key: (isHeld(r) ? 1 : 0) + Math.random() }))
-        .sort((a, b) => a.key - b.key);
-      const doomed = new Set(order.slice(0, rows.length - cap).map((o) => o.r.id));
-      await tx.territoryNeutralUnit.deleteMany({ where: { id: { in: [...doomed] } } });
-      console.log(`[neutral] trimmed dong=${code} removed=${doomed.size} cap=${cap}`);
+      const removable = rows.filter((r) => (parseClaim(r.quizKey)?.until ?? 0) <= now);
+      const doomed = new Set(removable.slice(-(rows.length - cap)).map((r) => r.id));
+      if (doomed.size > 0) {
+        await tx.territoryNeutralUnit.deleteMany({ where: { id: { in: [...doomed] } } });
+      }
       for (let i = rows.length - 1; i >= 0; i -= 1) {
         const row = rows[i];
         if (row && doomed.has(row.id)) {
@@ -936,15 +930,11 @@ export const listNeutralUnits = async (
     if (spawnPlan) {
       const newest = rows.length > 0 ? rows[rows.length - 1] : null;
       if (
-        rows.length < capForDong(code) &&
+        rows.length < cap &&
         (!newest || now - Number(newest.createdAt) >= NEUTRAL_UNIT_SPAWN_INTERVAL_MS)
       ) {
-        const legMs = Math.max(
-          10_000,
-          (distM(spawnPlan.at.lat, spawnPlan.at.lon, spawnPlan.dest.lat, spawnPlan.dest.lon) /
-            NEUTRAL_UNIT_SPEED_MPS) *
-            1000,
-        );
+        const distanceM = distM(spawnPlan.at.lat, spawnPlan.at.lon, spawnPlan.dest.lat, spawnPlan.dest.lon);
+        const legMs = distanceM > 0 ? neutralTravelMs(distanceM) : STATIONARY_LEG_MS;
         const created = await tx.territoryNeutralUnit.create({
           data: {
             dong: code,

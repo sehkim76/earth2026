@@ -13,7 +13,7 @@ export const CLASS_LABEL: Readonly<Record<CardClass, string>> = {
   infantry: "보병",
   archer: "궁병",
   cavalry: "기병",
-  mage: "마법",
+  mage: "공성병",
   neutral: "공용",
 };
 
@@ -28,7 +28,7 @@ export const CLASS_TONES: Readonly<Record<CardClass, [string, string, string]>> 
   infantry: ["#3a5cae", "#1a2b5e", "#9fbcf0"],
   archer: ["#3c7a3a", "#1b4426", "#a8d47a"],
   cavalry: ["#a8352c", "#5e121c", "#f29a7c"],
-  mage: ["#6a3d9e", "#341a52", "#c9a6f0"],
+  mage: ["#845f39", "#483424", "#d6b483"],
   neutral: ["#9a7430", "#4f3912", "#ecd08a"],
 };
 

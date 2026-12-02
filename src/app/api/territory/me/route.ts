@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import prisma from "@/lib/prismadb";
-import { UNIT_CAP_BY_CLASS, loadUnits } from "@/lib/units";
+import { UNIT_CAP_BY_CLASS, armyCount, activeUnits, loadUnits } from "@/lib/units";
 import {
   countOwnedCastles,
   getInfluence,
@@ -32,7 +32,8 @@ export async function GET() {
       prisma.missionUser.findUnique({ where: { userId }, select: { data: true } }),
     ]);
     const units = loadUnits(userRow?.data);
-    const alive = units.filter((s) => s.state !== "dead").length;
+    const servantsAlive = activeUnits(units).length;
+    const servantCap = UNIT_CAP_BY_CLASS[klass];
     // 카드 전투 패배로 영주가 부상 중이면 해제 시각 (지도 부상 표시용).
     const rawData = userRow?.data;
     const lordInjured =
@@ -47,10 +48,9 @@ export async function GET() {
       class: klass,
       influence,
       ownedCastles,
-      unitsAlive: alive,
-      unitCap: UNIT_CAP_BY_CLASS[klass],
-      servantsAlive: alive,
-      servantCap: UNIT_CAP_BY_CLASS[klass],
+      ...armyCount(servantsAlive, servantCap),
+      servantsAlive,
+      servantCap,
       // 카드 전투 기록 (승급 조건). contribution은 구 화면 호환용으로 승리 수를 넣는다.
       wins: stats.wins,
       maxCommanderLevel: stats.maxCommanderLevel,

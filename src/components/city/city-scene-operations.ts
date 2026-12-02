@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
-import type { BuildingKey } from "@/lib/city";
+import { makeSiegeCart } from "@/lib/siege-cart-model";
+import type { CityLotKey } from "@/components/city/city-scene-models";
 import { bake, type Mats } from "@/components/city/city-scene-models";
 
 export interface CityOperation {
@@ -9,7 +10,7 @@ export interface CityOperation {
 }
 
 /** 각 마당 앞 작업 공간. 좌표는 해당 건물의 원점 기준이다. */
-export function createCityOperation(key: Exclude<BuildingKey, "wall">, m: Mats): CityOperation {
+export function createCityOperation(key: Exclude<CityLotKey, "wall">, m: Mats): CityOperation {
   const group = new THREE.Group();
   const fixed = new THREE.Group();
   let animate: (time: number) => void;
@@ -114,8 +115,9 @@ export function createCityOperation(key: Exclude<BuildingKey, "wall">, m: Mats):
       };
       break;
     }
+    case "gyeongdang":
     case "range": {
-      group.position.set(0.8, 0.05, 2.7);
+      group.position.set(key === "gyeongdang" ? 2.5 : 0.8, 0.05, 2.7);
       group.rotation.y = Math.PI;
       const bow = new THREE.CatmullRomCurve3([new THREE.Vector3(-0.28, 0.39, 0.43), new THREE.Vector3(-0.28, 0.99, 0.66), new THREE.Vector3(-0.28, 1.64, 0.43)]);
       fixed.add(new THREE.Mesh(new THREE.TubeGeometry(bow, 8, 0.045, 5, false), m.woodDark));
@@ -146,13 +148,22 @@ export function createCityOperation(key: Exclude<BuildingKey, "wall">, m: Mats):
       break;
     }
     case "tower": {
-      block(arm, m.woodDark, 0, 0.16, 0.45, 0.085, 1.15, 0.085);
-      const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26), m.orb);
-      group.add(orb);
-      animate = (t) => {
-        arm.rotation.x = -0.35 - 0.3 * Math.sin(t * 2);
-        orb.position.set(0.28 + Math.cos(t * 2) * 0.25, 2.2 + 0.35 * Math.sin(t * 2), 0.64);
-        orb.scale.setScalar(1 + 0.2 * Math.sin(t * 4));
+      group.position.set(1.15, 0.12, 3.2);
+      const { cart, lever } = makeSiegeCart({ timber: m.plank, iron: m.iron, bronze: m.copper });
+      cart.position.set(0.8, 0, 0.35);
+      group.add(cart);
+      const shot = new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 0), m.stoneDark);
+      group.add(shot);
+      animate = (time) => {
+        const cycle = (time / 2.6) % 1;
+        const windup = THREE.MathUtils.smoothstep(cycle, 0, 0.48);
+        const release = THREE.MathUtils.smoothstep(cycle, 0.48, 0.56);
+        lever.rotation.x = -0.75 + 1.1 * windup - 1.1 * release;
+        arm.rotation.x = -0.8 * (windup - release);
+        const flight = THREE.MathUtils.clamp((cycle - 0.55) / 0.35, 0, 1);
+        shot.position.set(0.8, 1.02 - 0.75 * Math.sin(lever.rotation.x) + 1.35 * Math.sin(Math.PI * flight) - flight,
+          0.35 + 0.75 * Math.cos(lever.rotation.x) + 1.35 * flight);
+        shot.visible = cycle < 0.9;
       };
       break;
     }

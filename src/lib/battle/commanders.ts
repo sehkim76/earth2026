@@ -3,6 +3,11 @@
 import type { Commander, CommanderKind, Effect, TargetFilter } from "./types";
 
 export const MAX_LEVEL = 10;
+export const LORD_MAX_LEVEL = 100;
+
+export function commanderLevelCap(id: string): number {
+  return id === "lord" ? LORD_MAX_LEVEL : MAX_LEVEL;
+}
 export const BASE_COMMANDER_HP = 20;
 export const HP_PER_LEVEL = 2;
 export const HERO_POWER_COST = 2;
@@ -12,7 +17,7 @@ export const COMMANDER_KIND_LABEL: Readonly<Record<CommanderKind, string>> = {
   infantry: "보병 부대",
   archer: "궁병 부대",
   cavalry: "기병 부대",
-  mage: "마법 부대",
+  mage: "공성 부대",
   outlaw: "무법자",
   garrison: "성 수비대",
 };
@@ -127,12 +132,12 @@ export function heroPower(kind: CommanderKind, level: number): HeroPowerDef {
       };
     }
     case "mage": {
-      // 마력 수확: 다음 전술 -1 → 3레벨 -2, 6레벨 방어도 +1 부가, 9레벨 -3
+      // 군수 보급: 다음 전술 -1 → 3레벨 -2, 6레벨 방어도 +1 부가, 9레벨 -3
       const amount = 1 + (tier >= 1 ? 1 : 0) + (tier >= 3 ? 1 : 0);
       const effects: Effect[] = [{ kind: "tacticDiscount", amount }];
       if (tier >= 2) effects.push({ kind: "armor", amount: 1 });
       return {
-        name: "마력 수확",
+        name: "군수 보급",
         text: `다음 전술 카드 비용 -${amount}.${tier >= 2 ? " 방어도 +1." : ""}`,
         cost: HERO_POWER_COST,
         effects,
@@ -158,21 +163,22 @@ export function heroPower(kind: CommanderKind, level: number): HeroPowerDef {
 
 /** level → level+1 에 필요한 경험치 = round(100 × level^1.5) */
 export function xpToNextLevel(level: number): number {
-  return Math.round(100 * Math.pow(clampLevel(level), 1.5));
+  return Math.round(100 * Math.pow(Math.max(1, Math.min(LORD_MAX_LEVEL, Math.floor(level))), 1.5));
 }
 
-/** 해당 레벨에 도달하기 위한 누적 경험치 (1레벨 = 0) */
+const XP_THRESHOLDS: number[] = [0, 0];
+for (let level = 2; level <= LORD_MAX_LEVEL; level++) {
+  XP_THRESHOLDS[level] = XP_THRESHOLDS[level - 1] + xpToNextLevel(level - 1);
+}
+
 export function xpForLevel(level: number): number {
-  const lv = clampLevel(level);
-  let total = 0;
-  for (let l = 1; l < lv; l++) total += xpToNextLevel(l);
-  return total;
+  return XP_THRESHOLDS[Math.max(1, Math.min(LORD_MAX_LEVEL, Math.floor(level)))];
 }
 
-/** 누적 경험치 → 레벨 (1~10) */
-export function levelFromXp(xp: number): number {
+export function levelFromXp(xp: number, id = ""): number {
   let level = 1;
-  while (level < MAX_LEVEL && xp >= xpForLevel(level + 1)) level++;
+  const max = commanderLevelCap(id);
+  while (level < max && xp >= XP_THRESHOLDS[level + 1]) level++;
   return level;
 }
 

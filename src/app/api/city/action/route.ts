@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { isBuildingKey, isTechKey, TROOP_KINDS, type TroopCounts, type TroopKind } from "@/lib/city";
-import { CityError, planGatherRoute, runCity, type CityAction } from "@/lib/city-server";
+import { CityError, runCity, type CityAction } from "@/lib/city-server";
 import { setGraphBaseUrl } from "@/lib/server-graph";
 import { setRasterBaseUrl } from "@/lib/server-walkable";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
@@ -28,8 +28,16 @@ function parseAction(body: unknown): CityAction | null {
       ) as TroopCounts;
       return { type: "assign", commanderId: b.commanderId.slice(0, 64), troops };
     }
-    case "gather":
-      return typeof b.nodeId === "string" ? { type: "gather", nodeId: b.nodeId.slice(0, 64) } : null;
+    case "gather": {
+      if (typeof b.nodeId !== "string") return null;
+      const nodeId = b.nodeId.slice(0, 64);
+      if (b.worker === undefined) return { type: "gather", nodeId };
+      if (!b.worker || typeof b.worker !== "object") return null;
+      const { slot, gatherId } = b.worker as Record<string, unknown>;
+      if (typeof slot !== "number" || !Number.isSafeInteger(slot) || slot < 0 ||
+          !(gatherId === null || typeof gatherId === "string" && gatherId.length > 0 && gatherId.length <= 64)) return null;
+      return { type: "gather", nodeId, worker: { slot, gatherId } };
+    }
     case "workerMove":
       if (typeof b.slot !== "number" || !Number.isSafeInteger(b.slot) || b.slot < 0 ||
           !(b.gatherId === null || typeof b.gatherId === "string" && b.gatherId.length > 0 && b.gatherId.length <= 64) ||
@@ -63,7 +71,6 @@ export async function POST(request: Request): Promise<NextResponse> {
       const origin = new URL(request.url).origin;
       setGraphBaseUrl(origin);
       setRasterBaseUrl(origin);
-      if (action.type === "gather") action.route = await planGatherRoute(userId, ctx.missionKey, action.nodeId);
     }
     const v = await runCity(userId, ctx.missionKey, action);
     return NextResponse.json({ ok: true, ...v });

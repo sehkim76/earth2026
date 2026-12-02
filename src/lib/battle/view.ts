@@ -1,6 +1,7 @@
 // 클라이언트에 보내는 전투 공개 형식과 API 계약.
 // 서버는 상대(AI) 손패·덱 내용과 난수 상태를 숨겨서 보낸다.
 
+import type { TroopCounts } from "@/lib/city";
 import type {
   Action,
   BattleEvent,
@@ -159,6 +160,7 @@ export const redactEvents = (events: BattleEvent[], viewer: SideIndex): BattleEv
 // 지휘관 선택창용: 영주 + 내 부대의 레벨·출전 가능 여부·부상 해제 시각.
 
 export interface CommanderListItem {
+  troops?: TroopCounts;
   /** "lord" 또는 부대 id */
   id: string;
   /** 배치 병력이 더하는 체력·공격력 (영주성 내정) */

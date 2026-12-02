@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 
 import { authOptions } from "@/lib/auth";
-import { parsePlayerCharacter } from "@/lib/map-settings";
+import { parsePlayerCharacter, type PlayerCharacter } from "@/lib/map-settings";
 import { playerTitles } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 
@@ -13,7 +13,7 @@ type NearbyPlayerResponse = {
   lat: number;
   lon: number;
   updatedAt: string;
-  selectedCharacter: "walking" | "fallenAngel";
+  selectedCharacter: PlayerCharacter;
   /** 카드 전투 패배로 영주가 부상 중이면 해제 시각(ms), 아니면 null */
   injuredUntil: number | null;
 };
@@ -98,6 +98,7 @@ export async function GET(request: Request) {
                 THEN data->'lordInjuredUntil' END AS "injuredUntil"
     FROM "MissionUser"
     WHERE "userId" <> ${userId}
+      AND data->>'lordGarrisonCastle' IS NULL
       AND "ARMissionKey" = ${missionKey}
       AND location_updated_at >= ${sinceTime}
       AND lat IS NOT NULL
