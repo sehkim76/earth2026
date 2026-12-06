@@ -275,6 +275,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     post: number;
     defending: boolean;
     stride: (phase: number) => void;
+    animate: (ms: number) => void;
     dispose: () => void;
   }
   const guards = new Map<string, Guard>();
@@ -300,6 +301,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     obj.scale.setScalar(1.65);
     return {
       root: obj, lordCharacter: undefined, post, defending: member.defending,
+      animate() {},
       stride(phase) {
         const step = Math.sin(phase) * 0.45;
         legs[0].rotation.x = arms[1].rotation.x = step;
@@ -504,6 +506,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     for (const guard of guards.values()) {
       const time = reducedMotion.matches ? 0 : t;
       guard.stride(reducedMotion.matches ? 0 : time * 5 + guard.post);
+      guard.animate(now);
       if (!guard.defending) {
         const { path, length } = courtyardRoutes[guard.post % courtyardRoutes.length];
         const phase = (time * 1.8 / length + (guard.post + 1) * 0.37) % 2;

@@ -361,6 +361,7 @@ export default function FieldStage({ view, target, onTarget }: Props) {
         }
         if (p === victim && p !== source && phase > 0.5) p.root.position.x += Math.sin(phase * Math.PI * 6) * 0.12;
       }
+      lords.forEach((lord) => lord.animate(ms));
       const focus = pieces.find((p) => p.side === 1 && p.index === selected && p.root.visible);
       cursor.visible = pointer.visible = !!focus;
       if (focus) {

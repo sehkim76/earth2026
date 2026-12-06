@@ -2,12 +2,18 @@ import * as T from "three";
 import { toonMaterial } from "@/lib/toon-lighting";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { lordDesign, type LordId, type LordDesign } from "@/lib/lord-roster";
+import { hasLordGlb, loadLordGlb, type LordGlbRig } from "@/components/battle/lord-glb";
 
 export interface LordModel {
   root: T.Group;
   body: T.Group;
   arm: T.Group;
   stride: (phase: number) => void;
+  /**
+   * 매 프레임 호출. 리깅된 glb 모델이 있는 영주는 stride·arm 상태를 보고
+   * 걷기/공격/대기 애니메이션 자세를 고른다. 절차 모델만 있으면 아무것도 하지 않는다.
+   */
+  animate: (ms: number) => void;
   dispose: () => void;
 }
 
@@ -447,11 +453,48 @@ export function makeLord(id: LordId | undefined, gradientMap: T.Texture): LordMo
     }
   }
   for (const g of [orb, block, tube, robe, plate]) g.dispose();
+
+  // Tripo 리깅 모델이 있으면 불러온 뒤 절차 모델을 숨기고 같은 키로 바꿔 끼운다.
+  let rig: LordGlbRig | null = null;
+  let disposed = false;
+  let strideAt = -1;
+  let stridePhase = 0;
+  if (hasLordGlb(design.id)) {
+    const height = new T.Box3().setFromObject(body).getSize(new T.Vector3()).y;
+    void loadLordGlb(design.id, height).then((loaded) => {
+      if (!loaded) return;
+      if (disposed) return loaded.dispose();
+      rig = loaded;
+      body.children.forEach((child) => (child.visible = false));
+      body.add(loaded.object);
+      loaded.pose("idle", 0);
+    });
+  }
+
   return {
     root,
     body,
     arm: arms[0],
+    animate(ms: number): void {
+      if (!rig) return;
+      const now = performance.now();
+      if (strideAt >= 0 && now - strideAt < 200) {
+        rig.pose("walk", (stridePhase / (2 * Math.PI)) * rig.duration("walk"));
+      } else if (arms[0].rotation.x < -0.5) {
+        // field-stage는 공격할 때 arm.rotation.x를 0 → -1.8 → 0으로 움직인다.
+        const t = Math.min(1, (-arms[0].rotation.x - 0.5) / 1.3);
+        rig.pose("attack", t * rig.duration("attack") * 0.6);
+      } else {
+        rig.pose("idle", ms / 1000);
+      }
+    },
     stride(phase: number): void {
+      strideAt = performance.now();
+      stridePhase = ((phase % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      if (rig) {
+        rig.pose("walk", (stridePhase / (2 * Math.PI)) * rig.duration("walk"));
+        return;
+      }
       const swing = Math.sin(phase);
       legs[0].rotation.x = swing * 0.52;
       legs[1].rotation.x = -swing * 0.52;
@@ -462,6 +505,8 @@ export function makeLord(id: LordId | undefined, gradientMap: T.Texture): LordMo
       head.rotation.y = -swing * 0.065;
     },
     dispose(): void {
+      disposed = true;
+      rig?.dispose();
       meshes.forEach((g) => g.dispose());
       material.dispose();
     },

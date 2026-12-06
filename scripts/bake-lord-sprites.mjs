@@ -13,11 +13,18 @@ const modules = {
   "/three.js": "node_modules/three/build/three.module.js",
   "/three.core.js": "node_modules/three/build/three.core.js",
   "/geometry.js": "node_modules/three/examples/jsm/utils/BufferGeometryUtils.js",
+  "/lord-glb.js": "src/components/battle/lord-glb.ts",
+  "/gltf.js": "node_modules/three/examples/jsm/loaders/GLTFLoader.js",
+  "/meshopt.js": "node_modules/three/examples/jsm/libs/meshopt_decoder.module.js",
+  "/skeleton.js": "node_modules/three/examples/jsm/utils/SkeletonUtils.js",
+  "/utils/BufferGeometryUtils.js": "node_modules/three/examples/jsm/utils/BufferGeometryUtils.js",
 };
-const html = `<script type="importmap">{"imports":{"three":"/three.js","@/lib/toon-lighting":"/toon.js","@/lib/lord-roster":"/roster.js","three/examples/jsm/utils/BufferGeometryUtils.js":"/geometry.js"}}</script>`;
+// --only=<lordId>[,<lordId>] 로 일부 영주만 다시 굽는다.
+const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",") ?? null;
+const html = `<script type="importmap">{"imports":{"three":"/three.js","@/lib/toon-lighting":"/toon.js","@/lib/lord-roster":"/roster.js","@/components/battle/lord-glb":"/lord-glb.js","three/examples/jsm/utils/BufferGeometryUtils.js":"/geometry.js","three/examples/jsm/loaders/GLTFLoader.js":"/gltf.js","three/examples/jsm/libs/meshopt_decoder.module.js":"/meshopt.js","three/examples/jsm/utils/SkeletonUtils.js":"/skeleton.js"}}</script>`;
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
-  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", ...(process.getuid?.() === 0 ? ["--no-sandbox"] : [])],
 });
 try {
   await fs.mkdir(out, { recursive: true });
@@ -25,6 +32,9 @@ try {
   await page.route("http://lord-bake.local/**", async (route) => {
     const name = new URL(route.request().url()).pathname;
     if (name === "/") return route.fulfill({ contentType: "text/html", body: html });
+    if (name.startsWith("/models/")) {
+      return route.fulfill({ contentType: "model/gltf-binary", body: await fs.readFile(path.join("public", name)) });
+    }
     if (!modules[name]) return route.fulfill({ status: 404 });
     const file = modules[name],
       source = await fs.readFile(file, "utf8");
@@ -39,8 +49,9 @@ try {
     await route.fulfill({ contentType: "application/javascript", body });
   });
   await page.goto("http://lord-bake.local/");
-  const assets = await page.evaluate(async (portraitsOnly) => {
+  const assets = await page.evaluate(async ({ portraitsOnly, only }) => {
     const T = await import("/three.js");
+    const { preloadLordGlb } = await import("/lord-glb.js");
     const { makeLord } = await import("/model.js"),
       { LORDS } = await import("/roster.js");
     const { createToonGradient } = await import("/toon.js");
@@ -66,7 +77,12 @@ try {
     scene.add(rim);
     const assets = [];
     for (const lord of LORDS) {
+      if (only && !only.includes(lord.id)) continue;
+      await preloadLordGlb(lord.id);
       const model = makeLord(lord.id, gradient);
+      // glb 모델은 캐시에서 비동기로 붙으므로 한 틱 기다린다.
+      await new Promise((r) => setTimeout(r, 30));
+      model.animate(0);
       scene.add(model.root);
       renderer.render(scene, portraitCamera);
       const portrait = renderer.domElement.toDataURL("image/png").split(",")[1];
@@ -84,6 +100,7 @@ try {
       ctx.imageSmoothingQuality = "high";
       for (let i = 0; i < count; i++) {
         model.stride((2 * Math.PI * i) / count);
+        model.animate(0);
         renderer.render(scene, camera);
         ctx.drawImage(renderer.domElement, i * frame, 0, frame, frame);
       }
@@ -94,7 +111,7 @@ try {
     gradient.dispose();
     renderer.dispose();
     return assets;
-  }, process.argv.includes("--portraits-only"));
+  }, { portraitsOnly: process.argv.includes("--portraits-only"), only });
   for (const { id, portrait, sheet } of assets) {
     await sharp(Buffer.from(portrait, "base64"))
       .resize(192, 192)
