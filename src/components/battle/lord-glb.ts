@@ -32,10 +32,37 @@ export async function preloadLordGlb(id: LordId): Promise<void> {
   if (spec) await loadGlb(spec.url);
 }
 
+/**
+ * 루트 모션 제거: 골반(Hips) 위치 트랙의 수평(X·Z) 이동을 기본 자세 값으로 고정한다.
+ * Mixamo식 걷기 클립은 골반을 실제로 앞으로 옮겨서, 루프마다 제자리로 튀어 돌아가 보인다.
+ * 위아래(Y) 흔들림은 남긴다. Armature에 회전이 없어 로컬 Y가 위쪽이다.
+ */
+function stripRootMotion(gltf: GLTF): GLTF {
+  let hips: T.Object3D | undefined;
+  gltf.scene.traverse((o) => {
+    if (!hips && (o as T.Bone).isBone && o.name.toLowerCase().includes("hips")) hips = o;
+  });
+  if (!hips) return gltf;
+  const rest = hips.position;
+  const node = T.PropertyBinding.sanitizeNodeName(hips.name);
+  for (const clip of gltf.animations) {
+    for (const track of clip.tracks) {
+      const { nodeName, propertyName } = T.PropertyBinding.parseTrackName(track.name);
+      if (propertyName !== "position" || nodeName !== node) continue;
+      const v = track.values;
+      for (let i = 0; i + 2 < v.length; i += 3) {
+        v[i] = rest.x;
+        v[i + 2] = rest.z;
+      }
+    }
+  }
+  return gltf;
+}
+
 function loadGlb(url: string): Promise<GLTF> {
   let p = cache.get(url);
   if (!p) {
-    p = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
+    p = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url).then(stripRootMotion);
     p.catch(() => cache.delete(url));
     cache.set(url, p);
   }
