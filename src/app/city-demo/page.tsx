@@ -1,0 +1,20 @@
+import { notFound } from "next/navigation";
+
+import { CityDemo } from "@/components/city/CityDemo";
+
+export const dynamic = "force-dynamic";
+
+interface CityDemoPageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+/** 개발용 성 안 장면 데모 (?lv=1~10). 운영에서는 404. */
+export default async function CityDemoPage({ searchParams }: CityDemoPageProps) {
+  if (process.env.NEXT_PUBLIC_STAGE === "production") {
+    notFound();
+  }
+  const sp = await searchParams;
+  const raw = Array.isArray(sp.lv) ? sp.lv[0] : sp.lv;
+  const level = Math.min(10, Math.max(1, Number(raw) || 1));
+  return <CityDemo level={level} />;
+}

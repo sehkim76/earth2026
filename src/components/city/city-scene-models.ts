@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
+import { cityGlbModel } from "@/components/city/city-glb";
 import { makeSiegeCart } from "@/lib/siege-cart-model";
 import type { BuildingKey } from "@/lib/city";
 
@@ -1490,7 +1491,13 @@ export function buildLot(key: CityLotKey, level: number, building: boolean, m: M
       top = 4.5;
     }
   } else {
-    top = BUILDERS[key](c, level);
+    const glb = cityGlbModel(key, tier, lot.w, lot.d);
+    if (glb) {
+      c.d.add(glb.object);
+      top = glb.top;
+    } else {
+      top = BUILDERS[key](c, level);
+    }
     scale = TIER_SCALE[tier];
     if (building) scaffold(c, lot, Math.min(top * 0.8, 6));
   }

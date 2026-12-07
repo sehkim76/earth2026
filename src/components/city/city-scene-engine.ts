@@ -7,6 +7,7 @@ import { makeLord } from "@/components/battle/lord-model";
 import type { CityPatrolMember } from "@/components/city/CityScene3D";
 import { wallStage } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
+import { preloadCityGlb } from "@/components/city/city-glb";
 import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, type Mats } from "@/components/city/city-scene-models";
 import { createCityInterface } from "@/components/city/city-scene-interface";
 import { createSiegeScene } from "@/components/city/city-scene-siege";
@@ -82,6 +83,8 @@ const MAX_DIST = 165;
 
 function disposeTree(root: THREE.Object3D, keepMats: Set<THREE.Material>): void {
   root.traverse((o) => {
+    // 캐시된 glb와 공유하는 도형·재질은 해제하지 않는다.
+    if (o.userData.sharedAsset) return;
     if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
       o.geometry.dispose();
       const mats = Array.isArray(o.material) ? o.material : [o.material];
@@ -671,7 +674,9 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     }
   };
 
-  return {
+  let lastLots: SceneLotState[] = [];
+  let disposed = false;
+  const api: CityWorld = {
     setDistrict(next) {
       if (district === next) return;
       if (district === "buildings" && !selected) overview = { ...cam };
@@ -728,6 +733,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       }
     },
     setLots(next) {
+      lastLots = next;
       for (const l of next) {
         const sig = `${l.level}|${l.building ? 1 : 0}`;
         const cur = lots.get(l.key);
@@ -781,6 +787,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       placeCamera();
     },
     dispose() {
+      disposed = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
       canvas.removeEventListener("pointerdown", onDown);
@@ -804,4 +811,11 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       canvas.remove();
     },
   };
+  // Tripo 건물 모델을 다 받으면 이미 그려 둔 자리를 새 모델로 다시 그린다.
+  void preloadCityGlb().then((any) => {
+    if (!any || disposed) return;
+    for (const entry of lots.values()) entry.sig = "";
+    api.setLots(lastLots);
+  });
+  return api;
 }
