@@ -12,9 +12,22 @@ interface LordGlbSpec {
   yaw: number;
 }
 
-const LORD_GLB: Partial<Record<LordId, LordGlbSpec>> = {
-  "goguryeo-falcon": { url: "/models/lords/goguryeo-falcon.glb", yaw: -Math.PI / 2 },
-};
+const TRIPO_YAW = -Math.PI / 2;
+const RIGGED_LORDS: LordId[] = [
+  "goguryeo-falcon",
+  "goguryeo-iron",
+  "goguryeo-sun",
+  "goguryeo-pass",
+  "baekje-lotus",
+  "baekje-flame",
+  "baekje-river",
+  "silla-branch",
+  "silla-wing",
+  "silla-jade",
+];
+const LORD_GLB: Partial<Record<LordId, LordGlbSpec>> = Object.fromEntries(
+  RIGGED_LORDS.map((id) => [id, { url: `/models/lords/${id}.glb`, yaw: TRIPO_YAW }]),
+);
 
 /** glb 안 클립 이름 → 용도. Tripo export는 retarget 순서대로 이름을 붙인다. */
 export type LordClip = "idle" | "walk" | "attack" | "hurt";
@@ -83,9 +96,9 @@ function pickClips(animations: T.AnimationClip[]): Partial<Record<LordClip, T.An
     animations.find((c) => c.name.toLowerCase().includes(word));
   out.idle = byName("idle");
   out.walk = byName("walk");
-  out.attack = byName("shoot") ?? byName("attack");
+  out.attack = byName("shoot") ?? byName("slash") ?? byName("cast") ?? byName("attack");
   out.hurt = byName("hurt");
-  // 이름으로 못 찾으면 export 순서(idle, walk, shoot, hurt)를 따른다.
+  // 이름으로 못 찾으면 export 순서(idle, walk, 공격, hurt)를 따른다.
   CLIP_ORDER.forEach((key, i) => {
     if (!out[key] && animations[i]) out[key] = animations[i];
   });
