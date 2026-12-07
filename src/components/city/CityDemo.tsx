@@ -27,7 +27,7 @@ export function CityDemo({ level }: CityDemoProps): ReactElement {
     building: false,
     training: false,
     researching: false,
-    operating: false,
+    operating: true, // 건물 앞 일꾼까지 보이게
     progress: 0,
     remain: null,
   }));

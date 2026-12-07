@@ -3,14 +3,40 @@ import * as THREE from "three";
 import { makeSiegeCart } from "@/lib/siege-cart-model";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { bake, type Mats } from "@/components/city/city-scene-models";
+import { loadCityCharacter, type CityCharacter, type VillagerRig } from "@/components/city/villager-glb";
 
 export interface CityOperation {
   group: THREE.Group;
   animate: (time: number) => void;
+  dispose: () => void;
 }
 
+/** 건물별 Tripo 일꾼: 종류, 재생할 클립 낱말. 도구는 모델이 들고 있다. */
+const WORKERS: Partial<Record<Exclude<CityLotKey, "wall">, { kind: CityCharacter; clip: string }>> = {
+  keep: { kind: "scholar", clip: "idle" },
+  academy: { kind: "scholar", clip: "idle" },
+  sawmill: { kind: "woodcutter", clip: "chop" },
+  forge: { kind: "blacksmith", clip: "chop" },
+  mint: { kind: "blacksmith", clip: "chop" },
+  quarry: { kind: "stonemason", clip: "chop" },
+  storehouse: { kind: "farmer", clip: "walk" },
+  camp: { kind: "farmer", clip: "walk" },
+  barracks: { kind: "soldier", clip: "slash" },
+  range: { kind: "archer", clip: "shoot" },
+  gyeongdang: { kind: "archer", clip: "shoot" },
+  tower: { kind: "woodcutter", clip: "chop" },
+  stable: { kind: "child", clip: "walk" },
+};
+/** 일꾼 키 (작업 공간 배율 1.35 안쪽 단위) */
+const WORKER_HEIGHT = 1.7;
+
 /** 각 마당 앞 작업 공간. 좌표는 해당 건물의 원점 기준이다. */
-export function createCityOperation(key: Exclude<CityLotKey, "wall">, m: Mats): CityOperation {
+export function createCityOperation(
+  key: Exclude<CityLotKey, "wall">,
+  m: Mats,
+  /** 발밑 원형 그림자 (Tripo 일꾼은 그림자 지도에서 빼서 깜빡임을 막는다) */
+  addShadow?: (root: THREE.Object3D, size: number) => void,
+): CityOperation {
   const group = new THREE.Group();
   const fixed = new THREE.Group();
   let animate: (time: number) => void;
@@ -35,6 +61,10 @@ export function createCityOperation(key: Exclude<CityLotKey, "wall">, m: Mats): 
   block(arm, coat, 0, 0, 0.18, 0.19, 0.2, 0.41);
   block(arm, m.mud, 0, -0.02, 0.42, 0.14, 0.15, 0.16);
   const actor = new THREE.Group();
+  /** Tripo 일꾼이 직접 들고 있어서, 바꿔 넣을 때 숨기는 절차 소품 */
+  const handProps: THREE.Object3D[] = [];
+  /** 마구간: Tripo 말을 쓰면 상자 말의 들썩임을 끈다 */
+  let glbHorse = false;
   const figure = bake(body);
   actor.add(figure, arm);
   group.add(actor);
@@ -120,7 +150,9 @@ export function createCityOperation(key: Exclude<CityLotKey, "wall">, m: Mats): 
       group.position.set(key === "gyeongdang" ? 2.5 : 0.8, 0.05, 2.7);
       group.rotation.y = Math.PI;
       const bow = new THREE.CatmullRomCurve3([new THREE.Vector3(-0.28, 0.39, 0.43), new THREE.Vector3(-0.28, 0.99, 0.66), new THREE.Vector3(-0.28, 1.64, 0.43)]);
-      fixed.add(new THREE.Mesh(new THREE.TubeGeometry(bow, 8, 0.045, 5, false), m.woodDark));
+      const bowMesh = new THREE.Mesh(new THREE.TubeGeometry(bow, 8, 0.045, 5, false), m.woodDark);
+      actor.add(bowMesh);
+      handProps.push(bowMesh); // 궁수 모델은 제 활을 들고 있다
       const arrow = block(group, m.iron, -0.26, 1.02, 0.5, 0.055, 0.055, 0.68);
       animate = (t) => {
         const beat = (t * 0.55) % 1;
@@ -142,7 +174,7 @@ export function createCityOperation(key: Exclude<CityLotKey, "wall">, m: Mats): 
       figure.position.y = 0.74;
       arm.position.y += 0.74;
       animate = (t) => {
-        actor.position.set(1.5 * Math.sin(t), Math.abs(Math.sin(t * 6)) * 0.10, 0.55 * Math.cos(t));
+        actor.position.set(1.5 * Math.sin(t), glbHorse ? 0 : Math.abs(Math.sin(t * 6)) * 0.10, 0.55 * Math.cos(t));
         actor.rotation.y = Math.atan2(1.5 * Math.cos(t), -0.55 * Math.sin(t));
       };
       break;
@@ -169,5 +201,60 @@ export function createCityOperation(key: Exclude<CityLotKey, "wall">, m: Mats): 
     }
   }
   group.add(bake(fixed));
-  return { group, animate };
+
+  // Tripo 일꾼을 받으면 상자 인물(몸·팔)을 숨기고 같은 자리에서 클립을 돌린다.
+  const rigs: VillagerRig[] = [];
+  let released = false;
+  let lastTime = -1;
+  const worker = WORKERS[key];
+  const swap = (rig: VillagerRig | null, shadow: number, attach: (rig: VillagerRig) => void): void => {
+    if (!rig) return;
+    if (released) {
+      rig.dispose();
+      return;
+    }
+    rig.object.traverse((o) => {
+      o.castShadow = false;
+    });
+    addShadow?.(rig.object, shadow);
+    attach(rig);
+    rigs.push(rig);
+  };
+  if (worker) {
+    void loadCityCharacter(worker.kind, WORKER_HEIGHT, worker.clip).then((rig) =>
+      swap(rig, 0.95, (r) => {
+        figure.visible = false;
+        arm.visible = false;
+        for (const prop of handProps) prop.visible = false;
+        // 마구간: 아이가 말 옆에서 고삐를 끌고 함께 걷는다.
+        if (key === "stable") r.object.position.set(0.85, 0, 0.1);
+        if (key === "tower") r.object.rotation.y = Math.PI / 2; // 수레 쪽(+x)을 보고 손질한다
+        actor.add(r.object);
+      }),
+    );
+  }
+  if (key === "stable") {
+    void loadCityCharacter("horse", 1.55, "walk").then((rig) =>
+      swap(rig, 1.9, (r) => {
+        for (const child of actor.children) if (child !== figure && child !== arm && !rigs.some((x) => x.object === child)) child.visible = false;
+        glbHorse = true;
+        actor.add(r.object);
+      }),
+    );
+  }
+  const baseAnimate = animate;
+  return {
+    group,
+    animate(time) {
+      baseAnimate(time);
+      const dt = lastTime < 0 ? 0 : Math.min(0.05, Math.max(0, time - lastTime));
+      lastTime = time;
+      for (const rig of rigs) rig.update(dt);
+    },
+    dispose() {
+      released = true;
+      for (const rig of rigs) rig.dispose();
+      rigs.length = 0;
+    },
+  };
 }

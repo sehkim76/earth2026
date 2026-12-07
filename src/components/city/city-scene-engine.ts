@@ -752,17 +752,19 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     if (lot.key === "wall") return;
     if (lot.operating && lot.level > 0) {
       if (!entry.operation) {
-        entry.operation = createCityOperation(lot.key, mats);
+        entry.operation = createCityOperation(lot.key, mats, addBlobShadow);
         entry.group.add(entry.operation.group);
       }
     } else if (entry.operation) {
       entry.operation.group.removeFromParent();
+      entry.operation.dispose();
       disposeTree(entry.operation.group, sharedMats);
       entry.operation = null;
     }
   };
 
   const clearLot = (entry: LotEntry): void => {
+    entry.operation?.dispose();
     lotRoot.remove(entry.group);
     disposeTree(entry.group, sharedMats);
     for (const p of entry.smoke) {
