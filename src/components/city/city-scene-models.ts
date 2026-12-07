@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
-import { cityGlbModel } from "@/components/city/city-glb";
+import { cityGlbModel, cityWallPieces, type WallPiece } from "@/components/city/city-glb";
 import { makeSiegeCart } from "@/lib/siege-cart-model";
 import type { BuildingKey } from "@/lib/city";
 
@@ -1173,6 +1173,118 @@ const BUILDERS: Record<CityLotKey, Builder> = {
 };
 
 /** 성벽 단계: 목책(Lv.1~3) → 토성(4~6) → 석성(7~9) → 치·옹성 두른 대성곽(10) */
+/** 성벽 glb 단계별 치수. h는 조각 전체 높이(여장 포함), t는 두께 상한, corner는 망루 바닥 크기, gateW는 정문 폭. */
+const WALL_GLB_SIZE: Record<1 | 2 | 3 | 4, { h: number; t: number; corner: number; gateW: number }> = {
+  1: { h: 3.4, t: 1.1, corner: 3.4, gateW: 12 },
+  2: { h: 3.3, t: 4.2, corner: 5.2, gateW: 11 },
+  3: { h: 4.8, t: 3.0, corner: 5.6, gateW: 12 },
+  4: { h: 6.0, t: 3.4, corner: 6.2, gateW: 14 },
+};
+
+/** 원본을 복제해 바닥 중심을 원점에 두고 그림자를 켠다. */
+function wallPieceClone(src: THREE.Object3D): { model: THREE.Object3D; size: THREE.Vector3 } {
+  const model = src.clone(true);
+  const box3 = new THREE.Box3().setFromObject(model);
+  const size = box3.getSize(new THREE.Vector3());
+  const center = box3.getCenter(new THREE.Vector3());
+  model.position.set(-center.x, -box3.min.y, -center.z);
+  model.traverse((o) => {
+    o.userData.sharedAsset = true;
+    if ((o as THREE.Mesh).isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return { model, size };
+}
+
+/**
+ * Tripo 성벽 조각으로 성곽을 짓는다 (성 중심 좌표). 조각이 아직 없으면 null.
+ * 직선 구간은 긴 축을 변 방향에 맞춰 늘려 붙이고, 모서리엔 망루, 남쪽 가운데엔 정문을 둔다.
+ * Tripo 결과물은 정면이 +X라서, 정문은 -π/2 돌려 바깥(+Z)을 보게 한다.
+ */
+function buildGlbWall(c: Ctx, tier: number): number | null {
+  const pieces = cityWallPieces(tier);
+  if (!pieces) return null;
+  const size = WALL_GLB_SIZE[tier as 1 | 2 | 3 | 4];
+  const { x0, x1, z0, z1 } = WALL;
+  const place = (piece: WallPiece, x: number, z: number, fit: (s: THREE.Vector3) => THREE.Vector3, yaw: number, preYaw = 0): number => {
+    const { model, size: raw } = wallPieceClone(pieces[piece]);
+    const inner = new THREE.Group();
+    inner.add(model);
+    inner.rotation.y = preYaw;
+    const turned = Math.abs(Math.sin(preYaw)) > 0.5 ? new THREE.Vector3(raw.z, raw.y, raw.x) : raw.clone();
+    const scale = fit(turned);
+    const scaler = new THREE.Group();
+    scaler.add(inner);
+    scaler.scale.copy(scale);
+    const holder = new THREE.Group();
+    holder.add(scaler);
+    holder.position.set(x, 0, z);
+    holder.rotation.y = yaw;
+    c.d.add(holder);
+    return turned.y * scale.y;
+  };
+  // 직선 구간: 긴 축이 X가 되게 먼저 돌린다.
+  const seg = pieces.segment;
+  const segBox = new THREE.Box3().setFromObject(seg).getSize(new THREE.Vector3());
+  const segPreYaw = segBox.z > segBox.x ? Math.PI / 2 : 0;
+  const half = size.corner / 2;
+  const gateHalf = size.gateW / 2;
+  // [시작, 끝, 고정 좌표, X 방향 여부, 바깥 방향 yaw]
+  const runs: Array<[number, number, number, boolean, number]> = [
+    [x0 + half, x1 - half, z0, true, Math.PI],
+    [x0 + half, -gateHalf, z1, true, 0],
+    [gateHalf, x1 - half, z1, true, 0],
+    [z0 + half, z1 - half, x0, false, -Math.PI / 2],
+    [z0 + half, z1 - half, x1, false, Math.PI / 2],
+  ];
+  for (const [a, b, fixed, alongX, yaw] of runs) {
+    const len = b - a;
+    const n = Math.max(1, Math.round(len / (size.h * 2.4)));
+    const piece = len / n;
+    for (let i = 0; i < n; i++) {
+      const mid = a + piece * (i + 0.5);
+      place(
+        "segment",
+        alongX ? mid : fixed,
+        alongX ? fixed : mid,
+        (s) => {
+          const sy = size.h / s.y;
+          // 조각 끝이 둥글어 틈이 보이므로 조금씩 겹친다.
+          return new THREE.Vector3((piece * 1.08) / s.x, sy, Math.min(sy, size.t / s.z));
+        },
+        yaw,
+        segPreYaw,
+      );
+    }
+  }
+  for (const [x, z] of [
+    [x0, z0],
+    [x1, z0],
+    [x0, z1],
+    [x1, z1],
+  ] as const) {
+    place("corner", x, z, (s) => new THREE.Vector3().setScalar(Math.min(size.corner / s.x, size.corner / s.z)), Math.atan2(x, z));
+  }
+  const gateTop = place("gate", 0, z1, (s) => new THREE.Vector3().setScalar(size.gateW / s.x), 0, -Math.PI / 2);
+  if (tier === 1) patrolWalkways(c);
+  return Math.max(gateTop, size.h + 1);
+}
+
+/** 목책 안쪽 순찰 발판 (순찰병이 2.45 높이에 선다). */
+function patrolWalkways(c: Ctx): void {
+  const m = c.m;
+  for (const post of PATROL_POSTS) {
+    const x = post.x - (post.alongX ? 0 : Math.sign(post.x));
+    const z = post.z - (post.alongX ? 1 : 0);
+    box(c, post.alongX ? 15 : 1.8, 0.24, post.alongX ? 1.8 : 15, m.plank, x, 2.21, z);
+    for (const offset of [-6, 0, 6]) {
+      box(c, 0.3, 2.21, 0.3, m.wood, x + (post.alongX ? offset : -Math.sign(post.x) * 0.58), 0, z + (post.alongX ? -0.58 : offset));
+    }
+  }
+}
+
 function buildWall(c: Ctx, lv: number): number {
   const m = c.m;
   const { x0, x1, z0, z1, gate } = WALL;
@@ -1471,7 +1583,7 @@ export function buildLot(key: CityLotKey, level: number, building: boolean, m: M
   let top: number;
   let scale = 1;
   if (key === "wall") {
-    top = level > 0 ? buildWall(c, level) : 0;
+    top = level > 0 ? (buildGlbWall(c, tier) ?? buildWall(c, level)) : 0;
     // 정문 자리 기준으로 옮겨 둔다 (엔진이 자리 위치에 놓는다)
     c.s.position.set(-lot.x, 0, -lot.z);
     c.d.position.set(-lot.x, 0, -lot.z);

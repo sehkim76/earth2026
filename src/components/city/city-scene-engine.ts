@@ -756,7 +756,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         lots.set(l.key, entry);
         setOperation(entry, l);
         // Tripo 모델을 아직 안 받았으면 받은 뒤 이 자리만 다시 그린다.
-        if (l.key !== "wall" && l.level > 0) {
+        if (l.level > 0) {
           void ensureCityGlb(l.key, tierOf(l.level))?.then((ok) => {
             if (!ok || disposed || lots.get(l.key) !== entry) return;
             entry.sig = "";
