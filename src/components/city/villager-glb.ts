@@ -5,11 +5,12 @@ import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js
 
 import { stripRootMotion } from "@/components/battle/lord-glb";
 
-/** 성 안을 걷는 백성 (Tripo 리깅 모델, 걷기 클립 하나). 정면이 +X라서 -π/2 돌린다. */
+/** 성 안을 걷는 백성·순찰병 (Tripo 리깅 모델, 걷기 클립 하나). 정면이 +X라서 -π/2 돌린다. */
 const VILLAGERS = ["farmer", "woman", "child", "merchant", "elder"] as const;
+export type CityCharacter = (typeof VILLAGERS)[number] | "soldier";
 const TRIPO_YAW = -Math.PI / 2;
 /** 아이는 조금 작게 */
-const HEIGHT_SCALE: Partial<Record<(typeof VILLAGERS)[number], number>> = { child: 0.78 };
+const HEIGHT_SCALE: Partial<Record<CityCharacter, number>> = { child: 0.78 };
 
 const cache = new Map<string, Promise<GLTF>>();
 let loader: GLTFLoader | null = null;
@@ -33,8 +34,12 @@ export interface VillagerRig {
 }
 
 /** index번째 백성 모델(종류는 순서대로 돌아감)을 키 height로 맞춰 만든다. 실패하면 null. */
-export async function loadVillager(index: number, height: number): Promise<VillagerRig | null> {
-  const kind = VILLAGERS[index % VILLAGERS.length];
+export function loadVillager(index: number, height: number): Promise<VillagerRig | null> {
+  return loadCityCharacter(VILLAGERS[index % VILLAGERS.length], height);
+}
+
+/** 정해진 종류의 인물 모델을 키 height로 맞춰 만든다. 실패하면 null. */
+export async function loadCityCharacter(kind: CityCharacter, height: number): Promise<VillagerRig | null> {
   let gltf: GLTF;
   try {
     gltf = await loadGlb(`/models/villagers/${kind}.glb`);

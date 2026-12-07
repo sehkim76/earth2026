@@ -8,7 +8,7 @@ import type { CityPatrolMember } from "@/components/city/CityScene3D";
 import { wallStage } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { ensureCityGlb } from "@/components/city/city-glb";
-import { loadVillager, type VillagerRig } from "@/components/city/villager-glb";
+import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
 import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, tierOf, type Mats } from "@/components/city/city-scene-models";
 import { createCityInterface } from "@/components/city/city-scene-interface";
 import { createSiegeScene } from "@/components/city/city-scene-siege";
@@ -197,6 +197,37 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const { mats, tex } = createMaterials();
   const sharedMats = new Set<THREE.Material>(Object.values(mats));
 
+  // 캐릭터 그림자: 그림자 지도는 성능 때문에 몇 프레임에 한 번만 갱신해서, 걷는 캐릭터를 넣으면
+  // 그림자가 뚝뚝 끊겨 깜빡인다. 캐릭터는 그림자 지도에서 빼고 발밑에 매 프레임 따라가는 원형 그림자를 단다.
+  const blobCanvas = document.createElement("canvas");
+  blobCanvas.width = blobCanvas.height = 64;
+  const blobCtx = blobCanvas.getContext("2d");
+  if (blobCtx) {
+    const g = blobCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, "rgba(35,28,20,0.7)");
+    g.addColorStop(0.5, "rgba(35,28,20,0.5)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    blobCtx.fillStyle = g;
+    blobCtx.fillRect(0, 0, 64, 64);
+  }
+  const blobMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(blobCanvas), transparent: true, depthWrite: false });
+  const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  sharedMats.add(blobMat);
+  const addBlobShadow = (root: THREE.Object3D, size: number): void => {
+    const blob = new THREE.Mesh(blobGeo, blobMat);
+    blob.scale.set(size, 1, size);
+    blob.position.y = 0.04;
+    blob.renderOrder = 1;
+    blob.userData.blobShadow = true;
+    blob.userData.sharedAsset = true;
+    root.add(blob);
+  };
+  const noCastShadow = (root: THREE.Object3D): void => {
+    root.traverse((o) => {
+      o.castShadow = false;
+    });
+  };
+
   const world = buildStaticWorld(mats);
   scene.add(world.group, world.flags);
   const flagMeshes: THREE.Object3D[] = [...world.flags.children];
@@ -271,6 +302,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       total += l;
     }
     const body = makeWalker(mats, tex.gradient, rnd);
+    noCastShadow(body.obj);
+    addBlobShadow(body.obj, 1.25);
     walkerRoot.add(body.obj);
     const walker: Walker = { ...body, path, lens, total, s: rnd() * total, dir: rnd() < 0.5 ? 1 : -1, speed: 1.3 + rnd() * 0.9, offset: (rnd() - 0.5) * 2.2 };
     walkers.push(walker);
@@ -282,9 +315,11 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         return;
       }
       for (const child of [...walker.obj.children]) {
+        if (child.userData.blobShadow) continue;
         walker.obj.remove(child);
         disposeTree(child, sharedMats);
       }
+      noCastShadow(rig.object);
       walker.obj.add(rig.object);
       walker.rig = rig;
     });
@@ -316,19 +351,51 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     if (member.lordCharacter) {
       const lord = makeLord(member.lordCharacter, tex.gradient);
       lord.root.scale.setScalar(1.2);
+      noCastShadow(lord.root);
+      addBlobShadow(lord.root, 1.6);
       return { ...lord, lordCharacter: member.lordCharacter, post, defending: member.defending };
     }
     const { obj, arms, legs } = makeWalker(mats, tex.gradient, rnd, true);
     obj.scale.setScalar(1.65);
+    noCastShadow(obj);
+    addBlobShadow(obj, 1.2);
+    // Tripo 순찰병을 받으면 기본 병사를 갈아 끼운다. 기본 병사 키(약 1.6)에 맞춘다.
+    let rig: VillagerRig | null = null;
+    let released = false;
+    let lastMs = 0;
+    void loadCityCharacter("soldier", 1.65).then((loaded) => {
+      if (!loaded) return;
+      if (released) {
+        loaded.dispose();
+        return;
+      }
+      for (const child of [...obj.children]) {
+        if (child.userData.blobShadow) continue;
+        obj.remove(child);
+        disposeTree(child, sharedMats);
+      }
+      noCastShadow(loaded.object);
+      obj.add(loaded.object);
+      rig = loaded;
+    });
     return {
       root: obj, lordCharacter: undefined, post, defending: member.defending,
-      animate() {},
+      animate(ms) {
+        const dt = lastMs ? Math.min(0.05, (ms - lastMs) / 1000) : 0;
+        lastMs = ms;
+        if (rig && !reducedMotion.matches) rig.update(dt);
+      },
       stride(phase) {
+        if (rig) return;
         const step = Math.sin(phase) * 0.45;
         legs[0].rotation.x = arms[1].rotation.x = step;
         legs[1].rotation.x = arms[0].rotation.x = -step;
       },
-      dispose() { disposeTree(obj, sharedMats); },
+      dispose() {
+        released = true;
+        rig?.dispose();
+        disposeTree(obj, sharedMats);
+      },
     };
   }
 
@@ -514,6 +581,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const clock0 = last;
   let lastShadow = -Infinity;
   let shadowFrames = 0;
+  let lastNoCast = 0;
   let slowFrames = 0;
   let dragRatio = nativeRatio;
   const animate = (): void => {
@@ -524,6 +592,11 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     last = now;
     const t = (now - clock0) / 1000;
     siege?.animate(t);
+    // 영주 glb는 늦게 붙으므로 주기적으로 그림자 지도에서 뺀다.
+    if (now - lastNoCast > 500) {
+      lastNoCast = now;
+      for (const guard of guards.values()) noCastShadow(guard.root);
+    }
     for (const guard of guards.values()) {
       const time = reducedMotion.matches ? 0 : t;
       guard.stride(reducedMotion.matches ? 0 : time * 5 + guard.post);

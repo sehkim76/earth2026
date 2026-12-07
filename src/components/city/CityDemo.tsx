@@ -2,12 +2,20 @@
 
 import { useState, type ReactElement } from "react";
 
-import CityScene3D, { type CitySceneLot } from "@/components/city/CityScene3D";
+import CityScene3D, { type CityPatrolMember, type CitySceneLot } from "@/components/city/CityScene3D";
 import { LOTS, type CityLotKey } from "@/components/city/city-scene-models";
 
 interface CityDemoProps {
   level: number;
 }
+
+/** 순찰 확인용: 성벽 위 병사 둘, 마당의 병사 하나와 영주 하나 */
+const DEMO_PATROL: CityPatrolMember[] = [
+  { id: "demo-wall-1", name: "병사", defending: true },
+  { id: "demo-wall-2", name: "병사", defending: true },
+  { id: "demo-yard-1", name: "병사", defending: false },
+  { id: "demo-yard-2", name: "영주", defending: false, lordCharacter: "goguryeo-falcon" },
+];
 
 /** 개발용: 모든 건물을 같은 레벨로 세운 성 안 장면. */
 export function CityDemo({ level }: CityDemoProps): ReactElement {
@@ -27,7 +35,7 @@ export function CityDemo({ level }: CityDemoProps): ReactElement {
     <div style={{ position: "fixed", inset: 0 }}>
       <CityScene3D
         lots={lots}
-        patrol={[]}
+        patrol={DEMO_PATROL}
         district="buildings"
         siege={{ active: false, wallLevel: level }}
         selected={selected}
