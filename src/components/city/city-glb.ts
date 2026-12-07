@@ -18,40 +18,64 @@ interface CityGlbSpec {
   fill?: number;
 }
 
+const TRIPO_YAW = -Math.PI / 2;
+
+/** 단계 1~4 모두 `/models/city/<key>-<단계>.glb` */
+function tiered(key: CityLotKey, fill?: number): CityGlbSpec {
+  return {
+    tiers: { 1: `/models/city/${key}-1.glb`, 2: `/models/city/${key}-2.glb`, 3: `/models/city/${key}-3.glb`, 4: `/models/city/${key}-4.glb` },
+    yaw: TRIPO_YAW,
+    fill,
+  };
+}
+
+/** 경당은 단계가 없어서 한 모델을 모든 단계에 쓴다. */
+const GYEONGDANG_URL = "/models/city/gyeongdang-1.glb";
+
 const CITY_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = {
-  keep: {
-    tiers: {
-      1: "/models/city/keep-1.glb",
-      2: "/models/city/keep-2.glb",
-      3: "/models/city/keep-3.glb",
-      4: "/models/city/keep-4.glb",
-    },
-    yaw: -Math.PI / 2,
-    fill: 0.92,
-  },
+  keep: tiered("keep", 0.92),
+  academy: tiered("academy"),
+  storehouse: tiered("storehouse"),
+  camp: tiered("camp"),
+  sawmill: tiered("sawmill"),
+  quarry: tiered("quarry"),
+  forge: tiered("forge"),
+  mint: tiered("mint"),
+  barracks: tiered("barracks"),
+  range: tiered("range"),
+  stable: tiered("stable"),
+  tower: tiered("tower"),
+  gyeongdang: { tiers: { 1: GYEONGDANG_URL, 2: GYEONGDANG_URL, 3: GYEONGDANG_URL, 4: GYEONGDANG_URL }, yaw: TRIPO_YAW },
 };
 
 const scenes = new Map<string, THREE.Object3D>();
-let loading: Promise<boolean> | null = null;
+const pending = new Map<string, Promise<boolean>>();
+let loader: GLTFLoader | null = null;
 
-/** 모든 건물 glb를 받아 둔다. 하나라도 새로 받았으면 true. 실패한 파일은 절차 모델로 남는다. */
-export function preloadCityGlb(): Promise<boolean> {
-  if (loading) return loading;
-  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const urls = Object.values(CITY_GLB).flatMap((spec) => Object.values(spec?.tiers ?? {}));
-  loading = Promise.all(
-    urls.map(async (url) => {
-      try {
-        const gltf = await loader.loadAsync(url);
+/**
+ * 해당 건물·단계의 glb를 받는다. 이미 받아 뒀거나 모델이 없으면 null,
+ * 받는 중이면 끝났을 때 true(성공)/false(실패)를 주는 Promise.
+ * 실패한 파일은 절차 모델로 남는다. 화면에 나온 단계만 받아서 모바일 용량을 아낀다.
+ */
+export function ensureCityGlb(key: CityLotKey, tier: number): Promise<boolean> | null {
+  const url = CITY_GLB[key]?.tiers[tier as 1 | 2 | 3 | 4];
+  if (!url || scenes.has(url)) return null;
+  let p = pending.get(url);
+  if (!p) {
+    loader ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    p = loader.loadAsync(url).then(
+      (gltf) => {
         scenes.set(url, gltf.scene);
         return true;
-      } catch (error) {
+      },
+      (error: unknown) => {
         console.warn("[city] 건물 glb 불러오기 실패, 기본 모델 사용:", url, error);
         return false;
-      }
-    }),
-  ).then((results) => results.some(Boolean));
-  return loading;
+      },
+    );
+    pending.set(url, p);
+  }
+  return p;
 }
 
 export interface CityGlbModel {

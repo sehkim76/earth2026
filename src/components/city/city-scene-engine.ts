@@ -7,8 +7,8 @@ import { makeLord } from "@/components/battle/lord-model";
 import type { CityPatrolMember } from "@/components/city/CityScene3D";
 import { wallStage } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
-import { preloadCityGlb } from "@/components/city/city-glb";
-import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, type Mats } from "@/components/city/city-scene-models";
+import { ensureCityGlb } from "@/components/city/city-glb";
+import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, tierOf, type Mats } from "@/components/city/city-scene-models";
 import { createCityInterface } from "@/components/city/city-scene-interface";
 import { createSiegeScene } from "@/components/city/city-scene-siege";
 
@@ -755,6 +755,14 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         const entry: LotEntry = { sig, group: built.group, top: built.top, smoke, animated, operation: null };
         lots.set(l.key, entry);
         setOperation(entry, l);
+        // Tripo 모델을 아직 안 받았으면 받은 뒤 이 자리만 다시 그린다.
+        if (l.key !== "wall" && l.level > 0) {
+          void ensureCityGlb(l.key, tierOf(l.level))?.then((ok) => {
+            if (!ok || disposed || lots.get(l.key) !== entry) return;
+            entry.sig = "";
+            api.setLots(lastLots);
+          });
+        }
       }
     },
     setSelected(key) {
@@ -811,11 +819,5 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       canvas.remove();
     },
   };
-  // Tripo 건물 모델을 다 받으면 이미 그려 둔 자리를 새 모델로 다시 그린다.
-  void preloadCityGlb().then((any) => {
-    if (!any || disposed) return;
-    for (const entry of lots.values()) entry.sig = "";
-    api.setLots(lastLots);
-  });
   return api;
 }
