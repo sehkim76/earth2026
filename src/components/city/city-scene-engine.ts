@@ -8,6 +8,7 @@ import type { CityPatrolMember } from "@/components/city/CityScene3D";
 import { wallStage } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { ensureCityGlb } from "@/components/city/city-glb";
+import { loadVillager, type VillagerRig } from "@/components/city/villager-glb";
 import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, tierOf, type Mats } from "@/components/city/city-scene-models";
 import { createCityInterface } from "@/components/city/city-scene-interface";
 import { createSiegeScene } from "@/components/city/city-scene-siege";
@@ -73,6 +74,8 @@ interface Walker {
   dir: 1 | -1;
   speed: number;
   offset: number;
+  /** Tripo 백성 모델을 받으면 채워진다 (그 뒤로는 팔다리 대신 걷기 클립을 돌린다). */
+  rig?: VillagerRig;
 }
 
 const YAW = Math.PI / 4;
@@ -269,7 +272,22 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     }
     const body = makeWalker(mats, tex.gradient, rnd);
     walkerRoot.add(body.obj);
-    walkers.push({ ...body, path, lens, total, s: rnd() * total, dir: rnd() < 0.5 ? 1 : -1, speed: 1.3 + rnd() * 0.9, offset: (rnd() - 0.5) * 2.2 });
+    const walker: Walker = { ...body, path, lens, total, s: rnd() * total, dir: rnd() < 0.5 ? 1 : -1, speed: 1.3 + rnd() * 0.9, offset: (rnd() - 0.5) * 2.2 };
+    walkers.push(walker);
+    // 기본 모델 키(약 1.6)에 맞춘 Tripo 백성으로 갈아 끼운다. obj 배율 1.28은 그대로 받는다.
+    void loadVillager(i, 1.65).then((rig) => {
+      if (!rig) return;
+      if (disposed) {
+        rig.dispose();
+        return;
+      }
+      for (const child of [...walker.obj.children]) {
+        walker.obj.remove(child);
+        disposeTree(child, sharedMats);
+      }
+      walker.obj.add(rig.object);
+      walker.rig = rig;
+    });
   }
 
   interface Guard {
@@ -602,11 +620,17 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       const px = ax + (bx - ax) * f + -dz * wk.offset;
       const pz = az + (bz - az) * f + dx * wk.offset;
       const stride = reducedMotion.matches ? 0 : Math.sin(t * 7 + wk.offset * 5) * 0.42;
-      wk.arms[0].rotation.x = stride;
-      wk.arms[1].rotation.x = -stride;
-      wk.legs[0].rotation.x = -stride;
-      wk.legs[1].rotation.x = stride;
-      wk.obj.position.set(px, Math.abs(stride) * 0.11, pz);
+      if (wk.rig) {
+        // 걷기 클립은 초속 약 1.4 기준. 걸음이 빠른 백성은 클립도 빨리 돈다.
+        if (!reducedMotion.matches) wk.rig.update(dt * (wk.speed / 1.4));
+        wk.obj.position.set(px, 0, pz);
+      } else {
+        wk.arms[0].rotation.x = stride;
+        wk.arms[1].rotation.x = -stride;
+        wk.legs[0].rotation.x = -stride;
+        wk.legs[1].rotation.x = stride;
+        wk.obj.position.set(px, Math.abs(stride) * 0.11, pz);
+      }
       wk.obj.rotation.y = Math.atan2(dx * wk.dir, dz * wk.dir);
     }
 
@@ -811,6 +835,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         guard.dispose();
       }
       guards.clear();
+      for (const wk of walkers) wk.rig?.dispose();
       cityInterface?.dispose();
       disposeTree(scene, new Set());
       smokeMatBase.dispose();

@@ -50,7 +50,7 @@ export async function preloadLordGlb(id: LordId): Promise<void> {
  * Mixamo식 걷기 클립은 골반을 실제로 앞으로 옮겨서, 루프마다 제자리로 튀어 돌아가 보인다.
  * 위아래(Y) 흔들림은 남긴다. Armature에 회전이 없어 로컬 Y가 위쪽이다.
  */
-function stripRootMotion(gltf: GLTF): GLTF {
+export function stripRootMotion(gltf: GLTF): GLTF {
   let hips: T.Object3D | undefined;
   gltf.scene.traverse((o) => {
     if (!hips && (o as T.Bone).isBone && o.name.toLowerCase().includes("hips")) hips = o;
