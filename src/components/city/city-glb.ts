@@ -52,7 +52,7 @@ const CITY_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = {
 export type WallPiece = "segment" | "gate" | "corner";
 const WALL_PIECES: WallPiece[] = ["segment", "gate", "corner"];
 /** 같은 이름으로 다시 만든 조각은 버전을 올려 CDN·브라우저에 남은 예전 파일을 피한다. */
-const WALL_VERSION: Partial<Record<`${WallPiece}-${number}`, number>> = { "segment-2": 2 };
+const WALL_VERSION: Partial<Record<`${WallPiece}-${number}`, number>> = { "segment-2": 3 };
 const wallUrl = (piece: WallPiece, tier: number): string => {
   const version = WALL_VERSION[`${piece}-${tier}`];
   return `/models/city/wall-${piece}-${tier}.glb${version ? `?v=${version}` : ""}`;
