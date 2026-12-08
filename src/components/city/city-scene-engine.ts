@@ -310,7 +310,10 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     const walker: Walker = { ...body, path, lens, total, s: rnd() * total, dir: rnd() < 0.5 ? 1 : -1, speed: 1.3 + rnd() * 0.9, offset: (rnd() - 0.5) * 2.2 };
     walkers.push(walker);
     // 기본 모델 키(약 1.6)에 맞춘 Tripo 백성으로 갈아 끼운다. obj 배율 1.28은 그대로 받는다.
+    // 받는 동안은 숨겨서 기본 모델이 잠깐 보였다 바뀌지 않게 하고, 실패할 때만 기본 모델을 보인다.
+    walker.obj.visible = false;
     void loadVillager(i, 1.65).then((rig) => {
+      walker.obj.visible = true;
       if (!rig) return;
       if (disposed) {
         rig.dispose();
@@ -365,7 +368,9 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     let rig: VillagerRig | null = null;
     let released = false;
     let lastMs = 0;
+    obj.visible = false; // 받는 동안 숨김 (실패하면 기본 병사)
     void loadCityCharacter("soldier", 1.65).then((loaded) => {
+      obj.visible = true;
       if (!loaded) return;
       if (released) {
         loaded.dispose();
@@ -863,13 +868,18 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
           const kind = o.userData.carpenter as "carpenter" | "builder" | undefined;
           if (!kind) return;
           const holder = o;
+          // 받는 동안 기본 인물(망치 든 몸)을 숨긴다. 실패하면 다시 보인다.
+          const figures = holder.children.filter((child) => (child as THREE.Mesh).isMesh !== true);
+          for (const f of figures) f.visible = false;
           void loadCityCharacter(kind, 1.5, "chop").then((rig) => {
-            if (!rig) return;
+            if (!rig) {
+              for (const f of figures) f.visible = true;
+              return;
+            }
             if (disposed || lots.get(l.key) !== entry) {
               rig.dispose();
               return;
             }
-            for (const child of holder.children) if ((child as THREE.Mesh).isMesh !== true) child.visible = false;
             noCastShadow(rig.object);
             addBlobShadow(rig.object, 0.8);
             holder.add(rig.object);
@@ -879,8 +889,19 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         setOperation(entry, l);
         // Tripo 모델을 아직 안 받았으면 받은 뒤 이 자리만 다시 그린다.
         if (l.level > 0) {
-          void ensureCityGlb(l.key, tierOf(l.level))?.then((ok) => {
-            if (!ok || disposed || lots.get(l.key) !== entry) return;
+          const loading = ensureCityGlb(l.key, tierOf(l.level));
+          // 받는 동안은 자리를 비워 둔다 (기본 모델이 잠깐 보였다 바뀌지 않게). 실패하면 기본 모델을 보인다.
+          if (loading) {
+            built.group.visible = false;
+            for (const p of smoke) p.sprite.visible = false;
+          }
+          void loading?.then((ok) => {
+            if (disposed || lots.get(l.key) !== entry) return;
+            if (!ok) {
+              built.group.visible = true;
+              for (const p of smoke) p.sprite.visible = true;
+              return;
+            }
             entry.sig = "";
             api.setLots(lastLots);
           });

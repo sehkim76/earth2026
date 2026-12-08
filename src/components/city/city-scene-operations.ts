@@ -208,8 +208,15 @@ export function createCityOperation(
   let released = false;
   let lastTime = -1;
   const worker = WORKERS[key];
-  const swap = (rig: VillagerRig | null, shadow: number, attach: (rig: VillagerRig) => void): void => {
-    if (!rig) return;
+  /** 받는 동안 숨겨 둔 기본 모델을 다시 보인다 (Tripo 모델을 못 받았을 때) */
+  const reveal = (parts: THREE.Object3D[]): void => {
+    for (const part of parts) part.visible = true;
+  };
+  const swap = (rig: VillagerRig | null, shadow: number, fallback: THREE.Object3D[], attach: (rig: VillagerRig) => void): void => {
+    if (!rig) {
+      reveal(fallback);
+      return;
+    }
     if (released) {
       rig.dispose();
       return;
@@ -221,12 +228,12 @@ export function createCityOperation(
     attach(rig);
     rigs.push(rig);
   };
+  // 받는 동안 기본 인물을 숨겨서, 기본 인물이 잠깐 보였다가 바뀌지 않게 한다.
   if (worker) {
+    const fallback = [figure, arm, ...handProps];
+    for (const part of fallback) part.visible = false;
     void loadCityCharacter(worker.kind, WORKER_HEIGHT, worker.clip).then((rig) =>
-      swap(rig, 0.95, (r) => {
-        figure.visible = false;
-        arm.visible = false;
-        for (const prop of handProps) prop.visible = false;
+      swap(rig, 0.95, fallback, (r) => {
         // 선비는 서안(앞 0.47~1.33) 뒤에서 한 뼘 떨어져 서서 원고를 내려다본다.
         if (key === "academy") r.object.position.set(0.1, 0, 0.15);
         // 마구간: 아이가 말 옆에서 고삐를 끌고 함께 걷는다.
@@ -237,9 +244,10 @@ export function createCityOperation(
     );
   }
   if (key === "stable") {
+    const boxHorse = actor.children.filter((child) => child !== figure && child !== arm);
+    for (const part of boxHorse) part.visible = false;
     void loadCityCharacter("horse", 1.55, "walk").then((rig) =>
-      swap(rig, 1.9, (r) => {
-        for (const child of actor.children) if (child !== figure && child !== arm && !rigs.some((x) => x.object === child)) child.visible = false;
+      swap(rig, 1.9, boxHorse, (r) => {
         glbHorse = true;
         actor.add(r.object);
       }),
@@ -261,7 +269,7 @@ export function createCityOperation(
     study.add(bake(desk));
     root.add(study);
     void loadCityCharacter("scholar", WORKER_HEIGHT, "idle").then((rig) =>
-      swap(rig, 0.95, (r) => {
+      swap(rig, 0.95, [], (r) => {
         r.object.position.set(0.1, 0, 0.15);
         study.add(r.object);
       }),
