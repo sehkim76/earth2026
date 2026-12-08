@@ -1670,8 +1670,37 @@ export const WALK_PATHS: Array<Array<[number, number]>> = [
   ],
 ];
 
-export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Group; smoke: THREE.Vector3[] } {
+/** Tripo 소품으로 바꿔 끼우는 장식: 소나무·활엽수·석등·우물 */
+export type CityPropKind = "pine" | "roundTree" | "lantern" | "well";
+export interface CityPropSpot {
+  x: number;
+  z: number;
+  /** 기본 모델 대비 크기 */
+  s: number;
+  /** 방향(라디안) */
+  yaw: number;
+}
+export interface CityProps {
+  spots: Record<CityPropKind, CityPropSpot[]>;
+  /** 종류별 기본(절차) 모델. Tripo 소품을 못 받았을 때만 보인다. */
+  fallback: Record<CityPropKind, THREE.Group>;
+}
+
+export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Group; smoke: THREE.Vector3[]; props: CityProps } {
   const out = new THREE.Group();
+  const kinds: CityPropKind[] = ["pine", "roundTree", "lantern", "well"];
+  const propCtx = Object.fromEntries(kinds.map((k) => [k, newCtx(m)])) as Record<CityPropKind, Ctx>;
+  const spots: Record<CityPropKind, CityPropSpot[]> = { pine: [], roundTree: [], lantern: [], well: [] };
+  // 자리마다 고정된 방향 (위치로 정해서 매번 같게)
+  const yawAt = (x: number, z: number): number => (Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % (Math.PI * 2);
+  const addPine = (x: number, z: number, sc: number): void => {
+    spots.pine.push({ x, z, s: sc, yaw: yawAt(x, z) });
+    pine(propCtx.pine, x, z, sc);
+  };
+  const addRound = (x: number, z: number, sc: number): void => {
+    spots.roundTree.push({ x, z, s: sc, yaw: yawAt(x, z) });
+    roundTree(propCtx.roundTree, x, z, sc);
+  };
   // 땅
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), m.grass);
   ground.rotation.x = -Math.PI / 2;
@@ -1699,7 +1728,10 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
   flagstone(c, 0, 13.2, 2.55, 15.2, 46);
   flagstone(c, 0, 29.0, 2.55, 13.2, 55);
   for (const x of [-3.45, 3.45]) {
-    for (const z of [3.5, 17.2, 32]) lantern(c, x, z);
+    for (const z of [3.5, 17.2, 32]) {
+      spots.lantern.push({ x, z, s: 1, yaw: 0 });
+      lantern(propCtx.lantern, x, z);
+    }
   }
 
   const garden = rng(96);
@@ -1739,10 +1771,12 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     cyl(c, 0.2, 0.22, 0.6, m.stone, px, 0, pz, 6);
   hall(c, { x: -21.4, z: 28.8, y: 0.5, w: 3, d: 3, h: 1.8, base: 0.2, open: true, roofH: 1.4, over: 1.0, lift: 0.9 });
   // 우물
-  cyl(c, 0.9, 1.0, 0.8, m.stone, 6, 0, 27, 10);
-  box(c, 0.12, 1.8, 0.12, m.wood, 5.1, 0.8, 27);
-  box(c, 0.12, 1.8, 0.12, m.wood, 6.9, 0.8, 27);
-  box(c, 2.2, 0.14, 0.14, m.wood, 6, 2.5, 27);
+  const wc = propCtx.well;
+  spots.well.push({ x: 6, z: 27, s: 1, yaw: 0 });
+  cyl(wc, 0.9, 1.0, 0.8, m.stone, 6, 0, 27, 10);
+  box(wc, 0.12, 1.8, 0.12, m.wood, 5.1, 0.8, 27);
+  box(wc, 0.12, 1.8, 0.12, m.wood, 6.9, 0.8, 27);
+  box(wc, 2.2, 0.14, 0.14, m.wood, 6, 2.5, 27);
   // 성 안 나무
   for (const [tx, tz, s] of [
     [-31, -29, 1],
@@ -1756,9 +1790,9 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     [-6, 31, 0.75],
     [31, 6.8, 0.7],
   ] as const)
-    pine(c, tx, tz, s);
-  roundTree(c, 30, 21.6, 0.8);
-  roundTree(c, -3.5, 26.5, 0.9);
+    addPine(tx, tz, s);
+  addRound(30, 21.6, 0.8);
+  addRound(-3.5, 26.5, 0.9);
 
   // 성 밖: 초가 마을 + 숲 + 먼 산
   const r = rng(2026);
@@ -1779,8 +1813,8 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     const tz = Math.sin(a) * rad + 2;
     if (Math.abs(tx) < 9 && tz > 36) continue;
     if (Math.abs(tx) < 26 && tz > 44 && tz < 70) continue;
-    if (r() < 0.65) pine(c, tx, tz, 0.9 + r() * 0.8);
-    else roundTree(c, tx, tz, 0.9 + r() * 0.7);
+    if (r() < 0.65) addPine(tx, tz, 0.9 + r() * 0.8);
+    else addRound(tx, tz, 0.9 + r() * 0.7);
   }
   const mc = newCtx(m);
   for (let i = 0; i < 14; i++) {
@@ -1790,6 +1824,7 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
   }
   out.add(bake(c.s, true, 32));
   out.add(bake(mc.s, false));
+  const fallback = Object.fromEntries(kinds.map((k) => [k, bake(propCtx[k].s, true, 32)])) as Record<CityPropKind, THREE.Group>;
 
-  return { group: out, flags: new THREE.Group(), smoke: [] };
+  return { group: out, flags: new THREE.Group(), smoke: [], props: { spots, fallback } };
 }

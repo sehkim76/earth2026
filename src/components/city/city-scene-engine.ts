@@ -9,7 +9,8 @@ import { wallStage } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { ensureCityGlb } from "@/components/city/city-glb";
 import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
-import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, tierOf, type Mats } from "@/components/city/city-scene-models";
+import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, tierOf, type CityPropKind, type Mats } from "@/components/city/city-scene-models";
+import { buildCityProps } from "@/components/city/city-props";
 import { createCityInterface } from "@/components/city/city-scene-interface";
 import { createSiegeScene } from "@/components/city/city-scene-siege";
 
@@ -232,6 +233,19 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
 
   const world = buildStaticWorld(mats);
   scene.add(world.group, world.flags);
+  // 나무·석등·우물: Tripo 소품을 받는 동안은 비워 두고, 받으면 인스턴스로 세운다. 실패하면 기본 모델.
+  for (const kind of Object.keys(world.props.spots) as CityPropKind[]) {
+    const fallback = world.props.fallback[kind];
+    void buildCityProps(kind, world.props.spots[kind]).then((props) => {
+      if (disposed || !props) {
+        if (!disposed) world.group.add(fallback);
+        else disposeTree(fallback, sharedMats);
+        return;
+      }
+      world.group.add(props);
+      disposeTree(fallback, sharedMats); // 안 쓰는 기본 모델 정리
+    });
+  }
   const flagMeshes: THREE.Object3D[] = [...world.flags.children];
 
   // ── 건물 자리 ──
