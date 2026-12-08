@@ -6,7 +6,6 @@ import { requireSessionUserId, resolveTerritoryContext, territoryDisabledRespons
 import { loadUnits, lordGarrisonCastle, withUnits } from "@/lib/units";
 
 export async function POST(request: Request): Promise<NextResponse> {
-  if (process.env.NODE_ENV !== "development") return NextResponse.json({ ok: false }, { status: 404 });
   const userId = await requireSessionUserId();
   if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
   const ctx = await resolveTerritoryContext(userId);

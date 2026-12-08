@@ -204,7 +204,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
 
   const now = serverNow(view);
   const s = view?.state ?? null;
-  const testRows = process.env.NODE_ENV === "development" && s ? [
+  const testRows = s ? [
     ...cityTestTasks(s, now).map(({ id, label, endsAt }) => ({ id, label, endsAt, action: { type: "finishTask", id } as const })),
     ...recruits.map(({ id, name, endsAt }) => ({
       id: `recruit:${id}`, label: `경당 · ${name} 육성`, endsAt, action: { type: "finishRecruit", id, endsAt } as const,
@@ -505,7 +505,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
         )}
       </main>
 
-      {process.env.NODE_ENV === "development" && view?.home && (
+      {view?.home && (
         <aside aria-label="성내 테스트 도구" data-city-surface="sheet"
           className="relative z-10 mr-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] w-[min(20rem,calc(100%_-_1rem))] shrink-0 self-end px-3 py-2 text-[#392b1c] md:mr-3">
           <div className="flex items-center justify-between gap-2">

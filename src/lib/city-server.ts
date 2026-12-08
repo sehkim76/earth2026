@@ -370,7 +370,6 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
   return withNamedLock(`city:${userId}`, async (tx) => {
     const loaded = await loadCityRow(tx, userId, missionKey, Date.now());
     const debug = action?.type === "grantResources" || action?.type === "finishTask";
-    if (debug && process.env.NODE_ENV !== "development") throw new CityError("disabled", 404, "사용할 수 없습니다.");
     const task = action?.type === "finishTask" ? cityTestTasks(loaded, Date.now()).find((job) => job.id === action.id) : undefined;
     const priorJob = action?.type === "recall" || action?.type === "workerMove"
       ? loaded.gathers.find(job => job.id === action.gatherId) : undefined;
