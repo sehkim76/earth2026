@@ -356,6 +356,38 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const guards = new Map<string, Guard>();
   let patrolDeck = 0;
   let patrolInset = 0;
+  // 성벽 위 순찰 높이: 성벽을 지을 때 순찰 경로를 따라 위에서 아래로 재 둔 발밑 높이.
+  // 목책은 말뚝 끝이 아니라 안쪽 발판 위를, 토성·석성은 성벽 윗면 가운데를 걷는다.
+  const PATROL_REACH = 6.6;
+  const PATROL_STEPS = 34;
+  let patrolHeights: Array<Array<number | null>> | null = null;
+  const patrolRay = new THREE.Raycaster();
+  const rayFrom = new THREE.Vector3();
+  const rayDown = new THREE.Vector3(0, -1, 0);
+  const measurePatrol = (wall: THREE.Object3D, inset: number): void => {
+    wall.updateMatrixWorld(true);
+    patrolHeights = PATROL_POSTS.map((post) => {
+      const across = -inset * (post.alongX ? 1 : Math.sign(post.x));
+      const heights: Array<number | null> = [];
+      for (let i = 0; i <= PATROL_STEPS; i++) {
+        const along = -PATROL_REACH + (2 * PATROL_REACH * i) / PATROL_STEPS;
+        rayFrom.set(post.x + (post.alongX ? along : across), 30, post.z + (post.alongX ? across : along));
+        patrolRay.set(rayFrom, rayDown);
+        const hit = patrolRay.intersectObject(wall, true).find((h) => !h.object.userData.blobShadow);
+        heights.push(hit && hit.point.y > 1 ? hit.point.y : null);
+      }
+      return heights;
+    });
+  };
+  const patrolHeightAt = (postIndex: number, along: number): number => {
+    const row = patrolHeights?.[postIndex];
+    if (!row) return patrolDeck;
+    const f = THREE.MathUtils.clamp((along + PATROL_REACH) / (2 * PATROL_REACH), 0, 1) * PATROL_STEPS;
+    const a = row[Math.floor(f)];
+    const b = row[Math.ceil(f)];
+    if (a === null || a === undefined || b === null || b === undefined) return a ?? b ?? patrolDeck;
+    return a + (b - a) * (f - Math.floor(f));
+  };
 
   // 정문 밖까지 이어지는 백성의 첫 경로는 제외하고 성 안의 도로만 걷는다.
   const courtyardRoutes = WALK_PATHS.filter(points => points.every(([x, z]) =>
@@ -636,10 +668,10 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       const post = PATROL_POSTS[guard.post];
       const angle = time * 0.22 + guard.post * 2;
       const along = 6.2 * Math.sin(angle);
-      const across = 0.25 * Math.cos(angle) - patrolInset * (post.alongX ? 1 : Math.sign(post.x));
+      const across = (patrolInset > 0 ? 0.25 : 0.12) * Math.cos(angle) - patrolInset * (post.alongX ? 1 : Math.sign(post.x));
       const forward = 6.2 * Math.cos(angle);
       const turn = -0.25 * Math.sin(angle);
-      guard.root.position.set(post.x + (post.alongX ? along : across), patrolDeck, post.z + (post.alongX ? across : along));
+      guard.root.position.set(post.x + (post.alongX ? along : across), patrolHeightAt(guard.post, along), post.z + (post.alongX ? across : along));
       guard.root.rotation.y = post.alongX ? Math.atan2(forward, turn) : Math.atan2(turn, forward);
     }
 
@@ -817,7 +849,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       const stage = wallStage(wallLevel);
       renderer.shadowMap.needsUpdate = true;
       patrolDeck = wallLevel > 0 ? { palisade: 2.45, earth: 2.8, stone: WALL.h, grand: 4.8 }[stage] : 0;
-      patrolInset = stage === "palisade" ? 1 : stage === "earth" ? 0.9 : 0.25;
+      // 목책은 안쪽 발판(1칸 안쪽), 토성·석성은 성벽 윗면 가운데
+      patrolInset = stage === "palisade" ? 1 : 0;
       for (const [id, guard] of guards) {
         const member = members.find((item) => item.id === id);
         if (member && member.lordCharacter === guard.lordCharacter) continue;
@@ -870,6 +903,10 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         const lot = LOTS[l.key];
         built.group.position.set(lot.x, 0, lot.z);
         lotRoot.add(built.group);
+        if (l.key === "wall") {
+          if (l.level > 0) measurePatrol(built.group, wallStage(l.level) === "palisade" ? 1 : 0);
+          else patrolHeights = null;
+        }
         const animated: THREE.Object3D[] = [];
         built.group.traverse((o) => {
           if (typeof o.userData.wave === "number" || typeof o.userData.pulse === "number" || typeof o.userData.hammerPhase === "number") animated.push(o);
