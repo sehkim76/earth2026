@@ -1485,14 +1485,18 @@ function carpenter(c: Ctx, x: number, y: number, z: number, facing: number, phas
   arm.position.set(0.23, 1.05, 0.02);
   arm.userData.hammerPhase = phase;
   figure.add(arm);
+  // 엔진이 Tripo 일꾼 모델을 받으면 figure(몸·망치)만 숨기고 holder에 모델을 넣는다.
+  const holder = new THREE.Group();
+  holder.add(figure);
+  holder.userData.carpenter = phase < 0.5 ? "carpenter" : "builder";
   // 타격 지점에 고정된 비계 이음목.
   const post = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.93, 0.32), m.plank);
   post.position.set(0.23, 0.465, 0.81);
-  figure.add(post);
-  figure.position.set(x, y, z);
-  figure.rotation.y = facing;
-  figure.scale.setScalar(1.55);
-  c.d.add(figure);
+  holder.add(post);
+  holder.position.set(x, y, z);
+  holder.rotation.y = facing;
+  holder.scale.setScalar(1.55);
+  c.d.add(holder);
 }
 
 /** 공사 중: 비계 + 자재 */

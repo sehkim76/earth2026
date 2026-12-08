@@ -55,6 +55,8 @@ interface LotEntry {
   smoke: SmokePuff[];
   animated: THREE.Object3D[];
   operation: CityOperation | null;
+  /** 공사장 Tripo 일꾼 */
+  builders: VillagerRig[];
 }
 
 interface SmokePuff {
@@ -646,6 +648,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     }
     for (const entry of lots.values()) {
       entry.operation?.animate(reducedMotion.matches ? 0.4 : t);
+      if (!reducedMotion.matches) for (const rig of entry.builders) rig.update(dt);
       for (const o of entry.animated) {
         if (typeof o.userData.wave === "number") {
           const ph = o.userData.wave as number;
@@ -765,6 +768,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
 
   const clearLot = (entry: LotEntry): void => {
     entry.operation?.dispose();
+    for (const rig of entry.builders) rig.dispose();
+    entry.builders.length = 0;
     lotRoot.remove(entry.group);
     disposeTree(entry.group, sharedMats);
     for (const p of entry.smoke) {
@@ -851,8 +856,26 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
           if (typeof o.userData.wave === "number" || typeof o.userData.pulse === "number" || typeof o.userData.hammerPhase === "number") animated.push(o);
         });
         const smoke = built.smoke.flatMap((v) => makeSmoke(v.clone().add(new THREE.Vector3(lot.x, 0, lot.z))));
-        const entry: LotEntry = { sig, group: built.group, top: built.top, smoke, animated, operation: null };
+        const entry: LotEntry = { sig, group: built.group, top: built.top, smoke, animated, operation: null, builders: [] };
         lots.set(l.key, entry);
+        // 공사장 목수: 절차 인물을 먼저 보여 주고, Tripo 일꾼을 받으면 같은 자리에서 바꿔 넣는다.
+        built.group.traverse((o) => {
+          const kind = o.userData.carpenter as "carpenter" | "builder" | undefined;
+          if (!kind) return;
+          const holder = o;
+          void loadCityCharacter(kind, 1.5, "chop").then((rig) => {
+            if (!rig) return;
+            if (disposed || lots.get(l.key) !== entry) {
+              rig.dispose();
+              return;
+            }
+            for (const child of holder.children) if ((child as THREE.Mesh).isMesh !== true) child.visible = false;
+            noCastShadow(rig.object);
+            addBlobShadow(rig.object, 0.8);
+            holder.add(rig.object);
+            entry.builders.push(rig);
+          });
+        });
         setOperation(entry, l);
         // Tripo 모델을 아직 안 받았으면 받은 뒤 이 자리만 다시 그린다.
         if (l.level > 0) {

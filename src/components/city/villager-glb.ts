@@ -16,7 +16,9 @@ export type CityCharacter =
   | "blacksmith"
   | "stonemason"
   | "archer"
-  | "horse";
+  | "horse"
+  | "carpenter"
+  | "builder";
 const TRIPO_YAW = -Math.PI / 2;
 /** 아이는 조금 작게 */
 const HEIGHT_SCALE: Partial<Record<CityCharacter, number>> = { child: 0.78 };
