@@ -226,8 +226,8 @@ export function createCityOperation(
         figure.visible = false;
         arm.visible = false;
         for (const prop of handProps) prop.visible = false;
-        // 선비는 서안(앞 0.47~1.33) 뒤 가장자리에 바짝 붙어 원고를 내려다본다.
-        if (key === "keep" || key === "academy") r.object.position.set(0.1, 0, 0.3);
+        // 선비는 서안(앞 0.47~1.33) 뒤에서 한 뼘 떨어져 서서 원고를 내려다본다.
+        if (key === "keep" || key === "academy") r.object.position.set(0.1, 0, 0.15);
         // 마구간: 아이가 말 옆에서 고삐를 끌고 함께 걷는다.
         if (key === "stable") r.object.position.set(0.85, 0, 0.1);
         if (key === "tower") r.object.rotation.y = Math.PI / 2; // 수레 쪽(+x)을 보고 손질한다
