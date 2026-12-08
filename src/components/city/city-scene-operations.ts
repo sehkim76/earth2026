@@ -181,7 +181,7 @@ export function createCityOperation(
       break;
     }
     case "tower": {
-      group.position.set(1.15, 0.12, 3.2);
+      group.position.set(0.4, 0.12, 5.0); // 건물(앞 가장자리 약 4.5) 바로 앞마당
       const { cart, lever } = makeSiegeCart({ timber: m.plank, iron: m.iron, bronze: m.copper });
       cart.position.set(0.8, 0, 0.35);
       group.add(cart);
