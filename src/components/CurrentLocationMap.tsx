@@ -3308,12 +3308,14 @@ interface UnitMoveAnimation {
 
   const createPlayerMarkerElement = useCallback(
     (character: PlayerCharacter): PlayerMarkerVisual => {
-      const size = 66;
+      // 걷기 시트(정사각 프레임)를 가로로 넓게 펴서 SD 비율로 보이게 한다.
+      const width = 76;
+      const height = 62;
       const root = document.createElement("div");
       // 부상 표시 CSS가 영주 마커 상자를 찾는 데 쓴다 (.player-injured / .lord-injured).
       root.className = "player-marker-root";
-      root.style.width = `${size}px`;
-      root.style.height = `${size}px`;
+      root.style.width = `${width}px`;
+      root.style.height = `${height}px`;
       root.style.pointerEvents = "auto";
       root.style.cursor = "pointer";
 
@@ -3332,8 +3334,8 @@ interface UnitMoveAnimation {
       return {
         element: root,
         dispose: () => {},
-        iconSize: [66, 66],
-        iconAnchor: [33, 65],
+        iconSize: [width, height],
+        iconAnchor: [width / 2, height - 1],
         applyFacingDirection: (facingLeft: boolean) => {
           sprite.style.transform = facingLeft ? "scaleX(-1)" : "scaleX(1)";
         },
