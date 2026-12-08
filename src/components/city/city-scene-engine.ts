@@ -752,7 +752,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
 
   const setOperation = (entry: LotEntry, lot: SceneLotState): void => {
     // 성벽 수비는 독립된 공성 장면이 담당한다.
-    if (lot.key === "wall") return;
+    if (lot.key === "wall" || lot.key === "keep") return;
     if (lot.operating && lot.level > 0) {
       if (!entry.operation) {
         entry.operation = createCityOperation(lot.key, mats, addBlobShadow);

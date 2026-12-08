@@ -12,8 +12,7 @@ export interface CityOperation {
 }
 
 /** 건물별 Tripo 일꾼: 종류, 재생할 클립 낱말. 도구는 모델이 들고 있다. */
-const WORKERS: Partial<Record<Exclude<CityLotKey, "wall">, { kind: CityCharacter; clip: string }>> = {
-  keep: { kind: "scholar", clip: "idle" },
+const WORKERS: Partial<Record<OperationKey, { kind: CityCharacter; clip: string }>> = {
   academy: { kind: "scholar", clip: "idle" },
   sawmill: { kind: "woodcutter", clip: "chop" },
   forge: { kind: "blacksmith", clip: "chop" },
@@ -27,12 +26,15 @@ const WORKERS: Partial<Record<Exclude<CityLotKey, "wall">, { kind: CityCharacter
   tower: { kind: "woodcutter", clip: "chop" },
   stable: { kind: "child", clip: "walk" },
 };
+/** 작업 장면이 있는 자리. 성벽은 공성 장면이, 본관은 장면 없음. */
+export type OperationKey = Exclude<CityLotKey, "wall" | "keep">;
+
 /** 일꾼 키 (작업 공간 배율 1.35 안쪽 단위) */
 const WORKER_HEIGHT = 1.7;
 
 /** 각 마당 앞 작업 공간. 좌표는 해당 건물의 원점 기준이다. */
 export function createCityOperation(
-  key: Exclude<CityLotKey, "wall">,
+  key: OperationKey,
   m: Mats,
   /** 발밑 원형 그림자 (Tripo 일꾼은 그림자 지도에서 빼서 깜빡임을 막는다) */
   addShadow?: (root: THREE.Object3D, size: number) => void,
@@ -49,7 +51,7 @@ export function createCityOperation(
   const body = new THREE.Group();
   const arm = new THREE.Group();
   arm.position.set(0.28, 1.08, 0);
-  const scholar = key === "academy" || key === "keep";
+  const scholar = key === "academy";
   const coat = scholar ? m.lintel : m.bracket;
   block(body, coat, 0, 0.82, 0, 0.5, 0.68, 0.39);
   block(body, m.woodDark, 0, 0.63, 0, 0.51, 0.09, 0.4);
@@ -79,9 +81,8 @@ export function createCityOperation(
     arm.rotation.x = -1.55 * THREE.MathUtils.smoothstep(beat, 0, 0.65) * (1 - THREE.MathUtils.smoothstep(beat, 0.65, 0.82));
   };
   switch (key) {
-    case "academy":
-    case "keep": {
-      group.position.set(key === "keep" ? 3 : -0.75, 0.12, key === "keep" ? 9.8 : 4.2);
+    case "academy": {
+      group.position.set(-0.75, 0.12, 4.2);
       bench();
       block(fixed, m.plaster, 0.15, 0.90, 0.86, 0.92, 0.05, 0.65);
       for (let i = 0; i < 4; i++) block(fixed, m.iron, -0.12 + i * 0.105, 0.932, 0.84, 0.026, 0.01, 0.34);
@@ -227,7 +228,7 @@ export function createCityOperation(
         arm.visible = false;
         for (const prop of handProps) prop.visible = false;
         // 선비는 서안(앞 0.47~1.33) 뒤에서 한 뼘 떨어져 서서 원고를 내려다본다.
-        if (key === "keep" || key === "academy") r.object.position.set(0.1, 0, 0.15);
+        if (key === "academy") r.object.position.set(0.1, 0, 0.15);
         // 마구간: 아이가 말 옆에서 고삐를 끌고 함께 걷는다.
         if (key === "stable") r.object.position.set(0.85, 0, 0.1);
         if (key === "tower") r.object.rotation.y = Math.PI / 2; // 수레 쪽(+x)을 보고 손질한다
@@ -244,9 +245,31 @@ export function createCityOperation(
       }),
     );
   }
+  // 경당은 글과 활쏘기를 함께 익히는 곳: 궁수 옆에 서안을 두고 선비가 글공부를 한다.
+  const root = new THREE.Group();
+  root.add(group);
+  if (key === "gyeongdang") {
+    const study = new THREE.Group();
+    study.position.set(-2.1, 0.05, 2.4);
+    study.scale.setScalar(1.35);
+    const desk = new THREE.Group();
+    block(desk, m.plank, 0, 0.8, 0.9, 1.65, 0.13, 0.86);
+    for (const side of [-1, 1]) block(desk, m.woodDark, side * 0.62, 0.4, 0.9, 0.14, 0.8, 0.64);
+    block(desk, m.plaster, 0.15, 0.9, 0.86, 0.92, 0.05, 0.65);
+    for (let i = 0; i < 4; i++) block(desk, m.iron, -0.12 + i * 0.105, 0.932, 0.84, 0.026, 0.01, 0.34);
+    block(desk, m.dark, 0.68, 0.91, 0.95, 0.23, 0.1, 0.2);
+    study.add(bake(desk));
+    root.add(study);
+    void loadCityCharacter("scholar", WORKER_HEIGHT, "idle").then((rig) =>
+      swap(rig, 0.95, (r) => {
+        r.object.position.set(0.1, 0, 0.15);
+        study.add(r.object);
+      }),
+    );
+  }
   const baseAnimate = animate;
   return {
-    group,
+    group: root,
     animate(time) {
       baseAnimate(time);
       const dt = lastTime < 0 ? 0 : Math.min(0.05, Math.max(0, time - lastTime));
