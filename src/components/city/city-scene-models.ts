@@ -1787,7 +1787,7 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     [5, -28.5, 0.8],
     [-31, 22, 0.8],
     [8, 32, 0.9],
-    [-6, 31, 0.75],
+    [-13.8, 23.4, 0.75], // 경당 뒤 왼쪽 모서리 (앞에 두면 활쏘기를 가린다)
     [31, 6.8, 0.7],
   ] as const)
     addPine(tx, tz, s);
