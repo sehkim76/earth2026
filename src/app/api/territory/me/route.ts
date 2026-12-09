@@ -29,7 +29,7 @@ export async function GET() {
       getInfluence(prisma, userId),
       getUserStats(prisma, userId, ctx.missionKey),
       countOwnedCastles(prisma, userId, ctx.missionKey),
-      prisma.missionUser.findUnique({ where: { userId }, select: { data: true } }),
+      prisma.missionUser.findUnique({ where: { userId }, select: { data: true, nickname: true } }),
     ]);
     const units = loadUnits(userRow?.data);
     const servantsAlive = activeUnits(units).length;
@@ -45,6 +45,7 @@ export async function GET() {
 
     return NextResponse.json({
       ok: true,
+      nickname: userRow?.nickname ?? "",
       class: klass,
       influence,
       ownedCastles,

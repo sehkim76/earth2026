@@ -9,6 +9,7 @@ import { DashboardIcon } from "@/components/territory/dashboard-icon";
 import type { ArmyCount } from "@/lib/units";
 
 interface TerritoryMe extends ArmyCount {
+  nickname: string;
   class: string;
   influence: number;
   ownedCastles: number;
@@ -80,6 +81,7 @@ export default function TerritoryDash({ title, army }: { title: string; army: Ar
           return;
         }
         const next: TerritoryMe = {
+          nickname: typeof payload.nickname === "string" ? payload.nickname.trim() : "",
           class: typeof payload.class === "string" ? payload.class : "slave",
           influence: typeof payload.influence === "number" ? payload.influence : 0,
           ownedCastles: typeof payload.ownedCastles === "number" ? payload.ownedCastles : 0,
@@ -112,7 +114,7 @@ export default function TerritoryDash({ title, army }: { title: string; army: Ar
       className="joseon-dashboard pointer-events-auto w-max max-w-[72vw] overflow-hidden rounded-2xl border border-[#b9995d]/75 bg-[#14201f]/95 text-[#f3e8ce]"
     >
       <header className="flex items-center gap-2 whitespace-nowrap bg-[#1c2c28] px-2.5 py-1.5">
-        <p className="flex items-center gap-1 text-xs font-black leading-none"><DashboardIcon kind="scroll" size={20} />영지 상황판</p>
+        <p className="flex items-center gap-1 text-xs font-black leading-none"><DashboardIcon kind="scroll" size={20} /><span className="max-w-[40vw] truncate">{me.nickname || "영지 상황판"}</span></p>
         <span className="inline-flex items-center gap-1 rounded-md bg-[#344333] px-1.5 py-0.5 text-[11px] font-black text-[#f0d99d]">
           <DashboardIcon kind={title === "국왕" ? "king" : title === "제후" ? "vassal" : "chief"} />
           {title}
