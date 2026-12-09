@@ -358,8 +358,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   let patrolInset = 0;
   // 성벽 위 순찰 높이: 성벽을 지을 때 순찰 경로를 따라 위에서 아래로 재 둔 발밑 높이.
   // 목책은 말뚝 끝이 아니라 안쪽 발판 위를, 토성·석성·대성은 성벽 윗면 통로를 걷는다.
-  // 성벽 가운데에서 안쪽으로 얼마나 들어와 걷는지: 목책은 안쪽 발판, 석성·대성은 바깥 여장 안쪽 통로.
-  const PATROL_INSET = { palisade: 1, earth: 0, stone: 0.35, grand: 0.75 } as const;
+  // 성벽 가운데에서 안쪽으로 얼마나 들어와 걷는지: 목책은 안쪽 발판, 토성·석성은 윗면 가운데, 대성은 바깥 여장 안쪽 통로.
+  const PATROL_INSET = { palisade: 1, earth: 0, stone: 0, grand: 0.35 } as const;
   const PATROL_REACH = 6.6;
   const PATROL_STEPS = 34;
   let patrolHeights: Array<Array<number | null>> | null = null;
@@ -851,7 +851,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       const stage = wallStage(wallLevel);
       renderer.shadowMap.needsUpdate = true;
       patrolDeck = wallLevel > 0 ? { palisade: 2.45, earth: 2.8, stone: WALL.h, grand: 4.8 }[stage] : 0;
-      // 목책은 안쪽 발판(1칸 안쪽), 토성은 윗면 가운데, 석성·대성은 바깥 여장 안쪽 통로
+      // 목책은 안쪽 발판(1칸 안쪽), 토성·석성은 윗면 가운데, 대성은 바깥 여장 안쪽 통로
       patrolInset = PATROL_INSET[stage];
       for (const [id, guard] of guards) {
         const member = members.find((item) => item.id === id);
