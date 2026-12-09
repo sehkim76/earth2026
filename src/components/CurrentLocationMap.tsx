@@ -878,12 +878,18 @@ function buildingMarkerImage(neutral: boolean, kind: string | null, damaged: boo
   return null;
 }
 
-const appendBuildingMarkerImage = (element: HTMLElement, src: string): void => {
+/** 지도 건물 마커 크기 (px). 영주성은 성곽 전체를 담은 그림이라 더 크게 그린다. */
+const BUILDING_MARKER_PX = 54;
+const LORD_CASTLE_MARKER_PX = 80;
+const buildingMarkerPx = (kind: string | null, neutral = false): number =>
+  !neutral && kind === "lord" ? LORD_CASTLE_MARKER_PX : BUILDING_MARKER_PX;
+
+const appendBuildingMarkerImage = (element: HTMLElement, src: string, size = BUILDING_MARKER_PX): void => {
   const image = document.createElement("img");
   image.src = src;
   image.alt = "";
-  image.style.width = "54px";
-  image.style.height = "54px";
+  image.style.width = `${size}px`;
+  image.style.height = `${size}px`;
   image.style.filter = "drop-shadow(0 2px 3px rgba(0,0,0,0.55))";
   element.appendChild(image);
 };
@@ -895,7 +901,7 @@ type CastlePlacement = CastleBuildDraft & {
 };
 
 /** 마우스 커서를 따라다니는 축성 고스트 (자체 리렌더로 격리). */
-function CastlePlacementGhost({ src }: { src: string }) {
+function CastlePlacementGhost({ src, size = BUILDING_MARKER_PX }: { src: string; size?: number }) {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => {
     const onMove = (e: MouseEvent): void => {
@@ -913,12 +919,12 @@ function CastlePlacementGhost({ src }: { src: string }) {
     <div
       aria-hidden="true"
       className="pointer-events-none fixed left-0 top-0 z-[1150]"
-      style={{ transform: `translate(${pos.x - 27}px, ${pos.y - 27}px)` }}
+      style={{ transform: `translate(${pos.x - size / 2}px, ${pos.y - size / 2}px)` }}
     >
       <img
         src={src}
         alt=""
-        style={{ width: 54, height: 54, opacity: 0.85, filter: "drop-shadow(0 2px 3px rgba(0,0,0,0.55))" }}
+        style={{ width: size, height: size, opacity: 0.85, filter: "drop-shadow(0 2px 3px rgba(0,0,0,0.55))" }}
       />
     </div>
   );
@@ -4260,13 +4266,14 @@ interface UnitMoveAnimation {
           const isNeutralPoi = isNeutralEventKey(point.eventKey);
           const buildingImage = buildingMarkerImage(isNeutralPoi, castleKindOf(point.eventKey), territoryEnabled && isCastleDamaged(point.eventKey), castleKindMap.get(point.eventKey?.trim() ?? "")?.tier);
           const isCenterPoi = buildingImage !== null;
+          const poiPx = isCenterPoi ? buildingMarkerPx(castleKindOf(point.eventKey), isNeutralPoi) : 30;
           const element = document.createElement("div");
-          element.style.width = isCenterPoi ? "54px" : "30px";
-          element.style.height = isCenterPoi ? "54px" : "30px";
+          element.style.width = `${poiPx}px`;
+          element.style.height = `${poiPx}px`;
           element.style.overflow = "visible";
           element.style.cursor = "pointer";
           if (buildingImage) {
-            appendBuildingMarkerImage(element, buildingImage);
+            appendBuildingMarkerImage(element, buildingImage, poiPx);
           } else if (territoryEnabled) {
             appendTerritorySoldierAnimation(element);
           } else if (unvisitedDataUrl) {
@@ -4934,10 +4941,11 @@ interface UnitMoveAnimation {
           const isNeutralCesium = isNeutralEventKey(point.eventKey);
           const buildingImage = buildingMarkerImage(isNeutralCesium, castleKindOf(point.eventKey), territoryEnabled && isCastleDamaged(point.eventKey), castleKindMap.get(point.eventKey?.trim() ?? "")?.tier);
           const isCenterCesium = buildingImage !== null;
+          const cesiumPx = isCenterCesium ? buildingMarkerPx(castleKindOf(point.eventKey), isNeutralCesium) : 30;
           const element = document.createElement("div");
           element.style.position = "absolute";
-          element.style.width = isCenterCesium ? "54px" : "30px";
-          element.style.height = isCenterCesium ? "54px" : "30px";
+          element.style.width = `${cesiumPx}px`;
+          element.style.height = `${cesiumPx}px`;
           element.style.overflow = "visible";
           element.style.transform = isCenterCesium
             ? "translate(-50%, -50%)"
@@ -4945,7 +4953,7 @@ interface UnitMoveAnimation {
           element.style.pointerEvents = "auto";
           element.style.cursor = "pointer";
           if (buildingImage) {
-            appendBuildingMarkerImage(element, buildingImage);
+            appendBuildingMarkerImage(element, buildingImage, cesiumPx);
           } else if (territoryEnabled) {
             appendTerritorySoldierAnimation(element);
           } else {
@@ -7682,8 +7690,13 @@ const isMapPerfEnabled = (): boolean => {
       if (!icon) {
         const shell = document.createElement("div");
         shell.className = "map-rotation-upright";
-        appendBuildingMarkerImage(shell, src);
-        icon = L.divIcon({ className: "castle-lord-marker-shell", html: shell.outerHTML, iconSize: [54, 54], iconAnchor: [27, 27] });
+        appendBuildingMarkerImage(shell, src, LORD_CASTLE_MARKER_PX);
+        icon = L.divIcon({
+          className: "castle-lord-marker-shell",
+          html: shell.outerHTML,
+          iconSize: [LORD_CASTLE_MARKER_PX, LORD_CASTLE_MARKER_PX],
+          iconAnchor: [LORD_CASTLE_MARKER_PX / 2, LORD_CASTLE_MARKER_PX / 2],
+        });
         lordIcons.current.set(src, icon);
       }
       return icon;
@@ -8126,14 +8139,15 @@ const isMapPerfEnabled = (): boolean => {
     }
     const { lat, lon } = castlePlacement;
     const pinSrc = CASTLE_IMAGE_BY_KIND[castlePlacement.kind];
+    const pinPx = buildingMarkerPx(castlePlacement.kind);
     if (mapStyle === "satellite" && isMapReady && mapInstanceRef.current && leafletRef.current) {
       const L = leafletRef.current;
       const pin = L.marker([lat, lon], {
         icon: L.divIcon({
           className: "castle-pin-marker-shell",
-          html: `<div class="map-rotation-upright"><img src="${pinSrc}" alt="" style="width:54px;height:54px;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))" /></div>`,
-          iconSize: [54, 54],
-          iconAnchor: [27, 27],
+          html: `<div class="map-rotation-upright"><img src="${pinSrc}" alt="" style="width:${pinPx}px;height:${pinPx}px;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))" /></div>`,
+          iconSize: [pinPx, pinPx],
+          iconAnchor: [pinPx / 2, pinPx / 2],
         }),
         interactive: false,
         keyboard: false,
@@ -8151,14 +8165,14 @@ const isMapPerfEnabled = (): boolean => {
         return;
       }
       const element = document.createElement("div");
-      element.style.width = "54px";
-      element.style.height = "54px";
+      element.style.width = `${pinPx}px`;
+      element.style.height = `${pinPx}px`;
       element.style.pointerEvents = "none";
       const image = document.createElement("img");
       image.src = pinSrc;
       image.alt = "";
-      image.style.width = "54px";
-      image.style.height = "54px";
+      image.style.width = `${pinPx}px`;
+      image.style.height = `${pinPx}px`;
       image.style.filter = "drop-shadow(0 2px 3px rgba(0,0,0,0.55))";
       element.appendChild(image);
       const pin = new Ctor({ element, anchor: "center" })
@@ -8183,8 +8197,8 @@ const isMapPerfEnabled = (): boolean => {
         position: CesiumLib.Cartesian3.fromDegrees(lon, lat),
         billboard: {
           image: pinSrc,
-          width: 54,
-          height: 54,
+          width: pinPx,
+          height: pinPx,
           heightReference: CesiumLib.HeightReference.CLAMP_TO_GROUND,
         },
       });
@@ -9609,7 +9623,7 @@ const isMapPerfEnabled = (): boolean => {
         />
       ) : null}
       {castlePlacement && !castlePlacement.confirming ? (
-        <CastlePlacementGhost src={CASTLE_IMAGE_BY_KIND[castlePlacement.kind]} />
+        <CastlePlacementGhost src={CASTLE_IMAGE_BY_KIND[castlePlacement.kind]} size={buildingMarkerPx(castlePlacement.kind)} />
       ) : null}
       {castlePlacement && !castlePlacement.confirming ? (
         <div className="pointer-events-auto fixed left-1/2 top-[4.5rem] z-[1150] w-max max-w-[92vw] -translate-x-1/2 rounded-2xl border border-white/30 bg-slate-900/95 px-4 py-1.5 text-center shadow-xl">
