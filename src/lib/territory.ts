@@ -340,6 +340,19 @@ export async function countOwnedCastles(
   return count;
 }
 
+/** 이번 시즌에 내가 가진 영주성이 있는지 (영주성은 한 사람당 1개만 짓는다). */
+export async function ownsLordCastle(db: Tx | typeof prisma, userId: string, missionKey: string): Promise<boolean> {
+  const rows = await (db as typeof prisma).aRMissionEvent.findMany({
+    where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } },
+    select: { string_param1: true },
+  });
+  const seasonId = currentSeasonId();
+  return rows.some((row) => {
+    const meta = parseCastleMeta(row.string_param1);
+    return meta !== null && meta.owner === userId && meta.kind === "lord" && isCastleInSeason(meta, seasonId);
+  });
+}
+
 /**
  * Lazy 승급/강등. 액션 시점에 호출한다. 조건은 카드 전투 기록 기준 (PROMOTION_RULES).
  * - commoner: 승리 3 + 지휘관 2레벨 / knight: 성 1 + 승리 10

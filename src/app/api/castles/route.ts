@@ -21,8 +21,6 @@ import {
   getSiegeCooldownRemainingSecTx,
   listReinforcements,
   getUserClass,
-  getUserStats,
-  PROMOTION_RULES,
   haversineM,
   isCastleInSeason,
   parseCastleMeta,
@@ -119,19 +117,8 @@ export async function POST(request: Request) {
         const lords = dongCastles.filter(c => c.meta?.kind === "lord");
         const homeFounding = kind === "lord" && !current.some(c => c.meta?.owner === userId && c.meta.kind === "lord");
         if (body.home === true && !homeFounding) throw new Error("already_home");
-        if (kind === "lord" && !homeFounding) {
-          if (lords.length === 0) {
-            const stats = await getUserStats(tx, userId, ctx.missionKey);
-            if (!classAtLeast(klass, "commoner") || stats.wins < PROMOTION_RULES.foundLordCastle.wins) {
-              throw new Error("founder_ineligible");
-            }
-          } else if (!classAtLeast(klass, "knight")) {
-            throw new Error("class_ineligible");
-          }
-          if (lords.length > 0 && await countOwnedCastles(tx, userId, ctx.missionKey) >= OWN_CASTLE_CAP[klass]) {
-            throw new Error("limit");
-          }
-        }
+        // 영주성은 한 사람당 1개만 지을 수 있다 (이미 가진 영주성이 있으면 거절).
+        if (kind === "lord" && !homeFounding) throw new Error("lord_exists");
         if (kind === "noble") {
           if (!classAtLeast(klass, "noble")) throw new Error("class_ineligible");
           if (dongCastles.filter(c => c.meta?.kind === "noble" && c.meta.owner === userId).length >= NOBLE_CASTLE_PER_USER) {
@@ -248,7 +235,7 @@ export async function POST(request: Request) {
   } catch (error) {
     const code =
       error instanceof Error &&
-      ["already_home", "limit", "distance", "funds", "no_lord", "class_ineligible", "founder_ineligible"].includes(
+      ["already_home", "lord_exists", "limit", "distance", "funds", "no_lord", "class_ineligible", "founder_ineligible"].includes(
         error.message
       )
         ? error.message
@@ -256,7 +243,7 @@ export async function POST(request: Request) {
     const status =
       code === "funds"
         ? 402
-        : code === "limit" || code === "no_lord" || code === "class_ineligible"
+        : code === "limit" || code === "lord_exists" || code === "no_lord" || code === "class_ineligible"
           ? 403
           : 400;
     if (code === "build_failed") {

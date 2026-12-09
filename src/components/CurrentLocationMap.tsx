@@ -1643,7 +1643,7 @@ export default function CurrentLocationMap({
   const [placementBusy, setPlacementBusy] = useState(false);
   const [placementNotice, setPlacementNotice] = useState<{ id: number; message: string } | null>(null);
   const [placementReason, setPlacementReason] = useState<string | null>(null);
-  const [myTerritory, setMyTerritory] = useState<{ klass: string; contribution: number } | null>(null);
+  const [myTerritory, setMyTerritory] = useState<{ klass: string; contribution: number; hasLordCastle: boolean } | null>(null);
   const [lordInjuredUntil, setLordInjuredUntil] = useState<number | null>(null);
   const [dongCastleCounts, setDongCastleCounts] = useState<{ lord: number; noble: number } | null>(null);
   const [walkableTick, setWalkableTick] = useState(0);
@@ -1745,12 +1745,13 @@ export default function CurrentLocationMap({
         if (cancelled || !data || typeof data !== "object") {
           return;
         }
-        const payload = data as { class?: unknown; contribution?: unknown; lordInjuredUntil?: unknown; serverNow?: unknown };
+        const payload = data as { class?: unknown; contribution?: unknown; hasLordCastle?: unknown; lordInjuredUntil?: unknown; serverNow?: unknown };
         if (typeof payload.class === "string") {
           setMyTerritory({
             klass: payload.class,
             contribution:
               typeof payload.contribution === "number" ? payload.contribution : 0,
+            hasLordCastle: payload.hasLordCastle === true,
           });
         }
         // 영주 부상 해제 시각 (서버 시각 → 내 기기 시각으로 보정).
@@ -1833,6 +1834,9 @@ export default function CurrentLocationMap({
     }
     const order = CLASS_ORDER_LOCAL[myTerritory.klass] ?? -1;
     if (castlePlacement.home) return null;
+    if (castlePlacement.kind === "lord" && myTerritory.hasLordCastle) {
+      return "영주성은 한 사람당 1개만 지을 수 있습니다.";
+    }
     if (castlePlacement.kind === "noble") {
       if (myTerritory.klass !== "noble" && myTerritory.klass !== "lord") {
         return "귀족 이상만 귀족성을 축성할 수 있습니다.";
@@ -1918,6 +1922,7 @@ export default function CurrentLocationMap({
       funds: "금이 부족합니다.",
       limit: "축성 상한을 초과했습니다.",
       already_home: "이미 본거지 영주성이 있습니다.",
+      lord_exists: "영주성은 한 사람당 1개만 지을 수 있습니다.",
       distance: "성과의 간격 조건을 만족하지 않습니다.",
       no_lord: "영주성이 없어 귀족성을 지을 수 없습니다.",
       accuracy: "GPS 정확도가 낮습니다. 실외로 이동하세요.",

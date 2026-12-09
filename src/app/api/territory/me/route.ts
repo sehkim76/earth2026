@@ -7,6 +7,7 @@ import {
   getInfluence,
   getUserClass,
   getUserStats,
+  ownsLordCastle,
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
@@ -24,12 +25,13 @@ export async function GET() {
   }
 
   try {
-    const [klass, influence, stats, ownedCastles, userRow] = await Promise.all([
+    const [klass, influence, stats, ownedCastles, userRow, hasLordCastle] = await Promise.all([
       getUserClass(prisma, userId),
       getInfluence(prisma, userId),
       getUserStats(prisma, userId, ctx.missionKey),
       countOwnedCastles(prisma, userId, ctx.missionKey),
       prisma.missionUser.findUnique({ where: { userId }, select: { data: true, nickname: true } }),
+      ownsLordCastle(prisma, userId, ctx.missionKey),
     ]);
     const units = loadUnits(userRow?.data);
     const servantsAlive = activeUnits(units).length;
@@ -49,6 +51,7 @@ export async function GET() {
       class: klass,
       influence,
       ownedCastles,
+      hasLordCastle,
       ...armyCount(servantsAlive, servantCap),
       servantsAlive,
       servantCap,
