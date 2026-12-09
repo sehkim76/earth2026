@@ -863,18 +863,17 @@ const WALKABLE_GLOBE_SOURCE_ID = "walkable-roads";
 
 /** 지도 마커와 축성 미리보기가 공유하는 외관. */
 const CASTLE_IMAGE_BY_KIND: Record<"lord" | "noble", string> = {
-  lord: "/markers/joseon-lord-fortress.webp?v=2",
+  lord: "/markers/castle-t1.webp",
   noble: "/markers/neutral-castle-v2.png",
 };
 
 const BANDIT_STOCKADE_IMAGE = "/markers/bandit-stockade.webp?v=2";
-const DAMAGED_LORD_CASTLE_IMAGE = "/markers/joseon-lord-fortress-damaged.webp?v=2";
-
-const castleTier = (level: number): number => level >= 8 ? 3 : level >= 4 ? 2 : 1;
+// 영주성 마커는 성 안 장면의 본관·성벽 모델을 그대로 렌더한 그림이다.
+// 단계는 본관 레벨 기준으로 성 안과 같게 나눈다: 1~3 목책, 4~6 토성, 7~9 석성, 10 대성.
+const castleTier = (level: number): number => (level >= 10 ? 4 : level >= 7 ? 3 : level >= 4 ? 2 : 1);
 function buildingMarkerImage(neutral: boolean, kind: string | null, damaged: boolean, tier = 1): string | null {
   if (neutral) return BANDIT_STOCKADE_IMAGE;
-  if (kind === "lord" && tier > 1) return `/markers/joseon-${tier === 3 ? "palace" : "walled"}${damaged ? "-damaged" : ""}.webp`;
-  if (kind === "lord") return damaged ? DAMAGED_LORD_CASTLE_IMAGE : CASTLE_IMAGE_BY_KIND.lord;
+  if (kind === "lord") return `/markers/castle-t${Math.min(4, Math.max(1, tier))}${damaged ? "-damaged" : ""}.webp`;
   if (kind === "noble") return CASTLE_IMAGE_BY_KIND.noble;
   return null;
 }
