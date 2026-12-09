@@ -357,7 +357,9 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   let patrolDeck = 0;
   let patrolInset = 0;
   // 성벽 위 순찰 높이: 성벽을 지을 때 순찰 경로를 따라 위에서 아래로 재 둔 발밑 높이.
-  // 목책은 말뚝 끝이 아니라 안쪽 발판 위를, 토성·석성은 성벽 윗면 가운데를 걷는다.
+  // 목책은 말뚝 끝이 아니라 안쪽 발판 위를, 토성·석성·대성은 성벽 윗면 통로를 걷는다.
+  // 성벽 가운데에서 안쪽으로 얼마나 들어와 걷는지: 목책은 안쪽 발판, 석성·대성은 바깥 여장 안쪽 통로.
+  const PATROL_INSET = { palisade: 1, earth: 0, stone: 0.35, grand: 0.75 } as const;
   const PATROL_REACH = 6.6;
   const PATROL_STEPS = 34;
   let patrolHeights: Array<Array<number | null>> | null = null;
@@ -668,7 +670,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       const post = PATROL_POSTS[guard.post];
       const angle = time * 0.22 + guard.post * 2;
       const along = 6.2 * Math.sin(angle);
-      const across = (patrolInset > 0 ? 0.25 : 0.12) * Math.cos(angle) - patrolInset * (post.alongX ? 1 : Math.sign(post.x));
+      const across = (patrolInset >= 1 ? 0.25 : 0.12) * Math.cos(angle) - patrolInset * (post.alongX ? 1 : Math.sign(post.x));
       const forward = 6.2 * Math.cos(angle);
       const turn = -0.25 * Math.sin(angle);
       guard.root.position.set(post.x + (post.alongX ? along : across), patrolHeightAt(guard.post, along), post.z + (post.alongX ? across : along));
@@ -849,8 +851,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       const stage = wallStage(wallLevel);
       renderer.shadowMap.needsUpdate = true;
       patrolDeck = wallLevel > 0 ? { palisade: 2.45, earth: 2.8, stone: WALL.h, grand: 4.8 }[stage] : 0;
-      // 목책은 안쪽 발판(1칸 안쪽), 토성·석성은 성벽 윗면 가운데
-      patrolInset = stage === "palisade" ? 1 : 0;
+      // 목책은 안쪽 발판(1칸 안쪽), 토성은 윗면 가운데, 석성·대성은 바깥 여장 안쪽 통로
+      patrolInset = PATROL_INSET[stage];
       for (const [id, guard] of guards) {
         const member = members.find((item) => item.id === id);
         if (member && member.lordCharacter === guard.lordCharacter) continue;
@@ -904,7 +906,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         built.group.position.set(lot.x, 0, lot.z);
         lotRoot.add(built.group);
         if (l.key === "wall") {
-          if (l.level > 0) measurePatrol(built.group, wallStage(l.level) === "palisade" ? 1 : 0);
+          if (l.level > 0) measurePatrol(built.group, PATROL_INSET[wallStage(l.level)]);
           else patrolHeights = null;
         }
         const animated: THREE.Object3D[] = [];

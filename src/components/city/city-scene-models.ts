@@ -1239,6 +1239,8 @@ function buildGlbWall(c: Ctx, tier: number): number | null {
     [z0 + half, z1 - half, x0, false, -Math.PI / 2],
     [z0 + half, z1 - half, x1, false, Math.PI / 2],
   ];
+  // 대성 조각은 여장이 한쪽(-Z)에만 있어, 여장이 바깥을 보도록 뒤집는다.
+  const segFlip = tier === 4 ? Math.PI : 0;
   for (const [a, b, fixed, alongX, yaw] of runs) {
     const len = b - a;
     const n = Math.max(1, Math.round(len / (size.h * 2.4)));
@@ -1254,7 +1256,7 @@ function buildGlbWall(c: Ctx, tier: number): number | null {
           // 조각 끝이 둥글어 틈이 보이므로 조금씩 겹친다.
           return new THREE.Vector3((piece * 1.08) / s.x, sy, Math.min(sy, size.t / s.z));
         },
-        yaw,
+        yaw + segFlip,
         segPreYaw,
       );
     }
