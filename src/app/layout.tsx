@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "leaflet/dist/leaflet.css";
 import "./globals.css";
+import { ChunkReload } from "@/components/chunk-reload";
 
 export const metadata: Metadata = {
   title: "Tribes",
@@ -29,6 +30,7 @@ export default function RootLayout({
         />
       </head>
       <body className="antialiased">
+        <ChunkReload />
         {children}
       </body>
     </html>
