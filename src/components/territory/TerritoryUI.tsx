@@ -12,6 +12,8 @@ import { mapPollingActive, noteMapActivity, pollActiveMap } from "@/lib/map-poll
 import { CITY_EVENT, fetchCity, type CityHome, type CityViewData } from "@/components/city/city-client";
 import { CityView, type CityOffice } from "@/components/city/CityView";
 import type { BattleTargetRequest } from "@/components/battle/BattleHost";
+import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
+import { startFieldBattle } from "@/components/battle/auto-battle-api";
 import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL, outlawFormation } from "@/lib/auto-battle";
 import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/lib/auto-battle-estimate";
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
@@ -93,6 +95,9 @@ interface TerritoryUIProps {
   getTrackTargetPosition?: (targetId: string) => { lat: number; lon: number } | null;
   /** 공격 요청: 가까운 지휘관이 대상에게 다가간 뒤 전투를 연다 (지도 패널 「토벌」·「공격」). */
   attackApproach?: AttackApproachRequest | null;
+  /** 편성 창에서 성이 멀다고 넘겨준 공성 행군 */
+  siegeMarch?: SiegeMarchRequest | null;
+  onSiegeMarchHandled?: () => void;
   onAttackApproachHandled?: () => void;
   /** 지도에서 선택된 행정구역 코드 (축성 동 자동 지정용). */
   dongCode: string | null;
@@ -1932,6 +1937,129 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     // 요청(nonce)마다 한 번만 처리한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attackApproachNonce]);
+
+  // ── 공성 행군: 선두 지휘관이 성으로 가서, 공성 거리 안에 들면 고른 편성으로 바로 전투를 연다.
+  // 서버 공성 거리(BATTLE_PROXIMITY_M 150m)보다 조금 안쪽에서 출발 신호를 준다.
+  const SIEGE_TRIGGER_M = 120;
+  /** 행군 등록 직후 이동 상태가 반영될 때까지는 멈춤으로 보지 않는다 */
+  const SIEGE_SETTLE_MS = 3_000;
+  /** routing: 영주 길찾기가 아직 끝나지 않음 */
+  const siegeIntentRef = useRef(new Map<string, SiegeMarchRequest & { pos: { lat: number; lon: number }; issuedAt: number; routing: boolean }>());
+  const commanderMoving = (cid: string): boolean =>
+    cid === LORD_UNIT_ID
+      ? !!props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()
+      : movingUnitIdsRef.current.has(cid);
+  const launchSiege = async (cid: string, req: SiegeMarchRequest): Promise<void> => {
+    siegeIntentRef.current.delete(cid);
+    if (cid === LORD_UNIT_ID) {
+      if (props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()) stopLordMovement();
+      const pos = props.getPlayerLocation();
+      if (pos) {
+        try {
+          await callApi("/api/player-location", { lat: pos.lat, lon: pos.lon, source: "gps", accuracy: null });
+        } catch {
+          // 위치 기록 실패는 서버 거리 판정이 알려 준다
+        }
+      }
+    } else if (movingUnitIdsRef.current.has(cid)) {
+      await stopUnitMovement(cid);
+    }
+    const res = await startFieldBattle({
+      slots: req.slots,
+      target: { type: "castle", castleKey: req.castleKey },
+      requestId: crypto.randomUUID(),
+    });
+    if (res.ok && res.battleId) {
+      window.location.assign(`/battle/${encodeURIComponent(res.battleId)}`);
+      return;
+    }
+    showActionDialog({
+      title: `${req.name} 공성`,
+      message: res.code === "too_far" ? `성 가까이 가지 못해 공성을 시작하지 못했습니다. ${res.message}` : res.message,
+    });
+  };
+  const beginSiegeMarch = (req: SiegeMarchRequest): void => {
+    const castle = props.castlePoints.find((c) => c.eventKey === req.castleKey);
+    if (!castle) {
+      flash(`${req.name}의 위치를 찾을 수 없습니다.`);
+      return;
+    }
+    const cid = req.leadId === "lord" ? LORD_UNIT_ID : req.leadId;
+    const now = Date.now();
+    if (cid === LORD_UNIT_ID) {
+      if (props.lordGarrisonCastle) {
+        flash("영주가 성에 주둔 중이라 행군할 수 없습니다.");
+        return;
+      }
+    } else {
+      const unit = unitsRef.current.find((u) => u.id === cid);
+      if (!unit || unit.state !== "field") {
+        flash("선두 지휘관이 행군할 수 없는 상태입니다.");
+        return;
+      }
+    }
+    const pos = { lat: castle.lat, lon: castle.lon };
+    // 같은 지휘관의 이전 공격·공성 지시는 새 지시로 바꾼다.
+    attackIntentRef.current.delete(cid);
+    endChase(cid);
+    siegeIntentRef.current.set(cid, { ...req, pos, issuedAt: now, routing: cid === LORD_UNIT_ID });
+    showMovementPanel(cid);
+    const label = cid === LORD_UNIT_ID ? "영주" : (unitsRef.current.find((u) => u.id === cid)?.name ?? "부대");
+    if (cid === LORD_UNIT_ID) {
+      void moveLordToCenter({ dest: pos }).then((result) => {
+        const intent = siegeIntentRef.current.get(cid);
+        if (!intent || intent.nonce !== req.nonce) return;
+        if (result !== "ok") {
+          siegeIntentRef.current.delete(cid);
+          if (result === "fail") flash(`${req.name}까지 가는 길을 찾지 못했습니다.`);
+          return;
+        }
+        siegeIntentRef.current.set(cid, { ...intent, routing: false, issuedAt: Date.now() });
+      });
+    } else {
+      void (async () => {
+        // 이미 이동 중이면 멈춘 뒤 새로 출발한다 (이동 중엔 새 이동 지시가 무시된다).
+        if (movingUnitIdsRef.current.has(cid)) {
+          await stopUnitMovement(cid);
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
+        }
+        const from = commanderPos(cid);
+        if (!from) return;
+        await moveUnitGradually(cid, from.lat, from.lon, pos.lat, pos.lon);
+      })();
+    }
+    flash(`${label}이(가) ${req.name}(으)로 행군합니다. 도착하면 공성전을 시작합니다.`);
+  };
+  const siegeCheckRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    siegeCheckRef.current = (): void => {
+      const now = Date.now();
+      for (const [cid, req] of [...siegeIntentRef.current]) {
+        const cur = commanderPos(cid);
+        if (cur && meterDist(cur, req.pos) <= SIEGE_TRIGGER_M) {
+          void launchSiege(cid, req);
+          continue;
+        }
+        // 행군이 끝났는데(도착·중지) 성 근처가 아니면: 서버 판정에 맡겨 한 번 시도하고 끝낸다.
+        if (!req.routing && now - req.issuedAt > SIEGE_SETTLE_MS && !commanderMoving(cid)) {
+          void launchSiege(cid, req);
+        }
+      }
+    };
+  });
+  useEffect(() => {
+    const id = window.setInterval(() => siegeCheckRef.current(), 800);
+    return () => window.clearInterval(id);
+  }, []);
+  const siegeMarchNonce = props.siegeMarch?.nonce ?? null;
+  useEffect(() => {
+    const req = props.siegeMarch;
+    if (!req) return;
+    props.onSiegeMarchHandled?.();
+    beginSiegeMarch(req);
+    // 요청(nonce)마다 한 번만 처리한다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siegeMarchNonce]);
 
   const isLordSelected = selectedUnit === LORD_UNIT_ID;
 

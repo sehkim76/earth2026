@@ -43,6 +43,16 @@ export interface CastleBattleRequest {
   nonce: number;
 }
 
+/** 성이 멀 때: 선두 지휘관이 성으로 행군하고, 도착하면 이 편성으로 공성을 시작한다. */
+export interface SiegeMarchRequest {
+  castleKey: string;
+  name: string;
+  slots: Array<string | null>;
+  /** 행군할 선두 지휘관 ("lord" 또는 부대 id) */
+  leadId: string;
+  nonce: number;
+}
+
 interface AutoBattleHostProps {
   lordId: LordId;
   enabled: boolean;
@@ -50,6 +60,7 @@ interface AutoBattleHostProps {
   onOutlawRequestDone: () => void;
   castleRequest: CastleBattleRequest | null;
   onCastleRequestDone: () => void;
+  onSiegeMarch?: (req: SiegeMarchRequest) => void;
 }
 
 interface PickerOption {
@@ -111,6 +122,7 @@ interface PickerProps {
   leadId?: string;
   firstSortie?: boolean;
   onCancel: () => void;
+  onSiegeMarch?: (req: SiegeMarchRequest) => void;
 }
 
 const SLOT_LABEL = ["전위 1", "전위 2", "전위 3", "후위 1", "후위 2"];
@@ -163,7 +175,7 @@ function recommendSlots(current: Array<string | null>, avail: PickerOption[]): A
 }
 
 /** 편성 선택: 전위3+후위2 배치(누르면 선택·교체), 상성 미리보기, 스킬 종류·시점. */
-function FormationPicker({ lordId, target, leadId, firstSortie, onCancel }: PickerProps) {
+function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSiegeMarch }: PickerProps) {
   const wildId = target.type === "outlaw" ? target.wildId : 0;
   const isOutlaw = target.type === "outlaw";
   const [options, setOptions] = useState<PickerOption[] | null>(null);
@@ -311,6 +323,13 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel }: Pick
     });
     if (res.ok && res.battleId) {
       window.location.assign(`/battle/${encodeURIComponent(res.battleId)}`);
+      return;
+    }
+    // 성이 멀면 거절하지 않고 선두 지휘관을 성으로 보낸다. 도착하면 이 편성으로 공성을 시작한다.
+    const lead = slots.find((id): id is string => id !== null);
+    if (target.type === "castle" && res.code === "too_far" && lead && onSiegeMarch) {
+      onSiegeMarch({ castleKey: target.castleKey, name: target.name, slots: [...slots], leadId: lead, nonce: Date.now() });
+      onCancel();
       return;
     }
     setStarting(false);
@@ -558,12 +577,12 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel }: Pick
   );
 }
 
-export function AutoBattleHost({ lordId, enabled, outlawRequest, onOutlawRequestDone, castleRequest, onCastleRequestDone }: AutoBattleHostProps) {
+export function AutoBattleHost({ lordId, enabled, outlawRequest, onOutlawRequestDone, castleRequest, onCastleRequestDone, onSiegeMarch }: AutoBattleHostProps) {
   const request = outlawRequest ?? castleRequest;
   if (!enabled || !request || typeof document === "undefined") return null;
   return createPortal(
     <FormationPicker lordId={lordId} key={request.nonce} target={request.target} firstSortie={outlawRequest?.firstSortie} leadId={outlawRequest?.leadId}
-      onCancel={outlawRequest ? onOutlawRequestDone : onCastleRequestDone} />,
+      onCancel={outlawRequest ? onOutlawRequestDone : onCastleRequestDone} onSiegeMarch={outlawRequest ? undefined : onSiegeMarch} />,
     document.body,
   );
 }

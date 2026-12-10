@@ -49,7 +49,7 @@ export async function startFieldBattle(req: {
     | { type: "lord"; targetId: string; targetOwnerId: string }
     | { type: "castle"; castleKey: string };
   requestId: string;
-}): Promise<{ ok: boolean; battleId?: string; message: string }> {
+}): Promise<{ ok: boolean; battleId?: string; code?: string; message: string }> {
   let res: Response;
   try {
     res = await fetch("/api/auto-battle/start", {
@@ -60,7 +60,7 @@ export async function startFieldBattle(req: {
       body: JSON.stringify({ ...req, mode: "atb" }),
     });
   } catch {
-    return { ok: false, message: battleErrorMessage("network") };
+    return { ok: false, code: "network", message: battleErrorMessage("network") };
   }
   let body: unknown = null;
   try {
@@ -73,5 +73,5 @@ export async function startFieldBattle(req: {
   }
   const code = isRecord(body) && typeof body.code === "string" ? body.code : `http_${res.status}`;
   const serverMsg = isRecord(body) && typeof body.message === "string" ? body.message : undefined;
-  return { ok: false, message: battleErrorMessage(code, serverMsg) };
+  return { ok: false, code, message: battleErrorMessage(code, serverMsg) };
 }

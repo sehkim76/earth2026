@@ -83,7 +83,7 @@ import { positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib
 import { neutralLegSubpath } from "@/lib/neutral-leg";
 import { OUTLAW_TIER_LABEL, OUTLAW_TIER_STARS, outlawTierForId } from "@/lib/battle/outlaw";
 import { GameResultPanel } from "@/components/game-result-panel";
-import { AutoBattleHost } from "@/components/battle/AutoBattleHost";
+import { AutoBattleHost, type SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
 import { ReinforcementMarch } from "@/components/territory/reinforcement-march";
 import { GatherDispatch, WorkerPanel } from "@/components/territory/worker-panel";
 import { showsCastleMembership, type MapDialog, type MarkerPanel } from "@/components/territory/map-dialog";
@@ -2303,6 +2303,8 @@ interface UnitMoveAnimation {
   // 「토벌」·「공격」: 공격 거리 밖이면 지휘관이 먼저 다가간다 (TerritoryUI가 도착 후 편성 창을 연다).
   const [attackApproach, setAttackApproach] = useState<AttackApproachRequest | null>(null);
   const clearAttackApproach = useCallback(() => setAttackApproach(null), []);
+  const [siegeMarch, setSiegeMarch] = useState<SiegeMarchRequest | null>(null);
+  const clearSiegeMarch = useCallback(() => setSiegeMarch(null), []);
   // 성 공성(오토배틀) 요청 + 전투 후 성 상세 갱신.
   const castleBattleRequest = dialog?.kind === "castleFormation" ? dialog.request : null;
   const clearCastleBattleRequest = useCallback(() => closeDialog("castleFormation"), [closeDialog]);
@@ -9530,6 +9532,7 @@ const isMapPerfEnabled = (): boolean => {
         onOutlawRequestDone={clearOutlawBattleRequest}
         castleRequest={castleBattleRequest}
         onCastleRequestDone={clearCastleBattleRequest}
+        onSiegeMarch={setSiegeMarch}
       />
       {territoryEnabled ? (
         <TerritoryUI
@@ -9569,6 +9572,8 @@ const isMapPerfEnabled = (): boolean => {
           getTrackTargetPosition={getTrackTargetPosition}
           attackApproach={attackApproach}
           onAttackApproachHandled={clearAttackApproach}
+          siegeMarch={siegeMarch}
+          onSiegeMarchHandled={clearSiegeMarch}
           onLordSelectedChange={setLordSelected}
           onCastleBattle={(castleKey, name) =>
             openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name }, nonce: Date.now() } })
