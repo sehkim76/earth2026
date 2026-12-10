@@ -1,8 +1,8 @@
 /**
  * 한 사람이 영주성을 여러 개 가진 경우, 가장 먼저 지은 본거지(=findHomeCastle 기준)만 남기고 나머지를 지운다.
  * 기본은 미리보기(아무것도 지우지 않음). 실제 삭제는 --apply.
- *   node scripts/dedupe-lord-castles.mjs            # 목록만
- *   node scripts/dedupe-lord-castles.mjs --apply    # 삭제
+ *   node --import ./scripts/ts-ext-loader.mjs scripts/dedupe-lord-castles.mjs            # 목록만
+ *   node --import ./scripts/ts-ext-loader.mjs scripts/dedupe-lord-castles.mjs --apply    # 삭제
  * DB는 .env.production 의 DATABASE_URL 을 쓴다.
  */
 import { config } from "dotenv";
