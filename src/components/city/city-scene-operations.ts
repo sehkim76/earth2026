@@ -164,19 +164,22 @@ export function createCityOperation(
       break;
     }
     case "stable": {
-      group.position.set(0, 0.08, 4.1);
+      // 마구간 모델(1~4단계) 앞쪽에는 울타리·문·헛간이 있어, 말을 건물 오른쪽 빈 마당에서 돌린다.
+      group.position.set(7.4, 0.08, 0.5);
       const horse = new THREE.Group();
       block(horse, m.horse, 0, 0.88, 0, 0.57, 0.57, 1.25);
       block(horse, m.horseDark, 0, 1.25, 0.53, 0.36, 0.7, 0.34).rotation.x = 0.27;
       block(horse, m.horse, 0, 1.55, 0.76, 0.33, 0.31, 0.55);
       for (const x of [-0.2, 0.2]) for (const z of [-0.42, 0.42]) block(horse, m.horseDark, x, 0.36, z, 0.14, 0.72, 0.15);
       actor.add(bake(horse));
-      // 말과 기수가 함께 고삐를 잡고 작은 원을 돈다.
+      // 말과 기수가 함께 고삐를 잡고 앞뒤로 긴 타원을 돈다.
       figure.position.y = 0.74;
       arm.position.y += 0.74;
+      const RX = 0.41;
+      const RZ = 1.19;
       animate = (t) => {
-        actor.position.set(1.5 * Math.sin(t), glbHorse ? 0 : Math.abs(Math.sin(t * 6)) * 0.10, 0.55 * Math.cos(t));
-        actor.rotation.y = Math.atan2(1.5 * Math.cos(t), -0.55 * Math.sin(t));
+        actor.position.set(RX * Math.sin(t), glbHorse ? 0 : Math.abs(Math.sin(t * 6)) * 0.10, RZ * Math.cos(t));
+        actor.rotation.y = Math.atan2(RX * Math.cos(t), -RZ * Math.sin(t));
       };
       break;
     }
