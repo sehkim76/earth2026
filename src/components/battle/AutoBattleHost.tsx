@@ -26,8 +26,8 @@ import type { TroopCounts } from "@/lib/city";
 import { estimateWinRate } from "@/lib/auto-battle-estimate";
 
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
-import { lordImage, type LordId } from "@/lib/lord-roster";
-import { PixelArt, commanderArtKey } from "@/components/battle/PixelArt";
+import type { LordId } from "@/lib/lord-roster";
+import { CommanderPortrait } from "@/components/territory/commander-portrait";
 import type { BattleTargetRequest, OutlawBattleRequest } from "@/components/battle/BattleHost";
 
 /** 성 공성 요청 (성 패널에서 진입). */
@@ -364,7 +364,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
             {idx === leadSlot ? (
               <span className="absolute -right-1 -top-2 rounded bg-amber-300 px-1 text-[9px] font-black text-black">선두</span>
             ) : null}
-            {o.kind === "lord" ? <img src={lordImage(lordId)} width={32} height={32} alt="" /> : <PixelArt name={commanderArtKey(o.kind)} scale={1} className="my-0.5" />}
+            <CommanderPortrait name={o.name} lordCharacter={o.id === "lord" ? lordId : undefined} className="my-0.5 size-9 sm:size-9" />
             <span className="w-full truncate text-[11px] font-bold leading-tight">{o.name}</span>
             <span className="text-[9px] leading-tight text-amber-100/70">
               {KIND_SHORT[o.kind]} Lv.{o.level}
@@ -529,7 +529,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
                     onClick={() => tapOption(o)}
                     className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1 text-left text-sm ${picked ? "border-amber-300 bg-amber-300/15" : "border-amber-200/25 bg-black/30"} enabled:hover:border-amber-200/60 disabled:opacity-45`}
                   >
-                    {o.kind === "lord" ? <img src={lordImage(lordId)} width={32} height={32} alt="" /> : <PixelArt name={commanderArtKey(o.kind)} scale={1} />}
+                    <CommanderPortrait name={o.name} lordCharacter={o.id === "lord" ? lordId : undefined} className="size-9 sm:size-9" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold">{o.name}</span>
                       <span className="block text-xs text-amber-100/70">
