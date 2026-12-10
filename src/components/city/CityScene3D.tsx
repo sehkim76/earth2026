@@ -169,8 +169,8 @@ export default function CityScene3D({ lots, patrol, district, siege: { active, w
           <div key={member.id} data-city-patrol={member.id} data-duty={member.defending ? "wall" : "courtyard"}
             ref={(el) => { if (el) patrolLabels.current.set(member.id, el); else patrolLabels.current.delete(member.id); }}
             style={{ visibility: "hidden" }}
-            className="pointer-events-none absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#bc9557] bg-[#fff3d8] p-0.5 pr-2 text-[11px] font-black text-[#36291d] shadow-md after:absolute after:left-1/2 after:top-full after:-ml-1 after:border-x-4 after:border-t-[5px] after:border-x-transparent after:border-t-[#bc9557] [&>img]:size-6">
-            <CommanderPortrait compact lordCharacter={member.lordCharacter} />
+            className="pointer-events-none absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#bc9557] bg-[#fff3d8] p-0.5 pr-2 text-[11px] font-black text-[#36291d] shadow-md after:absolute after:left-1/2 after:top-full after:-ml-1 after:border-x-4 after:border-t-[5px] after:border-x-transparent after:border-t-[#bc9557] [&>img]:size-6 [&>svg]:size-6">
+            <CommanderPortrait compact seed={member.id} lordCharacter={member.lordCharacter} />
             {member.name}
           </div>
         ))}

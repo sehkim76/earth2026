@@ -94,7 +94,7 @@ export function CommanderInfoCard({ commanderId, lordCharacter, lordClass, movin
   return (
     <div className="mb-1.5 rounded-xl border border-[#8e7954]/35 bg-[#fffaf0] px-3 py-2">
       <div className="flex items-center gap-2.5">
-        <CommanderPortrait name={item.name} lordCharacter={item.id === "lord" ? lordCharacter : undefined} />
+        <CommanderPortrait name={item.name} seed={item.id} lordCharacter={item.id === "lord" ? lordCharacter : undefined} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <p className="min-w-0 truncate text-sm font-black text-slate-900">

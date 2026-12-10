@@ -4019,7 +4019,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                 {patrol.map(member => {
                   const id = member.id === "lord" ? LORD_UNIT_ID : member.id;
                   return <div key={id} data-city-surface="row" className="flex flex-wrap items-center gap-2 px-2 py-1.5 text-xs">
-                    <CommanderPortrait compact lordCharacter={member.id === "lord" ? props.selectedCharacter : undefined} />
+                    <CommanderPortrait compact seed={member.id} lordCharacter={member.id === "lord" ? props.selectedCharacter : undefined} />
                     <div className="min-w-0 flex-1"><strong>{member.name}</strong><p>{member.allied ? "동맹 원군 · " : ""}{member.defending ? "성벽 수비" : "성내 대기"}</p></div>
                     {!member.allied && <>
                     <button type="button" className={buttonPrimary}
@@ -4471,7 +4471,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                       }}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left"
                     >
-                      <CommanderPortrait compact />
+                      <CommanderPortrait compact seed={s.id} name={s.name} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-black text-slate-900">
                           {s.name} {s.state === "training" ? "(육성 중)" : s.state === "garrisoned" ? "(주둔)" : s.state === "dead" ? "(사망)" : ""}
