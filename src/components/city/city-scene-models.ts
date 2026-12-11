@@ -1673,7 +1673,7 @@ export const WALK_PATHS: Array<Array<[number, number]>> = [
 ];
 
 /** Tripo 소품으로 바꿔 끼우는 장식: 소나무·활엽수·석등·우물 */
-export type CityPropKind = "pine" | "roundTree" | "lantern" | "well";
+export type CityPropKind = "pine" | "roundTree" | "lantern" | "well" | "pavilion" | "flowerbed";
 export interface CityPropSpot {
   x: number;
   z: number;
@@ -1690,9 +1690,9 @@ export interface CityProps {
 
 export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Group; smoke: THREE.Vector3[]; props: CityProps } {
   const out = new THREE.Group();
-  const kinds: CityPropKind[] = ["pine", "roundTree", "lantern", "well"];
+  const kinds: CityPropKind[] = ["pine", "roundTree", "lantern", "well", "pavilion", "flowerbed"];
   const propCtx = Object.fromEntries(kinds.map((k) => [k, newCtx(m)])) as Record<CityPropKind, Ctx>;
-  const spots: Record<CityPropKind, CityPropSpot[]> = { pine: [], roundTree: [], lantern: [], well: [] };
+  const spots: Record<CityPropKind, CityPropSpot[]> = { pine: [], roundTree: [], lantern: [], well: [], pavilion: [], flowerbed: [] };
   // 자리마다 고정된 방향 (위치로 정해서 매번 같게)
   const yawAt = (x: number, z: number): number => (Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % (Math.PI * 2);
   const addPine = (x: number, z: number, sc: number): void => {
@@ -1737,14 +1737,17 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
   }
 
   const garden = rng(96);
+  // 화단: Tripo 화단 모델(소품)로 세우고, 못 받으면 아래 상자 화단을 쓴다.
+  const fc = propCtx.flowerbed;
   for (const [gx, gz] of [[-32, -24], [-30, 33.5], [-14, 34], [-5, -30], [6, -29], [31, -31], [10, 34], [33, 27]]) {
-    box(c, 3.2, 0.13, 1.6, m.paving, gx, 0, gz);
-    box(c, 2.88, 0.10, 1.28, m.earth, gx, 0.08, gz);
+    spots.flowerbed.push({ x: gx, z: gz, s: 1, yaw: 0 });
+    box(fc, 3.2, 0.13, 1.6, m.paving, gx, 0, gz);
+    box(fc, 2.88, 0.10, 1.28, m.earth, gx, 0.08, gz);
     for (let index = 0; index < 5; index++) {
       const x = gx - 1.05 + (index % 3) * 0.84 + garden() * 0.3;
       const z = gz - 0.38 + Math.floor(index / 3) * 0.56 + garden() * 0.22;
-      ball(c, 0.26 + garden() * 0.09, index % 2 ? m.pine : m.pineFresh, x, 0.38, z, 1.3, 0.77, 1.05, 7);
-      if (index % 2 === 0) ball(c, 0.11, m.dancheongRed, x + 0.12, 0.61, z + 0.05, 1, 0.72, 1, 6);
+      ball(fc, 0.26 + garden() * 0.09, index % 2 ? m.pine : m.pineFresh, x, 0.38, z, 1.3, 0.77, 1.05, 7);
+      if (index % 2 === 0) ball(fc, 0.11, m.dancheongRed, x + 0.12, 0.61, z + 0.05, 1, 0.72, 1, 6);
     }
   }
 
@@ -1765,13 +1768,17 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     [-25, 30.2],
   ] as const)
     cyl(c, 0.55, 0.55, 0.05, m.lotus, lx, 0.07, lz, 8);
-  box(c, 0.8, 0.3, 4.4, m.wood, -15.0, 0.35, 29, 0.2);
+  // 정자 다리: Tripo 정자에는 제 계단 다리가 있어, 기본 정자일 때만 널빤지 다리를 놓는다.
+  box(propCtx.pavilion, 0.8, 0.3, 4.4, m.wood, -15.0, 0.35, 29, 0.2);
+  // 정자: Tripo 정자 모델(소품)로 세우고, 못 받으면 아래 상자 정자를 쓴다.
+  const pc = propCtx.pavilion;
+  spots.pavilion.push({ x: -21.4, z: 28.8, s: 1, yaw: 0 });
   for (const [px, pz] of [
     [-19.6, 28.8],
     [-23.2, 28.8],
   ] as const)
-    cyl(c, 0.2, 0.22, 0.6, m.stone, px, 0, pz, 6);
-  hall(c, { x: -21.4, z: 28.8, y: 0.5, w: 3, d: 3, h: 1.8, base: 0.2, open: true, roofH: 1.4, over: 1.0, lift: 0.9 });
+    cyl(pc, 0.2, 0.22, 0.6, m.stone, px, 0, pz, 6);
+  hall(pc, { x: -21.4, z: 28.8, y: 0.5, w: 3, d: 3, h: 1.8, base: 0.2, open: true, roofH: 1.4, over: 1.0, lift: 0.9 });
   // 우물
   const wc = propCtx.well;
   spots.well.push({ x: 6, z: 27, s: 1, yaw: 0 });
