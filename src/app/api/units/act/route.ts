@@ -464,6 +464,7 @@ export async function POST(request: Request) {
           hp: damage.hp,
           maxHp: damage.maxHp,
           conquered: damage.conquered,
+          razed: damage.razed === true,
           _siegeHome: ownerId && home?.castleKey === castleKey ? {
             ownerId,
             record: {

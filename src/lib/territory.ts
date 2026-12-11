@@ -795,6 +795,8 @@ export interface CastleDamageResult {
   hp: number;
   maxHp: number;
   conquered: boolean;
+  /** 영주성은 차지하지 않고 무너뜨린다 (한 사람당 영주성 1개). 무너졌으면 true */
+  razed?: boolean;
   prevOwner: string | null;
 }
 
@@ -978,6 +980,61 @@ export async function clearSiegeGauges(tx: Tx, missionKey: string, castleKey: st
 }
 
 /**
+ * 영주성 함락: 한 사람당 영주성은 1개라서 차지하지 않고 무너뜨린다.
+ * 성(지도 위치·성 정보)을 지우고, 그 성에 있던 부대는 모두 돌려보내며, 소속도 풀어 준다.
+ * 이전 주인은 다시 영주성을 지어야 내정을 이어 갈 수 있다 (새 본거지는 무료).
+ */
+async function razeLordCastle(
+  tx: Tx,
+  missionKey: string,
+  castle: LoadedCastle,
+  attackerId: string,
+): Promise<CastleDamageResult> {
+  const prevOwner = castle.meta.owner;
+  const key = castle.castleKey;
+  // 성 소속(주인·신하)의 주둔 부대와 동맹 원군을 먼저 돌려보낸다.
+  const members = await tx.missionTeam.findMany({
+    where: { teamId: key },
+    select: { userId: true },
+  });
+  const holders = new Set<string>(members.map((m) => m.userId ?? "").filter(Boolean));
+  if (prevOwner) holders.add(prevOwner);
+  for (const holder of holders) await returnGarrisonedUnitsHome(tx, holder, key);
+  await returnReinforcedUnitsHome(tx, missionKey, key);
+
+  await tx.aRMissionGPS.deleteMany({ where: { ARMissionKey: missionKey, EventKey: key } });
+  await tx.aRMissionEvent.deleteMany({ where: { ARMissionKey: missionKey, EventKey: key } });
+
+  // 소속 정리: 성 소속 귀족은 기사로, 성을 모두 잃은 영주는 귀족으로 내려가고, 소속은 풀린다.
+  await tx.missionTeam.updateMany({
+    where: { teamId: key, classId: "noble", userId: { not: attackerId } },
+    data: { classId: "knight" },
+  });
+  if (prevOwner && prevOwner !== attackerId) {
+    const prevOwned = await countOwnedCastles(tx, prevOwner, missionKey);
+    if (prevOwned === 0) {
+      await tx.missionTeam.updateMany({
+        where: { userId: prevOwner, classId: "lord" },
+        data: { classId: "noble" },
+      });
+    }
+  }
+  await tx.missionTeam.updateMany({ where: { teamId: key }, data: { teamId: null } });
+
+  // 시즌 전적: 정복 1회. 영주성을 함락한 공격자는 영주 계급을 얻는다 (소속 성은 그대로).
+  await recordConquest(tx, missionKey, currentSeasonId(), attackerId);
+  const attackerRow = await tx.missionTeam.findFirst({ where: { userId: attackerId }, select: { id: true } });
+  if (attackerRow) {
+    await tx.missionTeam.updateMany({ where: { userId: attackerId }, data: { classId: "lord" } });
+  } else {
+    await tx.missionTeam.create({
+      data: { ARMissionKey: missionKey, userId: attackerId, teamId: null, classId: "lord", Features: "" },
+    });
+  }
+  return { hp: 0, maxHp: castle.meta.maxHp, conquered: true, razed: true, prevOwner };
+}
+
+/**
  * 성 정복/할양 본체. 소유권 이전 + 주둔 귀환 + 영향력 배분 + 계급 정산을 수행한다.
  * - 게이지 100 도달, 조공 할양, 기존 HP 공성 모두 이 경로로 수렴한다.
  * - skipShare: 조공처럼 영향력을 별도 이전했을 때 20% 추가 징수를 생략한다.
@@ -996,6 +1053,10 @@ export async function conquerCastle(
     if (share > 0 && (await spendInfluence(tx, prevOwner, share))) {
       await grantInfluence(tx, attackerId, share);
     }
+  }
+
+  if (castle.meta.kind === "lord") {
+    return razeLordCastle(tx, missionKey, castle, attackerId);
   }
 
   const meta = {
@@ -1036,8 +1097,8 @@ export async function conquerCastle(
   await recordConquest(tx, missionKey, currentSeasonId(), attackerId);
 
   const attackerClass = await getUserClass(tx, attackerId);
-  const granted: CastleClass =
-    castle.meta.kind === "lord" ? "lord" : classAtLeast(attackerClass, "noble") ? attackerClass : "noble";
+  // 여기까지 오는 성은 귀족성뿐이다 (영주성은 razeLordCastle에서 무너뜨린다).
+  const granted: CastleClass = classAtLeast(attackerClass, "noble") ? attackerClass : "noble";
   const attackerRow = await tx.missionTeam.findFirst({
     where: { userId: attackerId },
     select: { id: true },

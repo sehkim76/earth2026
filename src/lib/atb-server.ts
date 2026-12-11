@@ -223,11 +223,14 @@ async function settle(
       update: { gauge: { increment: gain } },
     });
     let conquered = false;
+    let razed = false;
     if (siege.gauge >= 100) {
-      conquered = (await conquerCastle(tx, missionKey, castle, userId)).conquered;
+      const done = await conquerCastle(tx, missionKey, castle, userId);
+      conquered = done.conquered;
+      razed = done.razed === true;
       await clearSiegeGauges(tx, missionKey, target.castleKey);
     }
-    reward.push(conquered ? "성 점령" : `공성 게이지 ${Math.min(100, siege.gauge)}%`);
+    reward.push(razed ? "영주성 함락 · 성이 무너졌습니다" : conquered ? "성 점령" : `공성 게이지 ${Math.min(100, siege.gauge)}%`);
     if (setup.home && defOwner)
       await recordSiegeOnHomeInTx(tx, defOwner, missionKey, {
         castleKey: target.castleKey,

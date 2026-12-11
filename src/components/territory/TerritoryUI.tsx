@@ -1512,7 +1512,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         if (castleKey) {
           await refreshDetail(castleKey);
         }
-        return data.conquered === true
+        return data.razed === true
+          ? "함락! 영주성이 무너졌습니다."
+          : data.conquered === true
           ? "함락! 성을 차지했습니다."
           : `적중! HP ${String(data.hp)}`;
       }
