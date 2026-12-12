@@ -145,16 +145,38 @@ export function ResourceIcon({ kind, size = 16 }: { kind: ResourceKind; size?: n
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
       {kind === "gold" ? (
-        <circle cx="8" cy="8" r="6" fill={c} stroke="#7a5a1e" strokeWidth={1.5} />
-      ) : kind === "stone" ? (
-        <path d="M2 12 L5 5 L10 3 L14 8 L12 13z" fill={c} stroke="#4a5258" strokeWidth={1.5} strokeLinejoin="round" />
-      ) : kind === "wood" ? (
+        // 엽전: 둥근 동전 + 네모 구멍
         <>
-          <rect x="1.5" y="5" width="13" height="6" rx="3" fill={c} stroke="#4a2f14" strokeWidth={1.5} />
-          <circle cx="4.5" cy="8" r="1.6" fill="#e8c99a" />
+          <circle cx="8" cy="8" r="6.6" fill={c} stroke="#7a5a1e" strokeWidth={1.2} />
+          <circle cx="8" cy="8" r="4.6" fill="none" stroke="#b8860b" strokeWidth={0.8} />
+          <rect x="6.3" y="6.3" width="3.4" height="3.4" fill="#5a3d0c" />
+          <path d="M4 5.2 A4.8 4.8 0 0 1 6.4 3.6" fill="none" stroke="#fff6c8" strokeWidth={1} strokeLinecap="round" />
+        </>
+      ) : kind === "stone" ? (
+        // 돌덩이 두 개 + 하이라이트
+        <>
+          <path d="M1.5 13.5 L3 8.5 L6.5 6.5 L9.5 8 L10.5 13.5z" fill="#8e989f" stroke="#3e464c" strokeWidth={1} strokeLinejoin="round" />
+          <path d="M6 13.5 L7.5 5.5 L11 2.8 L14.5 6 L14.6 13.5z" fill={c} stroke="#3e464c" strokeWidth={1} strokeLinejoin="round" />
+          <path d="M8.6 6 L11 4.2 L12.6 5.6" fill="none" stroke="#eef2f4" strokeWidth={1} strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : kind === "wood" ? (
+        // 통나무 더미: 나이테가 보이는 단면 3개
+        <>
+          {([[4.6, 11], [11.4, 11], [8, 5.6]] as const).map(([x, y]) => (
+            <g key={`${x}-${y}`}>
+              <circle cx={x} cy={y} r={3.3} fill={c} stroke="#4a2f14" strokeWidth={1} />
+              <circle cx={x} cy={y} r={2} fill="#e8c99a" />
+              <circle cx={x} cy={y} r={0.8} fill="none" stroke="#a0703c" strokeWidth={0.6} />
+            </g>
+          ))}
         </>
       ) : (
-        <path d="M2 11 L5 5 H11 L14 11z" fill={c} stroke="#2e3e4e" strokeWidth={1.5} strokeLinejoin="round" />
+        // 철 주괴: 사다리꼴 덩어리 + 윗면 광택
+        <>
+          <path d="M1.5 12.5 L3.8 6.5 H12.2 L14.5 12.5z" fill={c} stroke="#24323f" strokeWidth={1} strokeLinejoin="round" />
+          <path d="M3.8 6.5 L5.2 3.8 H10.8 L12.2 6.5z" fill="#9db3c8" stroke="#24323f" strokeWidth={1} strokeLinejoin="round" />
+          <path d="M6 5.1 H9.6" stroke="#eaf2fa" strokeWidth={1} strokeLinecap="round" />
+        </>
       )}
     </svg>
   );

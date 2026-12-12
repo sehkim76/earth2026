@@ -134,13 +134,13 @@ export default function TerritoryDash({ title, army }: { title: string; army: Ar
           <span className="text-sm font-black leading-none tabular-nums"><RollingNumber value={me.contribution} /></span>
         </div>
       </div>
-      <div className="grid grid-cols-2 items-center gap-x-2 gap-y-0.5 border-t border-[#b9995d]/30 bg-[#1c2c28] px-2.5 py-1 text-[11px] font-black tabular-nums min-[540px]:flex" aria-label="자원">
-        <span title="금" className="inline-flex items-center gap-0.5 whitespace-nowrap text-[#f0d99d]"><ResourceIcon kind="gold" />금 {fmtNum(res?.gold ?? me.influence)}</span>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-[#b9995d]/30 bg-[#1c2c28] px-2.5 py-1 text-[13px] font-black tabular-nums" aria-label="자원">
+        <span title="금" aria-label="금" className="inline-flex items-center gap-1 whitespace-nowrap text-[#f0d99d]"><ResourceIcon kind="gold" size={24} />{fmtNum(res?.gold ?? me.influence)}</span>
         {res ? (
           <>
-            <span title="석재" className="inline-flex items-center gap-0.5 whitespace-nowrap text-[#cfd6dc]"><ResourceIcon kind="stone" />석재 {fmtNum(res.stone)}</span>
-            <span title="나무" className="inline-flex items-center gap-0.5 whitespace-nowrap text-[#b8d98a]"><ResourceIcon kind="wood" />나무 {fmtNum(res.wood)}</span>
-            <span title="철광석" className="inline-flex items-center gap-0.5 whitespace-nowrap text-[#9fb4cc]"><ResourceIcon kind="iron" />철광석 {fmtNum(res.iron)}</span>
+            <span title="석재" aria-label="석재" className="inline-flex items-center gap-1 whitespace-nowrap text-[#cfd6dc]"><ResourceIcon kind="stone" size={24} />{fmtNum(res.stone)}</span>
+            <span title="나무" aria-label="나무" className="inline-flex items-center gap-1 whitespace-nowrap text-[#b8d98a]"><ResourceIcon kind="wood" size={24} />{fmtNum(res.wood)}</span>
+            <span title="철광석" aria-label="철광석" className="inline-flex items-center gap-1 whitespace-nowrap text-[#9fb4cc]"><ResourceIcon kind="iron" size={24} />{fmtNum(res.iron)}</span>
           </>
         ) : null}
       </div>
