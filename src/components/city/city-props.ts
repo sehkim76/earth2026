@@ -5,7 +5,7 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 import type { CityPropKind, CityPropSpot } from "@/components/city/city-scene-models";
 
 /**
- * Tripo로 만든 성 안팎 장식(소나무·활엽수·석등·우물·연못 정자·화단).
+ * Tripo로 만든 성 안팎 장식(소나무·활엽수·석등·우물·연못 정자·화단·성 밖 초가집).
  * 나무는 성 밖 숲까지 160그루쯤이라, 저면수 모델 하나를 InstancedMesh로 한꺼번에 그린다.
  */
 interface PropSpec {
@@ -23,6 +23,8 @@ const PROP_SPECS: Record<CityPropKind, PropSpec> = {
   well: { url: "/models/props/well.glb", height: 2.7, yaw: Math.PI / 2 }, // 들보를 동서(x) 방향으로
   pavilion: { url: "/models/props/pavilion.glb", height: 4.6, yaw: 0 },
   flowerbed: { url: "/models/props/flowerbed.glb", height: 1.3, yaw: 0 },
+  chogaA: { url: "/models/props/choga-a.glb", height: 3.8, yaw: 0 },
+  chogaB: { url: "/models/props/choga-b.glb", height: 3.6, yaw: 0 },
 };
 
 let loader: GLTFLoader | null = null;

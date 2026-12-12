@@ -1673,7 +1673,7 @@ export const WALK_PATHS: Array<Array<[number, number]>> = [
 ];
 
 /** Tripo 소품으로 바꿔 끼우는 장식: 소나무·활엽수·석등·우물 */
-export type CityPropKind = "pine" | "roundTree" | "lantern" | "well" | "pavilion" | "flowerbed";
+export type CityPropKind = "pine" | "roundTree" | "lantern" | "well" | "pavilion" | "flowerbed" | "chogaA" | "chogaB";
 export interface CityPropSpot {
   x: number;
   z: number;
@@ -1690,9 +1690,9 @@ export interface CityProps {
 
 export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Group; smoke: THREE.Vector3[]; props: CityProps } {
   const out = new THREE.Group();
-  const kinds: CityPropKind[] = ["pine", "roundTree", "lantern", "well", "pavilion", "flowerbed"];
+  const kinds: CityPropKind[] = ["pine", "roundTree", "lantern", "well", "pavilion", "flowerbed", "chogaA", "chogaB"];
   const propCtx = Object.fromEntries(kinds.map((k) => [k, newCtx(m)])) as Record<CityPropKind, Ctx>;
-  const spots: Record<CityPropKind, CityPropSpot[]> = { pine: [], roundTree: [], lantern: [], well: [], pavilion: [], flowerbed: [] };
+  const spots: Record<CityPropKind, CityPropSpot[]> = { pine: [], roundTree: [], lantern: [], well: [], pavilion: [], flowerbed: [], chogaA: [], chogaB: [] };
   // 자리마다 고정된 방향 (위치로 정해서 매번 같게)
   const yawAt = (x: number, z: number): number => (Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % (Math.PI * 2);
   const addPine = (x: number, z: number, sc: number): void => {
@@ -1805,16 +1805,20 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
 
   // 성 밖: 초가 마을 + 숲 + 먼 산
   const r = rng(2026);
-  for (const [hx, hz] of [
+  // 초가집: Tripo 초가 두 종류를 번갈아 세우고 길(x=0) 쪽을 보게 돌린다. 못 받으면 상자 초가.
+  const houses = [
     [-14, 50],
     [-20, 58],
     [13, 52],
     [20, 61],
     [-11, 66],
-  ] as const) {
-    const ww = 4 + r() * 1.5;
-    hall(c, { x: hx, z: hz, w: ww, d: 3, h: 1.9, base: 0.25, wall: m.mud, roof: "thatch", roofH: 1.3, over: 0.9, plain: true });
-  }
+  ] as const;
+  houses.forEach(([hx, hz], i) => {
+    const ww = 4 + r() * 1.5; // 숲 배치 난수 순서를 지키려고 그대로 뽑는다
+    const kind: CityPropKind = i % 2 === 0 ? "chogaA" : "chogaB";
+    spots[kind].push({ x: hx, z: hz, s: 1, yaw: hx < 0 ? Math.PI / 2 : -Math.PI / 2 });
+    hall(propCtx[kind], { x: hx, z: hz, w: ww, d: 3, h: 1.9, base: 0.25, wall: m.mud, roof: "thatch", roofH: 1.3, over: 0.9, plain: true });
+  });
   for (let i = 0; i < 150; i++) {
     const a = r() * Math.PI * 2;
     const rad = 46 + r() * 70;
