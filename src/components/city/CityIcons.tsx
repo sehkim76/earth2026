@@ -171,11 +171,16 @@ export function ResourceIcon({ kind, size = 16 }: { kind: ResourceKind; size?: n
           ))}
         </>
       ) : (
-        // 철 주괴: 사다리꼴 덩어리 + 윗면 광택
+        // 철광석: 곡괭이를 얹은 적갈색 광석 덩어리 + 박힌 은빛 철 알갱이
         <>
-          <path d="M1.5 12.5 L3.8 6.5 H12.2 L14.5 12.5z" fill={c} stroke="#24323f" strokeWidth={1} strokeLinejoin="round" />
-          <path d="M3.8 6.5 L5.2 3.8 H10.8 L12.2 6.5z" fill="#9db3c8" stroke="#24323f" strokeWidth={1} strokeLinejoin="round" />
-          <path d="M6 5.1 H9.6" stroke="#eaf2fa" strokeWidth={1} strokeLinecap="round" />
+          <path d="M3.2 2.6 Q8.8 1.2 13.6 4.6" fill="none" stroke="#3a4652" strokeWidth={2.6} strokeLinecap="round" />
+          <path d="M3.2 2.6 Q8.8 1.2 13.6 4.6" fill="none" stroke="#c9d4de" strokeWidth={1.2} strokeLinecap="round" />
+          <path d="M8.6 2.4 L7.6 8.2" stroke="#5a3a1c" strokeWidth={1.8} strokeLinecap="round" />
+          <path d="M1.6 14.2 L2.6 9.6 L5.8 7.4 L10.2 7.8 L13.8 10 L14.4 14.2z" fill="#6b4a3c" stroke="#2a1d18" strokeWidth={1} strokeLinejoin="round" />
+          <path d="M4 11.2 L5.4 10 L6.6 11.2 L5.2 12.4z" fill="#b9c8d6" stroke="#2a1d18" strokeWidth={0.6} />
+          <path d="M8.6 10.4 L10.2 9.4 L11.2 10.8 L9.6 11.8z" fill="#b9c8d6" stroke="#2a1d18" strokeWidth={0.6} />
+          <path d="M10.6 12.6 L11.8 12 L12.4 13.2 L11.2 13.6z" fill="#b9c8d6" stroke="#2a1d18" strokeWidth={0.6} />
+          <path d="M4.4 9.4 L6.4 8.4" stroke="#a5765c" strokeWidth={0.8} strokeLinecap="round" />
         </>
       )}
     </svg>
