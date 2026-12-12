@@ -396,6 +396,10 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
                 progress={progress}
                 onClose={() => setSelected(null)}
                 onUpgrade={() => void act({ type: "upgrade", building: selected })}
+                onGoTo={(key, why) => {
+                  selectBuilding(key);
+                  show(why);
+                }}
                 onTrain={(troop, count) => void act({ type: "train", troop, count })}
                 onResearch={() => {
                   setTab("research");
@@ -562,6 +566,7 @@ function BuildingSheet({
   progress,
   onClose,
   onUpgrade,
+  onGoTo,
   onTrain,
   onResearch,
 }: {
@@ -576,6 +581,8 @@ function BuildingSheet({
   progress: (a: number, b: number) => number;
   onClose: () => void;
   onUpgrade: () => void;
+  /** 다른 건물 업그레이드가 먼저 필요할 때 그 건물로 이동 */
+  onGoTo: (key: BuildingKey, why: string) => void;
   onTrain: (troop: TroopKind, count: number) => void;
   onResearch: () => void;
 }) {
@@ -635,11 +642,16 @@ function BuildingSheet({
           </div>
           <button
             type="button"
-            disabled={busy || !!s.build || keepBlock || !affordable(cost)}
-            onClick={onUpgrade}
+            // 본관 레벨이 모자라면 눌러서 본관으로 이동한다
+            disabled={keepBlock ? false : busy || !!s.build || !affordable(cost)}
+            onClick={
+              keepBlock
+                ? () => onGoTo("keep", `${def.name} Lv.${lv + 1}을(를) 지으려면 본관을 Lv.${lv + 1}로 올려야 합니다.`)
+                : onUpgrade
+            }
             data-city-surface="action" className={ACTION_CLASS}
           >
-            {s.build ? "공사 중" : keepBlock ? `본관 Lv.${lv + 1} 필요` : lv === 0 ? "건설" : "업그레이드"}
+            {keepBlock ? `본관 Lv.${lv + 1} 필요 ›` : s.build ? "공사 중" : lv === 0 ? "건설" : "업그레이드"}
           </button>
         </div>
       )}
