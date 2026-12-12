@@ -16,43 +16,6 @@ interface TerritoryMe extends ArmyCount {
   contribution: number;
 }
 
-const ROLL_DIGIT_PX = 20;
-
-/** 슬롯머신식 숫자 롤러 (자릿수별 세로 릴). */
-function RollingNumber({ value }: { value: number }) {
-  const digits = String(Math.max(0, Math.trunc(value))).split("");
-  return (
-    <span
-      className="flex h-5 items-center leading-none tabular-nums"
-      aria-label={String(value)}
-    >
-      {digits.map((digit, index) => (
-        <span
-          key={`${index}-${digits.length}`}
-          className="inline-block h-5 w-[0.62em] overflow-hidden text-center"
-        >
-          <span
-            className="flex flex-col"
-            style={{
-              transform: `translateY(${-(Number(digit) * ROLL_DIGIT_PX)}px)`,
-              transition: `transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) ${index * 90}ms`,
-            }}
-          >
-            {["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
-              <span
-                key={d}
-                className="flex h-5 items-center justify-center text-sm font-extrabold leading-none"
-              >
-                {d}
-              </span>
-            ))}
-          </span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
 /** 영토전 모드 좌상단 플레이어 대시. */
 export default function TerritoryDash({ title, army }: { title: string; army: ArmyCount | null }) {
   const [me, setMe] = useState<TerritoryMe | null>(null);
@@ -122,16 +85,12 @@ export default function TerritoryDash({ title, army }: { title: string; army: Ar
       </header>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#263631] px-2.5 py-1">
         <div className="inline-flex items-center gap-1 whitespace-nowrap" title="보유 성">
-          <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="gate" />성</span>
+          <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="gate" size={26} />성</span>
           <span className="text-sm font-black leading-none tabular-nums">{me.ownedCastles}</span>
         </div>
         <div className="inline-flex items-center gap-1 whitespace-nowrap" title="부대">
-          <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="soldier" />부대</span>
+          <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="soldier" size={26} />부대</span>
           <span className="text-sm font-black leading-none tabular-nums">{(army ?? me).unitsAlive}/{(army ?? me).unitCap}</span>
-        </div>
-        <div className="inline-flex items-center gap-1 whitespace-nowrap" title="전투 승리">
-          <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="victory" />승리</span>
-          <span className="text-sm font-black leading-none tabular-nums"><RollingNumber value={me.contribution} /></span>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-[#b9995d]/30 bg-[#1c2c28] px-2.5 py-1 text-[13px] font-black tabular-nums" aria-label="자원">
