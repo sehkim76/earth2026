@@ -148,8 +148,26 @@ export function createCityOperation(
     }
     case "gyeongdang":
     case "range": {
-      group.position.set(key === "gyeongdang" ? 2.5 : 0.8, 0.05, 2.7);
-      group.rotation.y = Math.PI;
+      if (key === "range") {
+        // 궁술장 모델 안쪽은 북·짚단·돌로 가득해 궁수가 묻힌다. 건물 앞마당(앞 가장자리 약 4.5 바깥)에
+        // 세우고, 앞마당을 따라 왼쪽(-X)의 짚 과녁을 쏘게 한다.
+        group.position.set(3.4, 0.05, 5.7);
+        group.rotation.y = -Math.PI / 2;
+        const target = new THREE.Group();
+        block(target, m.woodDark, 0, 0.45, 0, 0.12, 0.9, 0.12);
+        // 짚 과녁판: 짚 → 흰 테 → 붉은 과녁 순으로 궁수 쪽(-Z)에 겹친다
+        ([[0.48, m.hay, 0], [0.32, m.plaster, -0.02], [0.15, m.red, -0.04]] as const).forEach(([r, mat, dz]) => {
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.16, 16), mat);
+          disc.rotation.x = Math.PI / 2;
+          disc.position.set(0, 1.02, dz);
+          target.add(disc);
+        });
+        target.position.set(-0.26, 0, 4.0);
+        fixed.add(target);
+      } else {
+        group.position.set(2.5, 0.05, 2.7);
+        group.rotation.y = Math.PI;
+      }
       const bow = new THREE.CatmullRomCurve3([new THREE.Vector3(-0.28, 0.39, 0.43), new THREE.Vector3(-0.28, 0.99, 0.66), new THREE.Vector3(-0.28, 1.64, 0.43)]);
       const bowMesh = new THREE.Mesh(new THREE.TubeGeometry(bow, 8, 0.045, 5, false), m.woodDark);
       actor.add(bowMesh);
@@ -158,7 +176,8 @@ export function createCityOperation(
       animate = (t) => {
         const beat = (t * 0.55) % 1;
         arm.position.z = -0.27 * Math.sin(Math.PI * Math.min(1, beat / 0.7));
-        arrow.position.z = 0.68 + 3.65 * THREE.MathUtils.smoothstep(beat, 0.7, 0.91);
+        // 궁술장은 과녁(4.0)에 꽂히는 거리, 경당은 예전 거리
+        arrow.position.z = 0.68 + (key === "range" ? 3.2 : 3.65) * THREE.MathUtils.smoothstep(beat, 0.7, 0.91);
         arrow.visible = beat < 0.95;
       };
       break;
