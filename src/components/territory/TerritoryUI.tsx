@@ -1944,27 +1944,38 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // (거리만 보고 시작하면 지도에서는 아직 걷는 중인데 전투가 열린다.)
   /** 행군 등록 직후 이동 상태가 반영될 때까지는 멈춤으로 보지 않는다 */
   const SIEGE_SETTLE_MS = 3_000;
-  /** routing: 영주 길찾기가 아직 끝나지 않음 */
-  const siegeIntentRef = useRef(new Map<string, SiegeMarchRequest & { pos: { lat: number; lon: number }; issuedAt: number; routing: boolean }>());
+  /** 공성 행군 한 건: 편성한 지휘관 모두가 성으로 간다. routing은 길찾기가 아직 안 끝난 지휘관 */
+  interface SiegeMarch {
+    req: SiegeMarchRequest;
+    pos: { lat: number; lon: number };
+    members: string[];
+    lead: string;
+    routing: Set<string>;
+    issuedAt: number;
+  }
+  const siegeIntentRef = useRef(new Map<number, SiegeMarch>());
   const commanderMoving = (cid: string): boolean =>
     cid === LORD_UNIT_ID
       ? !!props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()
       : movingUnitIdsRef.current.has(cid);
-  const launchSiege = async (cid: string, req: SiegeMarchRequest): Promise<void> => {
-    siegeIntentRef.current.delete(cid);
-    if (cid === LORD_UNIT_ID) {
-      if (props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()) stopLordMovement();
-      const pos = props.getPlayerLocation();
-      if (pos) {
-        try {
-          await callApi("/api/player-location", { lat: pos.lat, lon: pos.lon, source: "gps", accuracy: null });
-        } catch {
-          // 위치 기록 실패는 서버 거리 판정이 알려 준다
+  const launchSiege = async (march: SiegeMarch): Promise<void> => {
+    siegeIntentRef.current.delete(march.req.nonce);
+    for (const cid of march.members) {
+      if (cid === LORD_UNIT_ID) {
+        if (props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()) stopLordMovement();
+        const pos = props.getPlayerLocation();
+        if (pos) {
+          try {
+            await callApi("/api/player-location", { lat: pos.lat, lon: pos.lon, source: "gps", accuracy: null });
+          } catch {
+            // 위치 기록 실패는 서버 거리 판정이 알려 준다
+          }
         }
+      } else if (movingUnitIdsRef.current.has(cid)) {
+        await stopUnitMovement(cid);
       }
-    } else if (movingUnitIdsRef.current.has(cid)) {
-      await stopUnitMovement(cid);
     }
+    const req = march.req;
     const res = await startFieldBattle({
       slots: req.slots,
       target: { type: "castle", castleKey: req.castleKey },
@@ -1979,67 +1990,105 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       message: res.code === "too_far" ? `성 가까이 가지 못해 공성을 시작하지 못했습니다. ${res.message}` : res.message,
     });
   };
+  const marchCommander = (march: SiegeMarch, cid: string): void => {
+    const pos = march.pos;
+    if (cid === LORD_UNIT_ID) {
+      march.routing.add(cid);
+      void moveLordToCenter({ dest: pos, quiet: true }).then((result) => {
+        march.routing.delete(cid);
+        if (result !== "ok") {
+          // 영주가 못 가면 나머지만 간다. 선두가 영주였다면 도착 후 서버가 거리를 알려 준다.
+          march.members = march.members.filter((m) => m !== cid);
+          if (result === "fail") flash(`영주가 ${march.req.name}까지 가는 길을 찾지 못했습니다.`);
+        }
+        march.issuedAt = Math.max(march.issuedAt, Date.now());
+      });
+      return;
+    }
+    march.routing.add(cid);
+    void (async () => {
+      // 이미 이동 중이면 멈춘 뒤 새로 출발한다 (이동 중엔 새 이동 지시가 무시된다).
+      if (movingUnitIdsRef.current.has(cid)) {
+        await stopUnitMovement(cid);
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
+      }
+      const from = commanderPos(cid);
+      if (!from) {
+        march.routing.delete(cid);
+        return;
+      }
+      // moveUnitGradually는 첫 await 전에 이동 중 표시를 하므로, 호출 직후 routing에서 뺀다.
+      const moving = moveUnitGradually(cid, from.lat, from.lon, pos.lat, pos.lon, undefined, true);
+      march.routing.delete(cid);
+      march.issuedAt = Math.max(march.issuedAt, Date.now());
+      await moving;
+    })();
+  };
   const beginSiegeMarch = (req: SiegeMarchRequest): void => {
     const castle = props.castlePoints.find((c) => c.eventKey === req.castleKey);
     if (!castle) {
       flash(`${req.name}의 위치를 찾을 수 없습니다.`);
       return;
     }
-    const cid = req.leadId === "lord" ? LORD_UNIT_ID : req.leadId;
-    const now = Date.now();
-    if (cid === LORD_UNIT_ID) {
-      if (props.lordGarrisonCastle) {
-        flash("영주가 성에 주둔 중이라 행군할 수 없습니다.");
-        return;
+    const toCid = (id: string): string => (id === "lord" ? LORD_UNIT_ID : id);
+    const lead = toCid(req.leadId);
+    const chosen = [...new Set(req.slots.filter((id): id is string => !!id).map(toCid))];
+    const skipped: string[] = [];
+    const members = chosen.filter((cid) => {
+      if (cid === LORD_UNIT_ID) {
+        if (props.lordGarrisonCastle) {
+          skipped.push("영주");
+          return false;
+        }
+        return true;
       }
-    } else {
       const unit = unitsRef.current.find((u) => u.id === cid);
       if (!unit || unit.state !== "field") {
-        flash("선두 지휘관이 행군할 수 없는 상태입니다.");
-        return;
+        skipped.push(unit?.name ?? "부대");
+        return false;
       }
+      return true;
+    });
+    if (!members.includes(lead)) {
+      flash("선두 지휘관이 행군할 수 없는 상태입니다.");
+      return;
     }
-    const pos = { lat: castle.lat, lon: castle.lon };
-    // 같은 지휘관의 이전 공격·공성 지시는 새 지시로 바꾼다.
-    attackIntentRef.current.delete(cid);
-    endChase(cid);
-    siegeIntentRef.current.set(cid, { ...req, pos, issuedAt: now, routing: cid === LORD_UNIT_ID });
-    showMovementPanel(cid);
-    const label = cid === LORD_UNIT_ID ? "영주" : (unitsRef.current.find((u) => u.id === cid)?.name ?? "부대");
-    if (cid === LORD_UNIT_ID) {
-      void moveLordToCenter({ dest: pos }).then((result) => {
-        const intent = siegeIntentRef.current.get(cid);
-        if (!intent || intent.nonce !== req.nonce) return;
-        if (result !== "ok") {
-          siegeIntentRef.current.delete(cid);
-          if (result === "fail") flash(`${req.name}까지 가는 길을 찾지 못했습니다.`);
-          return;
-        }
-        siegeIntentRef.current.set(cid, { ...intent, routing: false, issuedAt: Date.now() });
-      });
-    } else {
-      void (async () => {
-        // 이미 이동 중이면 멈춘 뒤 새로 출발한다 (이동 중엔 새 이동 지시가 무시된다).
-        if (movingUnitIdsRef.current.has(cid)) {
-          await stopUnitMovement(cid);
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
-        }
-        const from = commanderPos(cid);
-        if (!from) return;
-        await moveUnitGradually(cid, from.lat, from.lon, pos.lat, pos.lon);
-      })();
+    // 같은 지휘관이 들어 있던 이전 공격·공성 지시는 새 지시로 바꾼다.
+    for (const [nonce, old] of [...siegeIntentRef.current]) {
+      if (old.members.some((m) => members.includes(m))) siegeIntentRef.current.delete(nonce);
     }
-    flash(`${label}이(가) ${req.name}(으)로 행군합니다. 도착하면 공성전을 시작합니다.`);
+    for (const cid of members) {
+      attackIntentRef.current.delete(cid);
+      endChase(cid);
+    }
+    const march: SiegeMarch = {
+      req,
+      pos: { lat: castle.lat, lon: castle.lon },
+      members,
+      lead,
+      routing: new Set(),
+      issuedAt: Date.now(),
+    };
+    siegeIntentRef.current.set(req.nonce, march);
+    showMovementPanel(lead);
+    for (const cid of members) marchCommander(march, cid);
+    const names = members.map((cid) =>
+      cid === LORD_UNIT_ID ? "영주" : (unitsRef.current.find((u) => u.id === cid)?.name ?? "부대"),
+    );
+    flash(
+      `${names.join(", ")}이(가) ${req.name}(으)로 행군합니다. 모두 도착하면 공성전을 시작합니다.` +
+        (skipped.length ? ` (${skipped.join(", ")}: 행군 불가)` : ""),
+    );
   };
   const siegeCheckRef = useRef<() => void>(() => {});
   useEffect(() => {
     siegeCheckRef.current = (): void => {
       const now = Date.now();
-      for (const [cid, req] of [...siegeIntentRef.current]) {
-        // 행군이 끝나면(도착·중지) 전투를 연다. 성에서 먼 곳에서 멈췄으면 서버가 거리를 알려 준다.
-        if (!req.routing && now - req.issuedAt > SIEGE_SETTLE_MS && !commanderMoving(cid)) {
-          void launchSiege(cid, req);
-        }
+      for (const march of [...siegeIntentRef.current.values()]) {
+        // 편성한 지휘관이 모두 행군을 마치면(도착·중지) 전투를 연다. 성에서 먼 곳에서 멈췄으면 서버가 거리를 알려 준다.
+        if (march.routing.size > 0 || now - march.issuedAt <= SIEGE_SETTLE_MS) continue;
+        if (march.members.some((cid) => commanderMoving(cid))) continue;
+        void launchSiege(march);
       }
     };
   });
@@ -2047,6 +2096,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const id = window.setInterval(() => siegeCheckRef.current(), 800);
     return () => window.clearInterval(id);
   }, []);
+
   const siegeMarchNonce = props.siegeMarch?.nonce ?? null;
   useEffect(() => {
     const req = props.siegeMarch;
