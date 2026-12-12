@@ -1940,9 +1940,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attackApproachNonce]);
 
-  // ── 공성 행군: 선두 지휘관이 성으로 가서, 공성 거리 안에 들면 고른 편성으로 바로 전투를 연다.
-  // 서버 공성 거리(BATTLE_PROXIMITY_M 150m)보다 조금 안쪽에서 출발 신호를 준다.
-  const SIEGE_TRIGGER_M = 120;
+  // ── 공성 행군: 선두 지휘관이 성으로 가서, 행군을 마치고 멈춘 뒤에 고른 편성으로 전투를 연다.
+  // (거리만 보고 시작하면 지도에서는 아직 걷는 중인데 전투가 열린다.)
   /** 행군 등록 직후 이동 상태가 반영될 때까지는 멈춤으로 보지 않는다 */
   const SIEGE_SETTLE_MS = 3_000;
   /** routing: 영주 길찾기가 아직 끝나지 않음 */
@@ -2037,12 +2036,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     siegeCheckRef.current = (): void => {
       const now = Date.now();
       for (const [cid, req] of [...siegeIntentRef.current]) {
-        const cur = commanderPos(cid);
-        if (cur && meterDist(cur, req.pos) <= SIEGE_TRIGGER_M) {
-          void launchSiege(cid, req);
-          continue;
-        }
-        // 행군이 끝났는데(도착·중지) 성 근처가 아니면: 서버 판정에 맡겨 한 번 시도하고 끝낸다.
+        // 행군이 끝나면(도착·중지) 전투를 연다. 성에서 먼 곳에서 멈췄으면 서버가 거리를 알려 준다.
         if (!req.routing && now - req.issuedAt > SIEGE_SETTLE_MS && !commanderMoving(cid)) {
           void launchSiege(cid, req);
         }
