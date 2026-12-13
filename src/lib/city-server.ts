@@ -209,7 +209,7 @@ function hasStartingArmy(data: unknown): boolean {
 }
 
 async function loadCityRow(tx: Tx, userId: string, missionKey: string, now: number): Promise<CityState> {
-  const row = await tx.territoryCity.findUnique({ where: { userId } });
+  const row = await tx.territoryCity.findUnique({ where: { userId }, select: { data: true } });
   if (!row) {
     const state = newCityState(now);
     await tx.territoryCity.create({ data: { userId, missionKey, data: state as unknown as object } });
@@ -234,13 +234,44 @@ async function loadCityRow(tx: Tx, userId: string, missionKey: string, now: numb
   return state;
 }
 
-async function saveCityRow(tx: Tx, userId: string, state: CityState, now: number): Promise<void> {
-  // 지난 시대 자원지 기록은 지운다
+/** 지난 시대 자원지 기록은 지운다 */
+function pruneNodeUsed(state: CityState, now: number): void {
   const epoch = nodeEpoch(now);
   for (const id of Object.keys(state.nodeUsed)) {
     if (Number(id.split(":")[2]) !== epoch) delete state.nodeUsed[id];
   }
-  await tx.territoryCity.update({ where: { userId }, data: { data: state as unknown as object, updatedAt: new Date(now) } });
+}
+
+async function saveCityRow(tx: Tx, userId: string, state: CityState, now: number): Promise<void> {
+  pruneNodeUsed(state, now);
+  // select로 RETURNING을 줄인다 (기본값이면 방금 쓴 성 JSON 전체를 다시 돌려받는다)
+  await tx.territoryCity.update({
+    where: { userId },
+    data: { data: state as unknown as object, updatedAt: new Date(now) },
+    select: { userId: true },
+  });
+}
+
+/** 생산 누적(자원·금 소수점·정산 시각) 말고 바뀐 것이 있는지. */
+function changedBeyondProduction(before: CityState, after: CityState): boolean {
+  const shape = (s: CityState): string => JSON.stringify({ ...s, res: null, goldAcc: null, settledAt: null });
+  return shape(before) !== shape(after);
+}
+
+/**
+ * 생산 누적만 저장한다. 금을 지급했을 때만 필요하다: 생산은 정산 구간을 나눠도 결과가 같아서
+ * 지급이 없으면 저장을 건너뛰고 다음 정산이 그 구간까지 이어서 계산한다.
+ */
+async function saveProductionClock(tx: Tx, userId: string, state: CityState): Promise<void> {
+  await tx.$executeRaw`
+    UPDATE "TerritoryCity"
+    SET data = data || jsonb_build_object(
+      'res', ${JSON.stringify(state.res)}::jsonb,
+      'goldAcc', ${state.goldAcc}::float8,
+      'settledAt', ${state.settledAt}::bigint
+    )
+    WHERE "userId" = ${userId}
+  `;
 }
 
 async function grantGold(tx: Tx, userId: string, amount: number): Promise<void> {
@@ -421,7 +452,13 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
         if (!ok) throw new CityError("funds", 402, "금이 부족합니다.");
       }
     }
-    await saveCityRow(tx, userId, state, now);
+    pruneNodeUsed(state, now);
+    // 조회(GET)는 15초마다 들어오는데, 바뀐 게 없으면 성 JSON 전체를 다시 쓰지 않는다.
+    if (action || events.length > 0 || changedBeyondProduction(loaded, state)) {
+      await saveCityRow(tx, userId, state, now);
+    } else if (settled.goldGain > 0) {
+      await saveProductionClock(tx, userId, state);
+    }
     const gold = await getInfluence(tx, userId);
     const result = view(now, home, gold, state, commanders, events);
     if (home && action?.type === "assign" && action.commanderId === "lord") {
