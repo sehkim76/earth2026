@@ -15,10 +15,10 @@ async function readVisibleWorkers(userId: string, missionKey: string, now: numbe
     SELECT u.nickname, active.job
     FROM "TerritoryCity" c
     JOIN "MissionUser" u ON u."userId" = c."userId" AND u."ARMissionKey" = c."missionKey"
-    CROSS JOIN LATERAL jsonb_path_query(
-      c.data, '$.gathers[*] ? (@.returnAt > $now)', jsonb_build_object('now', ${now}::bigint)
-    ) AS active(job)
+    CROSS JOIN LATERAL jsonb_array_elements(c."activeGathers") AS active(job)
     WHERE c."missionKey" = ${missionKey} AND c."userId" <> ${userId}
+      AND c."gathersUntil" > ${now}::bigint
+      AND (active.job ->> 'returnAt')::float8 > ${now}::float8
   `;
   return rows.flatMap(({ nickname, job }) => {
     const { kind, lat, lon, fromLat, fromLon, startedAt, arriveAt, doneAt, returnAt, path } = job;

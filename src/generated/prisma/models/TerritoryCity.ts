@@ -19,20 +19,32 @@ export type TerritoryCityModel = runtime.Types.Result.DefaultSelection<Prisma.$T
 
 export type AggregateTerritoryCity = {
   _count: TerritoryCityCountAggregateOutputType | null
+  _avg: TerritoryCityAvgAggregateOutputType | null
+  _sum: TerritoryCitySumAggregateOutputType | null
   _min: TerritoryCityMinAggregateOutputType | null
   _max: TerritoryCityMaxAggregateOutputType | null
+}
+
+export type TerritoryCityAvgAggregateOutputType = {
+  gathersUntil: number | null
+}
+
+export type TerritoryCitySumAggregateOutputType = {
+  gathersUntil: bigint | null
 }
 
 export type TerritoryCityMinAggregateOutputType = {
   userId: string | null
   missionKey: string | null
   updatedAt: Date | null
+  gathersUntil: bigint | null
 }
 
 export type TerritoryCityMaxAggregateOutputType = {
   userId: string | null
   missionKey: string | null
   updatedAt: Date | null
+  gathersUntil: bigint | null
 }
 
 export type TerritoryCityCountAggregateOutputType = {
@@ -40,20 +52,32 @@ export type TerritoryCityCountAggregateOutputType = {
   missionKey: number
   data: number
   updatedAt: number
+  activeGathers: number
+  gathersUntil: number
   _all: number
 }
 
+
+export type TerritoryCityAvgAggregateInputType = {
+  gathersUntil?: true
+}
+
+export type TerritoryCitySumAggregateInputType = {
+  gathersUntil?: true
+}
 
 export type TerritoryCityMinAggregateInputType = {
   userId?: true
   missionKey?: true
   updatedAt?: true
+  gathersUntil?: true
 }
 
 export type TerritoryCityMaxAggregateInputType = {
   userId?: true
   missionKey?: true
   updatedAt?: true
+  gathersUntil?: true
 }
 
 export type TerritoryCityCountAggregateInputType = {
@@ -61,6 +85,8 @@ export type TerritoryCityCountAggregateInputType = {
   missionKey?: true
   data?: true
   updatedAt?: true
+  activeGathers?: true
+  gathersUntil?: true
   _all?: true
 }
 
@@ -102,6 +128,18 @@ export type TerritoryCityAggregateArgs<ExtArgs extends runtime.Types.Extensions.
   /**
    * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
    * 
+   * Select which fields to average
+  **/
+  _avg?: TerritoryCityAvgAggregateInputType
+  /**
+   * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+   * 
+   * Select which fields to sum
+  **/
+  _sum?: TerritoryCitySumAggregateInputType
+  /**
+   * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+   * 
    * Select which fields to find the minimum value
   **/
   _min?: TerritoryCityMinAggregateInputType
@@ -132,6 +170,8 @@ export type TerritoryCityGroupByArgs<ExtArgs extends runtime.Types.Extensions.In
   take?: number
   skip?: number
   _count?: TerritoryCityCountAggregateInputType | true
+  _avg?: TerritoryCityAvgAggregateInputType
+  _sum?: TerritoryCitySumAggregateInputType
   _min?: TerritoryCityMinAggregateInputType
   _max?: TerritoryCityMaxAggregateInputType
 }
@@ -141,7 +181,11 @@ export type TerritoryCityGroupByOutputType = {
   missionKey: string
   data: runtime.JsonValue
   updatedAt: Date
+  activeGathers: runtime.JsonValue | null
+  gathersUntil: bigint | null
   _count: TerritoryCityCountAggregateOutputType | null
+  _avg: TerritoryCityAvgAggregateOutputType | null
+  _sum: TerritoryCitySumAggregateOutputType | null
   _min: TerritoryCityMinAggregateOutputType | null
   _max: TerritoryCityMaxAggregateOutputType | null
 }
@@ -169,6 +213,8 @@ export type TerritoryCityWhereInput = {
   missionKey?: Prisma.StringFilter<"TerritoryCity"> | string
   data?: Prisma.JsonFilter<"TerritoryCity">
   updatedAt?: Prisma.DateTimeFilter<"TerritoryCity"> | Date | string
+  activeGathers?: Prisma.JsonNullableFilter<"TerritoryCity">
+  gathersUntil?: Prisma.BigIntNullableFilter<"TerritoryCity"> | bigint | number | null
 }
 
 export type TerritoryCityOrderByWithRelationInput = {
@@ -176,6 +222,8 @@ export type TerritoryCityOrderByWithRelationInput = {
   missionKey?: Prisma.SortOrder
   data?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  activeGathers?: Prisma.SortOrderInput | Prisma.SortOrder
+  gathersUntil?: Prisma.SortOrderInput | Prisma.SortOrder
 }
 
 export type TerritoryCityWhereUniqueInput = Prisma.AtLeast<{
@@ -186,6 +234,8 @@ export type TerritoryCityWhereUniqueInput = Prisma.AtLeast<{
   missionKey?: Prisma.StringFilter<"TerritoryCity"> | string
   data?: Prisma.JsonFilter<"TerritoryCity">
   updatedAt?: Prisma.DateTimeFilter<"TerritoryCity"> | Date | string
+  activeGathers?: Prisma.JsonNullableFilter<"TerritoryCity">
+  gathersUntil?: Prisma.BigIntNullableFilter<"TerritoryCity"> | bigint | number | null
 }, "userId">
 
 export type TerritoryCityOrderByWithAggregationInput = {
@@ -193,9 +243,13 @@ export type TerritoryCityOrderByWithAggregationInput = {
   missionKey?: Prisma.SortOrder
   data?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  activeGathers?: Prisma.SortOrderInput | Prisma.SortOrder
+  gathersUntil?: Prisma.SortOrderInput | Prisma.SortOrder
   _count?: Prisma.TerritoryCityCountOrderByAggregateInput
+  _avg?: Prisma.TerritoryCityAvgOrderByAggregateInput
   _max?: Prisma.TerritoryCityMaxOrderByAggregateInput
   _min?: Prisma.TerritoryCityMinOrderByAggregateInput
+  _sum?: Prisma.TerritoryCitySumOrderByAggregateInput
 }
 
 export type TerritoryCityScalarWhereWithAggregatesInput = {
@@ -206,6 +260,8 @@ export type TerritoryCityScalarWhereWithAggregatesInput = {
   missionKey?: Prisma.StringWithAggregatesFilter<"TerritoryCity"> | string
   data?: Prisma.JsonWithAggregatesFilter<"TerritoryCity">
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"TerritoryCity"> | Date | string
+  activeGathers?: Prisma.JsonNullableWithAggregatesFilter<"TerritoryCity">
+  gathersUntil?: Prisma.BigIntNullableWithAggregatesFilter<"TerritoryCity"> | bigint | number | null
 }
 
 export type TerritoryCityCreateInput = {
@@ -213,6 +269,8 @@ export type TerritoryCityCreateInput = {
   missionKey: string
   data: Prisma.JsonNullValueInput | runtime.InputJsonValue
   updatedAt?: Date | string
+  activeGathers?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  gathersUntil?: bigint | number | null
 }
 
 export type TerritoryCityUncheckedCreateInput = {
@@ -220,6 +278,8 @@ export type TerritoryCityUncheckedCreateInput = {
   missionKey: string
   data: Prisma.JsonNullValueInput | runtime.InputJsonValue
   updatedAt?: Date | string
+  activeGathers?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  gathersUntil?: bigint | number | null
 }
 
 export type TerritoryCityUpdateInput = {
@@ -227,6 +287,8 @@ export type TerritoryCityUpdateInput = {
   missionKey?: Prisma.StringFieldUpdateOperationsInput | string
   data?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  activeGathers?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  gathersUntil?: Prisma.NullableBigIntFieldUpdateOperationsInput | bigint | number | null
 }
 
 export type TerritoryCityUncheckedUpdateInput = {
@@ -234,6 +296,8 @@ export type TerritoryCityUncheckedUpdateInput = {
   missionKey?: Prisma.StringFieldUpdateOperationsInput | string
   data?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  activeGathers?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  gathersUntil?: Prisma.NullableBigIntFieldUpdateOperationsInput | bigint | number | null
 }
 
 export type TerritoryCityCreateManyInput = {
@@ -241,6 +305,8 @@ export type TerritoryCityCreateManyInput = {
   missionKey: string
   data: Prisma.JsonNullValueInput | runtime.InputJsonValue
   updatedAt?: Date | string
+  activeGathers?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  gathersUntil?: bigint | number | null
 }
 
 export type TerritoryCityUpdateManyMutationInput = {
@@ -248,6 +314,8 @@ export type TerritoryCityUpdateManyMutationInput = {
   missionKey?: Prisma.StringFieldUpdateOperationsInput | string
   data?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  activeGathers?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  gathersUntil?: Prisma.NullableBigIntFieldUpdateOperationsInput | bigint | number | null
 }
 
 export type TerritoryCityUncheckedUpdateManyInput = {
@@ -255,6 +323,8 @@ export type TerritoryCityUncheckedUpdateManyInput = {
   missionKey?: Prisma.StringFieldUpdateOperationsInput | string
   data?: Prisma.JsonNullValueInput | runtime.InputJsonValue
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  activeGathers?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  gathersUntil?: Prisma.NullableBigIntFieldUpdateOperationsInput | bigint | number | null
 }
 
 export type TerritoryCityCountOrderByAggregateInput = {
@@ -262,18 +332,38 @@ export type TerritoryCityCountOrderByAggregateInput = {
   missionKey?: Prisma.SortOrder
   data?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  activeGathers?: Prisma.SortOrder
+  gathersUntil?: Prisma.SortOrder
+}
+
+export type TerritoryCityAvgOrderByAggregateInput = {
+  gathersUntil?: Prisma.SortOrder
 }
 
 export type TerritoryCityMaxOrderByAggregateInput = {
   userId?: Prisma.SortOrder
   missionKey?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  gathersUntil?: Prisma.SortOrder
 }
 
 export type TerritoryCityMinOrderByAggregateInput = {
   userId?: Prisma.SortOrder
   missionKey?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
+  gathersUntil?: Prisma.SortOrder
+}
+
+export type TerritoryCitySumOrderByAggregateInput = {
+  gathersUntil?: Prisma.SortOrder
+}
+
+export type NullableBigIntFieldUpdateOperationsInput = {
+  set?: bigint | number | null
+  increment?: bigint | number
+  decrement?: bigint | number
+  multiply?: bigint | number
+  divide?: bigint | number
 }
 
 
@@ -283,6 +373,8 @@ export type TerritoryCitySelect<ExtArgs extends runtime.Types.Extensions.Interna
   missionKey?: boolean
   data?: boolean
   updatedAt?: boolean
+  activeGathers?: boolean
+  gathersUntil?: boolean
 }, ExtArgs["result"]["territoryCity"]>
 
 export type TerritoryCitySelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -290,6 +382,8 @@ export type TerritoryCitySelectCreateManyAndReturn<ExtArgs extends runtime.Types
   missionKey?: boolean
   data?: boolean
   updatedAt?: boolean
+  activeGathers?: boolean
+  gathersUntil?: boolean
 }, ExtArgs["result"]["territoryCity"]>
 
 export type TerritoryCitySelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -297,6 +391,8 @@ export type TerritoryCitySelectUpdateManyAndReturn<ExtArgs extends runtime.Types
   missionKey?: boolean
   data?: boolean
   updatedAt?: boolean
+  activeGathers?: boolean
+  gathersUntil?: boolean
 }, ExtArgs["result"]["territoryCity"]>
 
 export type TerritoryCitySelectScalar = {
@@ -304,9 +400,11 @@ export type TerritoryCitySelectScalar = {
   missionKey?: boolean
   data?: boolean
   updatedAt?: boolean
+  activeGathers?: boolean
+  gathersUntil?: boolean
 }
 
-export type TerritoryCityOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"userId" | "missionKey" | "data" | "updatedAt", ExtArgs["result"]["territoryCity"]>
+export type TerritoryCityOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"userId" | "missionKey" | "data" | "updatedAt" | "activeGathers" | "gathersUntil", ExtArgs["result"]["territoryCity"]>
 
 export type $TerritoryCityPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "TerritoryCity"
@@ -316,6 +414,14 @@ export type $TerritoryCityPayload<ExtArgs extends runtime.Types.Extensions.Inter
     missionKey: string
     data: runtime.JsonValue
     updatedAt: Date
+    /**
+     * 진행 중인 채집(data.gathers 사본). 다른 플레이어 일꾼 조회가 성 JSON 전체를 읽지 않게 한다.
+     */
+    activeGathers: runtime.JsonValue | null
+    /**
+     * activeGathers 중 가장 늦은 귀환 시각(ms). 지난 행은 인덱스로 거른다.
+     */
+    gathersUntil: bigint | null
   }, ExtArgs["result"]["territoryCity"]>
   composites: {}
 }
@@ -743,6 +849,8 @@ export interface TerritoryCityFieldRefs {
   readonly missionKey: Prisma.FieldRef<"TerritoryCity", 'String'>
   readonly data: Prisma.FieldRef<"TerritoryCity", 'Json'>
   readonly updatedAt: Prisma.FieldRef<"TerritoryCity", 'DateTime'>
+  readonly activeGathers: Prisma.FieldRef<"TerritoryCity", 'Json'>
+  readonly gathersUntil: Prisma.FieldRef<"TerritoryCity", 'BigInt'>
 }
     
 

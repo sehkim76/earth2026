@@ -3257,7 +3257,9 @@ export const TerritoryCityScalarFieldEnum = {
   userId: 'userId',
   missionKey: 'missionKey',
   data: 'data',
-  updatedAt: 'updatedAt'
+  updatedAt: 'updatedAt',
+  activeGathers: 'activeGathers',
+  gathersUntil: 'gathersUntil'
 } as const
 
 export type TerritoryCityScalarFieldEnum = (typeof TerritoryCityScalarFieldEnum)[keyof typeof TerritoryCityScalarFieldEnum]

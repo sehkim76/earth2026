@@ -2,6 +2,7 @@
 // 잠금: city:<userId> (성 상태만 다룬다). 다른 사용자 잠금과 함께 잡을 땐 사용자 잠금 → city 순서.
 
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prismadb";
 import { availableGold, finishGoldReservation, bankNodeById, loadBankStock, lockBankMine, releaseGold, reserveGold, saveBankStock } from "@/lib/bank-mines";
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
@@ -247,9 +248,16 @@ async function saveCityRow(tx: Tx, userId: string, state: CityState, now: number
   // select로 RETURNING을 줄인다 (기본값이면 방금 쓴 성 JSON 전체를 다시 돌려받는다)
   await tx.territoryCity.update({
     where: { userId },
-    data: { data: state as unknown as object, updatedAt: new Date(now) },
+    data: { data: state as unknown as object, updatedAt: new Date(now), ...activeGatherColumns(state) },
     select: { userId: true },
   });
+}
+
+/** data.gathers 사본: 다른 플레이어 일꾼 조회(/api/units/visible)는 이 컬럼만 읽는다. */
+function activeGatherColumns(state: CityState): { activeGathers: Prisma.InputJsonValue | typeof Prisma.DbNull; gathersUntil: bigint | null } {
+  if (!state.gathers.length) return { activeGathers: Prisma.DbNull, gathersUntil: null };
+  const until = Math.max(...state.gathers.map(g => g.returnAt));
+  return { activeGathers: state.gathers as unknown as Prisma.InputJsonValue, gathersUntil: BigInt(Math.ceil(until)) };
 }
 
 /** 생산 누적(자원·금 소수점·정산 시각) 말고 바뀐 것이 있는지. */
