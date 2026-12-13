@@ -8,7 +8,7 @@ import type { LordId } from "@/lib/lord-roster";
 import { noteServerTime, serverNow } from "@/lib/server-clock";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
 import { territoryOwnerColor } from "@/lib/territory-colors";
-import { mapPollingActive, noteMapActivity, pollActiveMap } from "@/lib/map-polling";
+import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
 import { CITY_EVENT, fetchCity, type CityHome, type CityViewData } from "@/components/city/city-client";
 import { CityView, type CityOffice } from "@/components/city/CityView";
 import type { BattleTargetRequest } from "@/components/battle/BattleHost";
@@ -1183,7 +1183,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     };
   }, []);
 
-  useEffect(() => pollActiveMap(refreshUnits, 15_000), [refreshUnits]);
+  // 부대 조회는 이동 중이면 입력이 없어도 계속한다 (다른 조회는 2분 입력이 없으면 멈춘다).
+  useEffect(() => pollActiveMap(refreshUnits, 15_000, true, "travel"), [refreshUnits]);
 
   // 훈련 중이면 별도 폴링 대신 가장 이른 훈련 완료 시각에 맞춰 1회 갱신한다.
   const earliestTrainingCompleteAt = units.reduce<number | null>((earliest, unit) => {
@@ -1208,7 +1209,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       const delay = Math.max(0, earliestTrainingCompleteAt - Date.now()) + 500;
       timerId = window.setTimeout(() => {
         timerId = null;
-        if (mapPollingActive()) void refreshUnits();
+        if (mapPollingActive("travel")) void refreshUnits();
       }, delay);
     };
     // 숨김 중에는 예약하지 않는다 (다시 보이면 15초 폴링 effect가 즉시 갱신한다).
@@ -1222,7 +1223,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     };
   }, [earliestTrainingCompleteAt, refreshUnits]);
 
-  useEffect(() => pollActiveMap(refreshNeutralUnits, 15_000), [refreshNeutralUnits]);
+  useEffect(() => pollActiveMap(refreshNeutralUnits, 15_000, true, "travel"), [refreshNeutralUnits]);
 
   useEffect(() => {
     if (!props.neutralRefreshNonce) {
@@ -1240,7 +1241,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       return;
     }
     const timerId = window.setInterval(() => {
-      noteMapActivity();
+      noteMapTravel();
       setMoveNow(Date.now());
     }, 500);
     return () => window.clearInterval(timerId);
@@ -1643,7 +1644,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const chaseTickRef = useRef<() => void>(() => {});
   useEffect(() => {
     chaseTickRef.current = (): void => {
-      if (chaseRef.current.size === 0 || !mapPollingActive()) {
+      if (chaseRef.current.size === 0 || !mapPollingActive("travel")) {
         return;
       }
       const getPos = props.getTrackTargetPosition;
@@ -1800,7 +1801,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       } catch (err) {
         if (err instanceof Error && (err.message === "approach_expired" || err.message === "outlaw_gone")) expire();
       }
-    }, 4 * 60_000, false);
+    }, 4 * 60_000, false, "input");
     return () => {
       active = false;
       stop();

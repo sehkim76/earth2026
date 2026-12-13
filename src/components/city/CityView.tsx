@@ -51,7 +51,7 @@ import {
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { UNIT_TRAINING_DURATION_MS } from "@/lib/units";
 import { BuildingIcon, ResourceIcon } from "@/components/city/CityIcons";
-import { mapPollingActive, pollActiveMap } from "@/lib/map-polling";
+import { coverMap, mapPollingActive, pollActiveMap } from "@/lib/map-polling";
 import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, lastCityView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
 import type { CityPatrolMember, CitySceneLot } from "@/components/city/CityScene3D";
 import type { CityLotKey } from "@/components/city/city-scene-models";
@@ -146,7 +146,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
     if (!open) return;
     const id = window.setInterval(() => {
       setTick((t) => t + 1);
-      if (!view || !mapPollingActive()) return;
+      if (!view || !mapPollingActive("input")) return;
       const now = serverNow(view);
       const s = view.state;
       const ends = [
@@ -162,8 +162,12 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
 
   useEffect(() => {
     if (!open || busy) return;
-    return pollActiveMap(fetchCity, 15_000, false);
+    return pollActiveMap(fetchCity, 15_000, false, "input");
   }, [open, busy]);
+
+  // 성 관리 화면이 지도를 가리는 동안 지도 쪽 조회(부대·주변 플레이어·자원지 등)는 멈춘다.
+  // 닫으면 멈췄던 조회가 한 번 새로 불러온다.
+  useEffect(() => (open ? coverMap() : undefined), [open]);
 
   const act = async (body: Parameters<typeof cityAction>[0]): Promise<boolean> => {
     if (busy) return false;

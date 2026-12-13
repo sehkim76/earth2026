@@ -136,7 +136,7 @@ import {
   WALKABLE_BORDER_WIDTH_PX,
 } from "@/lib/walkable-overlay";
 import type { WalkableSurface } from "@/lib/walkable-surface";
-import { mapPollingActive, noteMapActivity, pollActiveMap } from "@/lib/map-polling";
+import { mapPollingActive, noteMapActivity, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
 import { nodesInBounds } from "@/lib/resource-nodes";
 import { useNationCouncil } from "@/components/territory/nation-council";
 import TerritoryDash from "@/components/territory/TerritoryDash";
@@ -1350,7 +1350,7 @@ export default function CurrentLocationMap({
         void settle();
         return;
       }
-      noteMapActivity();
+      noteMapTravel();
       setPlayerMoveTick((t) => t + 1);
       timer = window.setTimeout(tick, Math.min(500, playerMoveTarget.endsAt - Date.now()));
     };
@@ -6061,7 +6061,7 @@ interface UnitMoveAnimation {
         }
       }
 
-      if (cancelled || !mapPollingActive()) {
+      if (cancelled || !mapPollingActive("travel")) {
         return;
       }
 
@@ -6188,7 +6188,8 @@ interface UnitMoveAnimation {
       }
     };
 
-    const stopPolling = pollActiveMap(syncNearbyPlayers, NEARBY_PLAYERS_POLL_INTERVAL_MS);
+    // 영주가 이동 중이면 입력이 없어도 위치를 계속 알린다 (상대 지도에서 이동이 보이도록).
+    const stopPolling = pollActiveMap(syncNearbyPlayers, NEARBY_PLAYERS_POLL_INTERVAL_MS, true, "travel");
     return () => {
       cancelled = true;
       stopPolling();
