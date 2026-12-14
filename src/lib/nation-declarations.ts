@@ -1,4 +1,5 @@
 import { hasFoundedNation, proclamationLock, ratify, VOTING_PERIOD_MS, votingClosed } from "@/lib/nation-ratification";
+import { scheduleDeclarationDeadline } from "@/lib/nation-vote-schedule";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 import { dongBboxServer, isInDongServer } from "@/lib/server-walkable";
@@ -10,7 +11,7 @@ export class DeclarationError extends Error {
 
 export async function proposeNation(userId: string, missionKey: string, castleKey: string, name: string): Promise<void> {
   const seasonId = currentSeasonId();
-  await withNamedLock(proclamationLock(missionKey, seasonId), async tx => {
+  const pending = await withNamedLock(proclamationLock(missionKey, seasonId), async tx => {
     if (await hasFoundedNation(tx, missionKey, seasonId, userId))
       throw new DeclarationError(409, "국왕은 현재 국가를 해체한 뒤 새 국가를 선포할 수 있습니다.");
     const events = await tx.aRMissionEvent.findMany({
@@ -56,8 +57,17 @@ export async function proposeNation(userId: string, missionKey: string, castleKe
       missionKey, seasonId, dong, castleKey, proposerId: userId, name,
       votes: { create: voters.map(v => ({ userId: v.userId, consent: v.userId === userId ? true : null })) },
     } });
-    if (voters.length === 1) await ratify(tx, proposal.id);
+    if (voters.length === 1) {
+      await ratify(tx, proposal.id);
+      return null;
+    }
+    return proposal;
   });
+  // 커밋 뒤에 마감 정산을 예약한다. 실패해도 선포는 유지되고 /api/nations 조회 때 정산된다.
+  if (pending) {
+    await scheduleDeclarationDeadline(pending.id, pending.createdAt.getTime() + VOTING_PERIOD_MS)
+      .catch((error: unknown) => console.error("[nations] deadline schedule failed", error));
+  }
 }
 
 export async function dissolveNation(userId: string, missionKey: string, nationId: string): Promise<void> {

@@ -14,6 +14,49 @@ export default $config({
     },
 
     async run() {
+        // 국가 선포 투표 마감 정산: 주기 Cron 대신 선포마다 마감 시각에 1회 예약 실행한다
+        // (1분·1시간 Cron은 Neon DB를 주기적으로 깨워 컴퓨트 한도를 소모했다).
+        const voteSettle = $app.stage === "production" ? (() => {
+            const engine = "libquery_engine-rhel-openssl-3.0.x.so.node";
+            const scheduleArn = $interpolate`arn:aws:scheduler:${aws.getRegionOutput().name}:${aws.getCallerIdentityOutput().accountId}:schedule/default/nation-vote-*`;
+            const role = new aws.iam.Role("NationVoteSchedulerRole", {
+                assumeRolePolicy: JSON.stringify({
+                    Version: "2012-10-17",
+                    Statement: [{ Effect: "Allow", Principal: { Service: "scheduler.amazonaws.com" }, Action: "sts:AssumeRole" }],
+                }),
+            });
+            const schedulePermissions = [
+                { actions: ["scheduler:CreateSchedule"], resources: [scheduleArn] },
+                { actions: ["iam:PassRole"], resources: [role.arn] },
+            ];
+            const fn = new sst.aws.Function("NationVoteSettle", {
+                handler: "src/lib/nation-ratification.handler",
+                runtime: "nodejs20.x",
+                architecture: "x86_64",
+                timeout: "60 seconds",
+                nodejs: {
+                    format: "cjs",
+                    esbuild: { define: { "import.meta.url": JSON.stringify("file:///var/task/index.js") } },
+                },
+                environment: {
+                    DATABASE_URL: process.env.DATABASE_URL!,
+                    PRISMA_QUERY_ENGINE_LIBRARY: `/var/task/${engine}`,
+                    NATION_SCHEDULER_ROLE_ARN: role.arn,
+                    NATION_SCHEDULER_REGION: aws.getRegionOutput().name,
+                },
+                permissions: schedulePermissions,
+                copyFiles: [{ from: `src/generated/prisma/${engine}`, to: engine }],
+            });
+            new aws.iam.RolePolicy("NationVoteSchedulerInvoke", {
+                role: role.id,
+                policy: $jsonStringify({
+                    Version: "2012-10-17",
+                    Statement: [{ Effect: "Allow", Action: "lambda:InvokeFunction", Resource: fn.arn }],
+                }),
+            });
+            return { fn, role, schedulePermissions };
+        })() : null;
+
         const site = new sst.aws.Nextjs("Web", {
         path: ".",
         // 운영 도메인은 production 스테이지에만 연결한다 (검증용 스테이지가 같은 도메인을 점유하지 않게).
@@ -68,32 +111,14 @@ export default $config({
             NEXT_PUBLIC_STAGE: $app.stage,
             DATABASE_URL: process.env.DATABASE_URL!,
             NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET!,
+            ...(voteSettle ? {
+                NATION_SETTLE_FUNCTION_ARN: voteSettle.fn.arn,
+                NATION_SCHEDULER_ROLE_ARN: voteSettle.role.arn,
+                NATION_SCHEDULER_REGION: aws.getRegionOutput().name,
+            } : {}),
         },
+        permissions: voteSettle?.schedulePermissions,
         });
-
-        if ($app.stage === "production") {
-            const engine = "libquery_engine-rhel-openssl-3.0.x.so.node";
-            // 1분 주기는 Neon 컴퓨트가 5분 유휴 정지에 들지 못해 24시간 켜져 있었다 (무료 한도 소진).
-            // 투표 기한은 24시간이고 /api/nations 조회 때도 정산하므로 1시간이면 충분하다.
-            new sst.aws.Cron("NationVoteDeadline", {
-                schedule: "rate(1 hour)",
-                function: {
-                    handler: "src/lib/nation-ratification.handler",
-                    runtime: "nodejs20.x",
-                    architecture: "x86_64",
-                    timeout: "60 seconds",
-                    nodejs: {
-                        format: "cjs",
-                        esbuild: { define: { "import.meta.url": JSON.stringify("file:///var/task/index.js") } },
-                    },
-                    environment: {
-                        DATABASE_URL: process.env.DATABASE_URL!,
-                        PRISMA_QUERY_ENGINE_LIBRARY: `/var/task/${engine}`,
-                    },
-                    copyFiles: [{ from: `src/generated/prisma/${engine}`, to: engine }],
-                },
-            });
-        }
 
         return {
         url: site.url,

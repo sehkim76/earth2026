@@ -1,6 +1,7 @@
 import prisma from "@/lib/prismadb";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import type { Tx } from "@/lib/territory";
+import { scheduleDeclarationDeadline } from "@/lib/nation-vote-schedule";
 
 export const VOTING_PERIOD_MS = 24 * 60 * 60 * 1000;
 export const votingClosed = (createdAt: Date): boolean => Date.now() >= createdAt.getTime() + VOTING_PERIOD_MS;
@@ -55,6 +56,20 @@ export async function settleExpiredDeclarations(missionKey?: string): Promise<vo
   }
 }
 
-export async function handler(): Promise<void> {
+/**
+ * 마감 예약(EventBridge Scheduler)이 부르는 정산 함수.
+ * 다음으로 마감될 선포도 예약해 둔다: 예약이 빠진 선포(배포 전 선포 등)가 있어도 마감 순서대로 이어진다.
+ * 마감이 아직 남은 선포만 예약하므로 같은 선포를 되풀이해 부르지 않는다.
+ */
+export async function handler(_event: unknown, context?: { invokedFunctionArn?: string }): Promise<void> {
   await settleExpiredDeclarations();
+  const next = await prisma.territoryDeclaration.findFirst({
+    where: { status: "pending", createdAt: { gt: new Date(Date.now() - VOTING_PERIOD_MS) } },
+    select: { id: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (next) {
+    await scheduleDeclarationDeadline(next.id, next.createdAt.getTime() + VOTING_PERIOD_MS, context?.invokedFunctionArn)
+      .catch((error: unknown) => console.error("[nations] next deadline schedule failed", error));
+  }
 }
