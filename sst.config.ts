@@ -73,8 +73,10 @@ export default $config({
 
         if ($app.stage === "production") {
             const engine = "libquery_engine-rhel-openssl-3.0.x.so.node";
+            // 1분 주기는 Neon 컴퓨트가 5분 유휴 정지에 들지 못해 24시간 켜져 있었다 (무료 한도 소진).
+            // 투표 기한은 24시간이고 /api/nations 조회 때도 정산하므로 1시간이면 충분하다.
             new sst.aws.Cron("NationVoteDeadline", {
-                schedule: "rate(1 minute)",
+                schedule: "rate(1 hour)",
                 function: {
                     handler: "src/lib/nation-ratification.handler",
                     runtime: "nodejs20.x",
