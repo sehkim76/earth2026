@@ -300,21 +300,30 @@ function hurt(b: MassBattle, victim: number, amount: number): void {
   b.aliveBySide[b.side[victim]! as 0 | 1] -= 1;
 }
 
-function hurl(b: MassBattle, from: number, target: number): void {
+/** 활을 당기고 놓기까지, 투석기 팔이 정점에 오르기까지 (s). 그동안 화살·돌은 손·바구니에 있다. */
+export const ARROW_RELEASE = 0.12;
+export const STONE_RELEASE = 0.26;
+
+/** 돌 던지기 (지점 지정). 나머지 계산은 stepMassBattle·stepProjectiles가 한다. */
+export function launchStone(b: MassBattle, from: number, toX: number, toZ: number): void {
   let stone = b.stones.find((a) => !a.active);
   if (!stone) {
     stone = { active: false, fromX: 0, fromZ: 0, toX: 0, toZ: 0, t: 0, duration: 1, side: 0 };
     b.stones.push(stone);
   }
-  const spread = 3;
   stone.active = true;
   stone.fromX = b.x[from]!;
   stone.fromZ = b.z[from]!;
-  stone.toX = b.x[target]! + (b.rng() - 0.5) * spread;
-  stone.toZ = b.z[target]! + (b.rng() - 0.5) * spread;
-  stone.t = 0;
-  stone.duration = Math.max(1, Math.hypot(stone.toX - stone.fromX, stone.toZ - stone.fromZ) / STONE_SPEED);
+  stone.toX = toX;
+  stone.toZ = toZ;
+  stone.t = -STONE_RELEASE;
+  stone.duration = Math.max(1, Math.hypot(toX - stone.fromX, toZ - stone.fromZ) / STONE_SPEED);
   stone.side = b.side[from]! as 0 | 1;
+}
+
+function hurl(b: MassBattle, from: number, target: number): void {
+  const spread = 3;
+  launchStone(b, from, b.x[target]! + (b.rng() - 0.5) * spread, b.z[target]! + (b.rng() - 0.5) * spread);
 }
 
 function land(b: MassBattle, stone: MassStone): void {
@@ -336,22 +345,54 @@ function land(b: MassBattle, stone: MassStone): void {
   if (b.impacts.length > 64) b.impacts.shift();
 }
 
-function fire(b: MassBattle, from: number, target: number): void {
+/** 화살 쏘기. target이 -1이면 맞히지 않는다 (연출용). */
+export function launchArrow(b: MassBattle, from: number, toX: number, toZ: number, target: number): void {
   let arrow = b.arrows.find((a) => !a.active);
   if (!arrow) {
     arrow = { active: false, fromX: 0, fromZ: 0, toX: 0, toZ: 0, t: 0, duration: 1, target: -1, side: 0 };
     b.arrows.push(arrow);
   }
-  const spread = 1.2;
   arrow.active = true;
   arrow.fromX = b.x[from]!;
   arrow.fromZ = b.z[from]!;
-  arrow.toX = b.x[target]! + (b.rng() - 0.5) * spread;
-  arrow.toZ = b.z[target]! + (b.rng() - 0.5) * spread;
-  arrow.t = 0;
-  arrow.duration = Math.max(0.4, Math.hypot(arrow.toX - arrow.fromX, arrow.toZ - arrow.fromZ) / ARROW_SPEED);
+  arrow.toX = toX;
+  arrow.toZ = toZ;
+  arrow.t = -ARROW_RELEASE;
+  arrow.duration = Math.max(0.4, Math.hypot(toX - arrow.fromX, toZ - arrow.fromZ) / ARROW_SPEED);
   arrow.target = target;
   arrow.side = b.side[from]! as 0 | 1;
+}
+
+function fire(b: MassBattle, from: number, target: number): void {
+  const spread = 1.2;
+  launchArrow(b, from, b.x[target]! + (b.rng() - 0.5) * spread, b.z[target]! + (b.rng() - 0.5) * spread, target);
+}
+
+function advanceProjectiles(b: MassBattle, dt: number): void {
+  for (const a of b.arrows) {
+    if (!a.active) continue;
+    a.t += dt;
+    if (a.t < a.duration) continue;
+    a.active = false;
+    const t = a.target;
+    if (t >= 0 && b.state[t]! < STATE_DYING && Math.hypot(b.x[t]! - a.toX, b.z[t]! - a.toZ) < 1.4) {
+      hurt(b, t, ARROW_DMG * counterMult(KIND_ARCHER, b.kind[t]! as MassKind) * (0.8 + b.rng() * 0.4));
+    }
+  }
+  for (const st of b.stones) {
+    if (!st.active) continue;
+    st.t += dt;
+    if (st.t < st.duration) continue;
+    st.active = false;
+    land(b, st);
+  }
+}
+
+/** 병사는 움직이지 않고 화살·돌만 진행한다 (병종 보기 연출용). */
+export function stepProjectiles(b: MassBattle, dt: number): void {
+  b.time += dt;
+  rebuildGrid(b);
+  advanceProjectiles(b, dt);
 }
 
 /** 부대 목표: 가장 가까운 적 부대 (기병은 궁병을 피하고 보병을 노린다) */
@@ -535,24 +576,7 @@ export function stepMassBattle(b: MassBattle, dt: number): void {
     b.z[i] = b.z[i]! + pz * 0.5;
   }
 
-  for (const a of b.arrows) {
-    if (!a.active) continue;
-    a.t += dt;
-    if (a.t < a.duration) continue;
-    a.active = false;
-    const t = a.target;
-    if (b.state[t]! < STATE_DYING && Math.hypot(b.x[t]! - a.toX, b.z[t]! - a.toZ) < 1.4) {
-      hurt(b, t, ARROW_DMG * counterMult(KIND_ARCHER, b.kind[t]! as MassKind) * (0.8 + b.rng() * 0.4));
-    }
-  }
-
-  for (const st of b.stones) {
-    if (!st.active) continue;
-    st.t += dt;
-    if (st.t < st.duration) continue;
-    st.active = false;
-    land(b, st);
-  }
+  advanceProjectiles(b, dt);
 
   // 부대 중심은 싸우는 병사들 쪽으로 따라간다 (흩어진 대열이 다시 모이는 기준점)
   if ((b.frame & 15) === 0) {
