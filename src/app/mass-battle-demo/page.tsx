@@ -11,7 +11,7 @@ function one(v: string | string[] | undefined): string | undefined {
 }
 
 /**
- * 대규모 부대 전투 시제품 (?n=병사 수 합계, &dpr=해상도 배율 상한, &zoom=카메라 거리).
+ * 대규모 부대 전투 시제품 (?n=병사 수 합계, &dpr=해상도 배율 상한, &zoom=카메라 거리, &lineup=1 병종 보기).
  * 브라우저 안에서만 돌고 DB·로그인을 쓰지 않아, 휴대폰 성능 확인용으로 운영에도 열어 둔다.
  */
 export default async function MassBattleDemoPage({ searchParams }: MassBattleDemoPageProps) {
@@ -19,5 +19,6 @@ export default async function MassBattleDemoPage({ searchParams }: MassBattleDem
   const total = Math.min(8000, Math.max(100, Math.round(Number(one(sp.n)) || 1000)));
   const dpr = Math.min(3, Math.max(0.5, Number(one(sp.dpr)) || 2));
   const zoom = Math.min(260, Math.max(18, Number(one(sp.zoom)) || 95));
-  return <MassBattleDemo total={total} dpr={dpr} zoom={zoom} />;
+  const lineup = one(sp.lineup) === "1";
+  return <MassBattleDemo total={total} dpr={dpr} zoom={zoom} lineup={lineup} />;
 }

@@ -1,12 +1,13 @@
 // 대규모 부대 전투 시제품 — 병사 수천 명의 결정적 시뮬레이션.
 // 부대(squad)가 목표를 정하고, 병사는 대열 자리 → 가까운 적 → 근접·사격 순으로 움직인다.
 // 순수 TypeScript (three.js·React 없음). 같은 seed면 같은 결과라 나중에 서버 판정으로 옮길 수 있다.
-// 상성은 오토배틀과 같다: 보병 > 궁병 > 기병 (우위면 피해 +30%).
+// 상성은 오토배틀과 같다: 보병 > 궁병 > 기병 > 공성(투석기) > 보병 (우위면 피해 +30%).
 
 export const KIND_INFANTRY = 0;
 export const KIND_ARCHER = 1;
 export const KIND_CAVALRY = 2;
-export type MassKind = 0 | 1 | 2;
+export const KIND_SIEGE = 3;
+export type MassKind = 0 | 1 | 2 | 3;
 
 export const STATE_MARCH = 0;
 export const STATE_FIGHT = 1;
@@ -30,7 +31,16 @@ const STATS: Readonly<Record<MassKind, KindStats>> = {
   [KIND_INFANTRY]: { hp: 100, dmg: 13, cooldown: 1.0, speed: 2.4, reach: 1.25, radius: 0.5 },
   [KIND_ARCHER]: { hp: 70, dmg: 6, cooldown: 1.2, speed: 2.2, reach: 1.2, radius: 0.45 },
   [KIND_CAVALRY]: { hp: 150, dmg: 16, cooldown: 1.1, speed: 5.2, reach: 1.7, radius: 0.85 },
+  // 투석기 (수레 + 사수). 근접은 거의 못 하고 멀리서 돌을 던진다.
+  [KIND_SIEGE]: { hp: 320, dmg: 3, cooldown: 1.5, speed: 1.3, reach: 1.8, radius: 1.4 },
 };
+/** 투석기 사거리(최소·최대)·장전 시간·피해·폭발 반경·돌 속도 */
+const SIEGE_MIN = 10;
+const SIEGE_RANGE = 58;
+const SIEGE_COOLDOWN = 5.5;
+const STONE_DMG = 34;
+const STONE_SPLASH = 2.8;
+const STONE_SPEED = 22;
 /** 궁병 사거리·사격 간격·화살 피해·화살 속도 */
 const BOW_RANGE = 30;
 const BOW_COOLDOWN = 2.4;
@@ -46,7 +56,9 @@ const GRID_W = Math.ceil((FIELD_HALF * 2) / CELL);
 
 function counterMult(atk: MassKind, def: MassKind): number {
   const wins = (atk === KIND_INFANTRY && def === KIND_ARCHER) ||
-    (atk === KIND_ARCHER && def === KIND_CAVALRY);
+    (atk === KIND_ARCHER && def === KIND_CAVALRY) ||
+    (atk === KIND_CAVALRY && def === KIND_SIEGE) ||
+    (atk === KIND_SIEGE && def === KIND_INFANTRY);
   return wins ? 1.3 : 1;
 }
 
@@ -86,10 +98,31 @@ export interface MassArrow {
   side: 0 | 1;
 }
 
+/** 투석기 돌. 떨어진 자리 반경 안의 적이 모두 피해를 입는다. */
+export interface MassStone {
+  active: boolean;
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  t: number;
+  duration: number;
+  side: 0 | 1;
+}
+
+/** 돌이 떨어진 자리 (연출용, 최근 것부터 덮어쓴다) */
+export interface MassImpact {
+  x: number;
+  z: number;
+  at: number;
+}
+
 export interface MassArmy {
   infantry: number;
   archer: number;
   cavalry: number;
+  /** 투석기 대수 */
+  siege: number;
 }
 
 export interface MassBattle {
@@ -98,6 +131,8 @@ export interface MassBattle {
   winner: 0 | 1 | null;
   squads: MassSquad[];
   arrows: MassArrow[];
+  stones: MassStone[];
+  impacts: MassImpact[];
   x: Float32Array;
   z: Float32Array;
   yaw: Float32Array;
@@ -134,6 +169,7 @@ function squadSizes(army: MassArmy): Array<{ kind: MassKind; n: number; lane: nu
   split(army.infantry, 2).forEach((n, i) => out.push({ kind: KIND_INFANTRY, n, lane: i === 0 ? -1 : 1, rank: 0 }));
   split(army.archer, 2).forEach((n, i) => out.push({ kind: KIND_ARCHER, n, lane: i === 0 ? -1 : 1, rank: 1 }));
   split(army.cavalry, 2).forEach((n, i) => out.push({ kind: KIND_CAVALRY, n, lane: i === 0 ? -3 : 3, rank: 0 }));
+  if (army.siege > 0) out.push({ kind: KIND_SIEGE, n: army.siege, lane: 0, rank: 2 });
   return out.filter((s) => s.n > 0);
 }
 
@@ -146,6 +182,8 @@ export function createMassBattle(armies: [MassArmy, MassArmy], seed: number): Ma
     winner: null,
     squads: [],
     arrows: [],
+    stones: [],
+    impacts: [],
     x: new Float32Array(count),
     z: new Float32Array(count),
     yaw: new Float32Array(count),
@@ -174,19 +212,19 @@ export function createMassBattle(armies: [MassArmy, MassArmy], seed: number): Ma
     const dir = side === 0 ? -1 : 1; // 0번 진영은 +Z에서 -Z로 진격
     const yaw = side === 0 ? Math.PI : 0;
     for (const p of plan) {
-      const cols = Math.max(4, Math.ceil(Math.sqrt(p.n * 2.2)));
-      const width = cols * SPACING * (p.kind === KIND_CAVALRY ? 1.5 : 1);
+      const cols = p.kind === KIND_SIEGE ? Math.min(p.n, 12) : Math.max(4, Math.ceil(Math.sqrt(p.n * 2.2)));
+      const gap = SPACING * (p.kind === KIND_CAVALRY ? 1.5 : p.kind === KIND_SIEGE ? 4.2 : 1);
+      const width = cols * gap;
       const squad: MassSquad = {
         side, kind: p.kind,
         cx: p.lane * (width * 0.5 + 3),
-        cz: -dir * (34 + p.rank * 16),
+        cz: -dir * (34 + p.rank * 14),
         yaw, alive: p.n, target: -1, members: [],
       };
       const si = b.squads.push(squad) - 1;
       for (let k = 0; k < p.n; k += 1, i += 1) {
         const col = k % cols;
         const row = Math.floor(k / cols);
-        const gap = SPACING * (p.kind === KIND_CAVALRY ? 1.5 : 1);
         b.slotX[i] = (col - (cols - 1) / 2) * gap + (b.rng() - 0.5) * 0.3;
         b.slotZ[i] = -row * gap * 1.1 + (b.rng() - 0.5) * 0.3;
         b.kind[i] = p.kind;
@@ -262,6 +300,42 @@ function hurt(b: MassBattle, victim: number, amount: number): void {
   b.aliveBySide[b.side[victim]! as 0 | 1] -= 1;
 }
 
+function hurl(b: MassBattle, from: number, target: number): void {
+  let stone = b.stones.find((a) => !a.active);
+  if (!stone) {
+    stone = { active: false, fromX: 0, fromZ: 0, toX: 0, toZ: 0, t: 0, duration: 1, side: 0 };
+    b.stones.push(stone);
+  }
+  const spread = 3;
+  stone.active = true;
+  stone.fromX = b.x[from]!;
+  stone.fromZ = b.z[from]!;
+  stone.toX = b.x[target]! + (b.rng() - 0.5) * spread;
+  stone.toZ = b.z[target]! + (b.rng() - 0.5) * spread;
+  stone.t = 0;
+  stone.duration = Math.max(1, Math.hypot(stone.toX - stone.fromX, stone.toZ - stone.fromZ) / STONE_SPEED);
+  stone.side = b.side[from]! as 0 | 1;
+}
+
+function land(b: MassBattle, stone: MassStone): void {
+  const r = Math.ceil(STONE_SPLASH / CELL);
+  const gx = Math.floor((stone.toX + FIELD_HALF) / CELL), gz = Math.floor((stone.toZ + FIELD_HALF) / CELL);
+  for (let dz = -r; dz <= r; dz += 1) {
+    for (let dx = -r; dx <= r; dx += 1) {
+      const cx = gx + dx, cz = gz + dz;
+      if (cx < 0 || cz < 0 || cx >= GRID_W || cz >= GRID_W) continue;
+      for (let j = b.cellHead[cz * GRID_W + cx]!; j !== -1; j = b.cellNext[j]!) {
+        if (b.side[j] === stone.side) continue;
+        const d = Math.hypot(b.x[j]! - stone.toX, b.z[j]! - stone.toZ);
+        if (d > STONE_SPLASH) continue;
+        hurt(b, j, STONE_DMG * (1 - (d / STONE_SPLASH) * 0.6) * counterMult(KIND_SIEGE, b.kind[j]! as MassKind));
+      }
+    }
+  }
+  b.impacts.push({ x: stone.toX, z: stone.toZ, at: b.time });
+  if (b.impacts.length > 64) b.impacts.shift();
+}
+
 function fire(b: MassBattle, from: number, target: number): void {
   let arrow = b.arrows.find((a) => !a.active);
   if (!arrow) {
@@ -289,6 +363,8 @@ function updateSquads(b: MassBattle, dt: number): void {
       if (e.side === s.side || e.alive <= 0) return;
       let d = Math.hypot(e.cx - s.cx, e.cz - s.cz);
       if (s.kind === KIND_CAVALRY && e.kind === KIND_ARCHER) d *= 1.8;
+      if (s.kind === KIND_CAVALRY && e.kind === KIND_SIEGE) d *= 0.6;
+      if (s.kind === KIND_SIEGE && e.kind === KIND_INFANTRY) d *= 0.8;
       if (s.kind === KIND_INFANTRY && e.kind === KIND_ARCHER) d *= 0.8;
       if (d < bestD) { bestD = d; best = ei; }
     });
@@ -298,7 +374,7 @@ function updateSquads(b: MassBattle, dt: number): void {
     const dx = e.cx - s.cx, dz = e.cz - s.cz;
     const dist = Math.hypot(dx, dz) || 1;
     // 궁병은 사거리 끝에서 멈추고, 근접 부대는 맞닿을 때까지 전진한다
-    const stopAt = s.kind === KIND_ARCHER ? BOW_RANGE * 0.85 : 0;
+    const stopAt = s.kind === KIND_ARCHER ? BOW_RANGE * 0.85 : s.kind === KIND_SIEGE ? SIEGE_RANGE * 0.8 : 0;
     const want = Math.atan2(dx, dz);
     let turn = want - s.yaw;
     while (turn > Math.PI) turn -= Math.PI * 2;
@@ -344,6 +420,19 @@ export function stepMassBattle(b: MassBattle, dt: number): void {
 
     if ((i & 3) === lane || tgt < 0) {
       if ((i & 3) === lane) tgt = nearestEnemy(b, i, kind === KIND_ARCHER ? 5 : ENGAGE_RADIUS);
+      if (kind === KIND_SIEGE && (i & 3) === lane) {
+        // 투석기: 너무 가까운 적은 버리고 목표 부대에서 사거리 안의 병사를 고른다
+        if (tgt >= 0 && Math.hypot(b.x[tgt]! - x, b.z[tgt]! - z) < SIEGE_MIN) tgt = -1;
+        const s = b.squads[b.squad[i]!]!;
+        const enemy = s.target >= 0 ? b.squads[s.target] : undefined;
+        if (tgt < 0 && enemy && enemy.alive > 0) {
+          for (let tries = 0; tries < 4; tries += 1) {
+            const j = enemy.members[Math.floor(b.rng() * enemy.members.length)]!;
+            const d = Math.hypot(b.x[j]! - x, b.z[j]! - z);
+            if (b.state[j]! < STATE_DYING && d <= SIEGE_RANGE && d >= SIEGE_MIN) { tgt = j; break; }
+          }
+        }
+      }
       if (tgt < 0 && kind === KIND_ARCHER && (i & 3) === lane) {
         // 궁병: 목표 부대에서 사거리 안의 병사를 하나 고른다
         const s = b.squads[b.squad[i]!]!;
@@ -365,7 +454,19 @@ export function stepMassBattle(b: MassBattle, dt: number): void {
       const ex = b.x[tgt]! - x, ez = b.z[tgt]! - z;
       const d = Math.hypot(ex, ez) || 1e-3;
       const reach = stats.reach + STATS[b.kind[tgt]! as MassKind].radius * 0.5;
-      if (kind === KIND_ARCHER && d > reach + 1.5) {
+      if (kind === KIND_SIEGE && d >= SIEGE_MIN) {
+        b.state[i] = STATE_FIGHT;
+        const want = Math.atan2(ex, ez);
+        let turn = want - b.yaw[i]!;
+        while (turn > Math.PI) turn -= Math.PI * 2;
+        while (turn < -Math.PI) turn += Math.PI * 2;
+        b.yaw[i] = b.yaw[i]! + Math.max(-dt * 0.9, Math.min(dt * 0.9, turn));
+        if (b.cooldown[i]! <= 0 && Math.abs(turn) < 0.2) {
+          hurl(b, i, tgt);
+          b.cooldown[i] = SIEGE_COOLDOWN * (0.9 + b.rng() * 0.2);
+          b.swing[i] = 0;
+        }
+      } else if (kind === KIND_ARCHER && d > reach + 1.5) {
         // 사격
         b.yaw[i] = Math.atan2(ex, ez);
         b.state[i] = STATE_FIGHT;
@@ -428,7 +529,7 @@ export function stepMassBattle(b: MassBattle, dt: number): void {
       b.x[i] = x + mx * speed * dt;
       b.z[i] = z + mz * speed * dt;
       b.yaw[i] = Math.atan2(mx, mz);
-      b.phase[i] = b.phase[i]! + dt * speed * (kind === KIND_CAVALRY ? 2.2 : 4.2);
+      b.phase[i] = b.phase[i]! + dt * speed * (kind === KIND_CAVALRY ? 2.2 : kind === KIND_SIEGE ? 1.6 : 4.2);
     }
     b.x[i] = b.x[i]! + px * 0.5;
     b.z[i] = b.z[i]! + pz * 0.5;
@@ -443,6 +544,14 @@ export function stepMassBattle(b: MassBattle, dt: number): void {
     if (b.state[t]! < STATE_DYING && Math.hypot(b.x[t]! - a.toX, b.z[t]! - a.toZ) < 1.4) {
       hurt(b, t, ARROW_DMG * counterMult(KIND_ARCHER, b.kind[t]! as MassKind) * (0.8 + b.rng() * 0.4));
     }
+  }
+
+  for (const st of b.stones) {
+    if (!st.active) continue;
+    st.t += dt;
+    if (st.t < st.duration) continue;
+    st.active = false;
+    land(b, st);
   }
 
   // 부대 중심은 싸우는 병사들 쪽으로 따라간다 (흩어진 대열이 다시 모이는 기준점)

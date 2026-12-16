@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import * as T from "three";
-import { buildArrow, buildMassSoldier } from "@/components/battle/mass/mass-models";
+import { buildArrow, buildDust, buildMassSoldier, buildStone } from "@/components/battle/mass/mass-models";
 import {
   createMassBattle,
   DEATH_SECONDS,
   KIND_ARCHER,
   KIND_CAVALRY,
+  KIND_SIEGE,
   STATE_DYING,
   STATE_FIGHT,
   STATE_GONE,
@@ -25,6 +26,8 @@ interface MassBattleDemoProps {
   dpr: number;
   /** 시작 카메라 거리 */
   zoom: number;
+  /** 병종 보기: 전투 없이 병종별로 늘어서서 동작을 반복한다 */
+  lineup: boolean;
 }
 
 interface Stats {
@@ -38,14 +41,17 @@ interface Stats {
   time: number;
 }
 
-const KINDS: MassKind[] = [0, 1, 2];
+const KINDS: MassKind[] = [0, 1, 2, 3];
+/** 병종별 그리기 배율 (투석기는 사람보다 크게) */
+const KIND_SCALE = [0.62, 0.62, 0.62, 0.95] as const;
 
 function armyOf(n: number): MassArmy {
-  const infantry = Math.round(n * 0.5), archer = Math.round(n * 0.3);
-  return { infantry, archer, cavalry: Math.max(0, n - infantry - archer) };
+  const siege = Math.max(2, Math.round(n * 0.015));
+  const infantry = Math.round(n * 0.47), archer = Math.round(n * 0.28);
+  return { infantry, archer, cavalry: Math.max(0, n - siege - infantry - archer), siege };
 }
 
-export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps) {
+export default function MassBattleDemo({ total, dpr, zoom, lineup }: MassBattleDemoProps) {
   const host = useRef<HTMLDivElement>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [run, setRun] = useState(0);
@@ -93,7 +99,24 @@ export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps
     scene.add(trees);
 
     const half = Math.round(total / 2);
-    const battle: MassBattle = createMassBattle([armyOf(half), armyOf(total - half)], 20261216 + run);
+    const battle: MassBattle = lineup
+      ? createMassBattle([{ infantry: 3, archer: 3, cavalry: 3, siege: 1 }, { infantry: 3, archer: 3, cavalry: 3, siege: 1 }], 1)
+      : createMassBattle([armyOf(half), armyOf(total - half)], 20261216 + run);
+    if (lineup) {
+      // 앞줄 아군, 뒷줄 적군. 병종별로 왼쪽부터 보병·궁병·기병·투석기
+      const seen = new Map<string, number>();
+      for (let i = 0; i < battle.count; i += 1) {
+        const kind = battle.kind[i]!, side = battle.side[i]!;
+        const key = `${side}:${kind}`;
+        const k = seen.get(key) ?? 0;
+        seen.set(key, k + 1);
+        battle.x[i] = (kind - 1.5) * 6 + (kind === KIND_SIEGE ? 0 : (k - 1) * 1.6);
+        battle.z[i] = side === 0 ? 3 : -4;
+        battle.yaw[i] = 0.45;
+        battle.state[i] = STATE_FIGHT;
+        battle.swing[i] = k * 0.4;
+      }
+    }
 
     // 진영·병종별 몸통·팔 인스턴스 메시
     const material = toonMaterial({ vertexColors: true, gradientMap });
@@ -135,9 +158,14 @@ export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps
     shadows.position.y = 0.02;
     scene.add(shadows);
     const arrowMesh = new T.InstancedMesh(buildArrow(), material, 2048);
-    arrowMesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    arrowMesh.frustumCulled = false;
-    scene.add(arrowMesh);
+    const stoneMesh = new T.InstancedMesh(buildStone(), material, 256);
+    const dustMesh = new T.InstancedMesh(buildDust(), material, 64);
+    for (const m of [arrowMesh, stoneMesh, dustMesh]) {
+      m.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      m.frustumCulled = false;
+      m.count = 0;
+      scene.add(m);
+    }
 
     // 카메라: 끌어서 이동, 휠·핀치로 확대
     const focus = new T.Vector3(0, 0, 0);
@@ -216,7 +244,6 @@ export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps
       arr.fill(0, o, o + 16);
     };
 
-    const SCALE = 0.62;
     let raf = 0;
     let last = performance.now();
     let acc = 0, frames = 0, simAcc = 0, frameAcc = 0;
@@ -225,18 +252,29 @@ export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       const t0 = performance.now();
-      stepMassBattle(battle, dt * speedRef.current);
+      if (lineup) {
+        for (let i = 0; i < battle.count; i += 1) {
+          battle.swing[i] = (battle.swing[i]! + dt * speedRef.current) % (battle.kind[i] === KIND_SIEGE ? 5.5 : 1.6);
+          battle.phase[i] = battle.phase[i]! + dt * 3;
+        }
+      } else {
+        stepMassBattle(battle, dt * speedRef.current);
+      }
       const t1 = performance.now();
-      if (follow) {
+      if (follow && !lineup) {
         if ((battle.frame & 15) === 1) {
-          let sx = 0, sz = 0, n = 0, fx = 0, fz = 0, fn = 0;
+          // 지금 보는 곳에서 가장 가까운 근접전을 따라간다 (여러 싸움터의 평균은 빈 땅이 된다)
+          let sx = 0, sz = 0, n = 0, best = -1, bestD = Infinity;
           for (let i = 0; i < battle.count; i += 1) {
             const st = battle.state[i]!;
             if (st >= STATE_DYING) continue;
             sx += battle.x[i]!; sz += battle.z[i]!; n += 1;
-            if (st === STATE_FIGHT && battle.kind[i] !== KIND_ARCHER) { fx += battle.x[i]!; fz += battle.z[i]!; fn += 1; }
+            if (st === STATE_FIGHT && battle.kind[i] !== KIND_ARCHER && battle.kind[i] !== KIND_SIEGE) {
+              const d = Math.hypot(battle.x[i]! - focus.x, battle.z[i]! - focus.z);
+              if (d < bestD) { bestD = d; best = i; }
+            }
           }
-          if (fn > 20) followTo.set(fx / fn, 0, fz / fn);
+          if (best >= 0) followTo.set(battle.x[best]!, 0, battle.z[best]!);
           else if (n) followTo.set(sx / n, 0, sz / n);
         }
         focus.lerp(followTo, Math.min(1, dt * 0.8));
@@ -257,10 +295,17 @@ export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps
         const kind = battle.kind[i]!;
         const x = battle.x[i]!, z = battle.z[i]!, yawA = battle.yaw[i]!;
         let y = 0, pitchA = 0, swing = 0;
+        const SCALE = KIND_SCALE[kind as MassKind];
         if (st === STATE_DYING) {
           const d = battle.deathT[i]!;
-          pitchA = -Math.min(1, d / 0.35) * (kind === KIND_CAVALRY ? 0.5 : 1.45);
+          pitchA = -Math.min(1, d / 0.35) * (kind === KIND_CAVALRY ? 0.5 : kind === KIND_SIEGE ? 0.25 : 1.45);
           y = -Math.max(0, d - (DEATH_SECONDS - 1)) * 0.9;
+          if (kind === KIND_SIEGE) swing = -0.55;
+        } else if (kind === KIND_SIEGE) {
+          // 던지는 팔: 쉬면 바구니가 뒤로 내려가 있고, 쏘면 앞으로 넘겼다가 천천히 다시 당긴다
+          const sw = battle.swing[i]!;
+          swing = sw < 0.28 ? -0.55 + 2.6 * Math.sin((sw / 0.28) * Math.PI / 2) : sw < 4.5 ? 2.05 - 2.6 * Math.min(1, (sw - 0.28) / 4) : -0.55;
+          y = Math.abs(Math.sin(battle.phase[i]!)) * 0.03;
         } else {
           const ph = battle.phase[i]!;
           const sw = battle.swing[i]!;
@@ -286,7 +331,7 @@ export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps
         const wy = y + py * SCALE;
         const wz = z + (-p.x * sy + pz0 * cy) * SCALE;
         writeMatrix(armArr, o, wx, wy, wz, yawA, pitchA + swing, SCALE);
-        writeMatrix(shadowArr, i * 16, x, 0, z, 0, 0, kind === KIND_CAVALRY ? 1.6 : 1);
+        writeMatrix(shadowArr, i * 16, x, 0, z, 0, 0, kind === KIND_CAVALRY ? 1.6 : kind === KIND_SIEGE ? 2.8 : 1);
       }
       for (const g of groups) {
         g.body.instanceMatrix.needsUpdate = true;
@@ -310,6 +355,34 @@ export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps
       }
       arrowMesh.count = n;
       arrowMesh.instanceMatrix.needsUpdate = true;
+
+      const stoneArr = stoneMesh.instanceMatrix.array;
+      n = 0;
+      for (const a of battle.stones) {
+        if (!a.active || n >= 256) continue;
+        const p = a.t / a.duration;
+        const dist = Math.hypot(a.toX - a.fromX, a.toZ - a.fromZ);
+        const x = a.fromX + (a.toX - a.fromX) * p;
+        const z = a.fromZ + (a.toZ - a.fromZ) * p;
+        const y = 2.4 + dist * 0.42 * 4 * p * (1 - p) - 2.2 * p;
+        writeMatrix(stoneArr, n * 16, x, y, z, p * 9, p * 7, 0.9);
+        n += 1;
+      }
+      stoneMesh.count = n;
+      stoneMesh.instanceMatrix.needsUpdate = true;
+
+      const dustArr = dustMesh.instanceMatrix.array;
+      n = 0;
+      for (const im of battle.impacts) {
+        const age = battle.time - im.at;
+        if (age > 1.1 || n >= 64) continue;
+        const grow = 0.8 + Math.min(1, age / 0.25) * 1.6;
+        const fade = age < 0.6 ? 1 : 1 - (age - 0.6) / 0.5;
+        writeMatrix(dustArr, n * 16, im.x, -0.2 + age * 0.5, im.z, im.x, 0, grow * Math.max(0.05, fade));
+        n += 1;
+      }
+      dustMesh.count = n;
+      dustMesh.instanceMatrix.needsUpdate = true;
 
       renderer.render(scene, camera);
       const t2 = performance.now();
@@ -347,7 +420,7 @@ export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps
       renderer.dispose();
       canvas.remove();
     };
-  }, [total, dpr, zoom, run]);
+  }, [total, dpr, zoom, lineup, run]);
 
   const counts = [500, 1000, 2000, 4000];
   return (
@@ -381,6 +454,11 @@ export default function MassBattleDemo({ total, dpr, zoom }: MassBattleDemoProps
               {n}
             </a>
           ))}
+        </div>
+        <div style={{ marginTop: 4 }}>
+          <a href={lineup ? `?n=${total}&dpr=${dpr}` : `?lineup=1&zoom=26&dpr=${dpr}`} style={{ textDecoration: "underline" }}>
+            {lineup ? "전투 보기" : "병종 보기"}
+          </a>
         </div>
         <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
           <button type="button" onClick={() => setRun((r) => r + 1)} style={{ padding: "2px 6px", borderRadius: 4, background: "#2d3a48" }}>
