@@ -1,7 +1,8 @@
 // 무법자 난이도 (순수, 서버·화면 공용).
 // 지도 패널과 지휘관 선택창이 서버와 같은 등급을 보여 주도록 한곳에서 계산한다.
 
-import type { OutlawTier } from "./cards";
+/** 무법자 등급 (1 멧돼지 · 2 곰 · 3 호랑이) */
+export type OutlawTier = 1 | 2 | 3;
 import { nextRandom, seedToRng } from "./rng";
 
 /** 등급 이름 (OUTLAW_PRESETS 이름과 맞춘다) */

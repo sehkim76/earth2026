@@ -21,7 +21,6 @@ import { troopLosses, troopTotal, type TroopCounts } from "@/lib/city";
 import { battleXp, levelFromXp } from "@/lib/battle";
 import { OUTLAW_TIER_LABEL, effectiveOutlawTier, outlawTierForId } from "@/lib/battle/outlaw";
 import {
-  type AutoBattleResult,
   type AutoFormation,
   type AutoSlot,
   type AutoUnitKind,
@@ -29,7 +28,6 @@ import {
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { loadUnits, withUnits } from "@/lib/units";
 
-export { outlawFormation, neutralGarrisonFormation } from "@/lib/auto-battle";
 import type { Tx } from "@/lib/territory";
 
 export interface ResolvedSlot extends AutoSlot {
@@ -140,7 +138,7 @@ export function formationFromList(
 export interface AutoSettleInput {
   data: ReturnType<typeof toJsonObject>;
   resolved: ResolvedSlot[];
-  winner: AutoBattleResult["winner"];
+  winner: 0 | 1 | "draw";
   kills: number;
   vsOutlaw: boolean;
   now: number;

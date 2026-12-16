@@ -49,6 +49,7 @@ import {
   armyStats,
   LORD_TROOPS_PER_LEVEL,
   troopTotal,
+  troopMultipliers,
   troopTrainMs,
   upgradeCost,
   upgradeMs,
@@ -61,6 +62,7 @@ import {
   type TechKey,
   type TroopCounts,
   type TroopKind,
+  type TroopMultipliers,
 } from "@/lib/city";
 import {
   getInfluence,
@@ -684,7 +686,12 @@ export async function readTroopBonuses(
   db: Tx | typeof prisma,
   userId: string,
   missionKey: string,
-): Promise<{ troops: Record<string, TroopCounts>; bonus: Record<string, { hp: number; atk: number }>; wallLevel: number }> {
+): Promise<{
+  troops: Record<string, TroopCounts>;
+  bonus: Record<string, { hp: number; atk: number }>;
+  mult: TroopMultipliers;
+  wallLevel: number;
+}> {
   const row = await db.territoryCity.findUnique({ where: { userId }, select: { data: true } });
   const now = Date.now();
   let state: CityState;
@@ -698,7 +705,7 @@ export async function readTroopBonuses(
   }
   const bonus: Record<string, { hp: number; atk: number }> = {};
   for (const [id, t] of Object.entries(state.assigned)) bonus[id] = armyStats(id, t, state.tech, state.buildings);
-  return { troops: state.assigned, bonus, wallLevel: state.buildings.wall };
+  return { troops: state.assigned, bonus, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall };
 }
 
 /** 전투 손실 반영 (지휘관별 잃은 병력). 지금 배치된 병력에서 뺀다. */

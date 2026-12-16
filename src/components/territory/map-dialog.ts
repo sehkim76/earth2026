@@ -1,6 +1,19 @@
 import type { CityOffice } from "@/components/city/CityView";
 import type { CastleBattleRequest } from "@/components/battle/AutoBattleHost";
-import type { OutlawBattleRequest } from "@/components/battle/BattleHost";
+/** 지도에서 고른 전투 상대 */
+export type BattleTargetRequest =
+  | { type: "outlaw"; wildId: number }
+  | { type: "unit" | "lord"; ownerId: string; targetId: string; name: string };
+
+/** 지도 화면의 전투 요청 */
+export interface OutlawBattleRequest {
+  target: BattleTargetRequest;
+  nonce: number;
+  /** 선두로 세울 지휘관 ("lord" 또는 부대 id) — 지도에서 다가간 지휘관 */
+  leadId?: string;
+  firstSortie?: boolean;
+  approachHold?: { id: string; until: number };
+}
 
 export interface MarkerPanel {
   title: string;

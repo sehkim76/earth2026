@@ -233,3 +233,150 @@ export function buildDust(): T.BufferGeometry {
     part(BALL, 0xa38a68, -0.5, 0.2, -0.4, 0.55, 0.35, 0.55),
   ]);
 }
+
+// ── 짐승 (무법자) ───────────────────────────────────────────────────────────
+// 네 발 짐승은 몸통 + 머리(팔 자리에 둔다. 물 때 고개를 숙였다 든다).
+
+function quadruped(
+  coat: number,
+  belly: number,
+  size: { w: number; h: number; d: number; leg: number; legW: number },
+): T.BufferGeometry[] {
+  const out: T.BufferGeometry[] = [];
+  const y = size.leg + size.h * 0.45;
+  out.push(part(BALL, coat, 0, y, 0, size.w, size.h, size.d));
+  out.push(part(BALL, belly, 0, y - size.h * 0.35, 0.05, size.w * 0.8, size.h * 0.45, size.d * 0.8));
+  for (const x of [-size.w * 0.55, size.w * 0.55]) {
+    for (const z of [-size.d * 0.55, size.d * 0.55]) {
+      out.push(part(BOX, coat, x, size.leg / 2, z, size.legW, size.leg + 0.1, size.legW * 1.1));
+      out.push(part(BOX, 0x2a2420, x, 0.05, z + 0.03, size.legW * 1.1, 0.1, size.legW * 1.3));
+    }
+  }
+  return out;
+}
+
+/** look: 1 멧돼지, 2 곰, 3 호랑이 */
+export function buildMassBeast(look: 1 | 2 | 3): MassSoldierMesh {
+  const body: T.BufferGeometry[] = [];
+  const head: T.BufferGeometry[] = [];
+  if (look === 1) {
+    const coat = 0x5b4232;
+    body.push(...quadruped(coat, 0x6d5442, { w: 0.5, h: 0.5, d: 0.85, leg: 0.35, legW: 0.13 }));
+    body.push(part(BOX, 0x2e231c, 0, 0.98, -0.1, 0.1, 0.18, 0.9));
+    body.push(part(BOX, coat, 0, 0.72, -0.95, 0.05, 0.35, 0.05, 0.6));
+    head.push(part(BALL, coat, 0, 0, 0.25, 0.38, 0.36, 0.45));
+    head.push(part(CYLINDER, 0xc58e7a, 0, -0.05, 0.65, 0.16, 0.14, 0.16, Math.PI / 2));
+    for (const x of [-0.12, 0.12]) {
+      head.push(part(CONE, 0xf3ead6, x, 0.05, 0.6, 0.04, 0.22, 0.04, -0.6));
+      head.push(part(CONE, coat, x * 1.6, 0.32, 0.15, 0.08, 0.2, 0.06));
+      head.push(part(BOX, 0x1d1714, x * 1.2, 0.12, 0.5, 0.05, 0.06, 0.03));
+    }
+    return { body: merge(body), arm: merge(head), armPivot: new T.Vector3(0, 0.72, 0.62) };
+  }
+  if (look === 2) {
+    const coat = 0x4a3427;
+    body.push(...quadruped(coat, 0x5c4333, { w: 0.85, h: 0.85, d: 1.35, leg: 0.55, legW: 0.28 }));
+    body.push(part(BALL, coat, 0, 1.55, -0.25, 0.7, 0.45, 0.6));
+    head.push(part(BALL, coat, 0, 0, 0.3, 0.5, 0.48, 0.5));
+    head.push(part(BALL, 0x8b6a4c, 0, -0.08, 0.72, 0.24, 0.2, 0.26));
+    head.push(part(BALL, 0x1a1412, 0, -0.02, 0.92, 0.08, 0.06, 0.06));
+    for (const x of [-0.3, 0.3]) {
+      head.push(part(BALL, coat, x, 0.38, 0.2, 0.16, 0.16, 0.1));
+      head.push(part(BOX, 0x15110f, x * 0.55, 0.12, 0.66, 0.06, 0.06, 0.03));
+    }
+    return { body: merge(body), arm: merge(head), armPivot: new T.Vector3(0, 1.25, 1.05) };
+  }
+  const coat = 0xd9822b, stripe = 0x2a1d17, white = 0xf2ead8;
+  body.push(...quadruped(coat, white, { w: 0.55, h: 0.55, d: 1.3, leg: 0.5, legW: 0.15 }));
+  for (const z of [-0.8, -0.45, -0.1, 0.25, 0.6]) body.push(part(BOX, stripe, 0, 1.0, z, 0.62, 0.1, 0.09, 0, 0));
+  body.push(part(CYLINDER, coat, 0, 1.05, -1.6, 0.06, 0.9, 0.06, -1.0));
+  body.push(part(CYLINDER, stripe, 0, 1.42, -1.95, 0.065, 0.2, 0.065, -1.0));
+  head.push(part(BALL, coat, 0, 0, 0.25, 0.42, 0.4, 0.42));
+  head.push(part(BALL, white, 0, -0.1, 0.55, 0.26, 0.2, 0.2));
+  head.push(part(BOX, stripe, 0, 0.22, 0.42, 0.3, 0.05, 0.05));
+  for (const x of [-0.24, 0.24]) {
+    head.push(part(CONE, coat, x, 0.36, 0.15, 0.12, 0.18, 0.06));
+    head.push(part(BOX, 0x3a6b2a, x * 0.6, 0.1, 0.6, 0.07, 0.05, 0.03));
+  }
+  return { body: merge(body), arm: merge(head), armPivot: new T.Vector3(0, 1.05, 1.05) };
+}
+
+// ── 깃발·성벽 ──────────────────────────────────────────────────────────────
+
+/** 부대 깃발 (선두 부대는 금테를 두른 큰 깃발). 깃대 밑동이 원점. */
+export function buildBanner(enemy: boolean, lead: boolean): T.BufferGeometry {
+  const side = enemy ? 0xc23b3b : 0x2f6fae;
+  const s = lead ? 1.25 : 1;
+  const parts = [
+    part(CYLINDER, WOOD, 0, 1.8 * s, 0, 0.05, 3.6 * s, 0.05),
+    part(BOX, side, 0, 3.05 * s, -0.5 * s, 0.04, 0.85 * s, 1.0 * s),
+    part(CONE, GOLD, 0, 3.75 * s, 0, 0.1, 0.3, 0.1),
+  ];
+  if (lead) {
+    parts.push(part(BOX, GOLD, 0, 3.5 * s, -0.5 * s, 0.05, 0.08, 1.02 * s));
+    parts.push(part(BOX, GOLD, 0, 2.62 * s, -0.5 * s, 0.05, 0.08, 1.02 * s));
+  }
+  return merge(parts);
+}
+
+const STONE = 0xb8b1a2;
+const STONE_DARK = 0x857e72;
+
+/** 성벽 한 구간: 앞 여장(총안) + 뒤 걷는 길. 원점은 구간 가운데 성벽 선. */
+export function buildWallSegment(segW: number, height: number): T.BufferGeometry {
+  const parts = [
+    part(BOX, STONE, 0, (height + 0.3) / 2, 0.45, segW, height + 0.3, 0.9),
+    part(BOX, STONE_DARK, 0, (height - 0.6) / 2, -2.05, segW, height - 0.6, 2.3),
+    part(BOX, 0x9a927f, 0, 0.25, 0.95, segW, 0.5, 0.2),
+  ];
+  for (let x = -segW / 2 + 0.5; x < segW / 2; x += 1.25) {
+    parts.push(part(BOX, STONE, x, height + 0.5, 0.45, 0.65, 0.45, 0.9));
+  }
+  return merge(parts);
+}
+
+/** 성문: 양쪽 망루 + 문짝 + 문루 지붕 */
+export function buildGate(segW: number, height: number): { frame: T.BufferGeometry; door: T.BufferGeometry } {
+  const roof = 0x39454c;
+  const frame: T.BufferGeometry[] = [];
+  for (const x of [-segW / 2 + 1, segW / 2 - 1]) {
+    frame.push(part(BOX, STONE, x, (height + 1.6) / 2, -0.6, 2, height + 1.6, 3.2));
+    frame.push(part(BOX, STONE_DARK, x, height + 1.75, -0.6, 2.2, 0.3, 3.4));
+  }
+  frame.push(part(BOX, STONE, 0, height + 0.6, 0, segW, 1.2, 1.4));
+  frame.push(part(BOX, 0x8c3a2c, 0, height + 1.75, 0, segW - 1.2, 1.1, 1.2));
+  frame.push(part(CONE, roof, 0, height + 3.0, 0, segW * 0.72, 1.4, 2.6));
+  const door: T.BufferGeometry[] = [part(BOX, 0x6b4a2e, 0, height / 2, 0.3, segW - 4, height, 0.4)];
+  for (const y of [0.6, 1.4, 2.1]) door.push(part(BOX, 0x3b3f44, 0, y, 0.52, segW - 4, 0.12, 0.06));
+  return { frame: merge(frame), door: merge(door) };
+}
+
+/** 무너진 성벽 잔해 */
+export function buildRubble(segW: number): T.BufferGeometry {
+  const parts: T.BufferGeometry[] = [];
+  for (let k = 0; k < 9; k += 1) {
+    const x = -segW / 2 + ((k * 37) % 10) / 10 * segW;
+    const z = -2.5 + ((k * 53) % 10) / 10 * 3.5;
+    const s = 0.5 + ((k * 29) % 7) / 10;
+    parts.push(part(BALL, k % 2 ? STONE : STONE_DARK, x, s * 0.3, z, s, s * 0.6, s));
+  }
+  return merge(parts);
+}
+
+/** 성 안 초가·기와집 (배경) */
+export function buildHouse(tiled: boolean): T.BufferGeometry {
+  return merge([
+    part(BOX, 0xe9dfc8, 0, 1, 0, 4, 2, 3),
+    part(BOX, WOOD, 0, 0.15, 0, 4.2, 0.3, 3.2),
+    part(CONE, tiled ? 0x3d474e : 0xc8a565, 0, 2.6, 0, 3.6, 1.4, 2.6),
+  ]);
+}
+
+/** 전장 가장자리 바위 능선 (공성전에서 성벽 양 끝을 막는다) */
+export function buildRidge(): T.BufferGeometry {
+  return merge([
+    part(BALL, 0x7d7a70, 0, 2, 0, 5, 4, 5),
+    part(BALL, 0x6b685f, 2.5, 1.5, 2, 3.5, 3, 3.5),
+    part(BALL, 0x8d897e, -2, 1.2, -2.5, 3, 2.4, 3),
+  ]);
+}

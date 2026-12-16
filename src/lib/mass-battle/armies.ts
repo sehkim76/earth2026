@@ -1,0 +1,205 @@
+// 지휘관·병력 → 대규모 전투 부대 명세. 서버(전투 시작)와 화면(편성 예상)이 같이 쓴다.
+//
+// - 지휘관마다 병종별 부대 하나 (큰 부대는 120명 단위로 나눈다). 병력이 없는 지휘관은 친위대 12명.
+// - 병사 한 명 = 병력 `scale`명. 양쪽 중 큰 쪽이 진영당 SIDE_CAP명을 넘지 않게 같은 배율을 쓴다.
+// - 투석기 한 대 = 공성병 10명.
+// - 무법자는 짐승 무리(멧돼지·곰·호랑이), 주인 없는 성은 기본 수비대.
+
+import { TROOP_KINDS, TROOP_LABEL, troopTotal, type TroopCounts, type TroopKind, type TroopMultipliers } from "@/lib/city";
+import {
+  aiFormation,
+  KIND_ARCHER,
+  KIND_CAVALRY,
+  KIND_INFANTRY,
+  KIND_SIEGE,
+  STATS,
+  counterMult,
+  type MassArmySpec,
+  type MassKind,
+  type MassSquadSpec,
+  type MassWallSpec,
+} from "@/lib/mass-battle/sim";
+
+export type CommanderKind = "lord" | "infantry" | "archer" | "cavalry" | "mage";
+
+/** 진영당 병사 상한 (서버가 전투를 다시 계산하는 비용) */
+export const SIDE_CAP = 400;
+/** 투석기 한 대를 움직이는 공성병 수 */
+export const SIEGE_CREW = 10;
+/** 쓰러진 병사 가운데 실제로 잃는 몫 (나머지는 부상병으로 돌아온다) */
+export const LOSS_SHARE = 0.5;
+const SQUAD_MAX = 120;
+const GUARD_TROOPS = 12;
+
+export interface ArmyCommander {
+  /** null이면 병력 손실을 기록하지 않는 부대 (원군·의용군) */
+  commanderId: string | null;
+  name: string;
+  kind: CommanderKind;
+  level: number;
+  troops: TroopCounts | null;
+  mult: TroopMultipliers | null;
+}
+
+/** 부대 하나가 어느 지휘관의 어떤 병력인지 (손실 계산용) */
+export interface SquadSource {
+  commanderId: string | null;
+  troopKind: TroopKind | null;
+  /** 이 부대가 대표하는 병력 수 */
+  troops: number;
+}
+
+export interface BuiltArmy {
+  army: MassArmySpec;
+  sources: SquadSource[];
+}
+
+const MASS_KIND: Readonly<Record<TroopKind, MassKind>> = {
+  infantry: KIND_INFANTRY,
+  archer: KIND_ARCHER,
+  cavalry: KIND_CAVALRY,
+  mage: KIND_SIEGE,
+};
+
+const troopsPerSoldier = (kind: TroopKind, scale: number): number => (kind === "mage" ? SIEGE_CREW : 1) * scale;
+
+/** 병력 합 (투석기는 공성병 수 그대로) */
+export function commandersTroops(list: ArmyCommander[]): number {
+  return list.reduce((s, c) => s + (c.troops && troopTotal(c.troops) > 0 ? troopTotal(c.troops) : GUARD_TROOPS), 0);
+}
+
+export function battleScale(...totals: number[]): number {
+  return Math.max(1, Math.ceil(Math.max(0, ...totals) / SIDE_CAP));
+}
+
+const round2 = (v: number): number => Math.round(v * 100) / 100;
+
+function commanderBoost(c: ArmyCommander): { hp: number; atk: number } {
+  const lv = Math.max(1, Math.floor(c.level));
+  const lord = c.kind === "lord" ? 1.2 : 1;
+  return { hp: (1 + (lv - 1) * 0.02) * lord, atk: (1 + (lv - 1) * 0.03) * lord };
+}
+
+/** 지휘관 목록 → 부대 명세 (첫 지휘관이 선두) */
+export function buildArmy(list: ArmyCommander[], scale: number): BuiltArmy {
+  const squads: MassSquadSpec[] = [];
+  const sources: SquadSource[] = [];
+  list.forEach((c, ci) => {
+    const boost = commanderBoost(c);
+    const owned = c.troops && troopTotal(c.troops) > 0 ? c.troops : null;
+    const kinds: Array<[TroopKind, number, boolean]> = owned
+      ? TROOP_KINDS.filter((k) => (owned[k] ?? 0) > 0).map((k) => [k, Math.floor(owned[k]), true])
+      : [[c.kind === "lord" ? "infantry" : c.kind, GUARD_TROOPS, false]];
+    let first = true;
+    for (const [kind, troops, counted] of kinds) {
+      const total = Math.max(1, Math.round(troops / troopsPerSoldier(kind, scale)));
+      const parts = Math.ceil(total / SQUAD_MAX);
+      const m = c.mult?.[kind] ?? { hp: 1, atk: 1 };
+      for (let p = 0; p < parts; p += 1) {
+        const n = Math.floor(total / parts) + (p < total % parts ? 1 : 0);
+        squads.push({
+          kind: MASS_KIND[kind],
+          look: 0,
+          n,
+          hp: round2(m.hp * boost.hp),
+          atk: round2(m.atk * boost.atk),
+          name: `${c.name} ${TROOP_LABEL[kind]}${parts > 1 ? ` ${p + 1}` : ""}`,
+          lead: ci === 0 && first,
+        });
+        sources.push({
+          commanderId: counted ? c.commanderId : null,
+          troopKind: counted ? kind : null,
+          troops: counted ? Math.round((troops * n) / total) : 0,
+        });
+        first = false;
+      }
+    }
+  });
+  const army: MassArmySpec = { squads, formation: "bang" };
+  army.formation = aiFormation(squads);
+  return { army, sources };
+}
+
+// ── 무법자 (짐승 무리) ─────────────────────────────────────────────────────
+
+/** 등급별 무리 (병력 단위 — 배율로 나눠 병사 수가 된다) */
+const OUTLAW_PACKS: Readonly<Record<1 | 2 | 3, Array<{ look: 1 | 2 | 3; kind: MassKind; troops: number; hp: number; atk: number; name: string }>>> = {
+  1: [{ look: 1, kind: KIND_INFANTRY, troops: 12, hp: 1.4, atk: 1.2, name: "멧돼지 무리" }],
+  // 모의전(2026-12-16): 곰 55마리는 영주 Lv.1 혼자 0/6, 영주 + 부대 60명 6/6.
+  2: [{ look: 2, kind: KIND_INFANTRY, troops: 55, hp: 3, atk: 2.2, name: "곰 무리" }],
+  // 호랑이 90 + 곰 105: 영주 Lv.2 + 부대 2기(80명) 0/6, 영주 Lv.3 + 부대 3기(80명) 6/6.
+  3: [
+    { look: 3, kind: KIND_CAVALRY, troops: 90, hp: 2.2, atk: 2, name: "호랑이 무리" },
+    { look: 2, kind: KIND_INFANTRY, troops: 105, hp: 3, atk: 2.2, name: "곰 무리" },
+  ],
+};
+
+export function outlawTroops(tier: 1 | 2 | 3): number {
+  return OUTLAW_PACKS[tier].reduce((s, p) => s + p.troops, 0);
+}
+
+export function outlawArmy(tier: 1 | 2 | 3, scale: number): BuiltArmy {
+  const squads: MassSquadSpec[] = OUTLAW_PACKS[tier].map((p, i) => ({
+    kind: p.kind,
+    look: p.look,
+    n: Math.max(1, Math.round(p.troops / scale)),
+    hp: p.hp,
+    atk: p.atk,
+    name: p.name,
+    lead: i === 0,
+  }));
+  return {
+    army: { squads, formation: aiFormation(squads) },
+    sources: squads.map(() => ({ commanderId: null, troopKind: null, troops: 0 })),
+  };
+}
+
+// ── 성 ───────────────────────────────────────────────────────────────────
+
+/** 주인 없는 성 수비대 (성급별) */
+export function garrisonCommanders(kind: "lord" | "noble"): ArmyCommander[] {
+  const troops = (infantry: number, archer: number, cavalry: number, mage: number): TroopCounts => ({ infantry, archer, cavalry, mage });
+  return kind === "noble"
+    ? [{ commanderId: null, name: "성 수비대", kind: "infantry", level: 2, troops: troops(70, 50, 20, 0), mult: null }]
+    : [{ commanderId: null, name: "성주 대리", kind: "lord", level: 3, troops: troops(120, 90, 30, 20), mult: null }];
+}
+
+/** 지킬 지휘관이 없는 성: 성 의용군 */
+export function militiaCommanders(): ArmyCommander[] {
+  return [{ commanderId: null, name: "성 의용군", kind: "infantry", level: 1, troops: { infantry: 40, archer: 30, cavalry: 0, mage: 0 }, mult: null }];
+}
+
+export function wallSpec(level: number): MassWallSpec {
+  const lv = Math.max(0, Math.floor(level));
+  return { level: lv, segmentHp: 500 + lv * 180, gateHp: 350 + lv * 120 };
+}
+
+/** 성에 쓸 성벽 단계: 영주 본거지는 성벽 건물 레벨, 그 밖은 성급별 기본값 */
+export function castleWallLevel(castleKind: "lord" | "noble", homeWallLevel: number | null): number {
+  if (homeWallLevel !== null) return Math.max(1, homeWallLevel);
+  return castleKind === "lord" ? 4 : 2;
+}
+
+// ── 예상 승률 ─────────────────────────────────────────────────────────────
+
+const RATE: Readonly<Record<MassKind, number>> = { 0: 1, 1: 0.9, 2: 1.1, 3: 1.6 };
+
+/** 란체스터 제곱 법칙으로 본 대략의 전투력 (상성 반영) */
+function power(own: MassSquadSpec[], foe: MassSquadSpec[]): number {
+  const foeTotal = foe.reduce((s, q) => s + q.n, 0) || 1;
+  let sum = 0;
+  for (const q of own) {
+    const counter = foe.reduce((s, f) => s + counterMult(q.kind, f.kind) * f.n, 0) / foeTotal;
+    sum += q.n * Math.sqrt(STATS[q.kind].hp * q.hp * STATS[q.kind].dmg * q.atk * RATE[q.kind] * counter);
+  }
+  return sum * sum;
+}
+
+/** 예상 승률 (%) — 명령 없이 자동으로 싸울 때의 대략값 */
+export function estimateMassWinRate(mine: MassSquadSpec[], enemy: MassSquadSpec[]): number | null {
+  if (!mine.length) return null;
+  if (!enemy.length) return 100;
+  const a = power(mine, enemy), b = power(enemy, mine);
+  const ratio = b / (a || 1);
+  return Math.max(1, Math.min(99, Math.round(100 / (1 + Math.pow(ratio, 2.5)))));
+}

@@ -1,40 +1,24 @@
-// 오토배틀 서버 API 호출 (POST /api/auto-battle/start).
+// 대규모 전투 시작 (POST /api/auto-battle/start) → /battle/<id> 로 간다.
 
-import type { AutoFormation, AutoSkillEvent, AutoTickEvent, AutoUnitKind } from "@/lib/auto-battle";
-import { battleErrorMessage } from "@/components/battle/battle-api";
+const ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  not_found: "대상을 찾을 수 없습니다. 이미 사라졌을 수 있습니다.",
+  too_far: "너무 멉니다. 대상에게 더 가까이 가세요.",
+  commander_unavailable: "이 지휘관은 지금 출전할 수 없습니다.",
+  injured: "부상 중인 지휘관입니다. 회복한 뒤 출전하세요.",
+  battle_active: "이미 진행 중인 전투가 있습니다.",
+  outlaw_busy: "다른 영주가 이 무법자와 싸우고 있습니다.",
+  target_injured: "상대가 부상 중이라 공격할 수 없습니다.",
+  target_unavailable: "지금은 이 상대를 공격할 수 없습니다 (성에 주둔 중이거나 위치 확인 불가).",
+  location_stale: "위치 확인 중입니다. 잠시 뒤 다시 시도하세요.",
+  invalid: "잘못된 요청입니다.",
+  battle_failed: "전투 처리 중 오류가 발생했습니다.",
+  login: "로그인이 필요합니다.",
+  network: "서버에 연결할 수 없습니다. 연결을 확인하세요.",
+};
 
-export interface AutoBattleProgress {
-  id: string;
-  xpBefore: number;
-  xpAfter: number;
-  levelBefore: number;
-  levelAfter: number;
-  wins: number;
-  battles: number;
-}
-
-export interface AutoBattleStartResult {
-  victory: boolean;
-  winner: 0 | 1 | "draw";
-  progress: AutoBattleProgress[];
-  injuredUntil: number | null;
-  events: AutoTickEvent[];
-  /** 스킬 발동 기록 (구버전 응답엔 없을 수 있음) */
-  skills?: AutoSkillEvent[];
-  attacker: AutoFormation;
-  skillTick: number;
-  skillKind: AutoUnitKind;
-  defender: AutoFormation;
-  defenderName: string;
-  defenderTier: number | null;
-  defenderSkill: { tick: number; kind: AutoUnitKind } | null;
-  siege: { gauge: number; conquered: boolean; prevOwner?: string | null } | null;
-  influence: number;
-  battleId: string;
-  seed: number;
-  reinforced: Array<{ lenderUserId: string; unitId: string }>;
-  /** 이번 전투에서 잃은 내 병력 수 */
-  troopsLost?: number;
+/** 오류 코드 → 한국어 안내 */
+export function battleErrorMessage(code: string, fallback?: string): string {
+  return ERROR_MESSAGES[code] ?? fallback ?? "오류가 발생했습니다.";
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -57,7 +41,7 @@ export async function startFieldBattle(req: {
       credentials: "include",
       cache: "no-store",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...req, mode: "atb" }),
+      body: JSON.stringify(req),
     });
   } catch {
     return { ok: false, code: "network", message: battleErrorMessage("network") };

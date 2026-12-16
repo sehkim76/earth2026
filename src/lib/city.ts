@@ -212,6 +212,20 @@ export function armyStats(
   return { hp: Math.max(floor, Math.round(hp * scale)), atk: Math.max(floor, Math.round(atk * scale)) };
 }
 
+export type TroopMultipliers = Record<TroopKind, { hp: number; atk: number }>;
+
+/** 병종별 병사 한 명의 체력·공격력 배수 (훈련 건물·본관·제철소·연구). 대규모 전투가 쓴다. */
+export function troopMultipliers(tech?: { drill?: number; armor?: number }, buildings?: BonusBuildings): TroopMultipliers {
+  const hpAll = 1 + ((tech?.armor ?? 0) * TECH_BY_KEY.armor.perLevel) / 100 + (Math.max(0, (buildings?.keep ?? 1) - 1) * KEEP_HP_PCT) / 100;
+  const atkAll = 1 + ((tech?.drill ?? 0) * TECH_BY_KEY.drill.perLevel) / 100 + ((buildings?.forge ?? 0) * FORGE_ATK_PCT) / 100;
+  const out = {} as TroopMultipliers;
+  for (const k of TROOP_KINDS) {
+    const kindMult = 1 + ((buildings?.[TROOP_BUILDING[k]] ?? 0) * TROOP_BUILDING_PCT) / 100;
+    out[k] = { hp: Math.round(kindMult * hpAll * 100) / 100, atk: Math.round(kindMult * atkAll * 100) / 100 };
+  }
+  return out;
+}
+
 /** 성벽: 본거지 수비 지휘관 한 칸에 더하는 체력·공격력 */
 export function wallDefense(wallLevel: number): { hp: number; atk: number } {
   const lv = Math.max(0, Math.floor(wallLevel));

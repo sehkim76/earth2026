@@ -1,0 +1,751 @@
+// 대규모 전투 3D 무대 (three.js). 시뮬레이션 상태를 그리기만 한다 — 계산은 sim.ts.
+// - 진영·병종·겉모습별 몸통·팔 인스턴스 메시 (그리기 호출 수십 번으로 병사 수천 명)
+// - 고정 간격 계산 사이를 보간해서 그린다 (snapshot → render(alpha))
+// - 카메라: 끌어서 이동·핀치/휠 확대, 싸움 따라가기, 병사 시점(어깨 너머 3인칭)
+// - 부대 이름표(HTML)는 깃발 위에 띄운다. 땅을 누르면 onGroundTap.
+
+import * as T from "three";
+import {
+  buildArrow,
+  buildBanner,
+  buildDust,
+  buildGate,
+  buildHouse,
+  buildMassBeast,
+  buildMassSoldier,
+  buildRidge,
+  buildRubble,
+  buildStone,
+  buildWallSegment,
+} from "@/components/battle/mass/mass-models";
+import {
+  DEATH_SECONDS,
+  DT,
+  KIND_ARCHER,
+  KIND_CAVALRY,
+  KIND_SIEGE,
+  onWall,
+  segmentCenter,
+  STATE_DYING,
+  STATE_FIGHT,
+  STATE_GONE,
+  WALL_WALK_Y,
+  type MassBattle,
+  type MassKind,
+} from "@/lib/mass-battle/sim";
+import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
+
+const SCALE: Readonly<Record<MassKind, number>> = { 0: 0.62, 1: 0.62, 2: 0.62, 3: 0.95 };
+
+interface Group {
+  body: T.InstancedMesh;
+  arm: T.InstancedMesh;
+  pivot: T.Vector3;
+  beast: boolean;
+}
+
+export interface StageOptions {
+  dpr: number;
+  onGroundTap?: (x: number, z: number) => void;
+  /** 병사 시점으로 보던 병사가 쓰러져 다른 병사로 바뀌었을 때 */
+  onPovChange?: (soldier: number) => void;
+}
+
+const lerpAngle = (a: number, b: number, t: number): number => {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+};
+
+export class MassStage {
+  private renderer: T.WebGLRenderer;
+  private scene = new T.Scene();
+  private camera: T.PerspectiveCamera;
+  private gradient: T.Texture;
+  private material: T.Material;
+  private groups: Group[] = [];
+  private groupOf = new Uint8Array(0);
+  private slotOf = new Uint32Array(0);
+  private shadows: T.InstancedMesh | null = null;
+  private banners: T.InstancedMesh[] = [];
+  private arrows: T.InstancedMesh;
+  private stones: T.InstancedMesh;
+  private dust: T.InstancedMesh;
+  private ring: T.Mesh;
+  private marker: T.Mesh;
+  private wallParts: Array<{ seg: number; standing: T.Object3D[]; rubble: T.Object3D }> = [];
+  private prevX = new Float32Array(0);
+  private prevZ = new Float32Array(0);
+  private prevYaw = new Float32Array(0);
+  private prevPhase = new Float32Array(0);
+  private labels: Array<HTMLElement | null> = [];
+  private selected: number | "all" | null = null;
+  private markerAt: { x: number; z: number } | null = null;
+  private pov = -1;
+  private povYaw = 0;
+  private povPos = new T.Vector3();
+  private focus = new T.Vector3();
+  private followTo = new T.Vector3();
+  private distance = 95;
+  private camYaw = 0.45;
+  private readonly pitch = 0.72;
+  private follow = true;
+  private pointers = new Map<number, { x: number; y: number; sx: number; sy: number; at: number }>();
+  private pinch = 0;
+  private lastFrame = 0;
+  private disposed = false;
+  private readonly host: HTMLElement;
+  private readonly opts: StageOptions;
+  battle: MassBattle;
+
+  constructor(host: HTMLElement, battle: MassBattle, opts: StageOptions) {
+    this.host = host;
+    this.opts = opts;
+    this.battle = battle;
+    const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, opts.dpr));
+    renderer.setSize(host.clientWidth, host.clientHeight);
+    renderer.outputColorSpace = T.SRGBColorSpace;
+    host.appendChild(renderer.domElement);
+    this.renderer = renderer;
+
+    const scene = this.scene;
+    scene.background = new T.Color(0xbfd8e6);
+    scene.fog = new T.Fog(0xbfd8e6, 150, 280);
+    this.camera = new T.PerspectiveCamera(38, host.clientWidth / Math.max(1, host.clientHeight), 0.3, 700);
+    this.gradient = createToonGradient();
+    scene.add(new T.HemisphereLight(0xeaf4ff, 0x5d6b3c, 1.6));
+    const sun = new T.DirectionalLight(0xfff1d6, 2.2);
+    sun.position.set(-40, 80, 30);
+    scene.add(sun);
+    this.material = toonMaterial({ vertexColors: true, gradientMap: this.gradient });
+
+    const ground = new T.Mesh(new T.PlaneGeometry(800, 800), toonMaterial({ color: 0x86a95c, gradientMap: this.gradient }));
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+    this.buildScenery();
+
+    const make = (geo: T.BufferGeometry, max: number): T.InstancedMesh => {
+      const m = new T.InstancedMesh(geo, this.material, max);
+      m.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      m.frustumCulled = false;
+      m.count = 0;
+      scene.add(m);
+      return m;
+    };
+    this.arrows = make(buildArrow(), 2048);
+    this.stones = make(buildStone(), 256);
+    this.dust = make(buildDust(), 64);
+
+    const ringGeo = new T.RingGeometry(0.92, 1, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    this.ring = new T.Mesh(ringGeo, new T.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.ring.position.y = 0.06;
+    this.ring.visible = false;
+    scene.add(this.ring);
+    const markGeo = new T.RingGeometry(0.6, 1.1, 24);
+    markGeo.rotateX(-Math.PI / 2);
+    this.marker = new T.Mesh(markGeo, new T.MeshBasicMaterial({ color: 0x9ee6ff, transparent: true, opacity: 0.9, depthWrite: false }));
+    this.marker.position.y = 0.07;
+    this.marker.visible = false;
+    scene.add(this.marker);
+
+    this.setBattle(battle);
+    this.overview();
+    this.bindInput();
+  }
+
+  /** 같은 명세의 새 전투로 바꾼다 (진형 바꾸기). 병사 수·병종이 다르면 메시도 다시 만든다. */
+  setBattle(b: MassBattle): void {
+    const sameShape =
+      this.battle.count === b.count && this.groups.length > 0 && this.battle.kind.every((k, i) => k === b.kind[i] && this.battle.side[i] === b.side[i] && this.battle.look[i] === b.look[i]);
+    this.battle = b;
+    if (!sameShape) this.buildSoldiers();
+    if (b.wall && !this.wallParts.length) this.buildWalls();
+    this.prevX = new Float32Array(b.x);
+    this.prevZ = new Float32Array(b.z);
+    this.prevYaw = new Float32Array(b.yaw);
+    this.prevPhase = new Float32Array(b.phase);
+  }
+
+  private buildSoldiers(): void {
+    const b = this.battle;
+    for (const g of this.groups) {
+      this.scene.remove(g.body, g.arm);
+      g.body.geometry.dispose();
+      g.arm.geometry.dispose();
+    }
+    for (const m of this.banners) {
+      this.scene.remove(m);
+      m.geometry.dispose();
+    }
+    if (this.shadows) {
+      this.scene.remove(this.shadows);
+      this.shadows.geometry.dispose();
+    }
+    this.groups = [];
+    this.groupOf = new Uint8Array(b.count);
+    this.slotOf = new Uint32Array(b.count);
+    const keys = new Map<string, number[]>();
+    for (let i = 0; i < b.count; i += 1) {
+      const key = `${b.side[i]}:${b.kind[i]}:${b.look[i]}`;
+      const list = keys.get(key) ?? [];
+      list.push(i);
+      keys.set(key, list);
+    }
+    for (const [key, members] of keys) {
+      const [side, kind, look] = key.split(":").map(Number) as [number, MassKind, number];
+      const mesh = look ? buildMassBeast(look as 1 | 2 | 3) : buildMassSoldier(kind, side === 1);
+      const body = new T.InstancedMesh(mesh.body, this.material, members.length);
+      const arm = new T.InstancedMesh(mesh.arm, this.material, members.length);
+      for (const m of [body, arm]) {
+        m.instanceMatrix.setUsage(T.DynamicDrawUsage);
+        m.frustumCulled = false;
+        this.scene.add(m);
+      }
+      members.forEach((i, k) => {
+        this.groupOf[i] = this.groups.length;
+        this.slotOf[i] = k;
+      });
+      this.groups.push({ body, arm, pivot: mesh.armPivot, beast: look !== 0 });
+    }
+    const shadowGeo = new T.CircleGeometry(0.55, 8);
+    shadowGeo.rotateX(-Math.PI / 2);
+    this.shadows = new T.InstancedMesh(
+      shadowGeo,
+      new T.MeshBasicMaterial({ color: 0x223018, transparent: true, opacity: 0.28, depthWrite: false }),
+      Math.max(1, b.count),
+    );
+    this.shadows.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    this.shadows.frustumCulled = false;
+    this.shadows.position.y = 0.02;
+    this.scene.add(this.shadows);
+    // 깃발: 진영별 보통·선두 두 종류
+    for (const enemy of [false, true]) {
+      for (const lead of [false, true]) {
+        const m = new T.InstancedMesh(buildBanner(enemy, lead), this.material, Math.max(1, b.squads.length));
+        m.instanceMatrix.setUsage(T.DynamicDrawUsage);
+        m.frustumCulled = false;
+        m.count = 0;
+        m.userData = { enemy, lead };
+        this.scene.add(m);
+        this.banners.push(m);
+      }
+    }
+  }
+
+  private buildScenery(): void {
+    // 가장자리 나무 (한 번에 그림)
+    const treeGeo = new T.ConeGeometry(2.4, 6, 6);
+    treeGeo.translate(0, 4, 0);
+    const trees = new T.InstancedMesh(treeGeo, toonMaterial({ color: 0x3f7a4a, gradientMap: this.gradient }), 160);
+    const tm = new T.Matrix4();
+    for (let i = 0; i < 160; i += 1) {
+      const a = (i / 160) * Math.PI * 2;
+      const r = 135 + ((i * 37) % 40);
+      const s = 0.8 + ((i * 13) % 7) / 10;
+      tm.makeScale(s, s, s).setPosition(Math.cos(a) * r * 1.2, 0, Math.sin(a) * r);
+      trees.setMatrixAt(i, tm);
+    }
+    this.scene.add(trees);
+  }
+
+  private buildWalls(): void {
+    const w = this.battle.wall;
+    if (!w) return;
+    const seg = buildWallSegment(w.segW, w.height);
+    const gate = buildGate(w.segW, w.height);
+    const rubble = buildRubble(w.segW);
+    for (let k = 0; k < w.hp.length; k += 1) {
+      const x = segmentCenter(w, k);
+      const standing: T.Object3D[] = [];
+      if (k === w.gate) {
+        const frame = new T.Mesh(gate.frame, this.material);
+        frame.position.set(x, 0, w.z);
+        this.scene.add(frame);
+        const door = new T.Mesh(gate.door, this.material);
+        door.position.set(x, 0, w.z);
+        this.scene.add(door);
+        standing.push(door);
+      } else {
+        const m = new T.Mesh(seg, this.material);
+        m.position.set(x, 0, w.z);
+        this.scene.add(m);
+        standing.push(m);
+      }
+      const r = new T.Mesh(rubble, this.material);
+      r.position.set(x, 0, w.z);
+      r.visible = false;
+      this.scene.add(r);
+      this.wallParts.push({ seg: k, standing, rubble: r });
+    }
+    // 성벽 양 끝 바위 능선, 성 안 집들
+    const ridge = buildRidge();
+    for (const side of [-1, 1]) {
+      for (let z = -110; z <= 90; z += 9) {
+        const m = new T.Mesh(ridge, this.material);
+        m.position.set(side * (w.half + 4 + ((z * 7) % 3)), 0, z);
+        m.scale.setScalar(0.9 + ((z * 13) % 5) / 10);
+        this.scene.add(m);
+      }
+    }
+    const tiled = buildHouse(true), straw = buildHouse(false);
+    for (let k = 0; k < 10; k += 1) {
+      const m = new T.Mesh(k % 3 ? straw : tiled, this.material);
+      m.position.set(-40 + k * 9 + ((k * 17) % 5), 0, w.z - 62 - ((k * 23) % 14));
+      m.rotation.y = ((k * 31) % 7) / 10;
+      this.scene.add(m);
+    }
+  }
+
+  // ── 카메라 ─────────────────────────────────────────────────────────────
+
+  /** 양 진영이 다 보이게 */
+  overview(): void {
+    const w = this.battle.wall;
+    this.focus.set(0, 0, w ? w.z + 18 : 0);
+    this.distance = w ? 105 : 95;
+    this.camYaw = 0.45;
+    this.follow = false;
+    this.placeCamera();
+  }
+
+  followFight(): void {
+    this.follow = true;
+    this.distance = Math.min(this.distance, 70);
+  }
+
+  setPov(soldier: number): void {
+    const was = this.pov;
+    this.pov = soldier;
+    if (soldier >= 0) {
+      this.povYaw = this.battle.yaw[soldier] ?? 0;
+      this.povPos.set(this.battle.x[soldier] ?? 0, 3, this.battle.z[soldier] ?? 0);
+      this.camera.fov = 62;
+    } else {
+      this.camera.fov = 38;
+      if (was >= 0) this.focus.set(this.battle.x[was] ?? 0, 0, this.battle.z[was] ?? 0);
+      this.distance = Math.min(this.distance, 60);
+    }
+    this.camera.updateProjectionMatrix();
+    this.placeCamera();
+  }
+
+  getPov(): number {
+    return this.pov;
+  }
+
+  private placeCamera(): void {
+    const c = this.camera;
+    c.position.set(
+      this.focus.x + Math.sin(this.camYaw) * Math.cos(this.pitch) * this.distance,
+      this.focus.y + Math.sin(this.pitch) * this.distance,
+      this.focus.z + Math.cos(this.camYaw) * Math.cos(this.pitch) * this.distance,
+    );
+    c.lookAt(this.focus);
+  }
+
+  private bindInput(): void {
+    const canvas = this.renderer.domElement;
+    canvas.style.touchAction = "none";
+    canvas.addEventListener("pointerdown", this.onDown);
+    canvas.addEventListener("pointermove", this.onMove);
+    canvas.addEventListener("pointerup", this.onUp);
+    canvas.addEventListener("pointercancel", this.onUp);
+    canvas.addEventListener("wheel", this.onWheel, { passive: false });
+    window.addEventListener("resize", this.onResize);
+  }
+
+  private onDown = (e: PointerEvent): void => {
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, at: performance.now() });
+    this.renderer.domElement.setPointerCapture(e.pointerId);
+  };
+
+  private onMove = (e: PointerEvent): void => {
+    const prev = this.pointers.get(e.pointerId);
+    if (!prev) return;
+    if (this.pointers.size === 2) {
+      this.pointers.set(e.pointerId, { ...prev, x: e.clientX, y: e.clientY });
+      const [a, b] = [...this.pointers.values()];
+      const d = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+      if (this.pinch && this.pov < 0) this.distance = Math.min(260, Math.max(14, this.distance * (this.pinch / d)));
+      this.pinch = d;
+      this.placeCamera();
+      return;
+    }
+    const dx0 = e.clientX - prev.x, dy0 = e.clientY - prev.y;
+    this.pointers.set(e.pointerId, { ...prev, x: e.clientX, y: e.clientY });
+    if (this.pov >= 0) {
+      // 병사 시점: 좌우로 끌면 둘러본다
+      this.povYaw -= dx0 * 0.006;
+      return;
+    }
+    if (Math.hypot(e.clientX - prev.sx, e.clientY - prev.sy) < 6) return;
+    this.follow = false;
+    const k = this.distance / this.host.clientHeight;
+    const dx = dx0 * k, dy = dy0 * k;
+    this.focus.x -= dx * Math.cos(this.camYaw) + dy * Math.sin(this.camYaw) * 1.4;
+    this.focus.z -= -dx * Math.sin(this.camYaw) + dy * Math.cos(this.camYaw) * 1.4;
+    this.placeCamera();
+  };
+
+  private onUp = (e: PointerEvent): void => {
+    const p = this.pointers.get(e.pointerId);
+    const single = this.pointers.size === 1;
+    this.pointers.delete(e.pointerId);
+    this.pinch = 0;
+    if (!p || !single || e.type === "pointercancel") return;
+    const moved = Math.hypot(e.clientX - p.sx, e.clientY - p.sy);
+    if (moved > 8 || performance.now() - p.at > 450 || this.pov >= 0) return;
+    const hit = this.groundAt(e.clientX, e.clientY);
+    if (hit) this.opts.onGroundTap?.(hit.x, hit.z);
+  };
+
+  private onWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    if (this.pov >= 0) return;
+    this.distance = Math.min(260, Math.max(14, this.distance * Math.exp(e.deltaY * 0.001)));
+    this.placeCamera();
+  };
+
+  private onResize = (): void => {
+    const el = this.host;
+    this.renderer.setSize(el.clientWidth, el.clientHeight);
+    this.camera.aspect = el.clientWidth / Math.max(1, el.clientHeight);
+    this.camera.updateProjectionMatrix();
+  };
+
+  private groundAt(clientX: number, clientY: number): { x: number; z: number } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new T.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    const ray = new T.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const hit = new T.Vector3();
+    return ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), hit) ? { x: hit.x, z: hit.z } : null;
+  }
+
+  // ── 표시 ───────────────────────────────────────────────────────────────
+
+  setLabels(els: Array<HTMLElement | null>): void {
+    this.labels = els;
+  }
+
+  setSelected(sel: number | "all" | null): void {
+    this.selected = sel;
+  }
+
+  setMarker(at: { x: number; z: number } | null): void {
+    this.markerAt = at;
+  }
+
+  /** 다음 계산 전에 지금 위치를 보간 시작점으로 둔다 */
+  snapshot(): void {
+    const b = this.battle;
+    this.prevX.set(b.x);
+    this.prevZ.set(b.z);
+    this.prevYaw.set(b.yaw);
+    this.prevPhase.set(b.phase);
+  }
+
+  /** 보던 병사가 쓰러지면 같은 부대(없으면 같은 편)의 다른 병사로 */
+  private keepPov(): void {
+    const b = this.battle;
+    const i = this.pov;
+    if (i < 0 || b.state[i]! < STATE_DYING) return;
+    const own = b.squads[b.squad[i]!]!;
+    let next = own.members.find((m) => b.state[m]! < STATE_DYING) ?? -1;
+    if (next < 0) {
+      for (let j = 0; j < b.count; j += 1) {
+        if (b.side[j] === b.side[i] && b.state[j]! < STATE_DYING) { next = j; break; }
+      }
+    }
+    if (next >= 0 && b.deathT[i]! > 1.2) {
+      this.pov = next;
+      this.opts.onPovChange?.(next);
+    }
+  }
+
+  render(alpha: number): void {
+    if (this.disposed) return;
+    const now = performance.now();
+    const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0.016;
+    this.lastFrame = now;
+    const b = this.battle;
+    const a = Math.max(0, Math.min(1, alpha));
+    const live = b.winner === null;
+    const extra = live ? a * DT : 0;
+    const px = (i: number): number => this.prevX[i]! + (b.x[i]! - this.prevX[i]!) * a;
+    const pz = (i: number): number => this.prevZ[i]! + (b.z[i]! - this.prevZ[i]!) * a;
+
+    // 카메라
+    if (this.pov >= 0) {
+      this.keepPov();
+      const i = this.pov;
+      const x = px(i), z = pz(i);
+      const want = lerpAngle(this.prevYaw[i]!, b.yaw[i]!, a);
+      if (this.pointers.size === 0) this.povYaw = lerpAngle(this.povYaw, want, Math.min(1, dt * 2.5));
+      const fx = Math.sin(this.povYaw), fz = Math.cos(this.povYaw);
+      const kind = b.kind[i]!;
+      const lift = (onWall(b, i) ? WALL_WALK_Y : 0) + (kind === KIND_CAVALRY ? 0.8 : 0);
+      // 어깨 너머: 병사 바로 뒤 위에서 앞을 내려다본다 (옆 줄 병사 머리에 가리지 않게 조금 높게)
+      const eye = new T.Vector3(x - fx * 2.6, 3.1 + lift, z - fz * 2.6);
+      this.povPos.lerp(eye, Math.min(1, dt * 6));
+      this.camera.position.copy(this.povPos);
+      this.camera.lookAt(x + fx * 14, 0.6 + lift * 0.8, z + fz * 14);
+    } else if (this.follow && live) {
+      if ((b.tick & 7) === 1) {
+        // 지금 보는 곳에서 가장 가까운 근접전을 따라간다 (여러 싸움터의 평균은 빈 땅이 된다)
+        let best = -1, bestD = Infinity;
+        for (let i = 0; i < b.count; i += 1) {
+          if (b.state[i] !== STATE_FIGHT || b.kind[i] === KIND_ARCHER || b.kind[i] === KIND_SIEGE) continue;
+          const d = Math.hypot(b.x[i]! - this.focus.x, b.z[i]! - this.focus.z);
+          if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best >= 0) this.followTo.set(b.x[best]!, 0, b.z[best]!);
+        else {
+          const own = b.squads.filter((s) => s.side === 0 && s.alive > 0);
+          if (own.length) this.followTo.set(own.reduce((s, q) => s + q.ax, 0) / own.length, 0, own.reduce((s, q) => s + q.az, 0) / own.length - 12);
+        }
+      }
+      this.focus.lerp(this.followTo, Math.min(1, dt * 0.8));
+      this.placeCamera();
+    }
+
+    this.drawSoldiers(a, extra, px, pz);
+    this.drawBanners(px, pz);
+    this.drawProjectiles(extra);
+    this.drawWalls();
+    this.drawSelection();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private drawSoldiers(a: number, extra: number, px: (i: number) => number, pz: (i: number) => number): void {
+    const b = this.battle;
+    const shadowArr = this.shadows!.instanceMatrix.array;
+    for (let i = 0; i < b.count; i += 1) {
+      const g = this.groups[this.groupOf[i]!]!;
+      const o = this.slotOf[i]! * 16;
+      const bodyArr = g.body.instanceMatrix.array, armArr = g.arm.instanceMatrix.array;
+      const st = b.state[i]!;
+      if (st === STATE_GONE) {
+        bodyArr.fill(0, o, o + 16);
+        armArr.fill(0, o, o + 16);
+        shadowArr.fill(0, i * 16, i * 16 + 16);
+        continue;
+      }
+      const kind = b.kind[i]! as MassKind;
+      const x = px(i), z = pz(i);
+      const yawA = lerpAngle(this.prevYaw[i]!, b.yaw[i]!, a);
+      const ph = this.prevPhase[i]! + (b.phase[i]! - this.prevPhase[i]!) * a;
+      const sw = b.swing[i]! + extra;
+      const scale = SCALE[kind];
+      let y = onWall(b, i) ? WALL_WALK_Y : 0;
+      let pitchA = 0, swing = 0;
+      if (st === STATE_DYING) {
+        const d = b.deathT[i]! + extra;
+        pitchA = -Math.min(1, d / 0.35) * (g.beast ? 0.2 : kind === KIND_CAVALRY ? 0.5 : kind === KIND_SIEGE ? 0.25 : 1.45);
+        y -= Math.max(0, d - (DEATH_SECONDS - 1)) * 0.9;
+        if (kind === KIND_SIEGE) swing = -0.55;
+        if (g.beast) swing = 0.4;
+      } else if (g.beast) {
+        y += Math.abs(Math.sin(ph)) * 0.1;
+        swing = sw < 0.45 ? 0.55 * Math.sin((sw / 0.45) * Math.PI) : Math.sin(ph) * 0.08;
+      } else if (kind === KIND_SIEGE) {
+        // 던지는 팔: 쉬면 바구니가 뒤로 내려가 있고, 쏘면 앞으로 넘겼다가 천천히 다시 당긴다
+        swing = sw < 0.28 ? -0.55 + 2.6 * Math.sin(((sw / 0.28) * Math.PI) / 2) : sw < 4.5 ? 2.05 - 2.6 * Math.min(1, (sw - 0.28) / 4) : -0.55;
+        y += Math.abs(Math.sin(ph)) * 0.03;
+      } else {
+        y += Math.abs(Math.sin(ph)) * (kind === KIND_CAVALRY ? 0.18 : 0.12);
+        if (st === STATE_FIGHT && kind === KIND_ARCHER) {
+          swing = -1.35 + (sw < 0.25 ? Math.sin((sw / 0.25) * Math.PI) * 0.35 : 0);
+        } else if (sw < 0.45) {
+          // 내려치기: 뒤로 들었다가 앞으로
+          const p = sw / 0.45;
+          swing = p < 0.35 ? -1.9 * (p / 0.35) : -1.9 + 3.0 * ((p - 0.35) / 0.65);
+          pitchA = 0.18 * Math.sin(p * Math.PI);
+        } else {
+          swing = Math.sin(ph) * 0.35;
+        }
+      }
+      writeMatrix(bodyArr, o, x, y, z, yawA, pitchA, scale);
+      // 팔: 몸통 회전을 거친 회전축 위치 + 몸통 기울기에 휘두르기를 더한 회전
+      const p = g.pivot;
+      const cy = Math.cos(yawA), sy = Math.sin(yawA), cx = Math.cos(pitchA), sx = Math.sin(pitchA);
+      const py = p.y * cx - p.z * sx, pz0 = p.y * sx + p.z * cx;
+      writeMatrix(
+        armArr,
+        o,
+        x + (p.x * cy + pz0 * sy) * scale,
+        y + py * scale,
+        z + (-p.x * sy + pz0 * cy) * scale,
+        yawA,
+        pitchA + swing,
+        scale,
+      );
+      writeMatrix(shadowArr, i * 16, x, y, z, 0, 0, kind === KIND_CAVALRY || g.beast ? 1.6 : kind === KIND_SIEGE ? 2.8 : 1);
+    }
+    for (const g of this.groups) {
+      g.body.instanceMatrix.needsUpdate = true;
+      g.arm.instanceMatrix.needsUpdate = true;
+    }
+    this.shadows!.instanceMatrix.needsUpdate = true;
+  }
+
+  private leaderOf(si: number): number {
+    const b = this.battle;
+    const s = b.squads[si]!;
+    for (const m of s.members) if (b.state[m]! < STATE_DYING) return m;
+    return -1;
+  }
+
+  private drawBanners(px: (i: number) => number, pz: (i: number) => number): void {
+    const b = this.battle;
+    const counts = this.banners.map(() => 0);
+    const v = new T.Vector3();
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    b.squads.forEach((s, si) => {
+      const label = this.labels[si];
+      const lead = this.leaderOf(si);
+      if (lead < 0 || s.alive <= 0) {
+        if (label) label.style.display = "none";
+        return;
+      }
+      const x = px(lead), z = pz(lead);
+      const y = onWall(b, lead) ? WALL_WALK_Y : 0;
+      const k = (s.side === 1 ? 2 : 0) + (s.lead ? 1 : 0);
+      const mesh = this.banners[k]!;
+      const n = counts[k]!;
+      writeMatrix(mesh.instanceMatrix.array, n * 16, x + 0.35, y, z, this.battle.yaw[lead]!, 0, s.kind === KIND_CAVALRY ? 1.15 : 1);
+      counts[k] = n + 1;
+      if (label) {
+        v.set(x, y + 4.6 + (s.kind === KIND_CAVALRY ? 0.8 : 0), z).project(this.camera);
+        if (v.z > 1 || v.x < -1.2 || v.x > 1.2 || v.y < -1.2 || v.y > 1.2) {
+          label.style.display = "none";
+        } else {
+          label.style.display = "";
+          label.style.transform = `translate3d(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px, 0) translate(-50%, -100%)`;
+        }
+      }
+    });
+    this.banners.forEach((m, k) => {
+      m.count = counts[k]!;
+      m.instanceMatrix.needsUpdate = true;
+    });
+  }
+
+  private drawProjectiles(extra: number): void {
+    const b = this.battle;
+    const arrowArr = this.arrows.instanceMatrix.array;
+    let n = 0;
+    for (const ar of b.arrows) {
+      const t = ar.t + extra;
+      if (!ar.active || t < 0 || n >= 2048) continue;
+      const p = Math.min(1, t / ar.duration);
+      const dist = Math.hypot(ar.toX - ar.fromX, ar.toZ - ar.fromZ);
+      const arc = dist * 0.22;
+      const x = ar.fromX + (ar.toX - ar.fromX) * p;
+      const z = ar.fromZ + (ar.toZ - ar.fromZ) * p;
+      // 손 높이(1.1)에서 떠서 과녁 몸통 높이(0.6)로 떨어진다
+      const y = 1.1 - 0.5 * p + arc * 4 * p * (1 - p);
+      const vy = -0.5 + arc * 4 * (1 - 2 * p);
+      writeMatrix(arrowArr, n * 16, x, y, z, Math.atan2(ar.toX - ar.fromX, ar.toZ - ar.fromZ), -Math.atan2(vy, dist), 1.35);
+      n += 1;
+    }
+    this.arrows.count = n;
+    this.arrows.instanceMatrix.needsUpdate = true;
+
+    const stoneArr = this.stones.instanceMatrix.array;
+    n = 0;
+    for (const st of b.stones) {
+      const t = st.t + extra;
+      if (!st.active || t < 0 || n >= 256) continue;
+      const p = Math.min(1, t / st.duration);
+      const dist = Math.hypot(st.toX - st.fromX, st.toZ - st.fromZ);
+      // 팔이 정점에 오른 바구니 높이(약 3.6)에서 떠나 높게 날아 땅에 떨어진다
+      const x = st.fromX + (st.toX - st.fromX) * p;
+      const z = st.fromZ + (st.toZ - st.fromZ) * p;
+      const y = 3.6 - 3.3 * p + dist * 0.3 * 4 * p * (1 - p);
+      writeMatrix(stoneArr, n * 16, x, y, z, p * 9, p * 7, 0.85);
+      n += 1;
+    }
+    this.stones.count = n;
+    this.stones.instanceMatrix.needsUpdate = true;
+
+    const dustArr = this.dust.instanceMatrix.array;
+    n = 0;
+    for (const im of b.impacts) {
+      const age = b.time + extra - im.at;
+      if (age > 1.1 || n >= 64) continue;
+      const grow = (im.wall ? 1.3 : 0.8) + Math.min(1, age / 0.25) * 1.6;
+      const fade = age < 0.6 ? 1 : 1 - (age - 0.6) / 0.5;
+      writeMatrix(dustArr, n * 16, im.x, (im.wall ? 1.6 : -0.2) + age * 0.5, im.z, im.x, 0, grow * Math.max(0.05, fade));
+      n += 1;
+    }
+    this.dust.count = n;
+    this.dust.instanceMatrix.needsUpdate = true;
+  }
+
+  private drawWalls(): void {
+    const w = this.battle.wall;
+    if (!w) return;
+    for (const part of this.wallParts) {
+      const up = w.hp[part.seg]! > 0;
+      for (const o of part.standing) o.visible = up;
+      part.rubble.visible = !up;
+    }
+  }
+
+  private drawSelection(): void {
+    const b = this.battle;
+    const sel = typeof this.selected === "number" ? b.squads[this.selected] : undefined;
+    if (sel && sel.alive > 0 && this.pov < 0) {
+      this.ring.visible = true;
+      const r = 2 + Math.sqrt(sel.alive) * (sel.kind === KIND_SIEGE ? 2.2 : sel.kind === KIND_CAVALRY ? 0.95 : 0.7);
+      this.ring.position.set(sel.ax, 0.06, sel.az);
+      this.ring.scale.setScalar(r);
+    } else {
+      this.ring.visible = false;
+    }
+    if (this.markerAt && this.pov < 0) {
+      this.marker.visible = true;
+      this.marker.position.set(this.markerAt.x, 0.07, this.markerAt.z);
+      this.marker.scale.setScalar(1.4 + Math.sin(performance.now() / 180) * 0.25);
+    } else {
+      this.marker.visible = false;
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener("pointerdown", this.onDown);
+    canvas.removeEventListener("pointermove", this.onMove);
+    canvas.removeEventListener("pointerup", this.onUp);
+    canvas.removeEventListener("pointercancel", this.onUp);
+    canvas.removeEventListener("wheel", this.onWheel);
+    window.removeEventListener("resize", this.onResize);
+    const geos = new Set<T.BufferGeometry>();
+    const mats = new Set<T.Material>();
+    this.scene.traverse((o) => {
+      if (o instanceof T.Mesh) {
+        geos.add(o.geometry);
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => mats.add(m));
+      }
+    });
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    this.gradient.dispose();
+    this.renderer.dispose();
+    canvas.remove();
+  }
+}
+
+/** 인스턴스 행렬을 직접 쓴다 (Ry(yaw)·Rx(pitch)·균등 배율 + 위치) */
+function writeMatrix(arr: T.TypedArray, o: number, x: number, y: number, z: number, yawA: number, pitchA: number, s: number): void {
+  const cy = Math.cos(yawA), sy = Math.sin(yawA), cx = Math.cos(pitchA), sx = Math.sin(pitchA);
+  arr[o] = cy * s; arr[o + 1] = 0; arr[o + 2] = -sy * s; arr[o + 3] = 0;
+  arr[o + 4] = sy * sx * s; arr[o + 5] = cx * s; arr[o + 6] = cy * sx * s; arr[o + 7] = 0;
+  arr[o + 8] = sy * cx * s; arr[o + 9] = -sx * s; arr[o + 10] = cy * cx * s; arr[o + 11] = 0;
+  arr[o + 12] = x; arr[o + 13] = y; arr[o + 14] = z; arr[o + 15] = 1;
+}

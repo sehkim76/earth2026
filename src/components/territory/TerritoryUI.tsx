@@ -11,10 +11,10 @@ import { territoryOwnerColor } from "@/lib/territory-colors";
 import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
 import { CITY_EVENT, fetchCity, type CityHome, type CityViewData } from "@/components/city/city-client";
 import { CityView, type CityOffice } from "@/components/city/CityView";
-import type { BattleTargetRequest } from "@/components/battle/BattleHost";
+import type { BattleTargetRequest } from "@/components/territory/map-dialog";
 import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
-import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL, outlawFormation } from "@/lib/auto-battle";
+import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/lib/auto-battle-estimate";
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { unitTravelMs } from "@/lib/map-movement";
@@ -1015,13 +1015,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             name: c.name,
             level: c.level,
             troops: c.troops,
-            bonusHp: c.bonusHp,
-            bonusAtk: c.bonusAtk,
           }));
         const mine = recommendFormation(avail);
         const next = { 1: null, 2: null, 3: null } as Record<1 | 2 | 3, number | null>;
         for (const tier of [1, 2, 3] as const) {
-          next[tier] = estimateWinRate(mine, outlawFormation(tier, "무법자"), { runs: 80 });
+          next[tier] = estimateWinRate(mine, tier);
         }
         setOutlawWinRates(next);
       } catch {

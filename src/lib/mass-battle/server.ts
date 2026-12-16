@@ -1,0 +1,338 @@
+// 대규모 전투 서버 연결부 (서버 전용).
+//
+// 흐름: 시작(명세 저장) → 화면이 같은 시뮬레이션을 돌리며 명령을 기록 → 끝나면 진형·명령 기록을 보낸다
+// → 서버가 같은 명세·seed로 처음부터 다시 계산해 승패를 정하고 정산한다 (화면 결과는 믿지 않는다).
+// 기한(OUTLAW_HOLD_MS) 안에 결과를 보내지 않으면 명령 없이 자동으로 싸운 결과로 정산한다.
+
+import {
+  type ResolvedSlot,
+  settleAutoBattle,
+  settleDefenderLead,
+  settleReinforcement,
+} from "@/lib/auto-battle-server";
+import { BattleError, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
+import { emptyTroops, troopTotal, type TroopCounts } from "@/lib/city";
+import { applyTroopLossesInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
+import { LOSS_SHARE, type SquadSource } from "@/lib/mass-battle/armies";
+import {
+  FORMATION_KEYS,
+  runMassBattle,
+  sanitizeOrders,
+  TICKS_PER_SECOND,
+  type FormationKey,
+  type MassBattleSpec,
+  type MassOrder,
+  type MassOutcome,
+} from "@/lib/mass-battle/sim";
+import { approvedNation, canAttack, siegeFaction, siegeGain } from "@/lib/nations";
+import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import prisma from "@/lib/prismadb";
+import { recordBattleResult } from "@/lib/records";
+import {
+  clearSiegeGauges,
+  conquerCastle,
+  currentSeasonId,
+  ensureCastleSeason,
+  grantInfluence,
+  withNamedLock,
+  type Tx,
+} from "@/lib/territory";
+
+export type MassTarget =
+  | { type: "outlaw"; wildId: number }
+  | { type: "castle"; castleKey: string }
+  | { type: "lord" | "unit"; targetId: string; targetOwnerId: string };
+
+export interface MassSetup {
+  target: MassTarget;
+  defenderName: string;
+  tier: number | null;
+  /** 공격 지휘관 (선두 먼저) — 경험치·부상 정산 */
+  resolved: ResolvedSlot[];
+  sources: [SquadSource[], SquadSource[]];
+  atkTroops: Record<string, TroopCounts>;
+  defTroops: Record<string, TroopCounts>;
+  defOwner: string | null;
+  defLead: string | null;
+  reinforced: Array<{ lenderUserId: string; unitId: string }>;
+  home: boolean;
+}
+
+export interface MassResult {
+  winner: 0 | 1 | "draw";
+  formation: FormationKey;
+  ticks: number;
+  kills: [number, number];
+  reward: string[];
+  /** 기한이 지나 자동 전투로 정산했나 */
+  auto: boolean;
+}
+
+interface MassEncounter {
+  v: 2;
+  setup: MassSetup;
+  spec: MassBattleSpec;
+  requestId: string;
+  createdAt: number;
+  expiresAt: number;
+  result: MassResult | null;
+}
+
+export interface MassEncounterView {
+  battleId: string;
+  spec: MassBattleSpec;
+  defenderName: string;
+  tier: number | null;
+  castle: boolean;
+  expiresAt: number;
+  serverNow: number;
+  result: MassResult | null;
+}
+
+function parse(state: unknown): MassEncounter | null {
+  const fight = state as Partial<MassEncounter> | null;
+  return fight && fight.v === 2 && fight.spec && fight.setup ? (fight as MassEncounter) : null;
+}
+
+function present(fight: MassEncounter, battleId: string): MassEncounterView {
+  return {
+    battleId,
+    spec: fight.spec,
+    defenderName: fight.setup.defenderName,
+    tier: fight.setup.tier,
+    castle: fight.setup.target.type === "castle",
+    expiresAt: fight.expiresAt,
+    serverNow: Date.now(),
+    result: fight.result,
+  };
+}
+
+/** 진행 중인 전투가 있으면 그 전투로 보낸다. 기한이 지난 전투는 자동 전투 결과로 정산한다. */
+export async function resumeMassEncounter(
+  tx: Tx,
+  userId: string,
+  missionKey: string,
+  requestId: string,
+  now: number,
+): Promise<{ battleId: string } | null> {
+  const row = await tx.territoryEncounter.findUnique({ where: { userId } });
+  if (!row || row.missionKey !== missionKey) return null;
+  const fight = parse(row.state);
+  if (!fight) return null;
+  if (requestId && requestId === fight.requestId) return { battleId: row.battleId };
+  if (fight.result) return null;
+  if (fight.expiresAt > now) return { battleId: row.battleId };
+  await settleAndStore(tx, userId, missionKey, row.battleId, fight, fight.spec.armies[0].formation, [], now, true);
+  return null;
+}
+
+export async function beginMassEncounter(
+  tx: Tx,
+  userId: string,
+  missionKey: string,
+  battleId: string,
+  requestId: string,
+  now: number,
+  setup: MassSetup,
+  spec: MassBattleSpec,
+): Promise<{ battleId: string }> {
+  const fight: MassEncounter = { v: 2, setup, spec, requestId, createdAt: now, expiresAt: now + OUTLAW_HOLD_MS, result: null };
+  const data = { missionKey, battleId, state: fight as unknown as object };
+  await tx.territoryEncounter.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+  return { battleId };
+}
+
+async function load(db: Tx | typeof prisma, userId: string, missionKey: string, battleId: string): Promise<MassEncounter> {
+  const row = await db.territoryEncounter.findUnique({ where: { userId } });
+  const fight = row && row.battleId === battleId && row.missionKey === missionKey ? parse(row.state) : null;
+  if (!fight) throw new BattleError("missing", 404, "전투를 찾을 수 없습니다.");
+  return fight;
+}
+
+export async function readMassEncounter(userId: string, missionKey: string, battleId: string): Promise<MassEncounterView> {
+  const fight = await load(prisma, userId, missionKey, battleId);
+  if (!fight.result && fight.expiresAt <= Date.now()) {
+    return withNamedLock(`autobattle:${userId}`, async (tx) => {
+      const current = await load(tx, userId, missionKey, battleId);
+      if (!current.result) await settleAndStore(tx, userId, missionKey, battleId, current, current.spec.armies[0].formation, [], Date.now(), true);
+      return present(current, battleId);
+    });
+  }
+  return present(fight, battleId);
+}
+
+/** 화면이 끝낸 전투: 진형·명령 기록으로 서버가 다시 계산해 정산한다. 이미 정산했으면 그 결과를 돌려준다. */
+export async function finishMassEncounter(
+  userId: string,
+  missionKey: string,
+  battleId: string,
+  formationRaw: unknown,
+  ordersRaw: unknown,
+): Promise<MassEncounterView> {
+  const before = await load(prisma, userId, missionKey, battleId);
+  if (before.result) return present(before, battleId);
+  const formation = FORMATION_KEYS.includes(formationRaw as FormationKey) ? (formationRaw as FormationKey) : before.spec.armies[0].formation;
+  const orders = sanitizeOrders(ordersRaw, (before.spec.walls ? 240 : 180) * TICKS_PER_SECOND);
+  // 다시 계산은 잠금 밖에서 (명세가 같으면 결과도 같다)
+  const outcome = runMassBattle(before.spec, formation, orders);
+  return withNamedLock(`autobattle:${userId}`, async (tx) => {
+    const fight = await load(tx, userId, missionKey, battleId);
+    if (!fight.result) await settleAndStore(tx, userId, missionKey, battleId, fight, formation, orders, Date.now(), false, outcome);
+    return present(fight, battleId);
+  });
+}
+
+async function settleAndStore(
+  tx: Tx,
+  userId: string,
+  missionKey: string,
+  battleId: string,
+  fight: MassEncounter,
+  formation: FormationKey,
+  orders: MassOrder[],
+  now: number,
+  auto: boolean,
+  known?: MassOutcome,
+): Promise<void> {
+  const outcome = known ?? runMassBattle(fight.spec, formation, orders);
+  const reward: string[] = [];
+  const winner = await settle(tx, userId, missionKey, battleId, fight, outcome, reward, now);
+  if (auto) reward.unshift("전투 시간이 지나 자동 전투 결과로 정산했습니다.");
+  fight.result = { winner, formation, ticks: outcome.ticks, kills: outcome.kills, reward, auto };
+  await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
+}
+
+/** 부대별 쓰러진 병사 → 지휘관별 잃은 병력 */
+function lossesOf(spec: MassBattleSpec, side: 0 | 1, sources: SquadSource[], survivors: number[]): Record<string, TroopCounts> {
+  const out: Record<string, TroopCounts> = {};
+  spec.armies[side].squads.forEach((q, i) => {
+    const src = sources[i];
+    if (!src?.commanderId || !src.troopKind || q.n <= 0) return;
+    const dead = Math.max(0, q.n - (survivors[i] ?? q.n));
+    const lost = Math.min(src.troops, Math.ceil(src.troops * (dead / q.n) * LOSS_SHARE));
+    if (lost <= 0) return;
+    const t = (out[src.commanderId] ??= emptyTroops());
+    t[src.troopKind] += lost;
+  });
+  return out;
+}
+
+/** 정산 (한 트랜잭션). 외교·소유권이 바뀌었으면 무승부로 끝낸다. 실제 승패를 돌려준다. */
+async function settle(
+  tx: Tx,
+  userId: string,
+  missionKey: string,
+  battleId: string,
+  fight: MassEncounter,
+  outcome: MassOutcome,
+  reward: string[],
+  now: number,
+): Promise<0 | 1 | "draw"> {
+  const { setup, spec } = fight;
+  const { target, defOwner } = setup;
+  if (defOwner) {
+    const holder = await tx.territoryNationMember.findFirst({
+      where: { userId: defOwner, nation: approvedNation(missionKey) },
+      select: { nationId: true },
+    });
+    if (holder && !(await canAttack(tx, missionKey, (await siegeFaction(tx, userId, missionKey)).id, holder.nationId)).ok) {
+      reward.push("외교 관계가 바뀌어 교전을 종료했습니다.");
+      return "draw";
+    }
+  }
+  if (target.type === "outlaw") {
+    const row = await tx.territoryNeutralUnit.findUnique({ where: { id: target.wildId }, select: { dong: true } });
+    if (row) await acquirePgLock(tx, `neutral:${row.dong.trim()}`);
+    const held = await tx.territoryNeutralUnit.findUnique({ where: { id: target.wildId }, select: { quizKey: true } });
+    if (parseClaim(held?.quizKey)?.battleId !== battleId) {
+      reward.push("대상이 전장을 떠나 교전을 종료했습니다.");
+      return "draw";
+    }
+  }
+  let castle = null;
+  if (target.type === "castle") {
+    await acquirePgLock(tx, `castle:${target.castleKey}`);
+    castle = await ensureCastleSeason(tx, target.castleKey, missionKey);
+    if (!castle || (castle.meta.owner ?? null) !== defOwner) {
+      reward.push("성의 소유권이 바뀌어 교전을 종료했습니다.");
+      return "draw";
+    }
+  }
+  const winner = outcome.winner;
+  const won = winner === 0;
+  const seasonId = currentSeasonId();
+  const me = await tx.missionUser.findUniqueOrThrow({ where: { userId }, select: { data: true, nickname: true } });
+  const settled = settleAutoBattle({
+    data: toJsonObject(me.data),
+    resolved: setup.resolved,
+    winner,
+    kills: Math.min(5, outcome.routed[0]),
+    vsOutlaw: target.type === "outlaw",
+    now,
+  });
+  await tx.missionUser.update({ where: { userId }, data: { data: settled.data } });
+  if (outcome.kills[0] > 0) reward.push(`적 ${outcome.kills[0]}명 격파`);
+  for (const p of settled.progress) {
+    const name = setup.resolved.find((slot) => slot.commanderId === p.id)?.name ?? "지휘관";
+    reward.push(`${name}  +${p.xpAfter - p.xpBefore} XP${p.levelAfter > p.levelBefore ? ` · Lv.${p.levelAfter}` : ""}`);
+  }
+  if (settled.injuredUntil) reward.push("선두 지휘관 부상 · 30분");
+  const losses = lossesOf(spec, 0, setup.sources[0], outcome.survivors[0]);
+  const lost = Object.values(losses).reduce((n, troops) => n + troopTotal(troops), 0);
+  if (lost) reward.push(`병력 손실 ${lost}명 (쓰러진 병사의 절반은 부상병으로 돌아옵니다)`);
+  await applyTroopLossesInTx(tx, userId, missionKey, losses);
+  if (defOwner && defOwner !== userId) {
+    await applyTroopLossesInTx(tx, defOwner, missionKey, lossesOf(spec, 1, setup.sources[1], outcome.survivors[1]));
+  }
+  if (target.type === "outlaw") {
+    if (won) await tx.territoryNeutralUnit.delete({ where: { id: target.wildId } });
+    else
+      await tx.territoryNeutralUnit.update({
+        where: { id: target.wildId },
+        data: { quizKey: "", updatedAt: BigInt(now), legEndsAt: BigInt(now) },
+      });
+  }
+  if (target.type === "castle" && castle) {
+    const mine = await siegeFaction(tx, userId, missionKey);
+    const key = { missionKey, castleKey: target.castleKey, attackerNationId: mine.id };
+    const gain = siegeGain(mine.isSolo, won);
+    const siege = await tx.territorySiege.upsert({
+      where: { missionKey_castleKey_attackerNationId: key },
+      create: { ...key, gauge: gain },
+      update: { gauge: { increment: gain } },
+    });
+    let conquered = false;
+    let razed = false;
+    if (siege.gauge >= 100) {
+      const done = await conquerCastle(tx, missionKey, castle, userId);
+      conquered = done.conquered;
+      razed = done.razed === true;
+      await clearSiegeGauges(tx, missionKey, target.castleKey);
+    }
+    if (outcome.wallBroken) reward.push("성벽 돌파");
+    reward.push(razed ? "영주성 함락 · 성이 무너졌습니다" : conquered ? "성 점령" : `공성 게이지 ${Math.min(100, siege.gauge)}%`);
+    if (setup.home && defOwner)
+      await recordSiegeOnHomeInTx(tx, defOwner, missionKey, {
+        castleKey: target.castleKey,
+        at: now,
+        by: me.nickname ?? "영주",
+        defended: !won,
+        conquered,
+      });
+  } else if (won) {
+    const gold = target.type === "outlaw" ? 20 : 10;
+    await grantInfluence(tx, userId, gold);
+    reward.push(`금 +${gold}`);
+  }
+  await recordBattleResult(tx, { missionKey, seasonId, userId, won, outlaw: target.type === "outlaw" });
+  if (defOwner && setup.defLead) {
+    await acquirePgLock(tx, `autobattle:${defOwner}`);
+    await settleDefenderLead(tx, defOwner, setup.defLead, winner === 1, Math.min(5, outcome.routed[1]), now);
+    await recordBattleResult(tx, { missionKey, seasonId, userId: defOwner, won: winner === 1, outlaw: false });
+  }
+  for (const rec of setup.reinforced) {
+    await acquirePgLock(tx, `autobattle:${rec.lenderUserId}`);
+    await settleReinforcement(tx, rec.lenderUserId, rec.unitId, now);
+  }
+  return winner;
+}

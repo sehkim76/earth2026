@@ -1,62 +1,34 @@
-// ATB 전투 예상 승률 (순수, 클라 전용 계산에 쓴다).
-// 지도 무법자 이름표 색·편성 화면이 같은 방식으로 계산한다.
+// 대규모 전투 예상 승률 (순수 계산, 클라이언트용).
+// 지도 무법자 이름표 색·편성 화면이 서버와 같은 군대 구성(buildArmy·outlawArmy)으로 계산한다.
 
 import type { TroopCounts } from "@/lib/city";
-import { issueCommand, startAtb } from "@/lib/atb";
-import { type AutoFormation, type AutoUnitKind } from "@/lib/auto-battle";
+import { battleScale, buildArmy, commandersTroops, estimateMassWinRate, outlawArmy, outlawTroops, type ArmyCommander, type CommanderKind } from "@/lib/mass-battle/armies";
 
 export interface EstimateCommander {
   troops?: TroopCounts;
-  kind: AutoUnitKind;
+  kind: CommanderKind;
   name: string;
   level: number;
-  bonusHp?: number;
-  bonusAtk?: number;
 }
 
-const RANGED: ReadonlySet<AutoUnitKind> = new Set<AutoUnitKind>(["archer", "mage"]);
+/** 출전 순서 (첫 번째가 선두) */
+export type EstimateFormation = EstimateCommander[];
 
-/** 가용 지휘관 → 추천 편성 (영주·최고 레벨 선두, 근접 전위·원거리 후위, 최대 5기) */
-export function recommendFormation(list: EstimateCommander[]): AutoFormation {
-  const sorted = [...list].sort((a, b) => (a.kind === "lord" ? -1 : b.kind === "lord" ? 1 : b.level - a.level));
-  const lead = sorted.shift();
-  const out: AutoFormation = [null, null, null, null, null];
-  if (!lead) return out;
-  out[0] = { troops: lead.troops, kind: lead.kind, name: lead.name, level: lead.level, bonusHp: lead.bonusHp, bonusAtk: lead.bonusAtk };
-  const melee = sorted.filter((c) => !RANGED.has(c.kind));
-  const ranged = sorted.filter((c) => RANGED.has(c.kind));
-  const put = (idx: number, c: EstimateCommander | undefined): void => {
-    if (c) out[idx] = { troops: c.troops, kind: c.kind, name: c.name, level: c.level, bonusHp: c.bonusHp, bonusAtk: c.bonusAtk };
-  };
-  put(3, ranged.shift());
-  put(4, ranged.shift());
-  put(1, melee.shift() ?? ranged.shift());
-  put(2, melee.shift() ?? ranged.shift());
-  if (!out[3]) put(3, melee.shift());
-  if (!out[4]) put(4, melee.shift());
-  return out;
+/** 가용 지휘관 → 추천 출전 순서 (영주 먼저, 그다음 레벨 높은 순, 최대 5기) */
+export function recommendFormation(list: EstimateCommander[]): EstimateFormation {
+  return [...list].sort((a, b) => (a.kind === "lord" ? -1 : b.kind === "lord" ? 1 : b.level - a.level)).slice(0, 5);
 }
 
-/** 모의전 승률(%) — 리미트 기술과 화염술을 우선 사용하는 편성 기준 */
-export function estimateWinRate(
-  attacker: AutoFormation,
-  defender: AutoFormation,
-  opts: { runs?: number } = {},
-): number | null {
-  const lead = attacker.find((s) => s !== null);
-  if (!lead) return null;
-  const runs = opts.runs ?? 120;
+function toArmy(list: EstimateFormation): ArmyCommander[] {
+  return list.map((c) => ({ commanderId: null, name: c.name, kind: c.kind, level: c.level, troops: c.troops ?? null, mult: null }));
+}
 
-  let wins = 0;
-  for (let i = 0; i < runs; i++) {
-    const battle = startAtb(attacker, defender, Math.imul(i + 1, 2654435761) >>> 0);
-    while (battle.winner === null) {
-      const actor = battle.teams[0][battle.actor];
-      issueCommand(battle, actor.limit >= 100 ? "limit" : actor.mp >= 3 ? "magic" : "attack", battle.teams[1].findIndex(u => u.alive));
-    }
-    if (battle.winner === 0) wins++;
-  }
-  return Math.round((wins / runs) * 100);
+/** 무법자 무리 상대 예상 승률(%) */
+export function estimateWinRate(formation: EstimateFormation, tier: 1 | 2 | 3): number | null {
+  if (!formation.length) return null;
+  const mine = toArmy(formation);
+  const scale = battleScale(commandersTroops(mine), outlawTroops(tier));
+  return estimateMassWinRate(buildArmy(mine, scale).army.squads, outlawArmy(tier, scale).army.squads);
 }
 
 export type OutlawDifficulty = "easy" | "even" | "hard";
