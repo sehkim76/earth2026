@@ -39,6 +39,8 @@ export interface ArmyCommander {
   level: number;
   troops: TroopCounts | null;
   mult: TroopMultipliers | null;
+  /** 영주면 고른 영주 모델 (전투 화면에 그대로 나온다) */
+  lordId?: string;
 }
 
 /** 부대 하나가 어느 지휘관의 어떤 병력인지 (손실 계산용) */
@@ -105,6 +107,8 @@ export function buildArmy(list: ArmyCommander[], scale: number): BuiltArmy {
           atk: round2(m.atk * boost.atk),
           name: `${c.name} ${TROOP_LABEL[kind]}${parts > 1 ? ` ${p + 1}` : ""}`,
           lead: ci === 0 && first,
+          cmd: ci,
+          ...(first ? { general: { name: c.name, ...(c.kind === "lord" && c.lordId ? { lordId: c.lordId } : {}) } } : {}),
         });
         sources.push({
           commanderId: counted ? c.commanderId : null,

@@ -12,6 +12,7 @@ import {
   buildGate,
   buildHouse,
   buildMassBeast,
+  buildMassGeneral,
   buildMassSoldier,
   buildRidge,
   buildRubble,
@@ -34,10 +35,31 @@ import {
   type MassKind,
 } from "@/lib/mass-battle/sim";
 import { MassCastle } from "@/components/battle/mass/mass-castle";
+import { makeLord, type LordModel } from "@/components/battle/lord-model";
+import { lordDesign } from "@/lib/lord-roster";
 import type { CastleLook } from "@/lib/mass-battle/armies";
 import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 
 const SCALE: Readonly<Record<MassKind, number>> = { 0: 0.62, 1: 0.62, 2: 0.62, 3: 0.95 };
+
+/** 부대와 함께 다니는 장수 (영주는 영주 모델, 그 밖은 개마 탄 장수) */
+interface GeneralFigure {
+  side: 0 | 1;
+  cmd: number;
+  /** 장수가 처음 붙은 부대 */
+  home: number;
+  root: T.Group;
+  lord: LordModel | null;
+  mesh: T.Mesh | null;
+  x: number;
+  z: number;
+  yaw: number;
+  placed: boolean;
+  stride: number;
+}
+
+/** 장수 키 = 병사 키(약 1.3)의 1.3배 */
+const GENERAL_HEIGHT = 2.1 * 0.62 * 1.3;
 
 interface Group {
   body: T.InstancedMesh;
@@ -75,6 +97,7 @@ export class MassStage {
   private slotOf = new Uint32Array(0);
   private shadows: T.InstancedMesh | null = null;
   private banners: T.InstancedMesh[] = [];
+  private generals: GeneralFigure[] = [];
   private arrows: T.InstancedMesh;
   private stones: T.InstancedMesh;
   private dust: T.InstancedMesh;
@@ -171,6 +194,7 @@ export class MassStage {
       this.battle.count === b.count && this.groups.length > 0 && this.battle.kind.every((k, i) => k === b.kind[i] && this.battle.side[i] === b.side[i] && this.battle.look[i] === b.look[i]);
     this.battle = b;
     if (!sameShape) this.buildSoldiers();
+    else for (const g of this.generals) g.placed = false;
     if (b.wall && !this.wallParts.length) this.buildWalls();
     this.prevX = new Float32Array(b.x);
     this.prevZ = new Float32Array(b.z);
@@ -240,6 +264,113 @@ export class MassStage {
         m.userData = { enemy, lead };
         this.scene.add(m);
         this.banners.push(m);
+      }
+    }
+    this.buildGenerals();
+  }
+
+  private disposeGenerals(): void {
+    for (const g of this.generals) {
+      this.scene.remove(g.root);
+      for (const c of g.root.children) {
+        if (c instanceof T.Mesh && c.userData.generalShadow) {
+          c.geometry.dispose();
+          (c.material as T.Material).dispose();
+        }
+      }
+      // 영주 모델은 Tripo 원본(캐시)을 공유하므로 모델 쪽 정리에 맡긴다
+      g.lord?.dispose();
+      g.mesh?.geometry.dispose();
+    }
+    this.generals = [];
+  }
+
+  private buildGenerals(): void {
+    this.disposeGenerals();
+    this.battle.squads.forEach((s, si) => {
+      if (!s.general || s.look !== 0) return;
+      const root = new T.Group();
+      let lord: LordModel | null = null, mesh: T.Mesh | null = null;
+      if (s.general.lordId) {
+        lord = makeLord(lordDesign(s.general.lordId).id, this.gradient);
+        const h = new T.Box3().setFromObject(lord.root).getSize(new T.Vector3()).y || 1;
+        lord.root.scale.setScalar(GENERAL_HEIGHT / h);
+        root.add(lord.root);
+      } else {
+        mesh = new T.Mesh(buildMassGeneral(s.side === 1), this.material);
+        mesh.scale.setScalar(0.62 * 1.2);
+        root.add(mesh);
+      }
+      const shadow = new T.Mesh(new T.CircleGeometry(lord ? 0.7 : 1.1, 10), new T.MeshBasicMaterial({ color: 0x223018, transparent: true, opacity: 0.3, depthWrite: false }));
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = 0.03;
+      shadow.userData.generalShadow = true;
+      root.add(shadow);
+      root.visible = false;
+      this.scene.add(root);
+      this.generals.push({ side: s.side, cmd: s.cmd, home: si, root, lord, mesh, x: 0, z: 0, yaw: s.yaw, placed: false, stride: 0 });
+    });
+  }
+
+  /**
+   * 장수는 이끄는 부대 대열 바로 뒤 가운데에 선다 (화면 표시만, 전투 계산과 무관).
+   * 처음 부대가 무너지면 같은 지휘관의 남은 부대로 옮기고, 모두 무너지면 사라진다.
+   */
+  private drawGenerals(px: (i: number) => number, pz: (i: number) => number, dt: number, ms: number): void {
+    const b = this.battle;
+    for (const g of this.generals) {
+      let si = b.squads[g.home]!.alive > 0 ? g.home : -1;
+      if (si < 0 && g.cmd >= 0) {
+        let best = 0;
+        b.squads.forEach((s, k) => {
+          if (s.side === g.side && s.cmd === g.cmd && s.alive > best) { best = s.alive; si = k; }
+        });
+      }
+      if (si < 0) {
+        g.root.visible = false;
+        continue;
+      }
+      const s = b.squads[si]!;
+      let cx = 0, cz = 0, n = 0, wallUp = false;
+      for (const m of s.members) {
+        if (b.state[m]! >= STATE_DYING) continue;
+        cx += px(m);
+        cz += pz(m);
+        n += 1;
+        if (!wallUp && onWall(b, m)) wallUp = true;
+      }
+      if (!n) {
+        g.root.visible = false;
+        continue;
+      }
+      cx /= n;
+      cz /= n;
+      // 대열 뒤끝 (진행 방향 반대쪽)
+      const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+      let back = 0;
+      for (const m of s.members) {
+        if (b.state[m]! >= STATE_DYING) continue;
+        back = Math.min(back, (px(m) - cx) * fx + (pz(m) - cz) * fz);
+      }
+      // 성벽 위 수비대의 장수는 성벽 안쪽 땅에 선다
+      const off = back - (wallUp ? 4.5 : 2.4);
+      const tx = cx + fx * off, tz = cz + fz * off;
+      const k = g.placed ? Math.min(1, dt * 2.5) : 1;
+      const ox = g.x, oz = g.z;
+      g.x += (tx - g.x) * k;
+      g.z += (tz - g.z) * k;
+      g.yaw = g.placed ? lerpAngle(g.yaw, s.yaw, Math.min(1, dt * 3)) : s.yaw;
+      g.placed = true;
+      const speed = dt > 0 ? Math.hypot(g.x - ox, g.z - oz) / dt : 0;
+      g.root.visible = true;
+      g.root.position.set(g.x, 0, g.z);
+      g.root.rotation.y = g.yaw;
+      if (speed > 0.25) g.stride += dt * Math.min(9, 3 + speed * 1.5);
+      if (g.lord) {
+        if (speed > 0.25) g.lord.stride(g.stride);
+        g.lord.animate(ms);
+      } else if (g.mesh) {
+        g.mesh.position.y = speed > 0.25 ? Math.abs(Math.sin(g.stride)) * 0.12 : 0;
       }
     }
   }
@@ -553,6 +684,7 @@ export class MassStage {
 
     this.drawSoldiers(a, extra, px, pz);
     this.drawBanners(px, pz);
+    this.drawGenerals(px, pz, dt, now);
     this.drawProjectiles(extra);
     this.drawWalls();
     this.drawSelection();
@@ -764,6 +896,7 @@ export class MassStage {
     canvas.removeEventListener("pointercancel", this.onUp);
     canvas.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("resize", this.onResize);
+    this.disposeGenerals();
     // 성 모델은 성 화면과 같이 쓰는 Tripo 원본을 건드리지 않게 따로 정리한다
     if (this.castle) {
       this.scene.remove(this.castle.group);

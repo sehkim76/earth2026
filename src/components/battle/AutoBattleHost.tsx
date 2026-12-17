@@ -43,6 +43,10 @@ export interface SiegeMarchRequest {
   /** 행군할 선두 지휘관 ("lord" 또는 부대 id) */
   leadId: string;
   nonce: number;
+  /** 출전하려고 방금 주둔을 푼 지휘관 (지도 상태가 아직 주둔으로 남아 있을 수 있다) */
+  released?: string[];
+  /** 영주가 주둔을 풀었으면 성 앞 위치 */
+  lordBase?: { lat: number; lon: number };
 }
 
 interface AutoBattleHostProps {
@@ -53,6 +57,8 @@ interface AutoBattleHostProps {
   castleRequest: CastleBattleRequest | null;
   onCastleRequestDone: () => void;
   onSiegeMarch?: (req: SiegeMarchRequest) => void;
+  /** 출전하려고 주둔을 푼 지휘관 (지도 상태 갱신용) */
+  onReleased?: (ids: string[], lordBase?: { lat: number; lon: number }) => void;
 }
 
 interface PickerOption {
@@ -66,6 +72,8 @@ interface PickerOption {
   available: boolean;
   injuredUntil: number | null;
   reason: string | null;
+  /** 주둔 중인 성 (출전하면 주둔을 풀고 나간다) */
+  garrisonCastle: string | null;
 }
 
 const KIND_OF: Record<string, AutoUnitKind> = {
@@ -99,7 +107,13 @@ async function loadOptions(): Promise<PickerOption[]> {
     level: c.level,
     available: c.available,
     injuredUntil: c.injuredUntil === null ? null : c.injuredUntil + skew,
-    reason: c.id === "lord" && c.troopCount === 0 ? "배치 병력 없음" : c.state === "field" ? null : "출전 불가",
+    garrisonCastle: c.garrisonCastle ?? null,
+    reason:
+      c.id === "lord" && c.troopCount === 0
+        ? "배치 병력 없음"
+        : c.state === "field" || (c.state === "garrisoned" && c.garrisonCastle)
+          ? null
+          : "출전 불가",
   }));
 }
 
@@ -111,6 +125,29 @@ interface PickerProps {
   firstSortie?: boolean;
   onCancel: () => void;
   onSiegeMarch?: (req: SiegeMarchRequest) => void;
+  /** 출전하려고 주둔을 푼 지휘관 (지도 상태 갱신용) */
+  onReleased?: (ids: string[], lordBase?: { lat: number; lon: number }) => void;
+}
+
+/** 주둔 해제 (출성). 영주는 성 앞 위치를 돌려받는다. */
+async function releaseGarrison(id: string, castleKey: string): Promise<{ ok: boolean; message: string; pos?: { lat: number; lon: number } }> {
+  try {
+    const res = await fetch("/api/units/garrison", {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ unitId: id, castleKey, mode: "out" }),
+    });
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; code?: string; lat?: number; lon?: number } | null;
+    // 이미 주둔이 풀려 있으면 그대로 출전한다
+    if (body?.ok || body?.code === "not_garrisoned") {
+      return { ok: true, message: "", pos: typeof body.lat === "number" && typeof body.lon === "number" ? { lat: body.lat, lon: body.lon } : undefined };
+    }
+    return { ok: false, message: body?.code === "still_moving" ? "이동이 끝난 뒤 다시 시도하세요." : "잠시 뒤 다시 시도하세요." };
+  } catch {
+    return { ok: false, message: "연결을 확인해 주세요." };
+  }
 }
 
 const MAX_COMMANDERS = 5;
@@ -130,7 +167,7 @@ function recommendList(lead: string | null, avail: PickerOption[]): string[] {
 }
 
 /** 출전 편성: 지휘관을 고른 순서대로 부대가 서고, 첫 번째가 선두. 진형은 전장에서 고른다. */
-function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSiegeMarch }: PickerProps) {
+function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSiegeMarch, onReleased }: PickerProps) {
   const wildId = target.type === "outlaw" ? target.wildId : 0;
   const isOutlaw = target.type === "outlaw";
   const [options, setOptions] = useState<PickerOption[] | null>(null);
@@ -182,8 +219,11 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
   }, [leadId, firstSortie, target]);
 
   const byId = new Map((options ?? []).map((o) => [o.id, o]));
+  // 주둔 중인 지휘관도 고를 수 있다 (전장으로 누를 때 주둔을 푼다)
   const usable = (o: PickerOption): boolean =>
-    o.available && !(o.injuredUntil !== null && o.injuredUntil > now) && o.reason === null;
+    (o.available || !!o.garrisonCastle) && !(o.injuredUntil !== null && o.injuredUntil > now) && o.reason === null;
+  // 공성이 아니면 선두가 이미 상대 곁에 와 있어야 해서, 주둔 중인 지휘관은 선두로 세우지 않는다
+  const canLead = (o: PickerOption | undefined): boolean => !!o && (target.type === "castle" || !o.garrisonCastle);
   const tier = isOutlaw ? baseTier : null;
   const chosen = picked.map((id) => byId.get(id)).filter((o): o is PickerOption => !!o);
   const key = chosen.map((o) => `${o.id}:${o.level}:${o.troopCount}`).join(",");
@@ -217,16 +257,46 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
           : target.type === "lord"
             ? { type: "lord" as const, targetId: "lord", targetOwnerId: target.ownerId }
             : { type: "unit" as const, targetId: target.targetId, targetOwnerId: target.ownerId };
+    // 공성이 아니면 주둔 중이 아닌 지휘관을 선두로 (선두만 상대 곁에 있으면 된다)
+    let order = picked;
+    if (!canLead(byId.get(order[0] ?? ""))) {
+      const lead = order.find((id) => canLead(byId.get(id)));
+      if (!lead) {
+        setStarting(false);
+        setError("주둔 중인 지휘관만으로는 출전할 수 없습니다. 상대 곁에 있는 지휘관을 함께 고르세요.");
+        return;
+      }
+      order = [lead, ...order.filter((id) => id !== lead)];
+      setPicked(order);
+    }
+    // 주둔 중인 지휘관은 먼저 성에서 나온다 (출성)
+    const released: string[] = [];
+    let lordBase: { lat: number; lon: number } | undefined;
+    for (const id of order) {
+      const o = byId.get(id);
+      if (!o?.garrisonCastle) continue;
+      const out = await releaseGarrison(id, o.garrisonCastle);
+      if (!out.ok) {
+        setStarting(false);
+        setError(`${o.name}의 주둔을 풀지 못했습니다. ${out.message}`);
+        return;
+      }
+      released.push(id);
+      if (id === "lord" && out.pos) lordBase = out.pos;
+      // 다시 눌러도 같은 지휘관을 또 출성시키지 않게 목록 상태를 바꾼다
+      setOptions((prev) => prev?.map((p) => (p.id === id ? { ...p, garrisonCastle: null, available: true } : p)) ?? prev);
+    }
+    if (released.length) onReleased?.(released, lordBase);
     requestId.current ||= Array.from(crypto.getRandomValues(new Uint32Array(4)), (word) => word.toString(16).padStart(8, "0")).join("");
-    const res = await startFieldBattle({ slots: picked, target: tgt, requestId: requestId.current });
+    const res = await startFieldBattle({ slots: order, target: tgt, requestId: requestId.current });
     if (res.ok && res.battleId) {
       window.location.assign(`/battle/${encodeURIComponent(res.battleId)}`);
       return;
     }
     // 성이 멀면 거절하지 않고 선두 지휘관을 성으로 보낸다. 도착하면 이 편성으로 공성을 시작한다.
-    const lead = picked[0];
+    const lead = order[0];
     if (target.type === "castle" && res.code === "too_far" && lead && onSiegeMarch) {
-      onSiegeMarch({ castleKey: target.castleKey, name: target.name, slots: [...picked], leadId: lead, nonce: Date.now() });
+      onSiegeMarch({ castleKey: target.castleKey, name: target.name, slots: [...order], leadId: lead, nonce: Date.now(), released, lordBase });
       onCancel();
       return;
     }
@@ -330,16 +400,17 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
                         <span className="block text-xs text-amber-100/70">
                           {KIND_SHORT[o.kind]} · Lv.{o.level}
                           {o.troopCount > 0 ? <span className="ml-1 text-sky-200">병력 {o.troopCount}</span> : null}
+                          {o.garrisonCastle ? <span className="ml-1 text-amber-300">{on ? "주둔 중 · 출전하면 출성" : "주둔 중"}</span> : null}
                         </span>
                       </span>
                     </button>
                     {on && order === 0 ? (
                       <span className="shrink-0 rounded bg-amber-300 px-1.5 py-0.5 text-[10px] font-black text-black">선두</span>
-                    ) : on ? (
+                    ) : on && canLead(o) ? (
                       <button type="button" disabled={starting} onClick={() => makeLead(o.id)} className="shrink-0 rounded bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-bold">
                         선두로
                       </button>
-                    ) : (
+                    ) : on ? null : (
                       <span className="shrink-0 text-xs text-amber-100/70">
                         {injured && o.injuredUntil ? formatRemain(o.injuredUntil - now) : (o.reason ?? "대기")}
                       </span>
@@ -353,7 +424,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
             <button
               type="button"
               disabled={starting || !options}
-              onClick={() => setPicked((prev) => recommendList(prev[0] ?? null, (options ?? []).filter(usable)))}
+              onClick={() => setPicked((prev) => recommendList(prev[0] ?? null, (options ?? []).filter((o) => usable(o) && !o.garrisonCastle)))}
               className="rounded bg-amber-300/20 px-2 py-0.5 text-xs font-bold text-amber-100"
             >
               추천 편성
@@ -385,12 +456,12 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
   );
 }
 
-export function AutoBattleHost({ lordId, enabled, outlawRequest, onOutlawRequestDone, castleRequest, onCastleRequestDone, onSiegeMarch }: AutoBattleHostProps) {
+export function AutoBattleHost({ lordId, enabled, outlawRequest, onOutlawRequestDone, castleRequest, onCastleRequestDone, onSiegeMarch, onReleased }: AutoBattleHostProps) {
   const request = outlawRequest ?? castleRequest;
   if (!enabled || !request || typeof document === "undefined") return null;
   return createPortal(
     <FormationPicker lordId={lordId} key={request.nonce} target={request.target} firstSortie={outlawRequest?.firstSortie} leadId={outlawRequest?.leadId}
-      onCancel={outlawRequest ? onOutlawRequestDone : onCastleRequestDone} onSiegeMarch={outlawRequest ? undefined : onSiegeMarch} />,
+      onCancel={outlawRequest ? onOutlawRequestDone : onCastleRequestDone} onSiegeMarch={outlawRequest ? undefined : onSiegeMarch} onReleased={onReleased} />,
     document.body,
   );
 }

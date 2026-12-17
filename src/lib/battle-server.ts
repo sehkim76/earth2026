@@ -353,6 +353,7 @@ export function listCommanders(data: JsonObject, nickname: string | null, now: n
       state: typeof data.lordGarrisonCastle === "string" ? "garrisoned" : "field",
       injuredUntil: lordInjured,
       available: lordInjured === null && typeof data.lordGarrisonCastle !== "string",
+      garrisonCastle: typeof data.lordGarrisonCastle === "string" ? data.lordGarrisonCastle : null,
       ...extra("lord"),
     },
   ];
@@ -367,6 +368,7 @@ export function listCommanders(data: JsonObject, nickname: string | null, now: n
       state: unit.state,
       injuredUntil: injured,
       available: unit.state === "field" && injured === null,
+      garrisonCastle: unit.state === "garrisoned" ? unit.castleKey : null,
       ...extra(unit.id),
     });
   }

@@ -2023,26 +2023,32 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       await moving;
     })();
   };
-  const beginSiegeMarch = (req: SiegeMarchRequest): void => {
+  const beginSiegeMarch = async (req: SiegeMarchRequest): Promise<void> => {
     const castle = props.castlePoints.find((c) => c.eventKey === req.castleKey);
     if (!castle) {
       flash(`${req.name}의 위치를 찾을 수 없습니다.`);
       return;
     }
     const toCid = (id: string): string => (id === "lord" ? LORD_UNIT_ID : id);
+    // 출전하려고 방금 주둔을 푼 지휘관: 성 앞 위치·출성 상태를 먼저 받아 온다
+    const released = new Set((req.released ?? []).map(toCid));
+    if (released.size) {
+      if (released.has(LORD_UNIT_ID) && req.lordBase) props.onLordSetBase?.(req.lordBase);
+      await refreshUnits();
+    }
     const lead = toCid(req.leadId);
     const chosen = [...new Set(req.slots.filter((id): id is string => !!id).map(toCid))];
     const skipped: string[] = [];
     const members = chosen.filter((cid) => {
       if (cid === LORD_UNIT_ID) {
-        if (props.lordGarrisonCastle) {
+        if (props.lordGarrisonCastle && !released.has(cid)) {
           skipped.push("영주");
           return false;
         }
         return true;
       }
       const unit = unitsRef.current.find((u) => u.id === cid);
-      if (!unit || unit.state !== "field") {
+      if (!unit || (unit.state !== "field" && !released.has(cid))) {
         skipped.push(unit?.name ?? "부대");
         return false;
       }
@@ -2101,7 +2107,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const req = props.siegeMarch;
     if (!req) return;
     props.onSiegeMarchHandled?.();
-    beginSiegeMarch(req);
+    void beginSiegeMarch(req);
     // 요청(nonce)마다 한 번만 처리한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [siegeMarchNonce]);

@@ -1,11 +1,11 @@
 // 대규모 전투용 저폴리 툰 병사. 전장 병사(field-models)와 같은 생김새를 면 수를 줄여 만들고,
 // 부위마다 메시 하나로 합친다 (색은 정점 색). 몸통과 팔(투석기는 던지는 팔) 두 부위만 따로 움직인다.
 //
-// 병종 구분 (멀리서도 읽히도록 실루엣을 다르게):
-// - 보병(창병): 전립 + 상모 술, 비늘 갑옷, 둥근 방패, 세운 긴 창
-// - 궁병: 챙 넓은 패랭이, 가벼운 옷, 등의 화살통, 큰 활
-// - 기병: 말(진영색 안장 천) + 투구 깃, 깃발 단 기창
-// - 투석기: 바퀴 달린 틀과 던지는 팔(평형추·돌 바구니) + 사수 한 명
+// 고구려 고분벽화(안악 3호분·무용총·개마총)의 복식을 따른다. 병종 구분 (멀리서도 읽히도록 실루엣을 다르게):
+// - 보병(중장보병): 무릎까지 오는 찰갑, 깃 달린 둥근 투구, 장방형 방패, 세운 긴 창
+// - 궁병: 절풍에 새 깃 두 개(조우관), 점무늬 저고리, 허리의 화살통, 양 끝이 휜 맥궁
+// - 기병(개마무사): 찰갑 입힌 말(마갑·마주)과 찰갑 기수, 긴 창(삭)
+// - 투석기: 바퀴 달린 틀과 던지는 팔(평형추·돌 바구니) + 절풍 쓴 사수 한 명
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { KIND_ARCHER, KIND_CAVALRY, KIND_INFANTRY, KIND_SIEGE, type MassKind } from "@/lib/mass-battle/sim";
@@ -63,113 +63,195 @@ interface Palette {
 function paletteOf(kind: MassKind, enemy: boolean): Palette {
   const side = enemy ? 0xc23b3b : 0x2f6fae;
   const sideDark = enemy ? 0x7a2226 : 0x1d4470;
+  // 고구려 벽화의 저고리 색 (황토·적갈·백색 계열). 진영은 옷깃·소맷부리·방패·말 장식의 진영색으로 읽힌다.
   const cloth = enemy
-    ? ([0xa8423f, 0xc27a52, 0x8f3437, 0x9a5a3a] as const)[kind]
-    : ([0x467791, 0x5c8f6a, 0x3f5f86, 0x6f7f8c] as const)[kind];
+    ? ([0xb5563f, 0xe6c07a, 0x8f3a34, 0xa86a48] as const)[kind]
+    : ([0x5b7f99, 0xe9dcae, 0x47668a, 0x7d8a92] as const)[kind];
   return { side, sideDark, cloth };
 }
 
 const SKIN = 0xeab587;
 const DARK = 0x182d39;
+const HAIR = 0x1d1a1e;
 const GOLD = 0xf5c979;
 const WOOD = 0x8a6440;
 const STEEL = 0xd8e2e4;
+/** 찰갑 (작은 쇳조각을 엮은 갑옷) */
+const LAMELLAR = 0xa3afb5;
+const LAMELLAR_DARK = 0x667178;
+const PLUME = 0xd33b2c;
 
-/** 사람 몸통 (다리·옷·얼굴). y는 발 높이, x·z는 위치 이동, s는 크기 배율. */
-function person(out: T.BufferGeometry[], cloth: number, y: number, ox = 0, oz = 0, legs = true, s = 1): void {
-  const at = (geo: T.BufferGeometry, hex: number, x: number, py: number, z: number, w: number, h: number, d: number): void => {
-    out.push(part(geo, hex, ox + x * s, y + py * s, oz + z * s, w * s, h * s, d * s));
+/**
+ * 고구려 복식의 사람: 통 넓은 바지(대구고)와 엉덩이를 덮는 저고리, 옷깃·도련·소맷부리의 선(진영색),
+ * 허리띠, 상투 튼 머리. y는 발 높이, x·z는 위치 이동, s는 크기 배율.
+ */
+function person(out: T.BufferGeometry[], cloth: number, trim: number, y: number, ox = 0, oz = 0, legs = true, s = 1): void {
+  const at = (geo: T.BufferGeometry, hex: number, x: number, py: number, z: number, w: number, h: number, d: number, rx = 0, rz = 0): void => {
+    out.push(part(geo, hex, ox + x * s, y + py * s, oz + z * s, w * s, h * s, d * s, rx, rz));
   };
   if (legs) {
+    // 통 넓은 바지 + 발목을 묶은 목 긴 신
     for (const x of [-0.17, 0.17]) {
-      at(BOX, DARK, x, 0.18, 0.04, 0.22, 0.32, 0.3);
-      at(BALL, 0x282527, x, 0.06, 0.1, 0.15, 0.08, 0.19);
+      at(BOX, 0xe9e2cf, x, 0.27, 0.02, 0.27, 0.3, 0.32);
+      at(BOX, 0x2b2422, x, 0.08, 0.08, 0.2, 0.16, 0.3);
     }
   }
-  at(CONE, cloth, 0, 0.55, 0, 0.55, 0.77, 0.42);
-  at(BALL, cloth, 0, 0.86, 0, 0.42, 0.42, 0.32);
-  at(CYLINDER, 0x583d33, 0, 0.66, 0, 0.41, 0.12, 0.32);
+  // 저고리 (엉덩이까지) + 도련 선
+  at(CONE, cloth, 0, 0.62, 0, 0.56, 0.66, 0.44);
+  at(CYLINDER, trim, 0, 0.36, 0, 0.53, 0.07, 0.41);
+  at(BALL, cloth, 0, 0.88, 0, 0.42, 0.4, 0.32);
+  // 왼쪽으로 여민 옷깃 선과 허리띠
+  at(BOX, trim, 0.08, 0.95, 0.29, 0.07, 0.42, 0.04, 0, 0.5);
+  at(CYLINDER, 0x3b2a22, 0, 0.62, 0, 0.42, 0.08, 0.33);
+  // 얼굴·눈·머리(상투)
   at(HEAD, SKIN, 0, 1.43, 0, 0.43, 0.43, 0.38);
   for (const x of [-0.145, 0.145]) at(BOX, 0x231f28, x, 1.45, 0.35, 0.07, 0.1, 0.04);
-  at(BALL, DARK, 0, 1.72, -0.025, 0.43, 0.22, 0.37);
+  at(BALL, HAIR, 0, 1.66, -0.04, 0.42, 0.2, 0.36);
 }
 
-/** 소매와 손 (팔 회전축 기준) */
-function sleeve(out: T.BufferGeometry[], cloth: number): void {
-  out.push(part(BALL, cloth, -0.02, -0.12, 0.1, 0.15, 0.2, 0.17));
-  out.push(part(BALL, SKIN, -0.04, -0.22, 0.23, 0.11, 0.12, 0.12));
+/** 소매(소맷부리 선)와 손 (팔 회전축 기준) */
+function sleeve(out: T.BufferGeometry[], cloth: number, trim: number): void {
+  out.push(part(BALL, cloth, -0.02, -0.1, 0.08, 0.15, 0.2, 0.17));
+  out.push(part(CYLINDER, trim, -0.03, -0.2, 0.18, 0.12, 0.06, 0.12, 0.9));
+  out.push(part(BALL, SKIN, -0.04, -0.22, 0.25, 0.1, 0.11, 0.11));
+}
+
+/** 찰갑: 가슴·어깨 + 무릎까지 내려오는 갑옷 자락 (가로 줄로 미늘 줄을 나타낸다). y는 발 높이. */
+function lamellar(out: T.BufferGeometry[], y: number, legs: boolean): void {
+  if (legs) {
+    out.push(part(CONE, LAMELLAR, 0, y + 0.5, 0, 0.6, 0.6, 0.47));
+    for (const h of [0.3, 0.45]) out.push(part(CYLINDER, LAMELLAR_DARK, 0, y + h, 0, 0.53 + (0.45 - h) * 0.3, 0.025, 0.42));
+  }
+  out.push(part(BOX, LAMELLAR, 0, y + 0.92, 0.03, 0.62, 0.4, 0.44));
+  for (const h of [0.8, 0.92, 1.04]) out.push(part(BOX, LAMELLAR_DARK, 0, y + h, 0.26, 0.6, 0.025, 0.02));
+  // 어깨 가리개
+  for (const x of [-0.4, 0.4]) out.push(part(BALL, LAMELLAR, x, y + 1.03, 0, 0.21, 0.15, 0.21));
+}
+
+/** 고구려 투구: 둥근 종장판 투구 + 목가리개(드림) + 꼭대기 깃. y는 발 높이. */
+function helmet(out: T.BufferGeometry[], y: number, plume: number, tall = 1): void {
+  out.push(part(BALL, LAMELLAR, 0, y + 1.68, -0.02, 0.47, 0.34, 0.42));
+  out.push(part(CYLINDER, LAMELLAR_DARK, 0, y + 1.55, -0.08, 0.5, 0.2, 0.42));
+  for (const x of [-0.3, 0.3]) out.push(part(BOX, LAMELLAR_DARK, x, y + 1.42, 0.08, 0.06, 0.24, 0.2));
+  out.push(part(CONE, GOLD, 0, y + 2.02, -0.02, 0.07, 0.2, 0.07));
+  // 뒤로 휘어 넘어가는 깃털 장식
+  out.push(part(BOX, plume, 0, y + 2.1 + 0.12 * tall, -0.12, 0.06, 0.34 * tall, 0.1, -0.5));
+  out.push(part(BOX, plume, 0, y + 2.02 + 0.1 * tall, -0.32, 0.05, 0.28 * tall, 0.09, -1.1));
 }
 
 function infantry(p: Palette): MassSoldierMesh {
   const body: T.BufferGeometry[] = [], arm: T.BufferGeometry[] = [];
-  person(body, p.cloth, 0);
-  // 비늘 갑옷 (가슴·어깨), 전립 + 붉은 상모 술
-  body.push(part(BOX, 0x5f6b72, 0, 0.92, 0.05, 0.62, 0.36, 0.42));
-  for (const y of [0.84, 0.96]) body.push(part(BOX, GOLD, 0, y, 0.27, 0.5, 0.035, 0.03));
-  for (const x of [-0.4, 0.4]) body.push(part(BALL, 0x5f6b72, x, 1.02, 0, 0.2, 0.15, 0.2));
-  body.push(part(CYLINDER, DARK, 0, 1.76, 0, 0.58, 0.06, 0.52));
-  body.push(part(CONE, DARK, 0, 1.92, 0, 0.32, 0.34, 0.3));
-  body.push(part(BALL, 0xd33b2c, 0, 2.12, 0, 0.12, 0.14, 0.12));
-  // 둥근 방패 (진영색, 금테·징)
-  body.push(part(DISC, p.side, 0.47, 0.88, 0.2, 0.36, 0.07, 0.36, Math.PI / 2, 0.25));
-  body.push(part(DISC, GOLD, 0.5, 0.88, 0.25, 0.12, 0.05, 0.12, Math.PI / 2, 0.25));
-  // 오른팔 + 세운 긴 창
-  sleeve(arm, p.cloth);
-  arm.push(part(CYLINDER, WOOD, -0.06, 0.55, 0.24, 0.035, 2.3, 0.035));
-  arm.push(part(CONE, STEEL, -0.06, 1.82, 0.24, 0.07, 0.3, 0.05));
-  arm.push(part(BALL, 0xd33b2c, -0.06, 1.62, 0.24, 0.07, 0.08, 0.07));
+  person(body, p.cloth, p.side, 0);
+  // 중장보병: 무릎까지 오는 찰갑 + 깃 달린 투구 (안악 3호분 행렬도)
+  lamellar(body, 0, true);
+  helmet(body, 0, PLUME);
+  // 세로로 긴 장방형 방패 (진영색, 가운데 귀면 문양)
+  body.push(part(BOX, p.side, 0.48, 0.82, 0.2, 0.08, 0.95, 0.5, 0, 0.12));
+  body.push(part(BOX, p.sideDark, 0.5, 0.82, 0.2, 0.09, 0.85, 0.06, 0, 0.12));
+  body.push(part(BALL, GOLD, 0.53, 0.9, 0.2, 0.08, 0.12, 0.12));
+  body.push(part(BOX, 0xf1ead6, 0.52, 1.18, 0.2, 0.09, 0.05, 0.42, 0, 0.12));
+  // 오른팔 + 세운 긴 창(모)과 붉은 술
+  sleeve(arm, p.cloth, p.side);
+  arm.push(part(CYLINDER, WOOD, -0.06, 0.6, 0.24, 0.035, 2.4, 0.035));
+  arm.push(part(CONE, STEEL, -0.06, 1.92, 0.24, 0.06, 0.36, 0.05));
+  arm.push(part(BALL, PLUME, -0.06, 1.7, 0.24, 0.08, 0.09, 0.08));
   return { body: merge(body), arm: merge(arm), armPivot: new T.Vector3(-0.43, 0.99, 0.03) };
 }
 
 function archer(p: Palette): MassSoldierMesh {
   const body: T.BufferGeometry[] = [], arm: T.BufferGeometry[] = [];
-  person(body, p.cloth, 0);
-  // 진영색 허리띠·두건 끈, 챙 넓은 패랭이
-  body.push(part(CYLINDER, p.side, 0, 0.66, 0, 0.43, 0.1, 0.34));
-  body.push(part(CYLINDER, 0xd9b76f, 0, 1.74, 0, 0.66, 0.05, 0.6));
-  body.push(part(CONE, 0xd9b76f, 0, 1.88, 0, 0.36, 0.26, 0.34));
-  body.push(part(CYLINDER, p.side, 0, 1.79, 0, 0.37, 0.05, 0.35));
-  // 등의 화살통과 화살 깃
-  body.push(part(BOX, 0x6e4a2c, 0.12, 0.98, -0.32, 0.18, 0.6, 0.16, 0.3));
-  for (const dx of [-0.05, 0.05]) body.push(part(BOX, 0xf3efe2, 0.2 + dx, 1.33, -0.36, 0.05, 0.16, 0.05, 0.3));
+  person(body, p.cloth, p.side, 0);
+  // 점무늬 저고리 (무용총·수렵도)
+  for (const [x, y, z] of [[-0.16, 0.95, 0.3], [0.15, 0.82, 0.31], [-0.05, 0.58, 0.33], [0.2, 0.52, 0.27], [-0.24, 0.48, 0.24], [0.02, 1.05, 0.29]] as const) {
+    body.push(part(BALL, p.sideDark, x, y, z, 0.045, 0.045, 0.02));
+  }
+  // 절풍 + 새 깃 두 개 (조우관)
+  body.push(part(CONE, 0x3b2b24, 0, 1.86, -0.02, 0.24, 0.36, 0.22));
+  body.push(part(CYLINDER, p.side, 0, 1.72, -0.02, 0.27, 0.04, 0.25));
+  for (const dir of [-1, 1]) {
+    body.push(part(BOX, 0xf3efe2, dir * 0.11, 2.1, -0.04, 0.05, 0.42, 0.08, 0, dir * -0.35));
+    body.push(part(BOX, 0x3a3530, dir * 0.19, 2.3, -0.04, 0.052, 0.1, 0.082, 0, dir * -0.35));
+  }
+  // 허리 오른쪽의 화살통(전동)과 화살 깃
+  body.push(part(BOX, 0x6e4a2c, 0.34, 0.72, -0.14, 0.16, 0.62, 0.16, 0.2, -0.12));
+  for (const dz of [-0.04, 0.04]) body.push(part(BOX, 0xf3efe2, 0.37, 1.07, -0.08 + dz, 0.05, 0.16, 0.05, 0.2));
   body.push(part(BALL, SKIN, 0.42, 0.75, 0.14, 0.13, 0.15, 0.13));
-  // 왼팔에 큰 활
-  sleeve(arm, p.cloth);
-  for (const dir of [-1, 1]) arm.push(part(BOX, 0xb07a3c, -0.07, dir * 0.3, 0.26, 0.07, 0.68, 0.08, dir * 0.42));
-  for (const dir of [-1, 1]) arm.push(part(BOX, 0x4a2f1d, -0.07, dir * 0.62, 0.4, 0.08, 0.12, 0.08));
-  arm.push(part(BOX, 0xe6daad, -0.07, 0, 0.12, 0.016, 1.3, 0.016));
+  // 왼팔에 맥궁: 짧고 양 끝이 앞으로 크게 휜 각궁
+  sleeve(arm, p.cloth, p.side);
+  for (const dir of [-1, 1]) {
+    arm.push(part(BOX, 0x7a4a24, -0.07, dir * 0.24, 0.3, 0.07, 0.5, 0.08, dir * 0.5));
+    arm.push(part(BOX, 0x2e2018, -0.07, dir * 0.5, 0.5, 0.07, 0.22, 0.07, dir * -0.6));
+  }
+  arm.push(part(BOX, GOLD, -0.07, 0, 0.18, 0.09, 0.12, 0.09));
+  arm.push(part(BOX, 0xe6daad, -0.07, 0, 0.52, 0.016, 1.12, 0.016));
   return { body: merge(body), arm: merge(arm), armPivot: new T.Vector3(-0.43, 0.99, 0.03) };
 }
 
-function cavalry(p: Palette, enemy: boolean): MassSoldierMesh {
-  const body: T.BufferGeometry[] = [], arm: T.BufferGeometry[] = [];
-  const coat = enemy ? 0x4a3a32 : 0xc9a27a, mane = 0x2b2422, rider = 0.78;
-  // 말
-  body.push(part(BALL, coat, 0, 0.95, -0.05, 0.5, 0.42, 0.95));
+/** 개마(갑옷 입힌 말). 기병과 장수가 같이 쓴다. trim은 가장자리 장식색. */
+function armoredHorse(out: T.BufferGeometry[], p: Palette, trim: number): void {
+  const leg = 0x5a463a, hoof = 0x2b2422;
+  // 몸통을 덮은 마갑 (미늘 줄)
+  out.push(part(BALL, LAMELLAR, 0, 0.98, -0.05, 0.54, 0.46, 1.0));
+  for (const z of [-0.6, -0.25, 0.1, 0.45]) out.push(part(BOX, LAMELLAR_DARK, 0, 0.98, z, 1.1, 0.7, 0.03));
+  // 배 아래로 늘어진 마갑 자락과 가장자리 장식
+  out.push(part(BOX, LAMELLAR, 0, 0.78, -0.05, 0.66, 0.36, 1.5));
+  out.push(part(BOX, trim, 0, 0.6, -0.05, 0.68, 0.05, 1.52));
   for (const x of [-0.24, 0.24]) for (const z of [-0.55, 0.45]) {
-    body.push(part(BOX, coat, x, 0.42, z, 0.15, 0.8, 0.17));
-    body.push(part(BOX, mane, x, 0.05, z, 0.17, 0.1, 0.19));
+    out.push(part(BOX, leg, x, 0.36, z, 0.14, 0.7, 0.16));
+    out.push(part(BOX, hoof, x, 0.05, z, 0.17, 0.1, 0.19));
   }
-  body.push(part(BOX, coat, 0, 1.38, 0.78, 0.24, 0.62, 0.3, -0.55));
-  body.push(part(BOX, coat, 0, 1.6, 1.08, 0.22, 0.24, 0.5));
-  body.push(part(BOX, mane, 0, 1.55, 0.62, 0.08, 0.6, 0.18, -0.55));
-  body.push(part(BOX, mane, 0, 0.95, -1.0, 0.1, 0.55, 0.12, 0.5));
-  // 진영색 안장 천 (금테)
-  body.push(part(BOX, p.side, 0, 1.2, -0.05, 0.6, 0.34, 0.72));
-  body.push(part(BOX, GOLD, 0, 1.03, -0.05, 0.62, 0.05, 0.74));
-  // 기수: 갑옷 + 투구와 붉은 깃
-  person(body, p.cloth, rider, 0, 0, false);
-  body.push(part(BOX, 0x5f6b72, 0, 0.92 + rider, 0.05, 0.6, 0.34, 0.4));
-  body.push(part(CONE, 0x8a949a, 0, 1.86 + rider, 0, 0.44, 0.42, 0.4));
-  body.push(part(CYLINDER, 0x8a949a, 0, 1.72 + rider, 0, 0.47, 0.08, 0.43));
-  body.push(part(CONE, 0xd33b2c, 0, 2.2 + rider, -0.05, 0.1, 0.42, 0.1));
+  // 목 갑옷과 말 얼굴 가리개(마주) + 금 장식
+  out.push(part(BOX, LAMELLAR, 0, 1.42, 0.78, 0.3, 0.66, 0.34, -0.55));
+  for (const t of [0.2, 0.4]) out.push(part(BOX, LAMELLAR_DARK, 0, 1.2 + t * 0.6, 0.64 + t * 0.4, 0.32, 0.03, 0.36, -0.55));
+  out.push(part(BOX, 0xc3ccd0, 0, 1.64, 1.1, 0.24, 0.26, 0.5));
+  out.push(part(BOX, GOLD, 0, 1.79, 1.1, 0.06, 0.04, 0.5));
+  out.push(part(CONE, GOLD, 0, 1.86, 0.92, 0.06, 0.16, 0.06));
+  // 진영색 안장 천과 가슴의 붉은 술, 꼬리
+  out.push(part(BOX, p.side, 0, 1.28, -0.05, 0.64, 0.24, 0.62));
+  out.push(part(BALL, PLUME, 0, 1.08, 0.9, 0.14, 0.12, 0.1));
+  out.push(part(BOX, 0x2b2422, 0, 0.98, -1.04, 0.1, 0.55, 0.12, 0.5));
+}
+
+function cavalry(p: Palette): MassSoldierMesh {
+  const body: T.BufferGeometry[] = [], arm: T.BufferGeometry[] = [];
+  const rider = 0.82;
+  // 개마무사: 말과 사람 모두 찰갑 (개마총·쌍영총 벽화)
+  armoredHorse(body, p, p.side);
+  person(body, p.cloth, p.side, rider, 0, 0, false);
+  lamellar(body, rider, false);
+  helmet(body, rider, PLUME, 1.2);
   body.push(part(BALL, SKIN, 0.42, 0.75 + rider, 0.14, 0.13, 0.15, 0.13));
-  // 기창 + 진영색 깃발
-  sleeve(arm, p.cloth);
-  arm.push(part(CYLINDER, WOOD, -0.07, 0.35, 0.25, 0.04, 2.3, 0.04));
-  arm.push(part(CONE, STEEL, -0.07, 1.6, 0.25, 0.08, 0.34, 0.08));
-  arm.push(part(BOX, p.side, -0.07, 1.22, 0.05, 0.02, 0.26, 0.38));
+  // 긴 창(삭) + 진영색 기
+  sleeve(arm, p.cloth, p.side);
+  arm.push(part(CYLINDER, WOOD, -0.07, 0.45, 0.25, 0.04, 2.8, 0.04));
+  arm.push(part(CONE, STEEL, -0.07, 1.98, 0.25, 0.07, 0.42, 0.07));
+  arm.push(part(BOX, p.side, -0.07, 1.5, 0.05, 0.02, 0.26, 0.38));
   return { body: merge(body), arm: merge(arm), armPivot: new T.Vector3(-0.43, 0.99 + rider, 0.03) };
+}
+
+/**
+ * 부대를 이끄는 장수 (영주가 아닌 지휘관): 금테 두른 개마를 탄 장수, 붉은 망토와 큰 투구 깃,
+ * 높이 든 환두대도. 한 덩어리 메시 (원점 = 말 발 아래, 정면 +Z).
+ */
+export function buildMassGeneral(enemy: boolean): T.BufferGeometry {
+  const p = paletteOf(KIND_CAVALRY, enemy);
+  const out: T.BufferGeometry[] = [];
+  const rider = 0.82;
+  armoredHorse(out, p, GOLD);
+  person(out, p.side, GOLD, rider, 0, 0, false);
+  lamellar(out, rider, false);
+  // 금빛 가슴 장식과 붉은 망토
+  out.push(part(BOX, GOLD, 0, 0.98 + rider, 0.26, 0.36, 0.2, 0.03));
+  out.push(part(BOX, 0xa3262a, 0, 0.78 + rider, -0.34, 0.66, 0.9, 0.06, 0.25));
+  helmet(out, rider, GOLD, 1.6);
+  out.push(part(BALL, PLUME, 0, 2.36 + rider, -0.05, 0.12, 0.12, 0.12));
+  // 왼손 고삐, 오른손 높이 든 환두대도
+  out.push(part(BALL, SKIN, 0.42, 0.75 + rider, 0.14, 0.13, 0.15, 0.13));
+  out.push(part(BALL, p.side, -0.44, 1.2 + rider, 0.08, 0.15, 0.24, 0.16, 0, 0.5));
+  out.push(part(BALL, SKIN, -0.55, 1.44 + rider, 0.12, 0.1, 0.11, 0.11));
+  out.push(part(BOX, STEEL, -0.58, 1.98 + rider, 0.12, 0.05, 1.0, 0.09, 0, -0.12));
+  out.push(part(DISC, GOLD, -0.55, 1.45 + rider, 0.12, 0.09, 0.03, 0.09, Math.PI / 2));
+  return merge(out);
 }
 
 function siege(p: Palette): MassSoldierMesh {
@@ -194,8 +276,10 @@ function siege(p: Palette): MassSoldierMesh {
   // 사수 (오른쪽 앞)
   // 투석기는 병사보다 크게 그리므로(0.95 대 0.62) 사수는 줄여서 같은 키로 보이게 한다
   const crew = 0.62 / 0.95;
-  person(body, p.cloth, 0, 1.15, 0.95, true, crew);
-  body.push(part(CYLINDER, p.side, 1.15, 1.76 * crew, 0.95, 0.5 * crew, 0.06 * crew, 0.46 * crew));
+  person(body, p.cloth, p.side, 0, 1.15, 0.95, true, crew);
+  // 사수는 절풍을 쓴다
+  body.push(part(CONE, 0x3b2b24, 1.15, 1.86 * crew, 0.93, 0.24 * crew, 0.36 * crew, 0.22 * crew));
+  body.push(part(CYLINDER, p.side, 1.15, 1.72 * crew, 0.93, 0.27 * crew, 0.04 * crew, 0.25 * crew));
   // 던지는 팔: 회전축(가로대)에서 뒤(-Z)로 돌 바구니, 앞으로 평형추
   arm.push(part(BOX, timber, 0, 0, -0.9, 0.16, 0.16, 2.4));
   arm.push(part(BOX, iron, 0, -0.1, 0.5, 0.6, 0.5, 0.45));
@@ -208,7 +292,7 @@ export function buildMassSoldier(kind: MassKind, enemy: boolean): MassSoldierMes
   const p = paletteOf(kind, enemy);
   if (kind === KIND_INFANTRY) return infantry(p);
   if (kind === KIND_ARCHER) return archer(p);
-  if (kind === KIND_CAVALRY) return cavalry(p, enemy);
+  if (kind === KIND_CAVALRY) return cavalry(p);
   if (kind === KIND_SIEGE) return siege(p);
   throw new Error(`unknown kind ${String(kind)}`);
 }

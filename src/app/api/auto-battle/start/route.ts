@@ -16,6 +16,7 @@ import {
 } from "@/lib/battle-server";
 import { levelFromXp } from "@/lib/battle";
 import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M } from "@/lib/auto-battle";
+import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
 import { troopTotal, type TroopCounts } from "@/lib/city";
 import { findHomeCastle, readTroopBonuses } from "@/lib/city-server";
@@ -189,6 +190,7 @@ export async function POST(request: Request) {
         level: r.level,
         troops: myTroops.troops[r.commanderId] ?? null,
         mult: myTroops.mult,
+        ...(r.commanderId === "lord" ? { lordId: selectedLordId(data) } : {}),
       }));
       const seed = makeBattleSeed();
       const id = makeBattleId();
@@ -274,7 +276,7 @@ export async function POST(request: Request) {
           target.targetId,
         );
         if (!built.leadId) throw new BattleError("target_unavailable", 409, "상대 편성을 구성할 수 없습니다.");
-        const defenders = commandersFrom(built, ownerTroops);
+        const defenders = commandersFrom(built, ownerTroops, snap.ownerData);
         const isLord = target.type === "lord";
         return (await begin(defenders, null, {
           defenderName: isLord || !snap.ownerName ? snap.defender.name : `${snap.ownerName}의 ${snap.defender.name}`,
@@ -322,7 +324,7 @@ export async function POST(request: Request) {
             .filter((c) => ids.includes(c.id) && !c.injuredUntil && (c.id !== "lord" || troopTotal(ownerTroops.troops.lord) > 0))
             .map((c) => ({ ...c, available: true }));
           const built = formationFromList(ready);
-          defenders = commandersFrom(built, ownerTroops);
+          defenders = commandersFrom(built, ownerTroops, ownerRow.data);
           defTroops = ownerTroops.troops;
           if (isHome) {
             homeWall = ownerTroops.wallLevel;
@@ -366,14 +368,23 @@ export async function POST(request: Request) {
 function commandersFrom(
   built: ReturnType<typeof formationFromList>,
   army: Awaited<ReturnType<typeof readTroopBonuses>>,
+  ownerData: unknown,
 ): ArmyCommander[] {
   const out: ArmyCommander[] = [];
   built.formation.forEach((slot, i) => {
     const id = built.ids[i];
     if (!slot || !id) return;
-    out.push({ commanderId: id, name: slot.name, kind: slot.kind as CommanderKind, level: slot.level, troops: army.troops[id] ?? null, mult: army.mult });
+    out.push({
+      commanderId: id, name: slot.name, kind: slot.kind as CommanderKind, level: slot.level, troops: army.troops[id] ?? null, mult: army.mult,
+      ...(id === "lord" ? { lordId: selectedLordId(ownerData) } : {}),
+    });
   });
   return out;
+}
+
+/** 지도에서 고른 영주 모델 (전투 화면에 그대로 나온다) */
+function selectedLordId(data: unknown): string {
+  return extractMapUserSettingsFromData(data).selectedCharacter;
 }
 
 /** 원군 부대 (주둔 상태·성이 일치할 때만). 병력 손실은 기록하지 않는다. */

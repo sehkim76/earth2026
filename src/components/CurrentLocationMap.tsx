@@ -291,6 +291,9 @@ const GLOBE_STYLE_ID = "globe-satellite-style";
 const ADMIN_GLOBE_SOURCE_ID = "admin-boundaries";
 /** 메모리에 유지할 고해상도 동 타일 상한 (초과 시 오래된 타일부터 단순화본으로 복귀). */
 const DONG_HD_TILE_LIMIT = 32;
+/** 영주·부대 마커는 성·건물 마커보다 위에 둔다 (겹쳐 있을 때 성만 눌리는 문제). */
+const UNIT_MARKER_Z = 1000;
+
 /** 행정경계 전용 Leaflet pane (canvas 렌더러, overlayPane(400) 위·markerPane(600) 아래). */
 const ADMIN_LEAFLET_PANE = "adminBoundaryPane";
 const ADMIN_GLOBE_FILL_LAYER_ID = "admin-fill";
@@ -3952,9 +3955,11 @@ interface UnitMoveAnimation {
           iconAnchor: playerMarker.iconAnchor,
         });
 
+        // 성 마커와 같은 자리에 서도 영주를 고를 수 있게 성보다 위에 그린다.
         markerRef.current = L.marker([markerLat, markerLon], {
           icon,
           interactive: true,
+          zIndexOffset: UNIT_MARKER_Z,
         }).addTo(map);
         markerRef.current.on("click", () => handleUnitMarkerClick(LORD_UNIT_ID));
 
@@ -6134,7 +6139,7 @@ interface UnitMoveAnimation {
               return;
             }
 
-            const marker = L.marker(position, { icon: markerVisual.icon }).addTo(layer);
+            const marker = L.marker(position, { icon: markerVisual.icon, zIndexOffset: UNIT_MARKER_Z }).addTo(layer);
             if (territoryEnabledRef.current) {
               // 영토전: 다른 영주를 탭하면 정보 패널 + 공격 버튼.
               const ownerId = player.userId;
@@ -6563,7 +6568,9 @@ interface UnitMoveAnimation {
       });
       // 무법자: 탭하면 정보 패널 (15m 인접 시 공격 버튼).
       const isEnemyUnitMark = !mark.mine && !isNeutralMark && !!mark.ownerId;
-      const marker = L.marker([mark.lat, mark.lon], { icon, interactive: mark.mine || isNeutralMark || isEnemyUnitMark }).addTo(unitLayerRef.current);
+      const marker = L.marker([mark.lat, mark.lon], {
+        icon, interactive: mark.mine || isNeutralMark || isEnemyUnitMark, zIndexOffset: UNIT_MARKER_Z,
+      }).addTo(unitLayerRef.current);
       if (mark.mine) {
         marker.on("click", () => handleUnitMarkerClick(mark.id));
       } else if (isEnemyUnitMark) {
@@ -9534,6 +9541,19 @@ const isMapPerfEnabled = (): boolean => {
         castleRequest={castleBattleRequest}
         onCastleRequestDone={clearCastleBattleRequest}
         onSiegeMarch={setSiegeMarch}
+        onReleased={(ids, lordBase) => {
+          // 출전하려고 주둔을 풀었다: 영주는 성 앞에 선다 (부대는 지도 갱신 때 따라온다)
+          if (!ids.includes("lord")) return;
+          setLordGarrisonCastle(null);
+          if (lordBase) {
+            try {
+              window.sessionStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify(lordBase));
+            } catch {
+              // 무시
+            }
+            setPlayerManualBase(lordBase);
+          }
+        }}
       />
       {territoryEnabled ? (
         <TerritoryUI

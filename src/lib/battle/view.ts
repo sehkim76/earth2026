@@ -30,6 +30,8 @@ export interface CommanderListItem {
   injuredUntil: number | null;
   /** 지금 출전할 수 있는지 (부상·상태 기준. 거리는 시작 시 서버가 확인) */
   available: boolean;
+  /** 주둔 중인 성 (출전하면 주둔을 풀고 나간다) */
+  garrisonCastle?: string | null;
   /** 누적 경험치 / 현재 레벨 시작 경험치 / 다음 레벨 경험치 (최대 레벨이면 null) */
   xp?: number;
   levelXpStart?: number;

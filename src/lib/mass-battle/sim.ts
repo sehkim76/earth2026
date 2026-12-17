@@ -186,6 +186,17 @@ export interface MassSquadSpec {
   name: string;
   /** 지휘관 깃발을 든 부대 */
   lead?: boolean;
+  /** 같은 지휘관의 부대끼리 같은 번호 (장수 표시용, 전투 계산에는 쓰지 않는다) */
+  cmd?: number;
+  /** 지휘관(장수)이 이 부대와 함께 다닌다 (지휘관마다 첫 부대에만) */
+  general?: MassGeneral;
+}
+
+/** 부대를 이끄는 장수 (화면 표시용) */
+export interface MassGeneral {
+  name: string;
+  /** 영주면 영주 모델 id (lord-roster) */
+  lordId?: string;
 }
 
 export interface MassArmySpec {
@@ -243,6 +254,9 @@ export interface MassSquad {
   look: MassLook;
   name: string;
   lead: boolean;
+  /** 지휘관 번호 (-1 = 없음) */
+  cmd: number;
+  general: MassGeneral | null;
   /** 대열 중심과 진행 방향 */
   cx: number;
   cz: number;
@@ -620,6 +634,8 @@ export function createMassBattle(spec: MassBattleSpec, formation0?: FormationKey
         look: q.look,
         name: q.name,
         lead: !!q.lead,
+        cmd: typeof q.cmd === "number" ? q.cmd : -1,
+        general: q.general ?? null,
         cx: side === 0 ? place.lx : -place.lx,
         cz: anchor + dir * place.lf,
         ax: 0,

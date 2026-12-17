@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MassBattleScreen, type MassBattleView } from "@/components/battle/mass/MassBattleScreen";
 import { newCityState, troopMultipliers } from "@/lib/city";
 import { battleScale, buildArmy, defaultCastleLook, outlawArmy, outlawTroops, type ArmyCommander } from "@/lib/mass-battle/armies";
@@ -39,10 +39,20 @@ function sandboxSquads(n: number, enemy: boolean): MassSquadSpec[] {
     ...split(KIND_SIEGE, siege, "투석기"),
   ];
   if (out[0]) out[0].lead = true;
+  // 병종마다 장수 한 명 (아군 첫 부대는 영주)
+  let cmd = -1, last = -1;
+  out.forEach((q) => {
+    if (q.kind !== last) {
+      cmd += 1;
+      last = q.kind;
+      q.general = !enemy && cmd === 0 ? { name: "영주", lordId: "goguryeo-falcon" } : { name: `${name} 장수 ${cmd + 1}` };
+    }
+    q.cmd = cmd;
+  });
   return out;
 }
 
-function practiceView(props: MassPracticeProps): MassBattleView {
+function practiceView(props: MassPracticeProps, lordId?: string): MassBattleView {
   let spec: MassBattleSpec;
   let defenderName = "모의 전투";
   let tier: number | null = null;
@@ -55,6 +65,7 @@ function practiceView(props: MassPracticeProps): MassBattleView {
       level: 1,
       troops: { infantry: 100, archer: 0, cavalry: 0, mage: 0 },
       mult: troopMultipliers(starter.tech, starter.buildings),
+      lordId,
     };
     const scale = battleScale(100, outlawTroops(1));
     spec = { seed: 1, walls: null, armies: [buildArmy([lord], scale).army, outlawArmy(1, scale).army] };
@@ -76,6 +87,27 @@ function practiceView(props: MassPracticeProps): MassBattleView {
 }
 
 export function MassPractice(props: MassPracticeProps) {
-  const [view] = useState(() => practiceView(props));
+  const [view, setView] = useState<MassBattleView | null>(() => (props.drill ? null : practiceView(props)));
+  const drill = !!props.drill;
+  useEffect(() => {
+    if (!drill) return;
+    // 첫 토벌 연습도 지도에서 고른 영주 모델로 싸운다 (못 받아 오면 기본 영주)
+    let done = false;
+    const finish = (lordId?: string): void => {
+      if (done) return;
+      done = true;
+      setView(practiceView({ drill: true }, lordId));
+    };
+    const timer = window.setTimeout(() => finish(), 2500);
+    void fetch("/api/map-settings", { credentials: "include", cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { settings?: { selectedCharacter?: unknown } } | null) => {
+        const id = body?.settings?.selectedCharacter;
+        finish(typeof id === "string" ? id : undefined);
+      })
+      .catch(() => finish());
+    return () => window.clearTimeout(timer);
+  }, [drill]);
+  if (!view) return <div className="fixed inset-0 bg-[#bfd8e6]" />;
   return <MassBattleScreen battleId="practice" practice={view} drill={props.drill} dpr={props.dpr} />;
 }
