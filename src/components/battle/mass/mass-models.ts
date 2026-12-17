@@ -407,15 +407,23 @@ const STONE = 0xb8b1a2;
 const STONE_DARK = 0x857e72;
 
 /** 성벽 한 구간: 앞 여장(총안) + 뒤 걷는 길. 원점은 구간 가운데 성벽 선. */
-export function buildWallSegment(segW: number, height: number): T.BufferGeometry {
+export function buildWallSegment(segW: number, height: number, walkDepth: number): T.BufferGeometry {
   const parts = [
     part(BOX, STONE, 0, (height + 0.3) / 2, 0.45, segW, height + 0.3, 0.9),
-    part(BOX, STONE_DARK, 0, (height - 0.6) / 2, -2.05, segW, height - 0.6, 2.3),
+    part(BOX, STONE_DARK, 0, (height - 0.6) / 2, -walkDepth / 2, segW, height - 0.6, walkDepth),
     part(BOX, 0x9a927f, 0, 0.25, 0.95, segW, 0.5, 0.2),
   ];
   for (let x = -segW / 2 + 0.5; x < segW / 2; x += 1.25) {
     parts.push(part(BOX, STONE, x, height + 0.5, 0.45, 0.65, 0.45, 0.9));
   }
+  return merge(parts);
+}
+
+/** 공성 사다리 (높이 1, 원점 = 밑동, +Y로 선다). 그릴 때 성벽 높이만큼 늘인다. */
+export function buildLadder(): T.BufferGeometry {
+  const parts: T.BufferGeometry[] = [];
+  for (const x of [-0.28, 0.28]) parts.push(part(BOX, 0x7a5432, x, 0.5, 0, 0.08, 1, 0.08));
+  for (let y = 0.08; y < 1; y += 0.12) parts.push(part(BOX, 0x9a7048, 0, y, 0, 0.56, 0.03, 0.05));
   return merge(parts);
 }
 

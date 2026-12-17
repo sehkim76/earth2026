@@ -11,6 +11,7 @@ import {
   buildDust,
   buildGate,
   buildHouse,
+  buildLadder,
   buildMassBeast,
   buildMassGeneral,
   buildMassSoldier,
@@ -25,11 +26,13 @@ import {
   KIND_ARCHER,
   KIND_CAVALRY,
   KIND_SIEGE,
+  onLadder,
   onWall,
   segmentCenter,
   STATE_DYING,
   STATE_FIGHT,
   STATE_GONE,
+  WALL_WALK,
   WALL_WALK_Y,
   type MassBattle,
   type MassKind,
@@ -101,6 +104,9 @@ export class MassStage {
   private arrows: T.InstancedMesh;
   private stones: T.InstancedMesh;
   private dust: T.InstancedMesh;
+  private ladders: T.InstancedMesh | null = null;
+  /** 사다리를 오르는 병사의 지금 높이 (부드럽게 오르내린다) */
+  private climbY = new Float32Array(0);
   private ring: T.Mesh;
   private marker: T.Mesh;
   /** fixed: 무너져도 남는 부분 (기본 성문 틀). 성 모델로 바꾸면 같이 치운다 */
@@ -201,6 +207,7 @@ export class MassStage {
     this.prevZ = new Float32Array(b.z);
     this.prevYaw = new Float32Array(b.yaw);
     this.prevPhase = new Float32Array(b.phase);
+    this.climbY = new Float32Array(b.count);
   }
 
   private buildSoldiers(): void {
@@ -395,7 +402,13 @@ export class MassStage {
   private buildWalls(): void {
     const w = this.battle.wall;
     if (!w) return;
-    const seg = buildWallSegment(w.segW, w.height);
+    const seg = buildWallSegment(w.segW, w.height, WALL_WALK - 0.9);
+    // 사다리: 성벽에 붙은 공격 보병 자리마다 하나씩
+    this.ladders = new T.InstancedMesh(buildLadder(), this.material, 160);
+    this.ladders.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    this.ladders.frustumCulled = false;
+    this.ladders.count = 0;
+    this.scene.add(this.ladders);
     const gate = buildGate(w.segW, w.height);
     const rubble = buildRubble(w.segW);
     for (let k = 0; k < w.hp.length; k += 1) {
@@ -687,7 +700,7 @@ export class MassStage {
       this.placeCamera();
     }
 
-    this.drawSoldiers(a, extra, px, pz);
+    this.drawSoldiers(a, extra, px, pz, dt);
     this.drawBanners(px, pz);
     this.drawGenerals(px, pz, dt, now);
     this.drawProjectiles(extra);
@@ -696,9 +709,14 @@ export class MassStage {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private drawSoldiers(a: number, extra: number, px: (i: number) => number, pz: (i: number) => number): void {
+  private drawSoldiers(a: number, extra: number, px: (i: number) => number, pz: (i: number) => number, dt: number): void {
     const b = this.battle;
     const shadowArr = this.shadows!.instanceMatrix.array;
+    const w = b.wall;
+    // 사다리: 0.8m 간격 칸마다 하나 (같은 칸의 병사는 한 사다리를 오른다)
+    const ladderAt = new Map<number, number>();
+    const faceZ = w ? w.z + 0.9 : 0;
+    const ladderTop = this.walkY + 0.9;
     for (let i = 0; i < b.count; i += 1) {
       const g = this.groups[this.groupOf[i]!]!;
       const o = this.slotOf[i]! * 16;
@@ -711,12 +729,37 @@ export class MassStage {
         continue;
       }
       const kind = b.kind[i]! as MassKind;
-      const x = px(i), z = pz(i);
+      const x = px(i);
+      let z = pz(i);
+      // 사다리를 오르는 공격 보병: 오르내리다 적이 닿으면 꼭대기에서 싸우고, 쓰러지면 떨어진다
+      let climbing = false;
+      if (w && onLadder(b, i)) {
+        const tgt = b.target[i]!;
+        const want = st === STATE_DYING
+          ? 0
+          : st === STATE_FIGHT && tgt >= 0 && onWall(b, tgt)
+            ? this.walkY - 0.75
+            : this.walkY * (0.2 + 0.4 * (0.5 + 0.5 * Math.sin(this.lastFrame * 0.0011 + i * 1.7)));
+        const cur = this.climbY[i]!;
+        this.climbY[i] = st === STATE_DYING ? Math.max(0, cur - dt * 7) : cur + (want - cur) * Math.min(1, dt * 2.5);
+        climbing = this.climbY[i]! > 0.05;
+        if (climbing && st !== STATE_DYING) {
+          const bucket = Math.round(x / 0.8);
+          if (!ladderAt.has(bucket)) ladderAt.set(bucket, bucket * 0.8);
+        }
+      } else if (this.climbY[i]! > 0) {
+        this.climbY[i] = Math.max(0, this.climbY[i]! - dt * 7);
+        climbing = this.climbY[i]! > 0.05;
+      }
+      if (climbing && w) {
+        // 사다리(밑동이 성벽 면 1.5m 앞)를 따라 오른다
+        z = faceZ + 0.3 + 1.5 * (1 - this.climbY[i]! / ladderTop);
+      }
       const yawA = lerpAngle(this.prevYaw[i]!, b.yaw[i]!, a);
       const ph = this.prevPhase[i]! + (b.phase[i]! - this.prevPhase[i]!) * a;
       const sw = b.swing[i]! + extra;
       const scale = SCALE[kind];
-      let y = onWall(b, i) ? this.walkY : 0;
+      let y = onWall(b, i) ? this.walkY : climbing ? this.climbY[i]! : 0;
       let pitchA = 0, swing = 0;
       if (st === STATE_DYING) {
         const d = b.deathT[i]! + extra;
@@ -759,7 +802,24 @@ export class MassStage {
         pitchA + swing,
         scale,
       );
-      writeMatrix(shadowArr, i * 16, x, y, z, 0, 0, kind === KIND_CAVALRY || g.beast ? 1.6 : kind === KIND_SIEGE ? 2.8 : 1);
+      writeMatrix(shadowArr, i * 16, x, climbing ? 0 : y, z, 0, 0, kind === KIND_CAVALRY || g.beast ? 1.6 : kind === KIND_SIEGE ? 2.8 : 1);
+    }
+    if (this.ladders) {
+      // 밑동은 성벽 면 1.5m 앞, 꼭대기는 여장 위
+      const lean = Math.atan2(1.5, ladderTop);
+      const len = Math.hypot(1.5, ladderTop);
+      const m = new T.Matrix4(), q = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -lean);
+      const pos = new T.Vector3(), scl = new T.Vector3(1, len, 1);
+      let n = 0;
+      for (const lx of ladderAt.values()) {
+        if (n >= this.ladders.instanceMatrix.count) break;
+        pos.set(lx, 0, faceZ + 1.5);
+        m.compose(pos, q, scl);
+        this.ladders.setMatrixAt(n, m);
+        n += 1;
+      }
+      this.ladders.count = n;
+      this.ladders.instanceMatrix.needsUpdate = true;
     }
     for (const g of this.groups) {
       g.body.instanceMatrix.needsUpdate = true;

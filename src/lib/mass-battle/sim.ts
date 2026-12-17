@@ -283,6 +283,8 @@ export interface MassSquad {
   members: number[];
   /** 대열을 마지막으로 다시 짠 때의 병사 수 */
   packed: number;
+  /** 고정 줄 수 (0 = 진형대로) */
+  rows: number;
   formation: FormationKey;
 }
 
@@ -338,8 +340,13 @@ const WALL_SEGMENTS = 9;
 const WALL_SEG_W = 8;
 const WALL_FACE = 0.9;
 export const WALL_HEIGHT = 2.6;
-/** 성벽 뒤 걷는 길 끝 (성벽 선에서 안쪽으로) */
-export const WALL_WALK = 3.2;
+/** 성벽 뒤 걷는 길 끝 (성벽 선에서 안쪽으로). 앞줄 보병 한 줄 + 궁병 두 줄이 선다. */
+export const WALL_WALK = 4.6;
+/** 사다리: 성벽에 붙은 공격 보병과 성벽 위 수비병이 성벽 너머로 닿는 거리(더하는 값)와 높이에 따른 피해 배율 */
+const LADDER_REACH = 2.6;
+const LADDER_SPAN_X = 2;
+const LADDER_DMG_UP = 0.7;
+const LADDER_DMG_DOWN = 1.3;
 /** 걷는 길 높이 */
 export const WALL_WALK_Y = 2.0;
 
@@ -403,6 +410,8 @@ interface Placement {
   lx: number;
   lf: number;
   cols: number;
+  /** 성벽 위처럼 줄 수를 고정한 대열 (병사가 줄어도 이 줄 수로 다시 선다) */
+  rows?: number;
 }
 
 function squadCols(spec: MassSquadSpec, formation: FormationKey): number {
@@ -505,27 +514,48 @@ function layout(specs: MassSquadSpec[], formation: FormationKey): Map<number, Pl
 function wallLayout(specs: MassSquadSpec[]): Map<number, Placement> {
   const out = new Map<number, Placement>();
   const ids = specs.map((_, i) => i);
+  const inf = ids.filter((i) => specs[i]!.kind === KIND_INFANTRY);
   const arc = ids.filter((i) => specs[i]!.kind === KIND_ARCHER);
-  const melee = ids.filter((i) => specs[i]!.kind === KIND_INFANTRY || specs[i]!.kind === KIND_CAVALRY);
+  const cav = ids.filter((i) => specs[i]!.kind === KIND_CAVALRY);
   const sie = ids.filter((i) => specs[i]!.kind === KIND_SIEGE);
-  // 성벽 위 궁병: 두 줄로 길게 (성벽 뒤 걷는 길)
   const span = WALL_SEGMENTS * WALL_SEG_W - 6;
-  const widths = arc.map((i) => {
-    const cols = Math.max(4, Math.ceil(specs[i]!.n / 2));
-    return { i, cols, w: cols * SPACING };
-  });
-  const total = widths.reduce((s, w) => s + w.w, 0) + 2 * Math.max(0, widths.length - 1);
-  let x = -Math.min(total, span) / 2;
-  let row = 0;
-  for (const w of widths) {
-    if (x + w.w > span / 2) {
-      row += 1;
-      x = -Math.min(total, span) / 2;
-    }
-    out.set(w.i, { lx: x + w.w / 2, lf: -1.2 - row * 3.2, cols: w.cols });
-    x += w.w + 2;
+  // 성벽 위 맨 앞(여장): 보병 한 줄로 사다리를 막는다. 한 줄에 다 서지 못한 보병 부대는 성 안 예비대.
+  const front: number[] = [];
+  const reserve: number[] = [];
+  let used = 0;
+  for (const i of inf) {
+    const w = specs[i]!.n * gapOf(specs[i]!.kind, specs[i]!.look);
+    if (used + w <= span || front.length === 0) {
+      front.push(i);
+      used += w + 2;
+    } else reserve.push(i);
   }
-  placeRow(out, melee, specs, "bang", -8);
+  const line = (list: number[], lf0: number, rows: number): number => {
+    if (!list.length) return lf0;
+    const widths = list.map((i) => {
+      const q = specs[i]!;
+      const gap = gapOf(q.kind, q.look);
+      const cols = Math.max(4, Math.min(Math.ceil(q.n / rows), Math.floor(span / gap)));
+      return { i, cols, w: cols * gap, depth: gap * 1.1 * Math.ceil(q.n / cols) };
+    });
+    const total = widths.reduce((s, w) => s + w.w, 0) + 2 * Math.max(0, widths.length - 1);
+    const left = -Math.min(total, span) / 2;
+    let x = left, lf = lf0, depth = 0;
+    for (const w of widths) {
+      if (x + w.w > span / 2 + 0.01 && x > left) {
+        lf -= depth;
+        depth = 0;
+        x = left;
+      }
+      out.set(w.i, { lx: x + w.w / 2, lf, cols: w.cols, rows: Math.ceil(specs[w.i]!.n / w.cols) });
+      depth = Math.max(depth, w.depth);
+      x += w.w + 2;
+    }
+    return lf - depth;
+  };
+  // 그 뒤로 궁병 두 줄 (걷는 길을 넘친 줄은 성벽 아래에서 쏜다)
+  line(arc, line(front, -1.2, 1) - 0.1, 2);
+  placeRow(out, [...reserve, ...cav], specs, "bang", -10);
   placeRow(out, sie, specs, "bang", -30);
   return out;
 }
@@ -657,6 +687,7 @@ export function createMassBattle(spec: MassBattleSpec, formation0?: FormationKey
         atkMul: Math.max(0.1, q.atk),
         members: [],
         packed: n,
+        rows: place.rows ?? 0,
         formation: walled ? "bang" : formation[side],
       };
       squad.ax = squad.cx;
@@ -735,7 +766,23 @@ export function onWall(b: MassBattle, i: number): boolean {
   return z < w.z - WALL_FACE + 0.05 && z > w.z - WALL_WALK && w.hp[segmentAt(w, b.x[i]!)]! > 0;
 }
 
-/** 반경 안의 가장 가까운 적 (격자 탐색). 근접 병사는 성벽 너머 적을 무시한다. */
+/** 성벽(성문 말고)에 사다리를 걸고 오르는 공격 보병 */
+export function onLadder(b: MassBattle, i: number): boolean {
+  const w = b.wall;
+  if (!w || b.side[i] !== 0 || b.kind[i] !== KIND_INFANTRY || b.look[i] !== 0) return false;
+  const z = b.z[i]!;
+  if (z < w.z || z > w.z + WALL_FACE + 0.35) return false;
+  const seg = segmentAt(w, b.x[i]!);
+  return seg !== w.gate && w.hp[seg]! > 0;
+}
+
+/** 사다리 위 공격 보병과 바로 위 성벽의 수비병 (성벽 너머로 맞붙는다) */
+function ladderPair(b: MassBattle, i: number, j: number): boolean {
+  if (Math.abs(b.x[i]! - b.x[j]!) > LADDER_SPAN_X) return false;
+  return (onLadder(b, i) && onWall(b, j)) || (onWall(b, i) && onLadder(b, j));
+}
+
+/** 반경 안의 가장 가까운 적 (격자 탐색). 근접 병사는 성벽 너머 적을 무시한다 (사다리 싸움은 예외). */
 function nearestEnemy(b: MassBattle, i: number, radius: number, throughWalls: boolean): number {
   const x = b.x[i]!, z = b.z[i]!, side = b.side[i]!;
   const r = Math.ceil(radius / CELL);
@@ -752,7 +799,7 @@ function nearestEnemy(b: MassBattle, i: number, radius: number, throughWalls: bo
         const ex = b.x[j]! - x, ez = b.z[j]! - z;
         const d = ex * ex + ez * ez;
         if (d >= bestD) continue;
-        if (!throughWalls && wallBetween(b, x, z, b.x[j]!, b.z[j]!)) continue;
+        if (!throughWalls && wallBetween(b, x, z, b.x[j]!, b.z[j]!) && !ladderPair(b, i, j)) continue;
         bestD = d;
         best = j;
       }
@@ -1012,10 +1059,15 @@ function moveCenter(b: MassBattle, s: MassSquad, tx: number, tz: number, stopAt:
 
 function updateSquads(b: MassBattle, dt: number): void {
   const w = b.wall;
-  // 성벽이 뚫리면 수비 근접 부대가 나가 싸운다
+  // 성벽이 뚫리면 성 안에서 대기하던 수비 근접 부대가 나가 싸운다 (성벽 위 보병은 사다리를 막으며 자리를 지킨다)
   if (w && w.breached) {
     for (const s of b.squads) {
-      if (s.side === 1 && s.mode === MODE_HOLD && s.kind !== KIND_ARCHER && s.kind !== KIND_SIEGE) s.mode = MODE_AUTO;
+      // 성벽에 붙어 있던 공격 보병은 다시 진형대로 모여 뚫린 곳으로 간다
+      if (s.side === 0 && s.rows === 2 && s.kind === KIND_INFANTRY) {
+        s.rows = 0;
+        if (s.members.length) repack(s, b);
+      }
+      if (s.side === 1 && s.mode === MODE_HOLD && s.rows === 0 && s.kind !== KIND_ARCHER && s.kind !== KIND_SIEGE) s.mode = MODE_AUTO;
     }
   }
   for (const s of b.squads) {
@@ -1054,7 +1106,16 @@ function updateSquads(b: MassBattle, dt: number): void {
       const gx = segmentCenter(w, w.gate);
       if (s.kind === KIND_ARCHER) moveCenter(b, s, s.cx * 0.6 + gx * 0.4, w.z + BOW_RANGE * 0.75, 0, dt);
       else if (s.kind === KIND_SIEGE) moveCenter(b, s, s.cx, w.z + SIEGE_RANGE * 0.7, 0, dt);
-      else moveCenter(b, s, gx + (s.homeX > 0 ? 1.5 : -1.5), w.z + 0.5, 0, dt);
+      else if (s.kind === KIND_INFANTRY && s.look === 0) {
+        // 보병: 성벽 가까이 오면 두 줄로 길게 펼쳐 성벽 앞에 붙고 사다리를 걸어 오른다 (성문 앞 병사는 성문을 친다)
+        if (s.cz - w.z < 25 && s.rows !== 2) {
+          s.rows = 2;
+          repack(s, b);
+        }
+        const halfW = s.rows === 2 ? (Math.ceil(s.members.length / 2) * gapOf(s.kind, s.look)) / 2 : 6;
+        const room = Math.max(0, w.half - 1 - halfW);
+        moveCenter(b, s, Math.max(-room, Math.min(room, s.cx)), w.z + 1, 0, dt);
+      } else moveCenter(b, s, gx + (s.homeX > 0 ? 1.5 : -1.5), w.z + 0.5, 0, dt);
       continue;
     }
     if (!e) continue;
@@ -1159,7 +1220,8 @@ export function stepMassBattle(b: MassBattle): void {
     } else if (tgt >= 0) {
       const ex = b.x[tgt]! - x, ez = b.z[tgt]! - z;
       const d = dlen(ex, ez) || 1e-3;
-      const reach = stats.reach + STATS[b.kind[tgt]! as MassKind].radius * 0.5;
+      const ladder = !!w && !ranged && ladderPair(b, i, tgt);
+      const reach = stats.reach + STATS[b.kind[tgt]! as MassKind].radius * 0.5 + (ladder ? LADDER_REACH : 0);
       if (kind === KIND_SIEGE && d >= SIEGE_MIN) {
         b.state[i] = STATE_FIGHT;
         const turn = wrapAngle(datan2(ex, ez) - b.yaw[i]!);
@@ -1186,6 +1248,8 @@ export function stepMassBattle(b: MassBattle): void {
         b.state[i] = STATE_FIGHT;
         if (b.cooldown[i]! <= 0) {
           let dmg = stats.dmg * s.atkMul * counterMult(kind, b.kind[tgt]! as MassKind) * (0.8 + b.rng() * 0.4);
+          // 사다리 싸움: 위에서 내려치는 쪽이 유리하다
+          if (ladder) dmg *= s.side === 0 ? LADDER_DMG_UP : LADDER_DMG_DOWN;
           if (!b.charged[i] && (kind === KIND_CAVALRY || (kind === KIND_INFANTRY && b.formation[s.side] === "eorin"))) {
             dmg *= (kind === KIND_CAVALRY ? CHARGE_MULT : 1.3) * mods.charge;
             b.charged[i] = 1;
@@ -1313,7 +1377,7 @@ export function stepMassBattle(b: MassBattle): void {
 /** 병사가 줄면 남은 병사로 앞줄부터 대열을 다시 짠다 (뒷줄 자리에 남은 병사가 부대를 뒤로 끌지 않게) */
 function repack(s: MassSquad, b: MassBattle): void {
   const n = s.members.length;
-  const cols = squadCols({ kind: s.kind, look: s.look, n, hp: 1, atk: 1, name: "" }, s.formation);
+  const cols = s.rows > 0 ? Math.max(1, Math.ceil(n / s.rows)) : squadCols({ kind: s.kind, look: s.look, n, hp: 1, atk: 1, name: "" }, s.formation);
   const gap = gapOf(s.kind, s.look);
   s.members.forEach((m, k) => {
     b.slotX[m] = ((k % cols) - (cols - 1) / 2) * gap;

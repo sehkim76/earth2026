@@ -19,7 +19,7 @@ import {
   type SceneTextures,
 } from "@/components/city/city-scene-models";
 import type { CastleLook } from "@/lib/mass-battle/armies";
-import { segmentCenter, type MassWall } from "@/lib/mass-battle/sim";
+import { segmentCenter, WALL_WALK, type MassWall } from "@/lib/mass-battle/sim";
 
 /** 성벽 단계별 성가퀴 뒤 걷는 길 높이 (수비 궁병이 서는 높이) */
 const WALK_Y: Record<1 | 2 | 3 | 4, number> = { 1: 2.45, 2: 2.6, 3: 3.7, 4: 4.6 };
@@ -102,7 +102,7 @@ export class MassCastle {
     // 바깥 면이 전투 성벽 면(z + 0.9)에 오게 두께 절반만큼 안으로
     const frontZ = w.z + 0.9 - size.t / 2;
     const walkDeck = new T.MeshLambertMaterial({ color: this.tier === 1 ? 0x8a6440 : 0x9c9585 });
-    const deckDepth = Math.max(0, 3.4 - size.t);
+    const deckDepth = Math.max(0, WALL_WALK + 0.2 - size.t);
     for (let k = 0; k < w.hp.length; k += 1) {
       const x = segmentCenter(w, k);
       const list: T.Object3D[] = [];
