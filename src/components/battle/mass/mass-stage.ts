@@ -33,6 +33,8 @@ import {
   type MassBattle,
   type MassKind,
 } from "@/lib/mass-battle/sim";
+import { MassCastle } from "@/components/battle/mass/mass-castle";
+import type { CastleLook } from "@/lib/mass-battle/armies";
 import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 
 const SCALE: Readonly<Record<MassKind, number>> = { 0: 0.62, 1: 0.62, 2: 0.62, 3: 0.95 };
@@ -49,6 +51,10 @@ export interface StageOptions {
   onGroundTap?: (x: number, z: number) => void;
   /** 병사 시점으로 보던 병사가 쓰러져 다른 병사로 바뀌었을 때 */
   onPovChange?: (soldier: number) => void;
+  /** 공성전: 성 화면 모델로 세울 성 모습 */
+  castleLook?: CastleLook | null;
+  /** 성벽 레벨 (성 모델 단계) */
+  wallLevel?: number;
 }
 
 const lerpAngle = (a: number, b: number, t: number): number => {
@@ -75,6 +81,9 @@ export class MassStage {
   private ring: T.Mesh;
   private marker: T.Mesh;
   private wallParts: Array<{ seg: number; standing: T.Object3D[]; rubble: T.Object3D }> = [];
+  private castle: MassCastle | null = null;
+  /** 성벽 위 걷는 길 높이 (성 모델 단계에 따라 바뀐다) */
+  private walkY = WALL_WALK_Y;
   private prevX = new Float32Array(0);
   private prevZ = new Float32Array(0);
   private prevYaw = new Float32Array(0);
@@ -280,15 +289,21 @@ export class MassStage {
       this.scene.add(r);
       this.wallParts.push({ seg: k, standing, rubble: r });
     }
-    // 성벽 양 끝 바위 능선, 성 안 집들
+    const look = this.opts.castleLook;
+    // 성벽 양 끝 바위 능선 (성 모델이 있으면 성곽 밖 앞쪽만), 성 안 집들
     const ridge = buildRidge();
     for (const side of [-1, 1]) {
-      for (let z = -110; z <= 90; z += 9) {
+      for (let z = look ? w.z + 8 : -110; z <= 90; z += 9) {
         const m = new T.Mesh(ridge, this.material);
         m.position.set(side * (w.half + 4 + ((z * 7) % 3)), 0, z);
         m.scale.setScalar(0.9 + ((z * 13) % 5) / 10);
         this.scene.add(m);
       }
+    }
+    if (look) {
+      this.castle = new MassCastle(w, look, this.opts.wallLevel ?? 1, () => this.useCastleWalls());
+      this.scene.add(this.castle.group);
+      return;
     }
     const tiled = buildHouse(true), straw = buildHouse(false);
     for (let k = 0; k < 10; k += 1) {
@@ -297,6 +312,19 @@ export class MassStage {
       m.rotation.y = ((k * 31) % 7) / 10;
       this.scene.add(m);
     }
+  }
+
+  /** Tripo 성벽을 다 받으면 앞 성벽 구간을 그 조각으로 바꾼다 */
+  private useCastleWalls(): void {
+    const c = this.castle;
+    if (!c || this.disposed) return;
+    for (const part of this.wallParts) {
+      const pieces = c.front.get(part.seg);
+      if (!pieces?.length) continue;
+      for (const o of part.standing) this.scene.remove(o);
+      part.standing = pieces;
+    }
+    if (c.walkY !== null) this.walkY = c.walkY;
   }
 
   // ── 카메라 ─────────────────────────────────────────────────────────────
@@ -313,7 +341,7 @@ export class MassStage {
 
   followFight(): void {
     this.follow = true;
-    this.distance = Math.min(this.distance, 70);
+    this.distance = Math.min(this.distance, this.battle.wall ? 90 : 70);
   }
 
   setPov(soldier: number): void {
@@ -344,6 +372,12 @@ export class MassStage {
       this.focus.z + Math.cos(this.camYaw) * Math.cos(this.pitch) * this.distance,
     );
     c.lookAt(this.focus);
+    // 멀리서 볼수록 안개도 물린다 (줌아웃하면 전장이 안개에 묻히지 않게)
+    const fog = this.scene.fog;
+    if (fog instanceof T.Fog) {
+      fog.near = this.distance + 70;
+      fog.far = this.distance + 240;
+    }
   }
 
   private bindInput(): void {
@@ -487,7 +521,7 @@ export class MassStage {
       if (this.pointers.size === 0) this.povYaw = lerpAngle(this.povYaw, want, Math.min(1, dt * 2.5));
       const fx = Math.sin(this.povYaw), fz = Math.cos(this.povYaw);
       const kind = b.kind[i]!;
-      const lift = (onWall(b, i) ? WALL_WALK_Y : 0) + (kind === KIND_CAVALRY ? 0.8 : 0);
+      const lift = (onWall(b, i) ? this.walkY : 0) + (kind === KIND_CAVALRY ? 0.8 : 0);
       // 어깨 너머: 병사 바로 뒤 위에서 앞을 내려다본다 (옆 줄 병사 머리에 가리지 않게 조금 높게)
       const eye = new T.Vector3(x - fx * 2.6, 3.1 + lift, z - fz * 2.6);
       this.povPos.lerp(eye, Math.min(1, dt * 6));
@@ -505,7 +539,12 @@ export class MassStage {
         if (best >= 0) this.followTo.set(b.x[best]!, 0, b.z[best]!);
         else {
           const own = b.squads.filter((s) => s.side === 0 && s.alive > 0);
-          if (own.length) this.followTo.set(own.reduce((s, q) => s + q.ax, 0) / own.length, 0, own.reduce((s, q) => s + q.az, 0) / own.length - 12);
+          if (own.length) {
+            const ox = own.reduce((s, q) => s + q.ax, 0) / own.length;
+            const oz = own.reduce((s, q) => s + q.az, 0) / own.length;
+            // 공성전은 아군과 성벽 사이를 본다 (성이 화면에 들어오게)
+            this.followTo.set(ox * 0.5, 0, b.wall ? (oz + b.wall.z) / 2 : oz - 12);
+          }
         }
       }
       this.focus.lerp(this.followTo, Math.min(1, dt * 0.8));
@@ -540,7 +579,7 @@ export class MassStage {
       const ph = this.prevPhase[i]! + (b.phase[i]! - this.prevPhase[i]!) * a;
       const sw = b.swing[i]! + extra;
       const scale = SCALE[kind];
-      let y = onWall(b, i) ? WALL_WALK_Y : 0;
+      let y = onWall(b, i) ? this.walkY : 0;
       let pitchA = 0, swing = 0;
       if (st === STATE_DYING) {
         const d = b.deathT[i]! + extra;
@@ -612,7 +651,7 @@ export class MassStage {
         return;
       }
       const x = px(lead), z = pz(lead);
-      const y = onWall(b, lead) ? WALL_WALK_Y : 0;
+      const y = onWall(b, lead) ? this.walkY : 0;
       const k = (s.side === 1 ? 2 : 0) + (s.lead ? 1 : 0);
       const mesh = this.banners[k]!;
       const n = counts[k]!;
@@ -725,10 +764,16 @@ export class MassStage {
     canvas.removeEventListener("pointercancel", this.onUp);
     canvas.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("resize", this.onResize);
+    // 성 모델은 성 화면과 같이 쓰는 Tripo 원본을 건드리지 않게 따로 정리한다
+    if (this.castle) {
+      this.scene.remove(this.castle.group);
+      this.castle.dispose();
+      this.castle = null;
+    }
     const geos = new Set<T.BufferGeometry>();
     const mats = new Set<T.Material>();
     this.scene.traverse((o) => {
-      if (o instanceof T.Mesh) {
+      if (o instanceof T.Mesh && !o.userData.sharedAsset) {
         geos.add(o.geometry);
         (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => mats.add(m));
       }

@@ -138,6 +138,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
   // 전장: 진형을 바꾸면 같은 명세로 새로 배치한다
   const hasView = !!view && !view.result;
   const spec = view?.spec;
+  const castleLook = view?.castleLook ?? null;
   useEffect(() => {
     const el = host.current;
     if (!hasView || !spec || !el) return;
@@ -151,9 +152,11 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
       dpr,
       onGroundTap: (x, z) => groundTap.current(x, z),
       onPovChange: (i) => setPov(i),
+      castleLook,
+      wallLevel: spec.walls?.level ?? 1,
     });
     stage.current.setLabels(labels.current);
-  }, [hasView, spec, formation, dpr]);
+  }, [hasView, spec, formation, dpr, castleLook]);
 
   useEffect(
     () => () => {

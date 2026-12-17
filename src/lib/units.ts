@@ -56,7 +56,7 @@ export interface Unit {
   lastMoveAt: number;
   trainingCompleteAt?: number | null;
   moveTarget: UnitMoveTarget | null;
-  /** 카드 전투 패배 부상 해제 시각(ms). 이 시각 전에는 전투 지휘관으로 나설 수 없다. */
+  /** 전투 패배 부상 해제 시각(ms). 이 시각 전에는 전투 지휘관으로 나설 수 없다. */
   injuredUntil?: number | null;
 }
 
@@ -218,7 +218,7 @@ export function loadUnits(data: unknown): Unit[] {
   });
 }
 
-/** 카드 전투 패배로 부상 중인지 (injuredUntil 이 지나면 자동 회복). */
+/** 전투 패배로 부상 중인지 (injuredUntil 이 지나면 자동 회복). */
 export function isUnitInjured(unit: Pick<Unit, "injuredUntil">, now: number): boolean {
   return typeof unit.injuredUntil === "number" && unit.injuredUntil > now;
 }

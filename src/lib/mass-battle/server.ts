@@ -13,7 +13,7 @@ import {
 import { BattleError, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
 import { emptyTroops, troopTotal, type TroopCounts } from "@/lib/city";
 import { applyTroopLossesInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
-import { LOSS_SHARE, type SquadSource } from "@/lib/mass-battle/armies";
+import { defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
 import {
   FORMATION_KEYS,
   runMassBattle,
@@ -56,6 +56,8 @@ export interface MassSetup {
   defLead: string | null;
   reinforced: Array<{ lenderUserId: string; unitId: string }>;
   home: boolean;
+  /** 공성 화면에 그릴 성 모습 (성 전투만) */
+  castleLook?: CastleLook | null;
 }
 
 export interface MassResult {
@@ -84,6 +86,7 @@ export interface MassEncounterView {
   defenderName: string;
   tier: number | null;
   castle: boolean;
+  castleLook: CastleLook | null;
   expiresAt: number;
   serverNow: number;
   result: MassResult | null;
@@ -101,6 +104,7 @@ function present(fight: MassEncounter, battleId: string): MassEncounterView {
     defenderName: fight.setup.defenderName,
     tier: fight.setup.tier,
     castle: fight.setup.target.type === "castle",
+    castleLook: fight.setup.castleLook ?? (fight.setup.target.type === "castle" ? defaultCastleLook("noble") : null),
     expiresAt: fight.expiresAt,
     serverNow: Date.now(),
     result: fight.result,

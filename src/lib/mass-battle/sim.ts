@@ -319,7 +319,8 @@ export interface MassWall {
 }
 
 export const WALL_Z = -26;
-const WALL_SEGMENTS = 13;
+// 성 화면의 성곽 폭(72m)과 같게: 8m × 9구간
+const WALL_SEGMENTS = 9;
 const WALL_SEG_W = 8;
 const WALL_FACE = 0.9;
 export const WALL_HEIGHT = 2.6;

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { MassBattleScreen, type MassBattleView } from "@/components/battle/mass/MassBattleScreen";
 import { newCityState, troopMultipliers } from "@/lib/city";
-import { battleScale, buildArmy, outlawArmy, outlawTroops, type ArmyCommander } from "@/lib/mass-battle/armies";
+import { battleScale, buildArmy, defaultCastleLook, outlawArmy, outlawTroops, type ArmyCommander } from "@/lib/mass-battle/armies";
 import { KIND_ARCHER, KIND_CAVALRY, KIND_INFANTRY, KIND_SIEGE, type MassBattleSpec, type MassSquadSpec } from "@/lib/mass-battle/sim";
 
 interface MassPracticeProps {
@@ -72,7 +72,7 @@ function practiceView(props: MassPracticeProps): MassBattleView {
       ],
     };
   }
-  return { battleId: "practice", spec, defenderName, tier, castle: !!spec.walls, expiresAt: 0, serverNow: 0, result: null };
+  return { battleId: "practice", spec, defenderName, tier, castle: !!spec.walls, castleLook: spec.walls ? defaultCastleLook("lord") : null, expiresAt: 0, serverNow: 0, result: null };
 }
 
 export function MassPractice(props: MassPracticeProps) {

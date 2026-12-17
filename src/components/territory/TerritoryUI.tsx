@@ -149,7 +149,7 @@ interface UnitInfo {
   castleKey: string | null;
   reviveAt: number | null;
   trainingCompleteAt?: number | null;
-  /** 카드 전투 패배 부상 해제 시각 (지도 부상 표시) */
+  /** 전투 패배 부상 해제 시각 (지도 부상 표시) */
   injuredUntil?: number | null;
   moveTarget?: {
     returnCastleKey?: string;

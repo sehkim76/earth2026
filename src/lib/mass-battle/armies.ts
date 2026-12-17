@@ -5,7 +5,7 @@
 // - 투석기 한 대 = 공성병 10명.
 // - 무법자는 짐승 무리(멧돼지·곰·호랑이), 주인 없는 성은 기본 수비대.
 
-import { TROOP_KINDS, TROOP_LABEL, troopTotal, type TroopCounts, type TroopKind, type TroopMultipliers } from "@/lib/city";
+import { TROOP_KINDS, TROOP_LABEL, troopTotal, type BuildingKey, type TroopCounts, type TroopKind, type TroopMultipliers } from "@/lib/city";
 import {
   aiFormation,
   KIND_ARCHER,
@@ -178,6 +178,34 @@ export function wallSpec(level: number): MassWallSpec {
 export function castleWallLevel(castleKind: "lord" | "noble", homeWallLevel: number | null): number {
   if (homeWallLevel !== null) return Math.max(1, homeWallLevel);
   return castleKind === "lord" ? 4 : 2;
+}
+
+// ── 공성 전장의 성 모습 ──────────────────────────────────────────────────
+
+/** 공성 화면에 그릴 성 안 건물 레벨 (전투 계산에는 쓰지 않는다) */
+export interface CastleLook {
+  buildings: Partial<Record<BuildingKey, number>>;
+}
+
+/** 주인 없는 성·본거지가 아닌 성의 기본 모습: 영주성은 단청(Lv.7), 귀족성은 기와(Lv.4) 단계 */
+export function defaultCastleLook(castleKind: "lord" | "noble"): CastleLook {
+  const lv = castleKind === "lord" ? 7 : 4;
+  const small = castleKind === "lord" ? 5 : 2;
+  return {
+    buildings: {
+      keep: lv,
+      academy: small,
+      storehouse: lv,
+      camp: small,
+      mint: castleKind === "lord" ? small : 0,
+      forge: small,
+      tower: lv,
+      sawmill: small,
+      quarry: small,
+      barracks: lv,
+      range: small,
+    },
+  };
 }
 
 // ── 예상 승률 ─────────────────────────────────────────────────────────────

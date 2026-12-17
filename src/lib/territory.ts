@@ -257,7 +257,7 @@ interface UserStats {
   lastActiveAt: number | null;
 }
 
-/** MissionUser.data.commanders(카드 전투 지휘관 성장 기록)에서 승리 합계·최고 레벨을 읽는다. */
+/** MissionUser.data.commanders(지휘관 성장 기록)에서 승리 합계·최고 레벨을 읽는다. */
 export function readBattleProgress(data: unknown): { wins: number; maxCommanderLevel: number; lastBattleAt: number | null } {
   let wins = 0;
   let maxCommanderLevel = 1;
@@ -313,7 +313,7 @@ export async function getUserStats(
   };
 }
 
-/** 계급 승급·영주성 창시 조건 (카드 전투 기록 기준). */
+/** 계급 승급·영주성 창시 조건 (전투 기록 기준). */
 export const PROMOTION_RULES = {
   commoner: { wins: 3, level: 2 },
   knight: { wins: 10, castles: 1 },
@@ -354,7 +354,7 @@ export async function ownsLordCastle(db: Tx | typeof prisma, userId: string, mis
 }
 
 /**
- * Lazy 승급/강등. 액션 시점에 호출한다. 조건은 카드 전투 기록 기준 (PROMOTION_RULES).
+ * Lazy 승급/강등. 액션 시점에 호출한다. 조건은 전투 기록 기준 (PROMOTION_RULES).
  * - commoner: 승리 3 + 지휘관 2레벨 / knight: 성 1 + 승리 10
  * - noble: 승리 30 + 지휘관 5레벨 + (성 3 or 승리 상위 10%)
  * - lord는 정복 경로로만 부여, 여기서는 유지조건(보유 1+) 미달 시 noble로

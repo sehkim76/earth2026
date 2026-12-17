@@ -1,6 +1,4 @@
-// 오토배틀 서버 연결부 (원샷 확정전). 서버 전용.
-// 카드 전투 battle-server.ts 의 검증 유틸을 재사용하고, 전투 자체는
-// src/lib/auto-battle.ts 결정적 시뮬레이션으로 한 번에 끝낸다.
+// 전투 출전·정산 서버 유틸 (대규모 전투 @/lib/mass-battle/server 가 쓴다). 서버 전용.
 //
 // - 공격 편성: 클라가 고른 지휘관 id 1~5기 (서버가 소유·부상·상태 검증)
 // - 수비 편성: 서버가 구성 (무법자 티어 / 상대 지휘관 / 성 주둔)
@@ -17,7 +15,6 @@ import {
   type JsonObject,
   type LordSnapshot,
 } from "@/lib/battle-server";
-import { troopLosses, troopTotal, type TroopCounts } from "@/lib/city";
 import { battleXp, levelFromXp } from "@/lib/battle";
 import { OUTLAW_TIER_LABEL, effectiveOutlawTier, outlawTierForId } from "@/lib/battle/outlaw";
 import {
@@ -95,24 +92,9 @@ export function buildAttackerFormation(
   return { formation, resolved, leadId: lead.commanderId, leadPos };
 }
 
-export function attackerSkillKind(resolved: ResolvedSlot[], wanted?: AutoUnitKind): AutoUnitKind {
-  if (wanted && resolved.some((r) => r.kind === wanted)) return wanted;
-  return resolved[0].kind;
-}
-
 export function applyLordAppearance(formation: AutoFormation, ownerData: unknown): void {
   const lord = formation.find((slot) => slot?.kind === "lord");
   if (lord) lord.lordId = extractMapUserSettingsFromData(ownerData).selectedCharacter;
-}
-
-/** 상대 성주 data → 수비 편성 (가용 지휘관 최대 5기) + 선두 id. */
-export function ownerFormation(
-  ownerData: ReturnType<typeof toJsonObject>,
-  nickname: string | null,
-  now: number,
-  leadFirstId?: string,
-): { formation: AutoFormation; leadId: string | null } {
-  return formationFromList(listCommanders(ownerData, nickname, now), leadFirstId);
 }
 
 /** 지휘관 목록 → 수비 편성. leadFirstId가 있으면 선두에 둔다. */
@@ -278,18 +260,3 @@ export async function settleDefenderLead(
   return { injuredUntil };
 }
 
-/** 전투 결과 → 지휘관별 잃은 병력 */
-export function troopLossesFor(
-  remaining: Array<{ maxHp: number; hp: number; alive: boolean }>,
-  ids: Array<string | null>,
-  troops: Record<string, TroopCounts>,
-): Record<string, TroopCounts> {
-  const out: Record<string, TroopCounts> = {};
-  remaining.forEach((u, i) => {
-    const id = ids[i];
-    const t = id ? troops[id] : undefined;
-    if (!id || !t || u.maxHp <= 0 || troopTotal(t) === 0) return;
-    out[id] = troopLosses(t, (u.maxHp - u.hp) / u.maxHp, !u.alive);
-  });
-  return out;
-}

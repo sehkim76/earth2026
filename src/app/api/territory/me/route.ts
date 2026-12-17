@@ -36,7 +36,7 @@ export async function GET() {
     const units = loadUnits(userRow?.data);
     const servantsAlive = activeUnits(units).length;
     const servantCap = UNIT_CAP_BY_CLASS[klass];
-    // 카드 전투 패배로 영주가 부상 중이면 해제 시각 (지도 부상 표시용).
+    // 전투 패배로 영주가 부상 중이면 해제 시각 (지도 부상 표시용).
     const rawData = userRow?.data;
     const lordInjured =
       rawData && typeof rawData === "object" && !Array.isArray(rawData)
@@ -55,7 +55,7 @@ export async function GET() {
       ...armyCount(servantsAlive, servantCap),
       servantsAlive,
       servantCap,
-      // 카드 전투 기록 (승급 조건). contribution은 구 화면 호환용으로 승리 수를 넣는다.
+      // 전투 기록 (승급 조건). contribution은 구 화면 호환용으로 승리 수를 넣는다.
       wins: stats.wins,
       maxCommanderLevel: stats.maxCommanderLevel,
       contribution: stats.wins,

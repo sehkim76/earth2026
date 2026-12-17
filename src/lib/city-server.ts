@@ -691,6 +691,7 @@ export async function readTroopBonuses(
   bonus: Record<string, { hp: number; atk: number }>;
   mult: TroopMultipliers;
   wallLevel: number;
+  buildings: CityState["buildings"];
 }> {
   const row = await db.territoryCity.findUnique({ where: { userId }, select: { data: true } });
   const now = Date.now();
@@ -705,7 +706,7 @@ export async function readTroopBonuses(
   }
   const bonus: Record<string, { hp: number; atk: number }> = {};
   for (const [id, t] of Object.entries(state.assigned)) bonus[id] = armyStats(id, t, state.tech, state.buildings);
-  return { troops: state.assigned, bonus, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall };
+  return { troops: state.assigned, bonus, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall, buildings: state.buildings };
 }
 
 /** 전투 손실 반영 (지휘관별 잃은 병력). 지금 배치된 병력에서 뺀다. */

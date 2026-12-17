@@ -311,7 +311,7 @@ type NearbyPlayer = {
   lon: number;
   updatedAt: string;
   selectedCharacter: PlayerCharacter;
-  /** 카드 전투 패배 부상 해제 시각 (서버 시각, 부상 아니면 null) */
+  /** 전투 패배 부상 해제 시각 (서버 시각, 부상 아니면 null) */
   injuredUntil?: number | null;
 };
 

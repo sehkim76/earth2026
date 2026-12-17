@@ -23,6 +23,8 @@ import {
   battleScale,
   buildArmy,
   castleWallLevel,
+  defaultCastleLook,
+  type CastleLook,
   commandersTroops,
   garrisonCommanders,
   militiaCommanders,
@@ -300,6 +302,7 @@ export async function POST(request: Request) {
       let defenders: ArmyCommander[] = garrisonCommanders(castle.meta.kind);
       let defTroops: Record<string, TroopCounts> = {};
       let homeWall: number | null = null;
+      let castleLook: CastleLook = defaultCastleLook(castle.meta.kind);
       const reinforced: Array<{ lenderUserId: string; unitId: string }> = [];
       if (ownerId) {
         const ownerRow = await tx.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true, nickname: true } });
@@ -321,7 +324,10 @@ export async function POST(request: Request) {
           const built = formationFromList(ready);
           defenders = commandersFrom(built, ownerTroops);
           defTroops = ownerTroops.troops;
-          if (isHome) homeWall = ownerTroops.wallLevel;
+          if (isHome) {
+            homeWall = ownerTroops.wallLevel;
+            castleLook = { buildings: { ...ownerTroops.buildings } };
+          }
           // 원군: 성주의 방어 부대가 차지하지 않은 자리만 쓴다.
           if (defenders.length < CASTLE_DEFENDER_CAP) {
             for (const rec of await listReinforcements(tx, ctx.missionKey, target.castleKey)) {
@@ -343,6 +349,7 @@ export async function POST(request: Request) {
         defLead: null,
         reinforced,
         home: isHome,
+        castleLook,
       })).battleId;
     });
     return NextResponse.json({ ok: true, battleId });

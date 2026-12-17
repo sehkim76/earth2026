@@ -12,7 +12,6 @@ import {
   xpForLevel,
 } from "@/lib/battle";
 import type {
-  BattleCommanderInfo,
   CommanderKind,
   CommanderListItem,
   CommandersResponse,
@@ -109,28 +108,6 @@ export function readCommanders(data: JsonObject): Record<string, CommanderProgre
     };
   }
   return out;
-}
-
-export function readCardCollection(data: JsonObject): Record<string, number> {
-  const raw = data.cardCollection;
-  const out: Record<string, number> = {};
-  if (!isRecord(raw)) return out;
-  for (const [id, v] of Object.entries(raw)) {
-    if (isFiniteNumber(v) && v > 0) out[id] = Math.floor(v);
-  }
-  return out;
-}
-
-export function commanderInfo(id: string, name: string, xp: number): BattleCommanderInfo {
-  const level = levelFromXp(xp, id);
-  return {
-    id,
-    name,
-    level,
-    xp,
-    levelXpStart: xpForLevel(level),
-    nextLevelXp: level >= commanderLevelCap(id) ? null : xpForLevel(level + 1),
-  };
 }
 
 // ---------------------------------------------------------------------------

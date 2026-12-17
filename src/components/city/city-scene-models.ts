@@ -1174,7 +1174,7 @@ const BUILDERS: Record<CityLotKey, Builder> = {
 
 /** 성벽 단계: 목책(Lv.1~3) → 토성(4~6) → 석성(7~9) → 치·옹성 두른 대성곽(10) */
 /** 성벽 glb 단계별 치수. h는 조각 전체 높이(여장 포함), t는 두께 상한, corner는 망루 바닥 크기, gateW는 정문 폭. */
-const WALL_GLB_SIZE: Record<1 | 2 | 3 | 4, { h: number; t: number; corner: number; gateW: number }> = {
+export const WALL_GLB_SIZE: Record<1 | 2 | 3 | 4, { h: number; t: number; corner: number; gateW: number }> = {
   1: { h: 3.4, t: 1.1, corner: 3.4, gateW: 12 },
   2: { h: 3.3, t: 4.2, corner: 5.2, gateW: 11 },
   3: { h: 4.8, t: 3.0, corner: 5.6, gateW: 12 },
@@ -1182,7 +1182,7 @@ const WALL_GLB_SIZE: Record<1 | 2 | 3 | 4, { h: number; t: number; corner: numbe
 };
 
 /** 원본을 복제해 바닥 중심을 원점에 두고 그림자를 켠다. */
-function wallPieceClone(src: THREE.Object3D): { model: THREE.Object3D; size: THREE.Vector3 } {
+export function wallPieceClone(src: THREE.Object3D): { model: THREE.Object3D; size: THREE.Vector3 } {
   const model = src.clone(true);
   const box3 = new THREE.Box3().setFromObject(model);
   const size = box3.getSize(new THREE.Vector3());

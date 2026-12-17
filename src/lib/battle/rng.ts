@@ -1,4 +1,4 @@
-// 시드 고정 난수 (mulberry32). 상태는 BattleState.rng 에 uint32 로 저장된다.
+// 시드 고정 난수 (mulberry32). 무법자 등급을 무법자 id로 정할 때 쓴다.
 
 /** 시드 정수를 초기 난수 상태로 정규화 */
 export function seedToRng(seed: number): number {

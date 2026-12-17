@@ -14,7 +14,7 @@ type NearbyPlayerResponse = {
   lon: number;
   updatedAt: string;
   selectedCharacter: PlayerCharacter;
-  /** 카드 전투 패배로 영주가 부상 중이면 해제 시각(ms), 아니면 null */
+  /** 전투 패배로 영주가 부상 중이면 해제 시각(ms), 아니면 null */
   injuredUntil: number | null;
 };
 
