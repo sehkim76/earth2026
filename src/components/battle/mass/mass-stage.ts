@@ -103,7 +103,8 @@ export class MassStage {
   private dust: T.InstancedMesh;
   private ring: T.Mesh;
   private marker: T.Mesh;
-  private wallParts: Array<{ seg: number; standing: T.Object3D[]; rubble: T.Object3D }> = [];
+  /** fixed: 무너져도 남는 부분 (기본 성문 틀). 성 모델로 바꾸면 같이 치운다 */
+  private wallParts: Array<{ seg: number; standing: T.Object3D[]; fixed: T.Object3D[]; rubble: T.Object3D }> = [];
   private castle: MassCastle | null = null;
   /** 성벽 위 걷는 길 높이 (성 모델 단계에 따라 바뀐다) */
   private walkY = WALL_WALK_Y;
@@ -400,10 +401,12 @@ export class MassStage {
     for (let k = 0; k < w.hp.length; k += 1) {
       const x = segmentCenter(w, k);
       const standing: T.Object3D[] = [];
+      const fixed: T.Object3D[] = [];
       if (k === w.gate) {
         const frame = new T.Mesh(gate.frame, this.material);
         frame.position.set(x, 0, w.z);
         this.scene.add(frame);
+        fixed.push(frame);
         const door = new T.Mesh(gate.door, this.material);
         door.position.set(x, 0, w.z);
         this.scene.add(door);
@@ -418,7 +421,7 @@ export class MassStage {
       r.position.set(x, 0, w.z);
       r.visible = false;
       this.scene.add(r);
-      this.wallParts.push({ seg: k, standing, rubble: r });
+      this.wallParts.push({ seg: k, standing, fixed, rubble: r });
     }
     const look = this.opts.castleLook;
     // 성벽 양 끝 바위 능선 (성 모델이 있으면 성곽 밖 앞쪽만), 성 안 집들
@@ -452,8 +455,10 @@ export class MassStage {
     for (const part of this.wallParts) {
       const pieces = c.front.get(part.seg);
       if (!pieces?.length) continue;
-      for (const o of part.standing) this.scene.remove(o);
+      for (const o of [...part.standing, ...part.fixed]) this.scene.remove(o);
       part.standing = pieces;
+      for (const o of part.fixed) if (o instanceof T.Mesh) o.geometry.dispose();
+      part.fixed = [];
     }
     if (c.walkY !== null) this.walkY = c.walkY;
   }
