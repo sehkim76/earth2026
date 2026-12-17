@@ -71,7 +71,6 @@ function paletteOf(kind: MassKind, enemy: boolean): Palette {
 }
 
 const SKIN = 0xeab587;
-const DARK = 0x182d39;
 const HAIR = 0x1d1a1e;
 const GOLD = 0xf5c979;
 const WOOD = 0x8a6440;
@@ -406,41 +405,12 @@ export function buildBanner(enemy: boolean, lead: boolean): T.BufferGeometry {
 const STONE = 0xb8b1a2;
 const STONE_DARK = 0x857e72;
 
-/** 성벽 한 구간: 앞 여장(총안) + 뒤 걷는 길. 원점은 구간 가운데 성벽 선. */
-export function buildWallSegment(segW: number, height: number, walkDepth: number): T.BufferGeometry {
-  const parts = [
-    part(BOX, STONE, 0, (height + 0.3) / 2, 0.45, segW, height + 0.3, 0.9),
-    part(BOX, STONE_DARK, 0, (height - 0.6) / 2, -walkDepth / 2, segW, height - 0.6, walkDepth),
-    part(BOX, 0x9a927f, 0, 0.25, 0.95, segW, 0.5, 0.2),
-  ];
-  for (let x = -segW / 2 + 0.5; x < segW / 2; x += 1.25) {
-    parts.push(part(BOX, STONE, x, height + 0.5, 0.45, 0.65, 0.45, 0.9));
-  }
-  return merge(parts);
-}
-
 /** 공성 사다리 (높이 1, 원점 = 밑동, +Y로 선다). 그릴 때 성벽 높이만큼 늘인다. */
 export function buildLadder(): T.BufferGeometry {
   const parts: T.BufferGeometry[] = [];
   for (const x of [-0.28, 0.28]) parts.push(part(BOX, 0x7a5432, x, 0.5, 0, 0.08, 1, 0.08));
   for (let y = 0.08; y < 1; y += 0.12) parts.push(part(BOX, 0x9a7048, 0, y, 0, 0.56, 0.03, 0.05));
   return merge(parts);
-}
-
-/** 성문: 양쪽 망루 + 문짝 + 문루 지붕 */
-export function buildGate(segW: number, height: number): { frame: T.BufferGeometry; door: T.BufferGeometry } {
-  const roof = 0x39454c;
-  const frame: T.BufferGeometry[] = [];
-  for (const x of [-segW / 2 + 1, segW / 2 - 1]) {
-    frame.push(part(BOX, STONE, x, (height + 1.6) / 2, -0.6, 2, height + 1.6, 3.2));
-    frame.push(part(BOX, STONE_DARK, x, height + 1.75, -0.6, 2.2, 0.3, 3.4));
-  }
-  frame.push(part(BOX, STONE, 0, height + 0.6, 0, segW, 1.2, 1.4));
-  frame.push(part(BOX, 0x8c3a2c, 0, height + 1.75, 0, segW - 1.2, 1.1, 1.2));
-  frame.push(part(CONE, roof, 0, height + 3.0, 0, segW * 0.72, 1.4, 2.6));
-  const door: T.BufferGeometry[] = [part(BOX, 0x6b4a2e, 0, height / 2, 0.3, segW - 4, height, 0.4)];
-  for (const y of [0.6, 1.4, 2.1]) door.push(part(BOX, 0x3b3f44, 0, y, 0.52, segW - 4, 0.12, 0.06));
-  return { frame: merge(frame), door: merge(door) };
 }
 
 /** 무너진 성벽 잔해 */
@@ -453,15 +423,6 @@ export function buildRubble(segW: number): T.BufferGeometry {
     parts.push(part(BALL, k % 2 ? STONE : STONE_DARK, x, s * 0.3, z, s, s * 0.6, s));
   }
   return merge(parts);
-}
-
-/** 성 안 초가·기와집 (배경) */
-export function buildHouse(tiled: boolean): T.BufferGeometry {
-  return merge([
-    part(BOX, 0xe9dfc8, 0, 1, 0, 4, 2, 3),
-    part(BOX, WOOD, 0, 0.15, 0, 4.2, 0.3, 3.2),
-    part(CONE, tiled ? 0x3d474e : 0xc8a565, 0, 2.6, 0, 3.6, 1.4, 2.6),
-  ]);
 }
 
 /** 전장 가장자리 바위 능선 (공성전에서 성벽 양 끝을 막는다) */

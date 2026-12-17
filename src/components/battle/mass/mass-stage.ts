@@ -9,8 +9,6 @@ import {
   buildArrow,
   buildBanner,
   buildDust,
-  buildGate,
-  buildHouse,
   buildLadder,
   buildMassBeast,
   buildMassGeneral,
@@ -18,7 +16,6 @@ import {
   buildRidge,
   buildRubble,
   buildStone,
-  buildWallSegment,
 } from "@/components/battle/mass/mass-models";
 import {
   DEATH_SECONDS,
@@ -32,7 +29,6 @@ import {
   STATE_DYING,
   STATE_FIGHT,
   STATE_GONE,
-  WALL_WALK,
   WALL_WALK_Y,
   type MassBattle,
   type MassKind,
@@ -40,7 +36,7 @@ import {
 import { MassCastle } from "@/components/battle/mass/mass-castle";
 import { makeLord, type LordModel } from "@/components/battle/lord-model";
 import { lordDesign } from "@/lib/lord-roster";
-import type { CastleLook } from "@/lib/mass-battle/armies";
+import { defaultCastleLook, type CastleLook } from "@/lib/mass-battle/armies";
 import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 
 const SCALE: Readonly<Record<MassKind, number>> = { 0: 0.62, 1: 0.62, 2: 0.62, 3: 0.95 };
@@ -109,8 +105,7 @@ export class MassStage {
   private climbY = new Float32Array(0);
   private ring: T.Mesh;
   private marker: T.Mesh;
-  /** fixed: 무너져도 남는 부분 (기본 성문 틀). 성 모델로 바꾸면 같이 치운다 */
-  private wallParts: Array<{ seg: number; standing: T.Object3D[]; fixed: T.Object3D[]; rubble: T.Object3D }> = [];
+  private wallParts: Array<{ seg: number; standing: T.Object3D[]; rubble: T.Object3D }> = [];
   private castle: MassCastle | null = null;
   /** 성벽 위 걷는 길 높이 (성 모델 단계에 따라 바뀐다) */
   private walkY = WALL_WALK_Y;
@@ -402,63 +397,34 @@ export class MassStage {
   private buildWalls(): void {
     const w = this.battle.wall;
     if (!w) return;
-    const seg = buildWallSegment(w.segW, w.height, WALL_WALK - 0.9);
     // 사다리: 성벽에 붙은 공격 보병 자리마다 하나씩
     this.ladders = new T.InstancedMesh(buildLadder(), this.material, 160);
     this.ladders.instanceMatrix.setUsage(T.DynamicDrawUsage);
     this.ladders.frustumCulled = false;
     this.ladders.count = 0;
     this.scene.add(this.ladders);
-    const gate = buildGate(w.segW, w.height);
+    // 무너진 구간의 잔해 (서 있는 성벽은 성 화면 모델 조각으로 세운다)
     const rubble = buildRubble(w.segW);
     for (let k = 0; k < w.hp.length; k += 1) {
-      const x = segmentCenter(w, k);
-      const standing: T.Object3D[] = [];
-      const fixed: T.Object3D[] = [];
-      if (k === w.gate) {
-        const frame = new T.Mesh(gate.frame, this.material);
-        frame.position.set(x, 0, w.z);
-        this.scene.add(frame);
-        fixed.push(frame);
-        const door = new T.Mesh(gate.door, this.material);
-        door.position.set(x, 0, w.z);
-        this.scene.add(door);
-        standing.push(door);
-      } else {
-        const m = new T.Mesh(seg, this.material);
-        m.position.set(x, 0, w.z);
-        this.scene.add(m);
-        standing.push(m);
-      }
       const r = new T.Mesh(rubble, this.material);
-      r.position.set(x, 0, w.z);
+      r.position.set(segmentCenter(w, k), 0, w.z);
       r.visible = false;
       this.scene.add(r);
-      this.wallParts.push({ seg: k, standing, fixed, rubble: r });
+      this.wallParts.push({ seg: k, standing: [], rubble: r });
     }
-    const look = this.opts.castleLook;
-    // 성벽 양 끝 바위 능선 (성 모델이 있으면 성곽 밖 앞쪽만), 성 안 집들
+    // 성곽 밖 앞쪽 양옆 바위 능선
     const ridge = buildRidge();
     for (const side of [-1, 1]) {
-      for (let z = look ? w.z + 8 : -110; z <= 90; z += 9) {
+      for (let z = w.z + 8; z <= 90; z += 9) {
         const m = new T.Mesh(ridge, this.material);
         m.position.set(side * (w.half + 4 + ((z * 7) % 3)), 0, z);
         m.scale.setScalar(0.9 + ((z * 13) % 5) / 10);
         this.scene.add(m);
       }
     }
-    if (look) {
-      this.castle = new MassCastle(w, look, this.opts.wallLevel ?? 1, () => this.useCastleWalls());
-      this.scene.add(this.castle.group);
-      return;
-    }
-    const tiled = buildHouse(true), straw = buildHouse(false);
-    for (let k = 0; k < 10; k += 1) {
-      const m = new T.Mesh(k % 3 ? straw : tiled, this.material);
-      m.position.set(-40 + k * 9 + ((k * 17) % 5), 0, w.z - 62 - ((k * 23) % 14));
-      m.rotation.y = ((k * 31) % 7) / 10;
-      this.scene.add(m);
-    }
+    // 성은 성 화면과 같은 모델로 세운다 (성 모습이 없으면 지방 성 기본값)
+    this.castle = new MassCastle(w, this.opts.castleLook ?? defaultCastleLook("noble"), this.opts.wallLevel ?? 1, () => this.useCastleWalls());
+    this.scene.add(this.castle.group);
   }
 
   /** Tripo 성벽을 다 받으면 앞 성벽 구간을 그 조각으로 바꾼다 */
@@ -468,10 +434,7 @@ export class MassStage {
     for (const part of this.wallParts) {
       const pieces = c.front.get(part.seg);
       if (!pieces?.length) continue;
-      for (const o of [...part.standing, ...part.fixed]) this.scene.remove(o);
       part.standing = pieces;
-      for (const o of part.fixed) if (o instanceof T.Mesh) o.geometry.dispose();
-      part.fixed = [];
     }
     if (c.walkY !== null) this.walkY = c.walkY;
   }

@@ -59,6 +59,12 @@ export class MassCastle {
   private placeLot(key: CityLotKey): void {
     const level = Math.max(0, Math.floor(this.look.buildings[key as keyof CastleLook["buildings"]] ?? 0));
     if (level <= 0) return;
+    // 성 화면 모델(Tripo)을 아직 받지 않았으면 받은 뒤에 세운다 (예전 절차 모델은 보이지 않게)
+    const pending = ensureCityGlb(key, tierOf(level));
+    if (pending) {
+      void pending.then((ok) => ok && !this.disposed && this.placeLot(key));
+      return;
+    }
     const old = this.lots.get(key);
     if (old) this.group.remove(old);
     const lot = LOTS[key];
@@ -66,7 +72,6 @@ export class MassCastle {
     built.group.position.set(lot.x, 0, lot.z + this.dz);
     this.group.add(built.group);
     this.lots.set(key, built.group);
-    if (!old) void ensureCityGlb(key, tierOf(level))?.then((ok) => ok && !this.disposed && this.placeLot(key));
   }
 
   /** Tripo 성벽 조각으로 앞 성벽 구간·옆뒤 성곽·망루를 세운다 (성 화면 buildGlbWall과 같은 맞춤) */
