@@ -120,6 +120,10 @@ const ENGAGE_HOLD = 5;
 const ENGAGE_MOVE = 2;
 const CELL = 2;
 const FIELD_HALF = 160;
+/** 공성 안전 상한(초): 시간 제한은 없지만 서버 재계산이 끝없이 돌지 않게 */
+export const SIEGE_SAFETY_SECONDS = 45 * 60;
+/** 늦게 도착한 부대가 들어오는 곳: 제자리보다 이만큼 뒤 */
+const REINFORCE_BACK = 30;
 const GRID_W = Math.ceil((FIELD_HALF * 2) / CELL);
 const SPACING = 1.25;
 
@@ -190,6 +194,8 @@ export interface MassSquadSpec {
   cmd?: number;
   /** 지휘관(장수)이 이 부대와 함께 다닌다 (지휘관마다 첫 부대에만) */
   general?: MassGeneral;
+  /** 전장에 도착하는 시각(전투 시작 후 초). 0·없음 = 처음부터 전장에 있다 (늦게 오는 원군) */
+  arrive?: number;
 }
 
 /** 부대를 이끄는 장수 (화면 표시용) */
@@ -286,6 +292,8 @@ export interface MassSquad {
   /** 고정 줄 수 (0 = 진형대로) */
   rows: number;
   formation: FormationKey;
+  /** 전장에 들어오는 차례 (이 차례 전에는 병사가 전장에 없다, 0 = 처음부터) */
+  arriveTick: number;
 }
 
 export interface MassArrow {
@@ -384,6 +392,8 @@ export interface MassBattle {
   aliveBySide: [number, number];
   /** 투석기를 뺀 병사 수. 투석기만 남으면 버티지 못하고 물러난다. */
   fighters: [number, number];
+  /** 아직 전장에 오지 않은 원군 병사 수 (오는 중이면 아직 지지 않는다) */
+  pending: [number, number];
   hpTotal: [number, number];
   kills: [number, number];
   /** 진영별로 무너뜨린 적 부대 수 */
@@ -555,9 +565,56 @@ function wallLayout(specs: MassSquadSpec[]): Map<number, Placement> {
   };
   // 그 뒤로 궁병 두 줄 (걷는 길을 넘친 줄은 성벽 아래에서 쏜다)
   line(arc, line(front, -1.2, 1) - 0.1, 2);
-  placeRow(out, [...reserve, ...cav], specs, "bang", -10);
-  placeRow(out, sie, specs, "bang", -30);
+  packReserve(out, [...reserve, ...cav, ...sie], specs);
   return out;
+}
+
+/** 성 안 예비대 자리: 옆 성벽 안쪽, 앞 성벽 뒤 8m부터 성 안 건물 줄 앞까지 (건물과 겹치지 않게) */
+const RESERVE_HALF = 32;
+const RESERVE_FRONT = -8;
+const RESERVE_BACK = -18.5;
+
+/** 성 안 예비대(보병·기병·투석기)를 빈 마당에 채운다. 한 줄에 다 못 서면 부대를 넓게 펴서 여러 줄로 선다. */
+function packReserve(out: Map<number, Placement>, list: number[], specs: MassSquadSpec[]): void {
+  if (!list.length) return;
+  const span = RESERVE_HALF * 2;
+  const room = RESERVE_FRONT - RESERVE_BACK;
+  const plan = (bands: number) => {
+    const limit = room / bands - 1;
+    const items = list.map((i) => {
+      const q = specs[i]!;
+      const gap = gapOf(q.kind, q.look);
+      const rows = Math.max(1, Math.floor(limit / (gap * 1.1)) + 1);
+      const cols = Math.max(Math.min(4, q.n), Math.ceil(q.n / rows));
+      return { i, cols, w: cols * gap, depth: gap * 1.1 * Math.max(0, Math.ceil(q.n / cols) - 1) + gap };
+    });
+    // 줄마다 왼쪽부터 채운다
+    const lines: Array<typeof items> = [[]];
+    let used = 0;
+    for (const it of items) {
+      if (used > 0 && used + it.w > span) {
+        lines.push([]);
+        used = 0;
+      }
+      lines[lines.length - 1]!.push(it);
+      used += it.w + 1.5;
+    }
+    return { lines, fits: lines.length <= bands };
+  };
+  let best = plan(1);
+  for (let bands = 2; bands <= 4 && !best.fits; bands += 1) best = plan(bands);
+  let lf = RESERVE_FRONT;
+  for (const line of best.lines) {
+    const total = line.reduce((sum, it) => sum + it.w, 0) + 1.5 * Math.max(0, line.length - 1);
+    let x = -total / 2;
+    let depth = 0;
+    for (const it of line) {
+      out.set(it.i, { lx: x + it.w / 2, lf, cols: it.cols });
+      x += it.w + 1.5;
+      depth = Math.max(depth, it.depth);
+    }
+    lf -= depth + 1;
+  }
 }
 
 /** 대열 자리 (부대 중심 기준, 부대 진행 방향으로 회전) */
@@ -595,7 +652,8 @@ export function createMassBattle(spec: MassBattleSpec, formation0?: FormationKey
     count,
     tick: 0,
     time: 0,
-    maxTicks: (spec.walls ? 240 : 180) * TICKS_PER_SECOND,
+    // 공성은 시간 제한이 없다 (끝없이 돌지 않게 안전 상한만 둔다)
+    maxTicks: (spec.walls ? SIEGE_SAFETY_SECONDS : 180) * TICKS_PER_SECOND,
     winner: null,
     formation,
     squads: [],
@@ -622,6 +680,7 @@ export function createMassBattle(spec: MassBattleSpec, formation0?: FormationKey
     target: new Int32Array(count).fill(-1),
     aliveBySide: [0, 0],
     fighters: [0, 0],
+    pending: [0, 0],
     hpTotal: [0, 0],
     kills: [0, 0],
     routed: [0, 0],
@@ -689,7 +748,10 @@ export function createMassBattle(spec: MassBattleSpec, formation0?: FormationKey
         packed: n,
         rows: place.rows ?? 0,
         formation: walled ? "bang" : formation[side],
+        arriveTick: walled ? 0 : arriveTickOf(q.arrive),
       };
+      // 늦게 오는 부대는 제자리보다 뒤에서 들어온다
+      if (squad.arriveTick > 0) squad.cz -= dir * REINFORCE_BACK;
       squad.ax = squad.cx;
       squad.az = squad.cz;
       squad.homeX = squad.cx;
@@ -715,9 +777,15 @@ export function createMassBattle(spec: MassBattleSpec, formation0?: FormationKey
         b.z[i] = slotWorldZ(squad, b.slotX[i]!, b.slotZ[i]!);
         b.yaw[i] = yaw;
         squad.members.push(i);
+        if (squad.arriveTick > 0) b.state[i] = STATE_GONE;
       }
-      b.aliveBySide[side] += n;
-      if (q.kind !== KIND_SIEGE) b.fighters[side] += n;
+      if (squad.arriveTick > 0) {
+        squad.alive = 0;
+        if (q.kind !== KIND_SIEGE) b.pending[side] += n;
+      } else {
+        b.aliveBySide[side] += n;
+        if (q.kind !== KIND_SIEGE) b.fighters[side] += n;
+      }
     });
   });
   return b;
@@ -1057,6 +1125,34 @@ function moveCenter(b: MassBattle, s: MassSquad, tx: number, tz: number, stopAt:
   return dist - step <= stopAt + 0.05;
 }
 
+/** 전투 시작 후 초 → 도착 차례 (안전 상한 안으로) */
+function arriveTickOf(sec: number | undefined): number {
+  if (typeof sec !== "number" || !Number.isFinite(sec) || sec <= 0) return 0;
+  return Math.min(SIEGE_SAFETY_SECONDS * TICKS_PER_SECOND - 1, Math.max(1, Math.round(sec * TICKS_PER_SECOND)));
+}
+
+/** 이번 차례에 도착한 원군을 전장에 세운다 (대열 뒤쪽에서 진형대로 들어온다) */
+function arriveSquads(b: MassBattle): void {
+  for (const s of b.squads) {
+    if (s.arriveTick !== b.tick) continue;
+    const n = s.members.length;
+    for (const m of s.members) {
+      b.state[m] = STATE_MARCH;
+      b.x[m] = slotWorldX(s, b.slotX[m]!, b.slotZ[m]!);
+      b.z[m] = slotWorldZ(s, b.slotX[m]!, b.slotZ[m]!);
+      b.yaw[m] = s.yaw;
+    }
+    s.alive = n;
+    s.ax = s.cx;
+    s.az = s.cz;
+    b.aliveBySide[s.side] += n;
+    if (s.kind !== KIND_SIEGE) {
+      b.fighters[s.side] += n;
+      b.pending[s.side] -= n;
+    }
+  }
+}
+
 function updateSquads(b: MassBattle, dt: number): void {
   const w = b.wall;
   // 성벽이 뚫리면 성 안에서 대기하던 수비 근접 부대가 나가 싸운다 (성벽 위 보병은 사다리를 막으며 자리를 지킨다)
@@ -1140,6 +1236,7 @@ export function stepMassBattle(b: MassBattle): void {
   }
   b.tick += 1;
   b.time += dt;
+  arriveSquads(b);
   updateSquads(b, dt);
   rebuildGrid(b);
   const lane = b.tick & 3; // 표적 탐색은 4묶음으로 나눠 번갈아 한다
@@ -1352,6 +1449,7 @@ export function stepMassBattle(b: MassBattle): void {
   // 자동으로 싸우는 부대의 중심은 싸우는 병사들 쪽으로 따라간다 (흩어진 대열이 다시 모이는 기준점)
   if ((b.tick & 15) === 0) {
     for (const s of b.squads) {
+      if (s.arriveTick > b.tick) continue;
       s.members = s.members.filter((m) => b.state[m]! < STATE_DYING);
       if (!s.members.length) continue;
       if (s.members.length < s.packed * 0.85) repack(s, b);
@@ -1366,9 +1464,11 @@ export function stepMassBattle(b: MassBattle): void {
     }
   }
 
-  if (b.fighters[0] <= 0 || b.fighters[1] <= 0) {
+  // 원군이 오는 중인 쪽은 아직 지지 않는다
+  const standing = (side: 0 | 1): boolean => b.fighters[side] > 0 || b.pending[side] > 0;
+  if (!standing(0) || !standing(1)) {
     // 싸울 병사가 없는 쪽은 진다 (투석기만 남으면 물러난다). 둘 다 없으면 남은 체력으로 가린다.
-    b.winner = b.fighters[0] > 0 ? 0 : b.fighters[1] > 0 ? 1 : timeUpWinner(b);
+    b.winner = standing(0) ? 0 : standing(1) ? 1 : timeUpWinner(b);
   } else if (b.tick >= b.maxTicks) {
     b.winner = timeUpWinner(b);
   }

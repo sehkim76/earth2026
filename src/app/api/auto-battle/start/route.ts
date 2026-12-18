@@ -36,7 +36,7 @@ import {
   type CommanderKind,
 } from "@/lib/mass-battle/armies";
 import { beginMassEncounter, resumeMassEncounter, type MassSetup } from "@/lib/mass-battle/server";
-import type { MassBattleSpec } from "@/lib/mass-battle/sim";
+import { SIEGE_SAFETY_SECONDS, type MassBattleSpec } from "@/lib/mass-battle/sim";
 import { approvedNation, canAttack, siegeFaction } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
@@ -144,7 +144,7 @@ export async function POST(request: Request) {
   const ctx = await resolveTerritoryContext(userId);
   if (!ctx) return territoryDisabledResponse();
 
-  let body: { requestId?: unknown; slots?: unknown; target?: unknown };
+  let body: { requestId?: unknown; slots?: unknown; target?: unknown; lordArrivesAt?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -297,6 +297,30 @@ export async function POST(request: Request) {
       if (castle.meta.owner === userId) throw new BattleError("own_castle", 409, "내 성은 공격할 수 없습니다.");
       const dist = distM(atk.leadPos.lat, atk.leadPos.lon, castle.lat, castle.lon);
       if (dist > BATTLE_PROXIMITY_M) throw new BattleError("too_far", 400, tooFarMessage(dist));
+      // 먼저 도착한 선두가 전투를 열고, 이 성으로 행군 중인 지휘관은 도착하는 시각에 전장에 들어온다
+      const myUnits = loadUnits(data);
+      for (const c of [...attackers]) {
+        if (!c.commanderId || c.commanderId === atk.leadId) continue;
+        let arrivesAt: number | null = null;
+        if (c.commanderId === "lord") {
+          // 영주 행군은 지도(브라우저)가 들고 있어 도착 시각을 함께 보내 준다
+          const at = typeof body.lordArrivesAt === "number" && Number.isFinite(body.lordArrivesAt) ? body.lordArrivesAt : null;
+          arrivesAt = at !== null && at > now ? at : null;
+        } else {
+          const mt = myUnits.find((u) => u.id === c.commanderId)?.moveTarget ?? null;
+          if (mt && mt.endsAt > now && distM(mt.lat, mt.lon, castle.lat, castle.lon) <= BATTLE_PROXIMITY_M * 2) arrivesAt = mt.endsAt;
+        }
+        if (arrivesAt === null) continue;
+        const sec = (arrivesAt - now) / 1000;
+        if (sec >= SIEGE_SAFETY_SECONDS - 60) {
+          // 전투가 끝날 때까지 못 오는 부대는 이번 전투에 넣지 않는다
+          attackers.splice(attackers.indexOf(c), 1);
+          const slot = atk.resolved.findIndex((r) => r.commanderId === c.commanderId);
+          if (slot >= 0) atk.resolved.splice(slot, 1);
+          continue;
+        }
+        c.arriveIn = sec;
+      }
       const mine = await siegeFaction(tx, userId, ctx.missionKey);
       const ownerId = castle.meta.owner ?? null;
       const home = ownerId && castle.meta.kind === "lord" ? await findHomeCastle(tx, ownerId, ctx.missionKey) : null;

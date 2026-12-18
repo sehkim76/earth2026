@@ -41,6 +41,8 @@ export interface ArmyCommander {
   mult: TroopMultipliers | null;
   /** 영주면 고른 영주 모델 (전투 화면에 그대로 나온다) */
   lordId?: string;
+  /** 전장에 도착하기까지 남은 초 (행군 중인 원군). 없으면 처음부터 전장에 있다 */
+  arriveIn?: number;
 }
 
 /** 부대 하나가 어느 지휘관의 어떤 병력인지 (손실 계산용) */
@@ -109,6 +111,7 @@ export function buildArmy(list: ArmyCommander[], scale: number): BuiltArmy {
           lead: ci === 0 && first,
           cmd: ci,
           ...(first ? { general: { name: c.name, ...(c.kind === "lord" && c.lordId ? { lordId: c.lordId } : {}) } } : {}),
+          ...(c.arriveIn && c.arriveIn > 0 ? { arrive: Math.round(c.arriveIn * 10) / 10 } : {}),
         });
         sources.push({
           commanderId: counted ? c.commanderId : null,

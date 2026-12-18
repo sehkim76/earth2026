@@ -45,6 +45,8 @@ interface SquadHud {
   alive: number;
   initial: number;
   mode: number;
+  /** 아직 행군 중이면 도착까지 남은 초 */
+  arriveIn: number;
 }
 
 interface Hud {
@@ -218,7 +220,12 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
           time: b.tick / TICKS_PER_SECOND,
           alive: [b.aliveBySide[0], b.aliveBySide[1]],
           total,
-          squads: b.squads.map((q) => ({ alive: q.alive, initial: q.initial, mode: q.mode })),
+          squads: b.squads.map((q) => ({
+            alive: q.alive,
+            initial: q.initial,
+            mode: q.mode,
+            arriveIn: q.arriveTick > b.tick ? Math.ceil((q.arriveTick - b.tick) / TICKS_PER_SECOND) : 0,
+          })),
           gate,
           wall,
         });
@@ -566,8 +573,17 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
                       {i + 1}. {q.name}
                     </span>
                     <span className="block tabular-nums opacity-80">
-                      {KIND_LABEL[q.kind]} {h?.alive ?? q.alive}/{q.initial}
-                      {h && h.mode !== 0 ? ` · ${MODE_LABEL[h.mode]}` : ""}
+                      {h && h.arriveIn > 0 ? (
+                        // 뒤따라 행군 중인 부대: 도착하면 전장에 들어온다
+                        <>
+                          {KIND_LABEL[q.kind]} {q.initial} · 오는 중 {Math.floor(h.arriveIn / 60)}:{String(h.arriveIn % 60).padStart(2, "0")}
+                        </>
+                      ) : (
+                        <>
+                          {KIND_LABEL[q.kind]} {h?.alive ?? q.alive}/{q.initial}
+                          {h && h.mode !== 0 ? ` · ${MODE_LABEL[h.mode]}` : ""}
+                        </>
+                      )}
                     </span>
                   </button>
                 );
