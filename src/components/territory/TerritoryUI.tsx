@@ -688,6 +688,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const detailRequestRef = useRef<symbol | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** 전투에서 져서 성으로 귀환시킬 지휘관 (서버가 정산 때 남긴다) */
+  const [pendingReturns, setPendingReturns] = useState<string[]>([]);
+  const returningRef = useRef(false);
   const [buildName, setBuildName] = useState("");
   const [buildKind, setBuildKind] = useState<"lord" | "noble">("noble");
   const [buildHp, setBuildHp] = useState(2);
@@ -710,7 +713,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     workerRequestRef.current = request;
     try {
       const [own, others] = await Promise.all([
-        callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null }>("/api/units"),
+        callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null; pendingReturns?: unknown }>("/api/units"),
         callApi<{ units?: unknown; workers?: VisibleWorker[]; serverNow?: number }>("/api/units/visible")
           .then((snapshot) => {
             if (request === workerRequestRef.current && Array.isArray(snapshot.workers)) {
@@ -723,6 +726,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       const data = own;
       if (request !== workerRequestRef.current) return;
       onLordGarrisonChange(data.lordGarrisonCastle ?? null);
+      const pending = Array.isArray(data.pendingReturns) ? data.pendingReturns.filter((id): id is string => typeof id === "string") : [];
+      setPendingReturns((cur) => (cur.join(",") === pending.join(",") ? cur : pending));
       const nextUnits = Array.isArray(data.units) ? (data.units as UnitInfo[]) : [];
       if (typeof data.cap === "number") onArmyChange(armyCount(activeUnits(nextUnits).length, data.cap));
       const movingIds = movingUnitIdsRef.current;
@@ -1939,10 +1944,12 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attackApproachNonce]);
 
-  // ── 공성 행군: 선두 지휘관이 성으로 가서, 행군을 마치고 멈춘 뒤에 고른 편성으로 전투를 연다.
-  // (거리만 보고 시작하면 지도에서는 아직 걷는 중인데 전투가 열린다.)
+  // ── 공성 행군: 편성한 지휘관이 모두 성으로 가고, 가장 먼저 도착해 멈춘 지휘관이 전투를 연다.
+  // 아직 오는 중인 지휘관은 행군을 이어가고, 도착하는 시각에 전장에 들어온다 (서버가 행군 도착 시각으로 정한다).
   /** 행군 등록 직후 이동 상태가 반영될 때까지는 멈춤으로 보지 않는다 */
   const SIEGE_SETTLE_MS = 3_000;
+  /** 성에 도착했다고 보는 거리 (서버 공성 거리 150m보다 조금 안쪽) */
+  const SIEGE_ARRIVE_M = 140;
   /** 공성 행군 한 건: 편성한 지휘관 모두가 성으로 간다. routing은 길찾기가 아직 안 끝난 지휘관 */
   interface SiegeMarch {
     req: SiegeMarchRequest;
@@ -1957,9 +1964,15 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     cid === LORD_UNIT_ID
       ? !!props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()
       : movingUnitIdsRef.current.has(cid);
-  const launchSiege = async (march: SiegeMarch): Promise<void> => {
+  const launchSiege = async (march: SiegeMarch, first: string): Promise<void> => {
     siegeIntentRef.current.delete(march.req.nonce);
+    // 선두(먼저 도착한 지휘관)만 자리를 확정하고, 나머지는 행군을 멈추지 않는다
+    let lordArrivesAt: number | undefined;
     for (const cid of march.members) {
+      if (cid !== first) {
+        if (cid === LORD_UNIT_ID && props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()) lordArrivesAt = props.lordMoveTarget.endsAt;
+        continue;
+      }
       if (cid === LORD_UNIT_ID) {
         if (props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()) stopLordMovement();
         const pos = props.getPlayerLocation();
@@ -1975,10 +1988,14 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       }
     }
     const req = march.req;
+    // 서버는 첫 칸을 선두로 본다: 먼저 도착한 지휘관을 맨 앞에 둔다
+    const leadSlot = first === LORD_UNIT_ID ? "lord" : first;
+    const slots = [leadSlot, ...req.slots.filter((id): id is string => !!id && id !== leadSlot)];
     const res = await startFieldBattle({
-      slots: req.slots,
+      slots,
       target: { type: "castle", castleKey: req.castleKey },
       requestId: crypto.randomUUID(),
+      ...(lordArrivesAt ? { lordArrivesAt } : {}),
     });
     if (res.ok && res.battleId) {
       window.location.assign(`/battle/${encodeURIComponent(res.battleId)}`);
@@ -2081,7 +2098,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       cid === LORD_UNIT_ID ? "영주" : (unitsRef.current.find((u) => u.id === cid)?.name ?? "부대"),
     );
     flash(
-      `${names.join(", ")}이(가) ${req.name}(으)로 행군합니다. 모두 도착하면 공성전을 시작합니다.` +
+      `${names.join(", ")}이(가) ${req.name}(으)로 행군합니다. 먼저 도착한 부대가 공성전을 시작하고, 뒤따르는 부대는 도착하는 대로 전장에 합류합니다.` +
         (skipped.length ? ` (${skipped.join(", ")}: 행군 불가)` : ""),
     );
   };
@@ -2090,10 +2107,20 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     siegeCheckRef.current = (): void => {
       const now = Date.now();
       for (const march of [...siegeIntentRef.current.values()]) {
-        // 편성한 지휘관이 모두 행군을 마치면(도착·중지) 전투를 연다. 성에서 먼 곳에서 멈췄으면 서버가 거리를 알려 준다.
         if (march.routing.size > 0 || now - march.issuedAt <= SIEGE_SETTLE_MS) continue;
+        // 성 앞에 도착해 멈춘 지휘관이 있으면 그 지휘관이 바로 전투를 연다
+        const arrived = march.members.filter((cid) => {
+          if (commanderMoving(cid)) return false;
+          const at = commanderPos(cid);
+          return !!at && meterDist(at, march.pos) <= SIEGE_ARRIVE_M;
+        });
+        if (arrived.length) {
+          void launchSiege(march, arrived.includes(march.lead) ? march.lead : arrived[0]!);
+          continue;
+        }
+        // 아무도 성 앞에 닿지 못하고 모두 멈췄으면 선두로 시도한다 (서버가 거리를 알려 준다)
         if (march.members.some((cid) => commanderMoving(cid))) continue;
-        void launchSiege(march);
+        void launchSiege(march, march.lead);
       }
     };
   });
@@ -3431,6 +3458,31 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (!from) return;
     await moveUnitGradually(unitId, from.lat, from.lon, cityHome.lat, cityHome.lon, cityHome, false, cityHome.castleKey);
   };
+
+  // 전투에서 진 지휘관은 지도에 돌아오면 자동으로 영주성까지 귀환 행군한다
+  const returnToCastleRef = useRef(returnToCastle);
+  useEffect(() => {
+    returnToCastleRef.current = returnToCastle;
+  });
+  useEffect(() => {
+    if (!pendingReturns.length || !cityHome || busy || returningRef.current) return;
+    returningRef.current = true;
+    const ids = pendingReturns;
+    void (async () => {
+      try {
+        flash("전투에서 진 부대가 성으로 귀환합니다.");
+        for (const id of ids) {
+          await returnToCastleRef.current(id);
+        }
+        await callApi("/api/units/returns", { ids });
+        setPendingReturns((cur) => cur.filter((id) => !ids.includes(id)));
+      } catch {
+        // 다음 부대 목록 갱신 때 다시 시도한다
+      } finally {
+        returningRef.current = false;
+      }
+    })();
+  }, [pendingReturns, cityHome, busy, flash]);
 
   const returnButton = (unitId: string): React.ReactNode => cityHome && (
     <button

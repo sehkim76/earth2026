@@ -28,6 +28,7 @@ import { approvedNation, canAttack, siegeFaction, siegeGain } from "@/lib/nation
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
 import { recordBattleResult } from "@/lib/records";
+import { readPendingReturns, withPendingReturns } from "@/lib/units";
 import {
   clearSiegeGauges,
   conquerCastle,
@@ -140,7 +141,9 @@ export async function beginMassEncounter(
   setup: MassSetup,
   spec: MassBattleSpec,
 ): Promise<{ battleId: string }> {
-  const fight: MassEncounter = { v: 2, setup, spec, requestId, createdAt: now, expiresAt: now + OUTLAW_HOLD_MS, result: null };
+  // 늦게 오는 원군이 있으면 마지막 원군이 도착한 뒤로 기한을 늦춘다
+  const lastArrive = Math.max(0, ...spec.armies.flatMap((a) => a.squads.map((q) => q.arrive ?? 0)));
+  const fight: MassEncounter = { v: 2, setup, spec, requestId, createdAt: now, expiresAt: now + OUTLAW_HOLD_MS + lastArrive * 1000, result: null };
   const data = { missionKey, battleId, state: fight as unknown as object };
   await tx.territoryEncounter.upsert({ where: { userId }, create: { userId, ...data }, update: data });
   return { battleId };
@@ -274,7 +277,11 @@ async function settle(
     vsOutlaw: target.type === "outlaw",
     now,
   });
-  await tx.missionUser.update({ where: { userId }, data: { data: settled.data } });
+  // 진 부대는 지도에서 성으로 귀환 행군을 건다 (길찾기는 지도에서 하므로 여기서는 표시만 남긴다)
+  const nextData = winner === 1
+    ? withPendingReturns(settled.data, [...readPendingReturns(settled.data), ...setup.resolved.map((slot) => slot.commanderId)])
+    : settled.data;
+  await tx.missionUser.update({ where: { userId }, data: { data: nextData } });
   if (outcome.kills[0] > 0) reward.push(`적 ${outcome.kills[0]}명 격파`);
   for (const p of settled.progress) {
     const name = setup.resolved.find((slot) => slot.commanderId === p.id)?.name ?? "지휘관";

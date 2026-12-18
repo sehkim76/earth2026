@@ -251,6 +251,23 @@ export function withUnits(
   return base;
 }
 
+/** 전투에서 져서 성으로 돌아가야 하는 지휘관 ("lord" 또는 부하 id). 지도가 이 목록을 받아 귀환 행군을 건다. */
+export function readPendingReturns(data: unknown): string[] {
+  const raw = data && typeof data === "object" && "pendingReturns" in data ? data.pendingReturns : null;
+  return Array.isArray(raw) ? [...new Set(raw.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, 16) : [];
+}
+
+export function withPendingReturns(data: unknown, ids: string[]): { [key: string]: JsonValue } {
+  const base: { [key: string]: JsonValue } =
+    typeof data === "object" && data !== null && !Array.isArray(data)
+      ? { ...(data as { [key: string]: JsonValue }) }
+      : {};
+  const list = [...new Set(ids)].slice(0, 16);
+  if (list.length) base.pendingReturns = list;
+  else delete base.pendingReturns;
+  return base;
+}
+
 export function makeUnitId(): string {
   const timePart = Date.now().toString(36);
   const randomPart = Math.floor(Math.random() * 36 ** 6).toString(36);
