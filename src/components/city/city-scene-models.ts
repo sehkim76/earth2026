@@ -7,6 +7,7 @@ import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { cityGlbModel, cityWallPieces, type WallPiece } from "@/components/city/city-glb";
+import { buildGateDoor } from "@/components/city/gate-door";
 import { makeSiegeCart } from "@/lib/siege-cart-model";
 import type { BuildingKey } from "@/lib/city";
 
@@ -1208,7 +1209,8 @@ function buildGlbWall(c: Ctx, tier: number): number | null {
   if (!pieces) return null;
   const size = WALL_GLB_SIZE[tier as 1 | 2 | 3 | 4];
   const { x0, x1, z0, z1 } = WALL;
-  const place = (piece: WallPiece, x: number, z: number, fit: (s: THREE.Vector3) => THREE.Vector3, yaw: number, preYaw = 0): number => {
+  /** 조각을 세우고, 크기를 맞춘 조각의 폭·높이·두께를 돌려준다 */
+  const place = (piece: WallPiece, x: number, z: number, fit: (s: THREE.Vector3) => THREE.Vector3, yaw: number, preYaw = 0): THREE.Vector3 => {
     const { model, size: raw } = wallPieceClone(pieces[piece]);
     const inner = new THREE.Group();
     inner.add(model);
@@ -1223,7 +1225,7 @@ function buildGlbWall(c: Ctx, tier: number): number | null {
     holder.position.set(x, 0, z);
     holder.rotation.y = yaw;
     c.d.add(holder);
-    return turned.y * scale.y;
+    return turned.clone().multiply(scale);
   };
   // 직선 구간: 긴 축이 X가 되게 먼저 돌린다.
   const seg = pieces.segment;
@@ -1269,7 +1271,12 @@ function buildGlbWall(c: Ctx, tier: number): number | null {
   ] as const) {
     place("corner", x, z, (s) => new THREE.Vector3().setScalar(Math.min(size.corner / s.x, size.corner / s.z)), Math.atan2(x, z));
   }
-  const gateTop = place("gate", 0, z1, (s) => new THREE.Vector3().setScalar(size.gateW / s.x), 0, -Math.PI / 2);
+  const gate = place("gate", 0, z1, (s) => new THREE.Vector3().setScalar(size.gateW / s.x), 0, -Math.PI / 2);
+  // 성문 모델은 통로만 있어서 닫힌 문짝을 따로 세운다
+  const door = buildGateDoor(tier, gate);
+  door.position.set(0, 0, z1);
+  c.d.add(door);
+  const gateTop = gate.y;
   if (tier === 1) patrolWalkways(c);
   return Math.max(gateTop, size.h + 1);
 }

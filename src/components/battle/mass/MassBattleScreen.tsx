@@ -21,7 +21,6 @@ import {
   ORDER_HOLD,
   ORDER_MOVE,
   ORDER_RETREAT,
-  STATE_DYING,
   stepMassBattle,
   TICKS_PER_SECOND,
   type FormationKey,
@@ -278,18 +277,23 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
     stage.current?.followFight();
   };
 
-  const watchSoldier = (next = false): void => {
+  /** 부대 시점: 고른 부대(없으면 주력 부대) 뒤 5m 위에서 지켜본다. next면 다음 우리 부대로. */
+  const watchSquad = (next = false): void => {
     const b = battle.current, s = stage.current;
     if (!b || !s) return;
-    const sel = selectedRef.current;
     const own = b.squads.map((q, i) => ({ q, i })).filter(({ q }) => q.side === 0 && q.alive > 0);
-    const squad = typeof sel === "number" ? b.squads[sel] : (own.find(({ q }) => q.lead)?.q ?? own[0]?.q);
-    if (!squad) return;
-    const alive = squad.members.filter((m) => b.state[m]! < STATE_DYING);
-    if (!alive.length) return;
+    if (!own.length) return;
+    const sel = selectedRef.current;
     const cur = s.getPov();
-    const at = alive.indexOf(cur);
-    const pick = next && at >= 0 ? alive[(at + 1) % alive.length]! : alive[Math.min(alive.length - 1, 2)]!;
+    let pick: number;
+    if (next) {
+      const at = own.findIndex(({ i }) => i === cur);
+      pick = own[(at + 1) % own.length]!.i;
+    } else if (typeof sel === "number" && b.squads[sel]?.side === 0 && b.squads[sel]!.alive > 0) {
+      pick = sel;
+    } else {
+      pick = (own.find(({ q }) => q.lead) ?? own[0]!).i;
+    }
     s.setPov(pick);
     setPov(pick);
   };
@@ -475,17 +479,17 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
         </div>
       </header>
 
-      {/* 병사 시점 */}
+      {/* 부대 시점 */}
       {pov >= 0 && (fighting || phase === "ending") ? (
         <div className="absolute inset-x-0 bottom-0 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
           <div className="mx-auto flex max-w-md items-center gap-2 rounded-xl border border-amber-200/25 bg-[#1b140d]/85 p-2">
             <Eye size={18} className="shrink-0 text-amber-200" />
             <p className="min-w-0 flex-1 truncate text-sm font-bold">
-              {battle.current ? battle.current.squads[battle.current.squad[pov]!]?.name : ""} 병사 시점
-              <span className="block text-[10px] font-normal text-amber-100/60">좌우로 끌면 둘러봅니다</span>
+              {battle.current?.squads[pov]?.name ?? ""} 부대 시점
+              <span className="block text-[10px] font-normal text-amber-100/60">부대 뒤 5m 위에서 따라갑니다 · 좌우로 끌면 둘러봅니다</span>
             </p>
-            <button type="button" onClick={() => watchSoldier(true)} className="rounded bg-amber-300/20 px-2 py-1.5 text-xs font-bold">
-              다른 병사
+            <button type="button" onClick={() => watchSquad(true)} className="rounded bg-amber-300/20 px-2 py-1.5 text-xs font-bold">
+              다른 부대
             </button>
             <button type="button" onClick={leavePov} className="rounded bg-amber-300 px-2 py-1.5 text-xs font-bold text-black">
               전장 보기
@@ -584,9 +588,9 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
                     <Undo2 className="mx-auto mb-0.5" size={16} />
                     후퇴
                   </button>
-                  <button type="button" onClick={() => watchSoldier()} className="rounded-lg bg-sky-400/25 py-2 text-xs font-bold">
+                  <button type="button" onClick={() => watchSquad()} className="rounded-lg bg-sky-400/25 py-2 text-xs font-bold">
                     <Eye className="mx-auto mb-0.5" size={16} />
-                    병사 시점
+                    부대 시점
                   </button>
                 </div>
                 <p className="mt-1 text-center text-[10px] text-amber-100/65">
@@ -598,9 +602,9 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
                 <p className="min-w-0 flex-1 text-[10px] leading-snug text-amber-100/65">
                   부대를 고르면 이동·돌격·대기·후퇴를 명령할 수 있습니다. 명령하지 않은 부대는 알아서 싸웁니다.
                 </p>
-                <button type="button" onClick={() => watchSoldier()} className="shrink-0 rounded-lg bg-sky-400/25 px-2 py-1.5 text-xs font-bold">
+                <button type="button" onClick={() => watchSquad()} className="shrink-0 rounded-lg bg-sky-400/25 px-2 py-1.5 text-xs font-bold">
                   <Eye className="mr-0.5 inline" size={14} />
-                  병사 시점
+                  부대 시점
                 </button>
                 <button type="button" onClick={() => setConfirmRetreat(true)} className="shrink-0 rounded-lg bg-black/40 px-2 py-1.5 text-xs font-bold text-amber-100/80">
                   <Flag className="mr-0.5 inline" size={14} />

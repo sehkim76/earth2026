@@ -8,7 +8,6 @@ import * as T from "three";
 import {
   buildArrow,
   buildBanner,
-  buildDust,
   buildLadder,
   buildMassBeast,
   buildMassGeneral,
@@ -70,8 +69,8 @@ interface Group {
 export interface StageOptions {
   dpr: number;
   onGroundTap?: (x: number, z: number) => void;
-  /** 병사 시점으로 보던 병사가 쓰러져 다른 병사로 바뀌었을 때 */
-  onPovChange?: (soldier: number) => void;
+  /** 부대 시점으로 보던 부대가 무너져 다른 부대로 바뀌었을 때 */
+  onPovChange?: (squad: number) => void;
   /** 공성전: 성 화면 모델로 세울 성 모습 */
   castleLook?: CastleLook | null;
   /** 성벽 레벨 (성 모델 단계) */
@@ -100,6 +99,9 @@ export class MassStage {
   private arrows: T.InstancedMesh;
   private stones: T.InstancedMesh;
   private dust: T.InstancedMesh;
+  private dustColor = new T.Color();
+  /** 돌이 떨어진 자리에서 튀는 흙·돌 조각 */
+  private debris: T.InstancedMesh;
   private ladders: T.InstancedMesh | null = null;
   /** 사다리를 오르는 병사의 지금 높이 (부드럽게 오르내린다) */
   private climbY = new Float32Array(0);
@@ -116,9 +118,15 @@ export class MassStage {
   private labels: Array<HTMLElement | null> = [];
   private selected: number | "all" | null = null;
   private markerAt: { x: number; z: number } | null = null;
+  /** 부대 시점으로 따라가는 부대 (-1 = 전장 보기) */
   private pov = -1;
   private povYaw = 0;
+  /** 부대 시점에서 좌우로 끌어 돌린 만큼 */
+  private povTurn = 0;
   private povPos = new T.Vector3();
+  private povAt = new T.Vector3();
+  /** 부대 대열의 뒤쪽 깊이 (가끔 다시 잰다) */
+  private povBack = 6;
   private focus = new T.Vector3();
   private followTo = new T.Vector3();
   private distance = 95;
@@ -170,7 +178,17 @@ export class MassStage {
     };
     this.arrows = make(buildArrow(), 2048);
     this.stones = make(buildStone(), 256);
-    this.dust = make(buildDust(), 64);
+    // 먼지는 반투명 구름: 인스턴스 색으로 짙은 흙빛 → 옅은 먼지빛으로 바랜다
+    // 둥글고 부드러운 반투명 먼지 덩이 (각진 덩이는 바위처럼 보인다)
+    const puff = new T.MeshLambertMaterial({ transparent: true, opacity: 0.62, depthWrite: false, emissive: 0x3d3324 });
+    this.dust = new T.InstancedMesh(new T.SphereGeometry(1, 14, 10), puff, DUST_MAX);
+    this.dust.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    this.dust.setColorAt(0, new T.Color());
+    this.dust.frustumCulled = false;
+    this.dust.count = 0;
+    this.dust.renderOrder = 2;
+    scene.add(this.dust);
+    this.debris = make(buildStone(), DEBRIS_MAX);
 
     const ringGeo = new T.RingGeometry(0.92, 1, 48);
     ringGeo.rotateX(-Math.PI / 2);
@@ -456,20 +474,41 @@ export class MassStage {
     this.distance = Math.min(this.distance, this.battle.wall ? 90 : 70);
   }
 
-  setPov(soldier: number): void {
+  /** 부대 시점: 부대의 진행 방향 반대쪽 뒤, 5m 위에서 부대를 지켜본다. -1이면 전장 보기로. */
+  setPov(squad: number): void {
     const was = this.pov;
-    this.pov = soldier;
-    if (soldier >= 0) {
-      this.povYaw = this.battle.yaw[soldier] ?? 0;
-      this.povPos.set(this.battle.x[soldier] ?? 0, 3, this.battle.z[soldier] ?? 0);
-      this.camera.fov = 62;
+    const q = squad >= 0 ? this.battle.squads[squad] : undefined;
+    this.pov = q ? squad : -1;
+    if (q) {
+      this.povYaw = q.yaw;
+      this.povTurn = 0;
+      this.povBack = this.squadBack(squad);
+      const fx = Math.sin(q.yaw), fz = Math.cos(q.yaw);
+      this.povPos.set(q.ax - fx * (this.povBack + POV_BEHIND), POV_HEIGHT, q.az - fz * (this.povBack + POV_BEHIND));
+      this.povAt.set(q.ax, 0, q.az);
+      this.camera.fov = 55;
     } else {
       this.camera.fov = 38;
-      if (was >= 0) this.focus.set(this.battle.x[was] ?? 0, 0, this.battle.z[was] ?? 0);
+      const old = was >= 0 ? this.battle.squads[was] : undefined;
+      if (old) this.focus.set(old.ax, 0, old.az);
       this.distance = Math.min(this.distance, 60);
     }
     this.camera.updateProjectionMatrix();
     this.placeCamera();
+  }
+
+  /** 부대 무게중심에서 가장 뒤에 선 병사까지 거리 */
+  private squadBack(squad: number): number {
+    const b = this.battle;
+    const q = b.squads[squad];
+    if (!q) return 6;
+    const fx = Math.sin(q.yaw), fz = Math.cos(q.yaw);
+    let back = 1;
+    for (const m of q.members) {
+      if (b.state[m]! >= STATE_DYING) continue;
+      back = Math.max(back, -((b.x[m]! - q.ax) * fx + (b.z[m]! - q.az) * fz));
+    }
+    return Math.min(30, back);
   }
 
   getPov(): number {
@@ -523,8 +562,8 @@ export class MassStage {
     const dx0 = e.clientX - prev.x, dy0 = e.clientY - prev.y;
     this.pointers.set(e.pointerId, { ...prev, x: e.clientX, y: e.clientY });
     if (this.pov >= 0) {
-      // 병사 시점: 좌우로 끌면 둘러본다
-      this.povYaw -= dx0 * 0.006;
+      // 부대 시점: 좌우로 끌면 부대 둘레를 돌아본다
+      this.povTurn -= dx0 * 0.006;
       return;
     }
     if (Math.hypot(e.clientX - prev.sx, e.clientY - prev.sy) < 6) return;
@@ -595,22 +634,18 @@ export class MassStage {
   }
 
   /** 보던 병사가 쓰러지면 같은 부대(없으면 같은 편)의 다른 병사로 */
+  /** 보던 부대가 무너지면 같은 편 다른 부대로 옮긴다 */
   private keepPov(): void {
     const b = this.battle;
-    const i = this.pov;
-    if (i < 0 || b.state[i]! < STATE_DYING) return;
-    const own = b.squads[b.squad[i]!]!;
-    let next = own.members.find((m) => b.state[m]! < STATE_DYING) ?? -1;
-    if (next < 0) {
-      for (let j = 0; j < b.count; j += 1) {
-        if (b.side[j] === b.side[i] && b.state[j]! < STATE_DYING) { next = j; break; }
-      }
-    }
-    if (next >= 0 && b.deathT[i]! > 1.2) {
-      this.pov = next;
-      this.opts.onPovChange?.(next);
-    }
+    const q = b.squads[this.pov];
+    if (!q || q.alive > 0) return;
+    const next = b.squads.findIndex((o) => o.side === q.side && o.alive > 0);
+    if (next < 0) return;
+    this.pov = next;
+    this.povBack = this.squadBack(next);
+    this.opts.onPovChange?.(next);
   }
+
 
   render(alpha: number): void {
     if (this.disposed) return;
@@ -627,18 +662,31 @@ export class MassStage {
     // 카메라
     if (this.pov >= 0) {
       this.keepPov();
-      const i = this.pov;
-      const x = px(i), z = pz(i);
-      const want = lerpAngle(this.prevYaw[i]!, b.yaw[i]!, a);
-      if (this.pointers.size === 0) this.povYaw = lerpAngle(this.povYaw, want, Math.min(1, dt * 2.5));
-      const fx = Math.sin(this.povYaw), fz = Math.cos(this.povYaw);
-      const kind = b.kind[i]!;
-      const lift = (onWall(b, i) ? this.walkY : 0) + (kind === KIND_CAVALRY ? 0.8 : 0);
-      // 어깨 너머: 병사 바로 뒤 위에서 앞을 내려다본다 (옆 줄 병사 머리에 가리지 않게 조금 높게)
-      const eye = new T.Vector3(x - fx * 2.6, 3.1 + lift, z - fz * 2.6);
-      this.povPos.lerp(eye, Math.min(1, dt * 6));
+      const q = b.squads[this.pov]!;
+      if ((b.tick & 15) === 3) this.povBack += (this.squadBack(this.pov) - this.povBack) * 0.5;
+      // 진행 방향: 움직이는 부대는 가는 쪽, 멈춘 부대는 대열이 보는 쪽
+      if (this.pointers.size === 0) {
+        this.povYaw = lerpAngle(this.povYaw, q.yaw, Math.min(1, dt * 1.2));
+        this.povTurn *= Math.max(0, 1 - dt * 0.4);
+      }
+      const yaw = this.povYaw + this.povTurn;
+      const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      let lift = 0;
+      for (const m of q.members) {
+        if (b.state[m]! < STATE_DYING) {
+          lift = onWall(b, m) ? this.walkY : 0;
+          break;
+        }
+      }
+      const back = this.povBack + POV_BEHIND;
+      // 부대 바로 뒤(진행 방향 반대쪽), 땅에서 5m 위에 떠서 부대와 그 앞을 내려다본다
+      const eye = new T.Vector3(q.ax - fx * back, POV_HEIGHT + lift, q.az - fz * back);
+      const at = new T.Vector3(q.ax + fx * 8, lift * 0.8, q.az + fz * 8);
+      const k = Math.min(1, dt * 3);
+      this.povPos.lerp(eye, k);
+      this.povAt.lerp(at, k);
       this.camera.position.copy(this.povPos);
-      this.camera.lookAt(x + fx * 14, 0.6 + lift * 0.8, z + fz * 14);
+      this.camera.lookAt(this.povAt);
     } else if (this.follow && live) {
       if ((b.tick & 7) === 1) {
         // 지금 보는 곳에서 가장 가까운 근접전을 따라간다 (여러 싸움터의 평균은 빈 땅이 된다)
@@ -871,18 +919,69 @@ export class MassStage {
     this.stones.count = n;
     this.stones.instanceMatrix.needsUpdate = true;
 
+    this.drawImpacts(extra);
+  }
+
+  /**
+   * 투석 적중: 땅을 때린 자리에서 흙먼지가 고리처럼 낮게 퍼지고, 가운데서 먼지 기둥이 솟고,
+   * 흙·돌 조각이 사방으로 튀었다가 떨어진다. 성벽에 맞으면 맞은 높이에서 터지고 조각이 성벽 아래로 쏟아진다.
+   */
+  private drawImpacts(extra: number): void {
+    const b = this.battle;
     const dustArr = this.dust.instanceMatrix.array;
-    n = 0;
+    const debrisArr = this.debris.instanceMatrix.array;
+    const color = this.dustColor;
+    let n = 0, m = 0;
     for (const im of b.impacts) {
       const age = b.time + extra - im.at;
-      if (age > 1.1 || n >= 64) continue;
-      const grow = (im.wall ? 1.3 : 0.8) + Math.min(1, age / 0.25) * 1.6;
-      const fade = age < 0.6 ? 1 : 1 - (age - 0.6) / 0.5;
-      writeMatrix(dustArr, n * 16, im.x, (im.wall ? 1.6 : -0.2) + age * 0.5, im.z, im.x, 0, grow * Math.max(0.05, fade));
-      n += 1;
+      if (age < 0 || age > IMPACT_LIFE) continue;
+      const seed = Math.abs(Math.sin(im.at * 12.9898 + im.x * 78.233 + im.z * 37.719)) * 43758.5453;
+      const rnd = (k: number): number => {
+        const v = Math.sin(seed + k * 91.7) * 43758.5453;
+        return v - Math.floor(v);
+      };
+      const baseY = im.wall ? 2.2 : 0;
+      const out = 1 - Math.pow(1 - Math.min(1, age / 0.9), 3);
+      const fade = age < 1.1 ? 1 : 1 - (age - 1.1) / (IMPACT_LIFE - 1.1);
+      // 1) 바닥으로 퍼지는 먼지 고리
+      for (let k = 0; k < 9 && n < DUST_MAX; k += 1) {
+        const a = (k / 9) * Math.PI * 2 + rnd(k) * 0.6;
+        const r = 0.3 + out * (2.0 + rnd(k + 20) * 1.2);
+        const size = (0.75 + out * (1.2 + rnd(k + 40) * 0.5)) * Math.max(0.05, fade);
+        const y = baseY + 0.25 + out * 0.5 + (im.wall ? -age * 0.8 : 0);
+        writeMatrix(dustArr, n * 16, im.x + Math.cos(a) * r, Math.max(0.2, y), im.z + Math.sin(a) * r, a, 0, size);
+        color.setHex(0x9a8466).lerp(DUST_LIGHT, Math.min(1, age / 1.2));
+        this.dust.setColorAt(n, color);
+        n += 1;
+      }
+      // 2) 가운데서 솟는 먼지 기둥
+      for (let k = 0; k < 5 && n < DUST_MAX; k += 1) {
+        const rise = 0.5 + out * (0.5 + k * 0.75);
+        const size = (1.0 + out * (0.8 + k * 0.2)) * Math.max(0.05, fade);
+        writeMatrix(dustArr, n * 16, im.x + (rnd(k + 60) - 0.5) * 0.8, baseY + rise, im.z + (rnd(k + 70) - 0.5) * 0.8, rnd(k + 80) * 6, 0, size);
+        color.setHex(0x8c785c).lerp(DUST_LIGHT, Math.min(1, age / 1.0 + k * 0.1));
+        this.dust.setColorAt(n, color);
+        n += 1;
+      }
+      // 3) 튀는 흙·돌 조각 (포물선으로 날아 떨어진다)
+      if (age < 1.0) {
+        for (let k = 0; k < 7 && m < DEBRIS_MAX; k += 1) {
+          const a = rnd(k + 100) * Math.PI * 2;
+          const speed = 3 + rnd(k + 110) * 4;
+          const up = im.wall ? 1 + rnd(k + 120) * 2 : 5 + rnd(k + 120) * 4;
+          const t = age;
+          const y = baseY + up * t - 9.8 * t * t * 0.5;
+          if (y < 0) continue;
+          writeMatrix(debrisArr, m * 16, im.x + Math.cos(a) * speed * t, y, im.z + Math.sin(a) * speed * t + (im.wall ? speed * t * 0.4 : 0), t * 11 + k, t * 7, 0.22 + rnd(k + 130) * 0.2);
+          m += 1;
+        }
+      }
     }
     this.dust.count = n;
     this.dust.instanceMatrix.needsUpdate = true;
+    if (this.dust.instanceColor) this.dust.instanceColor.needsUpdate = true;
+    this.debris.count = m;
+    this.debris.instanceMatrix.needsUpdate = true;
   }
 
   private drawWalls(): void {
@@ -948,6 +1047,15 @@ export class MassStage {
 }
 
 /** 인스턴스 행렬을 직접 쓴다 (Ry(yaw)·Rx(pitch)·균등 배율 + 위치) */
+/** 부대 시점 카메라: 대열 맨 뒤에서 더 물러나는 거리와 높이 (m) */
+const POV_BEHIND = 4;
+const POV_HEIGHT = 5;
+/** 투석 적중 효과가 남는 시간(초) */
+const IMPACT_LIFE = 2.2;
+const DUST_MAX = 640;
+const DEBRIS_MAX = 320;
+const DUST_LIGHT = new T.Color(0xe2d7c0);
+
 function writeMatrix(arr: T.TypedArray, o: number, x: number, y: number, z: number, yawA: number, pitchA: number, s: number): void {
   const cy = Math.cos(yawA), sy = Math.sin(yawA), cx = Math.cos(pitchA), sx = Math.sin(pitchA);
   arr[o] = cy * s; arr[o + 1] = 0; arr[o + 2] = -sy * s; arr[o + 3] = 0;

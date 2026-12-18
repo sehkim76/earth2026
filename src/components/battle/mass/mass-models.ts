@@ -308,15 +308,6 @@ export function buildStone(): T.BufferGeometry {
   return merge([part(BALL, 0x8b8f8c, 0, 0, 0, 0.5, 0.45, 0.5)]);
 }
 
-/** 돌이 떨어진 자리의 흙먼지 */
-export function buildDust(): T.BufferGeometry {
-  return merge([
-    part(BALL, 0xb39b78, 0, 0.3, 0, 1, 0.55, 1),
-    part(BALL, 0xc9b48f, 0.6, 0.25, 0.3, 0.6, 0.4, 0.6),
-    part(BALL, 0xa38a68, -0.5, 0.2, -0.4, 0.55, 0.35, 0.55),
-  ]);
-}
-
 // ── 짐승 (무법자) ───────────────────────────────────────────────────────────
 // 네 발 짐승은 몸통 + 머리(팔 자리에 둔다. 물 때 고개를 숙였다 든다).
 
