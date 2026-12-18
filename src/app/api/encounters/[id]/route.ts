@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { BattleError } from "@/lib/battle-server";
 import { finishMassEncounter, readMassEncounter } from "@/lib/mass-battle/server";
+import { setGraphBaseUrl } from "@/lib/server-graph";
+import { setRasterBaseUrl } from "@/lib/server-walkable";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
 
 interface Context {
@@ -15,6 +17,10 @@ async function respond(req: Request, ctx: Context): Promise<NextResponse> {
     const territory = await resolveTerritoryContext(user);
     if (!territory) return territoryDisabledResponse();
     const { id } = await ctx.params;
+    // 진 상대 부대를 귀환시킬 때 서버 길찾기가 그래프 파일을 받아 온다
+    const origin = new URL(req.url).origin;
+    setGraphBaseUrl(origin);
+    setRasterBaseUrl(origin);
     if (req.method === "GET") return NextResponse.json(await readMassEncounter(user, territory.missionKey, id));
     const body: unknown = await req.json().catch(() => null);
     if (!body || typeof body !== "object") return NextResponse.json({ message: "전투 기록이 올바르지 않습니다." }, { status: 400 });

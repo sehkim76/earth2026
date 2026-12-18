@@ -23,7 +23,9 @@ import {
   type MassBattleSpec,
   type MassOrder,
   type MassOutcome,
+  SIEGE_SAFETY_SECONDS,
 } from "@/lib/mass-battle/sim";
+import { marchDefeatedHome } from "@/lib/mass-battle/retreat";
 import { approvedNation, canAttack, siegeFaction, siegeGain } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
@@ -159,11 +161,14 @@ async function load(db: Tx | typeof prisma, userId: string, missionKey: string, 
 export async function readMassEncounter(userId: string, missionKey: string, battleId: string): Promise<MassEncounterView> {
   const fight = await load(prisma, userId, missionKey, battleId);
   if (!fight.result && fight.expiresAt <= Date.now()) {
-    return withNamedLock(`autobattle:${userId}`, async (tx) => {
+    let retreat: Retreat | null = null;
+    const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
       const current = await load(tx, userId, missionKey, battleId);
-      if (!current.result) await settleAndStore(tx, userId, missionKey, battleId, current, current.spec.armies[0].formation, [], Date.now(), true);
+      if (!current.result) retreat = await settleAndStore(tx, userId, missionKey, battleId, current, current.spec.armies[0].formation, [], Date.now(), true);
       return present(current, battleId);
     });
+    await sendRetreat(retreat, missionKey);
+    return view;
   }
   return present(fight, battleId);
 }
@@ -179,14 +184,33 @@ export async function finishMassEncounter(
   const before = await load(prisma, userId, missionKey, battleId);
   if (before.result) return present(before, battleId);
   const formation = FORMATION_KEYS.includes(formationRaw as FormationKey) ? (formationRaw as FormationKey) : before.spec.armies[0].formation;
-  const orders = sanitizeOrders(ordersRaw, (before.spec.walls ? 240 : 180) * TICKS_PER_SECOND);
+  const orders = sanitizeOrders(ordersRaw, (before.spec.walls ? SIEGE_SAFETY_SECONDS : 180) * TICKS_PER_SECOND);
   // 다시 계산은 잠금 밖에서 (명세가 같으면 결과도 같다)
   const outcome = runMassBattle(before.spec, formation, orders);
-  return withNamedLock(`autobattle:${userId}`, async (tx) => {
+  let retreat: Retreat | null = null;
+  const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
     const fight = await load(tx, userId, missionKey, battleId);
-    if (!fight.result) await settleAndStore(tx, userId, missionKey, battleId, fight, formation, orders, Date.now(), false, outcome);
+    if (!fight.result) retreat = await settleAndStore(tx, userId, missionKey, battleId, fight, formation, orders, Date.now(), false, outcome);
     return present(fight, battleId);
   });
+  await sendRetreat(retreat, missionKey);
+  return view;
+}
+
+/** 진 상대 부대 귀환 (상대가 접속해 있지 않아도 서버가 행군을 건다) */
+interface Retreat {
+  ownerId: string;
+  ids: string[];
+}
+
+async function sendRetreat(retreat: Retreat | null, missionKey: string): Promise<void> {
+  if (!retreat) return;
+  try {
+    await marchDefeatedHome(retreat.ownerId, missionKey, retreat.ids);
+  } catch (error) {
+    // 귀환 실패가 전투 결과를 막지는 않는다
+    console.error("[mass-battle] retreat failed", error);
+  }
 }
 
 async function settleAndStore(
@@ -200,13 +224,17 @@ async function settleAndStore(
   now: number,
   auto: boolean,
   known?: MassOutcome,
-): Promise<void> {
+): Promise<Retreat | null> {
   const outcome = known ?? runMassBattle(fight.spec, formation, orders);
   const reward: string[] = [];
   const winner = await settle(tx, userId, missionKey, battleId, fight, outcome, reward, now);
   if (auto) reward.unshift("전투 시간이 지나 자동 전투 결과로 정산했습니다.");
   fight.result = { winner, formation, ticks: outcome.ticks, kills: outcome.kills, reward, auto };
   await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
+  // 들판에서 공격받아 진 상대 지휘관(부대·영주)은 영주성으로 돌아간다 (성 수비군은 성에 남는다)
+  const { target, defOwner } = fight.setup;
+  if (winner !== 0 || !defOwner || defOwner === userId || (target.type !== "unit" && target.type !== "lord")) return null;
+  return { ownerId: defOwner, ids: [target.type === "lord" ? "lord" : target.targetId] };
 }
 
 /** 부대별 쓰러진 병사 → 지휘관별 잃은 병력 */

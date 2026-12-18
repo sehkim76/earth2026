@@ -1,0 +1,81 @@
+// 전투에서 진 상대(수비) 부대를 서버가 직접 영주성으로 귀환시킨다 (서버 전용).
+// 상대가 접속해 있지 않아도 돌아가야 해서, 지도 대신 서버 길찾기로 행군 주문서를 쓴다.
+// 도착하면 그 플레이어의 부대 목록 갱신(/api/units)이 returnCastleKey로 성에 주둔시킨다.
+
+import { findHomeCastle } from "@/lib/city-server";
+import { unitTravelMs } from "@/lib/map-movement";
+import prisma from "@/lib/prismadb";
+import { findServerRoute } from "@/lib/server-graph";
+import { withNamedLock } from "@/lib/territory";
+import { loadUnits, movePathLengthM, positionAtMoveTarget, withUnits, type Unit, type UnitMoveTarget } from "@/lib/units";
+
+type LatLon = { lat: number; lon: number };
+
+const herePos = (unit: Unit, now: number): LatLon =>
+  unit.moveTarget && unit.moveTarget.endsAt > now ? positionAtMoveTarget(unit.moveTarget, now) : { lat: unit.lat, lon: unit.lon };
+
+/** 길찾기 (실패하면 직선). 경로는 5000점 이하로 솎는다. */
+async function routeHome(from: LatLon, to: LatLon): Promise<Array<LatLon> | null> {
+  try {
+    const found = await findServerRoute(from.lat, from.lon, to.lat, to.lon);
+    if (!found.ok || found.path.length < 2) return null;
+    const step = Math.ceil(found.path.length / 5000);
+    const path = step > 1 ? found.path.filter((_, i) => i % step === 0 || i === found.path.length - 1) : found.path;
+    return path.map((p) => ({ lat: p.lat, lon: p.lon }));
+  } catch (error) {
+    console.error("[retreat] route failed", error);
+    return null;
+  }
+}
+
+/**
+ * 진 수비 부대(부하 지휘관)를 영주성으로 귀환 행군시킨다. 영주는 서버가 행군을 들고 있지 않아 영주성 앞으로 바로 옮긴다.
+ * 정산 트랜잭션이 끝난 뒤 부른다 (길찾기가 오래 걸릴 수 있어 잠금 밖에서 경로를 구한다).
+ */
+export async function marchDefeatedHome(ownerId: string, missionKey: string, commanderIds: string[]): Promise<void> {
+  if (!commanderIds.length) return;
+  const home = await findHomeCastle(prisma, ownerId, missionKey);
+  if (!home) return;
+  const now = Date.now();
+  const row = await prisma.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true } });
+  const routes = new Map<string, { from: LatLon; path: Array<LatLon> | null }>();
+  for (const unit of loadUnits(row?.data)) {
+    if (!commanderIds.includes(unit.id) || unit.state !== "field") continue;
+    const from = herePos(unit, now);
+    routes.set(unit.id, { from, path: await routeHome(from, home) });
+  }
+  await withNamedLock(`unit:${ownerId}`, async (tx) => {
+    const fresh = await tx.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true } });
+    const at = Date.now();
+    let changed = false;
+    const units = loadUnits(fresh?.data).map((unit) => {
+      const plan = routes.get(unit.id);
+      if (!plan || unit.state !== "field") return unit;
+      const target: UnitMoveTarget = {
+        returnCastleKey: home.castleKey,
+        fromLat: plan.from.lat,
+        fromLon: plan.from.lon,
+        lat: home.lat,
+        lon: home.lon,
+        startedAt: at,
+        endsAt: at,
+        via: null,
+        path: plan.path,
+      };
+      target.endsAt = at + Math.max(1000, unitTravelMs(movePathLengthM(target)));
+      changed = true;
+      return { ...unit, lat: plan.from.lat, lon: plan.from.lon, lastMoveAt: at, moveTarget: target };
+    });
+    if (changed) {
+      await tx.missionUser.update({ where: { userId: ownerId }, data: { data: withUnits(fresh?.data, units) }, select: { userId: true } });
+    }
+    if (commanderIds.includes("lord")) {
+      // 영주: 영주성 앞으로 돌아간다 (접속해 있으면 지도가 다시 위치를 정한다)
+      await tx.missionUser.update({
+        where: { userId: ownerId },
+        data: { lat: home.lat, lon: home.lon, location_updated_at: new Date(at) },
+        select: { userId: true },
+      });
+    }
+  });
+}
