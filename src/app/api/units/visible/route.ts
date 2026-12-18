@@ -4,6 +4,7 @@ import { RESOURCE_KINDS, type GatherJob, type VisibleWorker } from "@/lib/city";
 import prisma from "@/lib/prismadb";
 import { storedUnitArray } from "@/lib/unit-query";
 import { loadUnits, positionAtMoveTarget } from "@/lib/units";
+import { hasArrivedReturn, settleReturnArrivalsFor } from "@/lib/unit-returns";
 import {
   requireSessionUserId,
   resolveTerritoryContext,
@@ -49,7 +50,7 @@ export async function GET() {
 
   try {
     const now = Date.now();
-    const [rows, workers] = await Promise.all([
+    const readUnits = () =>
       prisma.$queryRaw<{ userId: string; nickname: string; units: unknown }[]>`
         SELECT owners."userId", owners.nickname,
                jsonb_agg(jsonb_build_object(
@@ -64,9 +65,15 @@ export async function GET() {
         CROSS JOIN LATERAL jsonb_array_elements(owners.army) WITH ORDINALITY AS roster(u, slot)
         WHERE u->>'state' = 'field'
         GROUP BY owners."userId", owners.nickname ORDER BY owners."userId"
-      `,
-      readVisibleWorkers(userId, ctx.missionKey, now),
-    ]);
+      `;
+    const [firstRows, workers] = await Promise.all([readUnits(), readVisibleWorkers(userId, ctx.missionKey, now)]);
+    let rows = firstRows;
+    // 영주성 귀환을 마친 다른 플레이어 부대는 주인이 접속하지 않아도 여기서 주둔시킨다
+    const arrivedOwners = rows.filter((row) => loadUnits(row).some((unit) => hasArrivedReturn(unit, now))).map((row) => row.userId);
+    if (arrivedOwners.length) {
+      await settleReturnArrivalsFor(arrivedOwners, ctx.missionKey);
+      rows = await readUnits();
+    }
     const units = rows.flatMap((row) =>
       loadUnits(row)
         .filter(

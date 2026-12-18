@@ -7,6 +7,7 @@ import { unitTravelMs } from "@/lib/map-movement";
 import prisma from "@/lib/prismadb";
 import { findServerRoute } from "@/lib/server-graph";
 import { withNamedLock } from "@/lib/territory";
+import { settleReturnArrivals } from "@/lib/unit-returns";
 import { loadUnits, movePathLengthM, positionAtMoveTarget, withUnits, type Unit, type UnitMoveTarget } from "@/lib/units";
 
 type LatLon = { lat: number; lon: number };
@@ -62,7 +63,9 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
         via: null,
         path: plan.path,
       };
-      target.endsAt = at + Math.max(1000, unitTravelMs(movePathLengthM(target)));
+      // 성 바로 앞(30m 안)이면 행군 없이 바로 주둔한다
+      const length = movePathLengthM(target);
+      target.endsAt = length < 30 ? at : at + unitTravelMs(length);
       changed = true;
       return { ...unit, lat: plan.from.lat, lon: plan.from.lon, lastMoveAt: at, moveTarget: target };
     });
@@ -78,4 +81,6 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
       });
     }
   });
+  // 이미 도착한 부대는 지금 주둔시킨다. 행군 중인 부대는 도착 뒤 누가 지도를 보거나 공격할 때 서버가 주둔시킨다.
+  await settleReturnArrivals(ownerId, missionKey);
 }

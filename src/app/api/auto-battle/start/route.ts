@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { settleReturnArrivalOf } from "@/lib/unit-returns";
 
 import {
   BATTLE_PROXIMITY_M,
@@ -157,6 +158,8 @@ export async function POST(request: Request) {
   }
 
   try {
+    // 영주성 귀환을 마친 상대 부대는 먼저 주둔시킨다 (성에 들어간 부대는 들판에서 공격할 수 없다)
+    if (target.type === "unit") await settleReturnArrivalOf(target.targetOwnerId, ctx.missionKey, target.targetId);
     const battleId = await withNamedLock(`autobattle:${userId}`, async (tx: Tx) => {
       const now = Date.now();
       const requestId = typeof body.requestId === "string" ? body.requestId.slice(0, 64) : "";
