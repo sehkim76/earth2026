@@ -22,6 +22,8 @@ import type { CastleLook } from "@/lib/mass-battle/armies";
 import { segmentCenter, WALL_WALK, type MassWall } from "@/lib/mass-battle/sim";
 
 /** 성벽 단계별 성가퀴 뒤 걷는 길 높이 (수비 궁병이 서는 높이) */
+/** 단계별 성문 모델의 아치 크기 (성문 폭·높이 대비 비율) */
+const GATE_ARCH: Record<1 | 2 | 3 | 4, [number, number]> = { 1: [0.36, 0.5], 2: [0.36, 0.5], 3: [0.36, 0.5], 4: [0.36, 0.5] };
 const WALK_Y: Record<1 | 2 | 3 | 4, number> = { 1: 2.45, 2: 2.6, 3: 3.7, 4: 4.6 };
 /** 성 안에 세울 건물 (정문 바로 뒤 경당·마구간 자리는 수비군 자리라 뺀다) */
 const LOT_KEYS: CityLotKey[] = ["keep", "academy", "storehouse", "camp", "mint", "forge", "tower", "sawmill", "quarry", "barracks", "range"];
@@ -112,7 +114,8 @@ export class MassCastle {
       const x = segmentCenter(w, k);
       const list: T.Object3D[] = [];
       if (k === w.gate) {
-        list.push(place("gate", x, frontZ, (s) => new T.Vector3().setScalar(Math.min(size.gateW, w.segW * 1.4) / s.x), 0, -Math.PI / 2));
+        const gate = place("gate", x, frontZ, (s) => new T.Vector3().setScalar(Math.min(size.gateW, w.segW * 1.4) / s.x), 0, -Math.PI / 2);
+        list.push(gate, this.buildGateDoor(gate));
       } else {
         list.push(place("segment", x, frontZ, segmentFit(w.segW), segFlip, segPreYaw));
         // 얇은 성벽(목책 등)은 뒤에 수비군이 설 발판을 댄다
@@ -146,6 +149,38 @@ export class MassCastle {
     }
     this.walkY = WALK_Y[this.tier];
     this.onWallsReady();
+  }
+
+  /**
+   * 닫힌 성문 문짝: 성 화면 성문 모델은 아치가 뚫려 있어서, 전투에서는 아치 안을 두 짝 나무 문으로 막는다.
+   * 성문이 부서지면 성문 조각과 함께 사라진다.
+   */
+  private buildGateDoor(gate: T.Object3D): T.Object3D {
+    gate.updateMatrixWorld(true);
+    const box = new T.Box3().setFromObject(gate);
+    const size = box.getSize(new T.Vector3());
+    const [rw, rh] = GATE_ARCH[this.tier];
+    const w = size.x * rw, h = size.y * rh, d = size.z * 0.55;
+    const door = new T.Group();
+    door.position.set((box.min.x + box.max.x) / 2, 0, (box.min.z + box.max.z) / 2);
+    const wood = new T.MeshLambertMaterial({ color: 0x6b4527 });
+    const iron = new T.MeshLambertMaterial({ color: 0x3a3d42 });
+    const stud = new T.MeshLambertMaterial({ color: 0xc9a24f });
+    const add = (geo: T.BufferGeometry, mat: T.Material, x: number, y: number, z: number): void => {
+      const m = new T.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      door.add(m);
+    };
+    // 문짝 두 장 (가운데 틈) + 쇠띠 + 문고리 장식, 앞뒤 면 모두
+    for (const sx of [-1, 1]) add(new T.BoxGeometry(w / 2 - 0.04, h, d), wood, (sx * w) / 4, h / 2, 0);
+    for (const f of [0.22, 0.5, 0.78]) {
+      for (const sz of [-1, 1]) add(new T.BoxGeometry(w, h * 0.05, 0.06), iron, 0, h * f, (sz * d) / 2);
+    }
+    for (const sz of [-1, 1]) {
+      for (const sx of [-1, 1]) add(new T.CylinderGeometry(0.12, 0.12, 0.08, 10).rotateX(Math.PI / 2), stud, sx * 0.35, h * 0.45, (sz * (d + 0.08)) / 2);
+    }
+    this.group.add(door);
+    return door;
   }
 
   dispose(): void {
