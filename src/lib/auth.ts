@@ -4,6 +4,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 
 import prisma from "@/lib/prismadb";
 import { isValidNickname } from "@/lib/auth-claim";
+import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
 
 declare module "next-auth" {
   interface Session {
@@ -107,7 +108,7 @@ export const authOptions: NextAuthOptions = {
         const deviceId = rawDeviceId.trim();
         const ARMissionKey = typeof rawARMissionKey === "string" 
           ? rawARMissionKey.trim() 
-          : "BUSANCITIZEN_ARBOOK";
+          : DEFAULT_MISSION_KEY;
 
         console.log("[next-auth] authorize 호출", { nickname, deviceId, ARMissionKey });
 

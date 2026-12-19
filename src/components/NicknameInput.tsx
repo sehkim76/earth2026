@@ -1,6 +1,7 @@
 'use client';
 
 import { watchFirstPlay } from "@/lib/first-play";
+import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { ArrowRight, Shuffle } from "lucide-react";
@@ -81,7 +82,7 @@ export default function NicknameInput({
                 return trimmed;
             }
         }
-        return 'BUSANCITIZEN_ARBOOK';
+        return DEFAULT_MISSION_KEY;
     }, [searchParams, rawCallbackUrl, initialMissionKey]);
     
     console.log("[NicknameInput] ARMissionKey from URL:", ARMissionKey);

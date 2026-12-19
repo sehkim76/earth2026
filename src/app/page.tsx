@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Image from "next/image";
 import type { Metadata } from "next";
 import TerritoryFieldGuide from "@/components/territory-field-guide";
+import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
 import { isTerritoryEnabled } from "@/lib/territory-gate";
 import NicknameInput from "@/components/NicknameInput";
 import { redirect } from "next/navigation";
@@ -51,7 +52,7 @@ export default async function Home({ searchParams }: HomeProps) {
             trackingKey = (nested.get("ARMissionKey") ?? nested.get("armissionkey") ?? nested.get("armissionKey") ?? "").trim();
         }
     }
-    const trackTerritoryVisit = isTerritoryEnabled(trackingKey || "BUSANCITIZEN_ARBOOK");
+    const trackTerritoryVisit = isTerritoryEnabled(trackingKey || DEFAULT_MISSION_KEY);
     return (
         <div className="territory-home min-h-screen bg-[#f8f6ed] font-sans leading-relaxed text-[#18382e] [word-break:keep-all]">
             <header className="bg-[#153d32] text-[#fff9e9]">
