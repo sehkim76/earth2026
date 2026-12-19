@@ -9,6 +9,8 @@ interface CityDemoProps {
   level: number;
   /** 모든 자리를 공사 중으로 (공사장 일꾼 확인용) */
   building?: boolean;
+  /** 성벽에 세울 치의 수 */
+  chi?: number;
 }
 
 /** 순찰 확인용: 성벽 위 병사 둘, 마당의 병사 하나와 영주 하나 */
@@ -20,12 +22,13 @@ const DEMO_PATROL: CityPatrolMember[] = [
 ];
 
 /** 개발용: 모든 건물을 같은 레벨로 세운 성 안 장면. */
-export function CityDemo({ level, building = false }: CityDemoProps): ReactElement {
+export function CityDemo({ level, building = false, chi = 0 }: CityDemoProps): ReactElement {
   const [selected, setSelected] = useState<CityLotKey | null>(null);
   const lots: CitySceneLot[] = (Object.keys(LOTS) as CityLotKey[]).map((key) => ({
     key,
     name: key,
     level,
+    chi: key === "wall" ? chi : undefined,
     building,
     training: false,
     researching: false,

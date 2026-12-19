@@ -331,6 +331,7 @@ export async function POST(request: Request) {
       let defenders: ArmyCommander[] = garrisonCommanders(castle.meta.kind);
       let defTroops: Record<string, TroopCounts> = {};
       let homeWall: number | null = null;
+      let homeChi = 0;
       let castleLook: CastleLook = defaultCastleLook(castle.meta.kind);
       const reinforced: Array<{ lenderUserId: string; unitId: string }> = [];
       if (ownerId) {
@@ -355,6 +356,7 @@ export async function POST(request: Request) {
           defTroops = ownerTroops.troops;
           if (isHome) {
             homeWall = ownerTroops.wallLevel;
+            homeChi = ownerTroops.chi;
             castleLook = { buildings: { ...ownerTroops.buildings } };
           }
           // 원군: 성주의 방어 부대가 차지하지 않은 자리만 쓴다.
@@ -370,7 +372,7 @@ export async function POST(request: Request) {
           if (defenders.length === 0) defenders = militiaCommanders();
         }
       }
-      return (await begin(defenders, wallSpec(castleWallLevel(castle.meta.kind, homeWall)), {
+      return (await begin(defenders, wallSpec(castleWallLevel(castle.meta.kind, homeWall), homeChi), {
         defenderName: castle.name,
         tier: null,
         defTroops,

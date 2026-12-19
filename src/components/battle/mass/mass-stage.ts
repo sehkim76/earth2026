@@ -17,6 +17,8 @@ import {
   buildStone,
 } from "@/components/battle/mass/mass-models";
 import {
+  CHI_DEPTH,
+  CHI_HALF_W,
   DEATH_SECONDS,
   DT,
   KIND_ARCHER,
@@ -728,6 +730,13 @@ export class MassStage {
     const ladderAt = new Map<number, number>();
     const faceZ = w ? w.z + 0.9 : 0;
     const ladderTop = this.walkY + 0.9;
+    // 치가 선 자리의 공격군은 치 앞면으로 밀어 그린다 (계산에서는 치가 길을 막지 않는다)
+    const chiAt = w ? w.chi.filter((k) => w.hp[k]! > 0).map((k) => segmentCenter(w, k)) : [];
+    const chiPush = (x: number): number => {
+      let push = 0;
+      for (const cx of chiAt) push = Math.max(push, CHI_DEPTH * Math.min(1, Math.max(0, CHI_HALF_W + 1 - Math.abs(x - cx))));
+      return push;
+    };
     for (let i = 0; i < b.count; i += 1) {
       const g = this.groups[this.groupOf[i]!]!;
       const o = this.slotOf[i]! * 16;
@@ -765,6 +774,10 @@ export class MassStage {
       if (climbing && w) {
         // 사다리(밑동이 성벽 면 1.5m 앞)를 따라 오른다
         z = faceZ + 0.3 + 1.5 * (1 - this.climbY[i]! / ladderTop);
+      }
+      if (chiAt.length && w && b.side[i] === 0 && z >= w.z) {
+        const push = chiPush(x);
+        if (push > 0) z = climbing ? z + push : Math.max(z, faceZ + push + (z - w.z) * 0.1);
       }
       const yawA = lerpAngle(this.prevYaw[i]!, b.yaw[i]!, a);
       const ph = this.prevPhase[i]! + (b.phase[i]! - this.prevPhase[i]!) * a;
@@ -824,7 +837,7 @@ export class MassStage {
       let n = 0;
       for (const lx of ladderAt.values()) {
         if (n >= this.ladders.instanceMatrix.count) break;
-        pos.set(lx, 0, faceZ + 1.5);
+        pos.set(lx, 0, faceZ + 1.5 + chiPush(lx));
         m.compose(pos, q, scl);
         this.ladders.setMatrixAt(n, m);
         n += 1;

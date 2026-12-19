@@ -11,6 +11,8 @@ export interface CitySceneLot {
   key: CityLotKey;
   name: string;
   level: number;
+  /** 성벽에 세운 치의 수 */
+  chi?: number;
   /** 공사 중 */
   building: boolean;
   /** 훈련 중 */
@@ -79,9 +81,9 @@ export default function CityScene3D({ lots, patrol, district, siege: { active, w
     worldRef.current?.setPatrol(patrol, wallLevel);
   }, [patrol, wallLevel]);
 
-  const lotSig = lots.map((l) => `${l.key}:${l.level}:${l.building ? 1 : 0}:${l.operating ? 1 : 0}`).join(",");
+  const lotSig = lots.map((l) => `${l.key}:${l.level}:${l.building ? 1 : 0}:${l.operating ? 1 : 0}:${l.chi ?? 0}`).join(",");
   useEffect(() => {
-    worldRef.current?.setLots(lots.map((l) => ({ key: l.key, level: l.level, building: l.building, operating: l.operating })));
+    worldRef.current?.setLots(lots.map((l) => ({ key: l.key, level: l.level, building: l.building, operating: l.operating, chi: l.chi })));
     // lotSig가 바뀔 때만 다시 짓는다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lotSig]);

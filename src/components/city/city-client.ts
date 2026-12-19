@@ -72,6 +72,7 @@ export const fetchCity = (): ReturnType<typeof call> => call("/api/city");
 
 export type CityActionBody =
   | { type: "upgrade"; building: string }
+  | { type: "chi" }
   | { type: "research"; tech: string }
   | { type: "train"; troop: string; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }

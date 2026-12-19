@@ -21,6 +21,8 @@ export interface SceneLotState {
   level: number;
   building: boolean;
   operating: boolean;
+  /** 성벽에 세운 치의 수 */
+  chi?: number;
 }
 
 export interface CityWorldOptions {
@@ -893,7 +895,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     setLots(next) {
       lastLots = next;
       for (const l of next) {
-        const sig = `${l.level}|${l.building ? 1 : 0}`;
+        const sig = `${l.level}|${l.building ? 1 : 0}|${l.chi ?? 0}`;
         const cur = lots.get(l.key);
         if (cur && cur.sig === sig) {
           setOperation(cur, l);
@@ -901,7 +903,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         }
         renderer.shadowMap.needsUpdate = true;
         if (cur) clearLot(cur);
-        const built = buildLot(l.key, l.level, l.building, mats);
+        const built = buildLot(l.key, l.level, l.building, mats, l.chi);
         const lot = LOTS[l.key];
         built.group.position.set(lot.x, 0, lot.z);
         lotRoot.add(built.group);

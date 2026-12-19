@@ -10,6 +10,7 @@ import { cityGlbModel, cityWallPieces, type WallPiece } from "@/components/city/
 import { buildGateDoor } from "@/components/city/gate-door";
 import { makeSiegeCart } from "@/lib/siege-cart-model";
 import type { BuildingKey } from "@/lib/city";
+import { CHI_DEPTH, CHI_HALF_W, CHI_X } from "@/lib/mass-battle/sim";
 
 // ───────── 재질 ─────────
 
@@ -1200,11 +1201,36 @@ export function wallPieceClone(src: THREE.Object3D): { model: THREE.Object3D; si
 }
 
 /**
+ * 치: 성벽 조각 하나를 성벽과 직각으로 돌려 바깥으로 내밀고 깃발을 단다.
+ * 원점은 앞 성벽 바깥 면, +Z가 바깥. 성 화면과 공성 전장이 같이 쓴다.
+ */
+export function buildChi(segment: THREE.Object3D, tier: 1 | 2 | 3 | 4, m: Mats): THREE.Object3D {
+  const { model, size: raw } = wallPieceClone(segment);
+  const height = WALL_GLB_SIZE[tier].h + 0.25;
+  // 성벽 속으로 조금 묻어 이음매를 가린다
+  const depth = CHI_DEPTH + 1;
+  const inner = new THREE.Group();
+  inner.add(model);
+  const longX = raw.x >= raw.z;
+  inner.rotation.y = longX ? Math.PI / 2 : 0;
+  const scaler = new THREE.Group();
+  scaler.add(inner);
+  scaler.scale.set((CHI_HALF_W * 2) / (longX ? raw.z : raw.x), height / raw.y, depth / (longX ? raw.x : raw.z));
+  scaler.position.z = CHI_DEPTH - depth / 2;
+  const out = new THREE.Group();
+  out.add(scaler);
+  const c = newCtx(m);
+  flag(c, 0, CHI_DEPTH - 0.8, 2.6, m.flagRed, 0.4, height - 0.5, 1.1);
+  out.add(bake(c.s), c.d);
+  return out;
+}
+
+/**
  * Tripo 성벽 조각으로 성곽을 짓는다 (성 중심 좌표). 조각이 아직 없으면 null.
  * 직선 구간은 긴 축을 변 방향에 맞춰 늘려 붙이고, 모서리엔 망루, 남쪽 가운데엔 정문을 둔다.
  * Tripo 결과물은 정면이 +X라서, 정문은 -π/2 돌려 바깥(+Z)을 보게 한다.
  */
-function buildGlbWall(c: Ctx, tier: number): number | null {
+function buildGlbWall(c: Ctx, tier: number, chi: number): number | null {
   const pieces = cityWallPieces(tier);
   if (!pieces) return null;
   const size = WALL_GLB_SIZE[tier as 1 | 2 | 3 | 4];
@@ -1278,6 +1304,11 @@ function buildGlbWall(c: Ctx, tier: number): number | null {
   c.d.add(door);
   const gateTop = gate.y;
   if (tier === 1) patrolWalkways(c);
+  for (const x of CHI_X.slice(0, chi)) {
+    const bastion = buildChi(pieces.segment, tier as 1 | 2 | 3 | 4, c.m);
+    bastion.position.set(x, 0, z1 + size.t / 2);
+    c.d.add(bastion);
+  }
   return Math.max(gateTop, size.h + 1);
 }
 
@@ -1294,7 +1325,7 @@ function patrolWalkways(c: Ctx): void {
   }
 }
 
-function buildWall(c: Ctx, lv: number): number {
+function buildWall(c: Ctx, lv: number, chi: number): number {
   const m = c.m;
   const { x0, x1, z0, z1, gate } = WALL;
   const stage = lv <= 3 ? 1 : lv <= 6 ? 2 : lv <= 9 ? 3 : 4;
@@ -1311,6 +1342,9 @@ function buildWall(c: Ctx, lv: number): number {
     const n = Math.max(1, Math.round(len / step));
     for (let i = 0; i < n; i++) fn(ax + ((bx - ax) * (i + 0.5)) / n, az + ((bz - az) * (i + 0.5)) / n, i);
   };
+  for (const x of CHI_X.slice(0, chi)) {
+    box(c, CHI_HALF_W * 2, stage === 2 ? 3 : stage === 3 ? 4.2 : 5.2, CHI_DEPTH + 1.5, stage === 2 ? m.mud : m.wallStone, x, 0, z1 + CHI_DEPTH / 2 + 1);
+  }
   if (stage === 1) {
     // 목책: 끝을 깎은 통나무 말뚝
     for (const [ax, az, bx, bz] of sides) {
@@ -1589,14 +1623,14 @@ export interface BuiltLot {
 }
 
 /** 건물 한 자리 만들기 (자리 중심이 원점, 성벽만 성 중심이 원점) */
-export function buildLot(key: CityLotKey, level: number, building: boolean, m: Mats): BuiltLot {
+export function buildLot(key: CityLotKey, level: number, building: boolean, m: Mats, chi = 0): BuiltLot {
   const tier = tierOf(level);
   const c = newCtx(m, Math.max(1, tier));
   const lot = LOTS[key];
   let top: number;
   let scale = 1;
   if (key === "wall") {
-    top = level > 0 ? (buildGlbWall(c, tier) ?? buildWall(c, level)) : 0;
+    top = level > 0 ? (buildGlbWall(c, tier, chi) ?? buildWall(c, level, chi)) : 0;
     // 정문 자리 기준으로 옮겨 둔다 (엔진이 자리 위치에 놓는다)
     c.s.position.set(-lot.x, 0, -lot.z);
     c.d.position.set(-lot.x, 0, -lot.z);

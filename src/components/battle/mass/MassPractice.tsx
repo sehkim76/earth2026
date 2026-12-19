@@ -13,6 +13,8 @@ interface MassPracticeProps {
   total?: number;
   /** 성벽 전장으로 */
   siege?: boolean;
+  /** 성벽 전장의 치 수 */
+  chi?: number;
   dpr?: number;
 }
 
@@ -76,7 +78,7 @@ function practiceView(props: MassPracticeProps, lordId?: string): MassBattleView
     const half = Math.round(total / 2);
     spec = {
       seed: 20261217,
-      walls: props.siege ? { level: 4, segmentHp: 1220, gateHp: 830 } : null,
+      walls: props.siege ? { level: 4, segmentHp: 1220, gateHp: 830, chi: props.chi ?? 0 } : null,
       armies: [
         { squads: sandboxSquads(half, false), formation: "bang" },
         { squads: sandboxSquads(props.siege ? Math.round(half * 0.5) : total - half, true), formation: "hakik" },

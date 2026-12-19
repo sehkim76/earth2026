@@ -21,6 +21,9 @@ import {
   TROOP_LABEL,
   BUILDINGS,
   canPayNonGold,
+  chiCost,
+  chiLimit,
+  chiMs,
   commanderTroopCap,
   distanceM,
   emptyTroops,
@@ -393,6 +396,7 @@ function travelledTrail(g: GatherJob, now: number): Array<[number, number]> {
 
 export type CityAction =
   | { type: "upgrade"; building: BuildingKey }
+  | { type: "chi" }
   | { type: "research"; tech: TechKey }
   | { type: "train"; troop: TroopKind; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }
@@ -520,6 +524,16 @@ function applyAction(
       const gold = charge(state, upgradeCost(action.building, lv));
       state.build = { key: action.building, toLevel: lv + 1, startedAt: now, endsAt: now + upgradeMs(action.building, lv) };
       events.push(`${def.name} ${lv === 0 ? "건설" : "업그레이드"} 시작`);
+      return gold;
+    }
+    case "chi": {
+      if (state.build) throw new CityError("busy", 409, "이미 건설 중인 건물이 있습니다.");
+      const limit = chiLimit(state.buildings.wall);
+      if (limit === 0) throw new CityError("wall", 409, "성벽이 토성(Lv.4)이 되어야 치를 세울 수 있습니다.");
+      if (state.chi >= limit) throw new CityError("max", 409, `지금 성벽에는 치를 ${limit}개까지 세울 수 있습니다.`);
+      const gold = charge(state, chiCost(state.chi));
+      state.build = { key: "wall", toLevel: state.buildings.wall, chi: state.chi + 1, startedAt: now, endsAt: now + chiMs(state.chi) };
+      events.push("치 공사 시작");
       return gold;
     }
     case "research": {
@@ -691,6 +705,7 @@ export async function readTroopBonuses(
   bonus: Record<string, { hp: number; atk: number }>;
   mult: TroopMultipliers;
   wallLevel: number;
+  chi: number;
   buildings: CityState["buildings"];
 }> {
   const row = await db.territoryCity.findUnique({ where: { userId }, select: { data: true } });
@@ -706,7 +721,7 @@ export async function readTroopBonuses(
   }
   const bonus: Record<string, { hp: number; atk: number }> = {};
   for (const [id, t] of Object.entries(state.assigned)) bonus[id] = armyStats(id, t, state.tech, state.buildings);
-  return { troops: state.assigned, bonus, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall, buildings: state.buildings };
+  return { troops: state.assigned, bonus, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall, chi: state.chi, buildings: state.buildings };
 }
 
 /** 전투 손실 반영 (지휘관별 잃은 병력). 지금 배치된 병력에서 뺀다. */

@@ -7,6 +7,10 @@ import dynamic from "next/dynamic";
 import {
   BUILDINGS,
   BUILDING_BY_KEY,
+  buildJobLabel,
+  chiCost,
+  chiLimit,
+  chiMs,
   CITY_SIEGE_DURATION_MS,
   GOLD_CAP,
   FORGE_ATK_PCT,
@@ -260,6 +264,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
           key: b.key,
           name: b.name,
           level: s.buildings[b.key],
+          chi: b.key === "wall" ? s.chi : undefined,
           building: !!build,
           training: !build && training,
           researching: !build && !!research,
@@ -370,7 +375,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
               {tab === "buildings" && s.build ? (
                 <div data-city-surface="frame" className="px-3 py-2 text-[#f3e8ce]">
                   <p className="text-xs font-bold">
-                    공사 중 · {BUILDING_BY_KEY[s.build.key].name} Lv.{s.build.toLevel} · {fmtRemain(s.build.endsAt - now)}
+                    공사 중 · {buildJobLabel(s.build)} · {fmtRemain(s.build.endsAt - now)}
                   </p>
                   <CityProgress value={progress(s.build.startedAt, s.build.endsAt)} label="공사 진행률" />
                 </div>
@@ -400,6 +405,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
                 progress={progress}
                 onClose={() => setSelected(null)}
                 onUpgrade={() => void act({ type: "upgrade", building: selected })}
+                onBuildChi={() => void act({ type: "chi" })}
                 onGoTo={(key, why) => {
                   selectBuilding(key);
                   show(why);
@@ -570,6 +576,7 @@ function BuildingSheet({
   progress,
   onClose,
   onUpgrade,
+  onBuildChi,
   onGoTo,
   onTrain,
   onResearch,
@@ -585,6 +592,7 @@ function BuildingSheet({
   progress: (a: number, b: number) => number;
   onClose: () => void;
   onUpgrade: () => void;
+  onBuildChi: () => void;
   /** 다른 건물 업그레이드가 먼저 필요할 때 그 건물로 이동 */
   onGoTo: (key: BuildingKey, why: string) => void;
   onTrain: (troop: TroopKind, count: number) => void;
@@ -594,6 +602,7 @@ function BuildingSheet({
   const def = BUILDING_BY_KEY[k];
   const lv = s.buildings[k];
   const maxed = lv >= MAX_BUILDING_LEVEL;
+  const chiMax = chiLimit(s.buildings.wall);
   const cost = upgradeCost(k, lv);
   const keepBlock = k !== "keep" && lv + 1 > s.buildings.keep;
   const [count, setCount] = useState(10);
@@ -659,6 +668,30 @@ function BuildingSheet({
           </button>
         </div>
       )}
+      {k === "wall" ? (
+        <div data-city-surface="row" className="mt-3 px-3 py-2">
+          <p className="text-sm font-black">
+            치 <span className="text-xs text-slate-600">{s.chi}/{chiMax}개</span>
+          </p>
+          <p className="text-xs text-slate-600">성벽에서 튀어나온 방어 시설. 본거지가 공격받으면 성벽에 붙은 적을 옆에서 활로 쏩니다. 토성에 1개, 석성부터 2개까지 세울 수 있습니다.</p>
+          {s.chi < chiMax ? (
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <div className="text-xs">
+                {costLine(chiCost(s.chi))}
+                <span className="text-[11px] text-slate-500">공사 {fmtRemain(chiMs(s.chi))}</span>
+              </div>
+              <button type="button" disabled={busy || !!s.build || !affordable(chiCost(s.chi))} onClick={onBuildChi}
+                data-city-surface="action" className={ACTION_CLASS}>
+                {s.build ? "공사 중" : "치 세우기"}
+              </button>
+            </div>
+          ) : (
+            <p className="mt-1 text-xs font-bold text-slate-500">
+              {chiMax === 0 ? "성벽 Lv.4(토성)부터 세울 수 있습니다." : chiMax === 1 ? "성벽 Lv.7(석성)이 되면 하나 더 세울 수 있습니다." : "치를 모두 세웠습니다."}
+            </p>
+          )}
+        </div>
+      ) : null}
       {k === "academy" && lv > 0 ? (
         <button type="button" onClick={onResearch} data-city-surface="button" className={`mt-3 w-full ${ACTION_CLASS}`}>
           연구 보러 가기

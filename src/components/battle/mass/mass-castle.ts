@@ -8,6 +8,7 @@ import * as T from "three";
 import { cityWallPieces, ensureCityGlb, type WallPiece } from "@/components/city/city-glb";
 import { buildGateDoor } from "@/components/city/gate-door";
 import {
+  buildChi,
   buildLot,
   createMaterials,
   LOTS,
@@ -128,6 +129,12 @@ export class MassCastle {
           deck.position.set(x, WALK_Y[this.tier] - 0.13, w.z + 0.9 - size.t - deckDepth / 2);
           this.group.add(deck);
           list.push(deck);
+        }
+        if (w.chi.includes(k)) {
+          const chi = buildChi(pieces.segment, this.tier, this.mats);
+          chi.position.set(x, 0, w.z + 0.9);
+          this.group.add(chi);
+          list.push(chi);
         }
       }
       this.front.set(k, list);

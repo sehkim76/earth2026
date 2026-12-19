@@ -176,9 +176,9 @@ export function militiaCommanders(): ArmyCommander[] {
   return [{ commanderId: null, name: "성 의용군", kind: "infantry", level: 1, troops: { infantry: 40, archer: 30, cavalry: 0, mage: 0 }, mult: null }];
 }
 
-export function wallSpec(level: number): MassWallSpec {
+export function wallSpec(level: number, chi = 0): MassWallSpec {
   const lv = Math.max(0, Math.floor(level));
-  return { level: lv, segmentHp: 500 + lv * 180, gateHp: 350 + lv * 120 };
+  return { level: lv, segmentHp: 500 + lv * 180, gateHp: 350 + lv * 120, ...(chi > 0 ? { chi } : {}) };
 }
 
 /** 성에 쓸 성벽 단계: 영주 본거지는 성벽 건물 레벨, 그 밖은 성급별 기본값 */

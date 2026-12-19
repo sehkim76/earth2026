@@ -80,7 +80,7 @@ export const MAX_WORKER_PARTIES = 3;
 
 export const BUILDINGS: readonly BuildingDef[] = [
   { key: "keep", name: "본관", category: "core", desc: "영주성의 중심. 다른 건물은 본관 레벨까지만 올릴 수 있고, 일반 지휘관 병력 상한과 모든 병력의 체력이 늘어납니다.", baseCost: { wood: 300, stone: 300, gold: 100 }, baseSec: 90 },
-  { key: "wall", name: "성벽", category: "core", desc: "영주성을 두른 성벽. 본거지 영주성을 지킬 때 수비 지휘관의 체력·공격력이 늘어납니다. 목책 → 토성 → 석성으로 바뀝니다.", baseCost: { stone: 260, wood: 160 }, baseSec: 75 },
+  { key: "wall", name: "성벽", category: "core", desc: "영주성을 두른 성벽. 본거지 영주성을 지킬 때 수비 지휘관의 체력·공격력이 늘어납니다. 목책 → 토성 → 석성으로 바뀌고, 토성부터 치를 세울 수 있습니다.", baseCost: { stone: 260, wood: 160 }, baseSec: 75 },
   { key: "storehouse", name: "창고", category: "core", desc: "석재·나무·철광석을 쌓아 둘 수 있는 양이 늘어납니다.", baseCost: { wood: 200, stone: 150 }, baseSec: 60 },
   { key: "camp", name: "일꾼 막사", category: "core", desc: `막사 3레벨에 일꾼 2부대, 6레벨에 최대 ${MAX_WORKER_PARTIES}부대를 운용합니다. 레벨마다 한 번에 나르는 양이 늘어납니다.`, baseCost: { wood: 180, stone: 120 }, baseSec: 60 },
   { key: "sawmill", name: "벌목장", category: "production", desc: "시간마다 나무를 생산합니다.", baseCost: { wood: 100, stone: 120 }, baseSec: 45, produces: "wood" },
@@ -236,6 +236,14 @@ export function wallDefense(wallLevel: number): { hp: number; atk: number } {
 export const wallStage = (lv: number): "palisade" | "earth" | "stone" | "grand" =>
   lv <= 3 ? "palisade" : lv <= 6 ? "earth" : lv <= 9 ? "stone" : "grand";
 
+/** 치(雉): 성벽에서 바깥으로 튀어나온 방어 시설. 세울 수 있는 수는 성벽 단계가 정한다. */
+export function chiLimit(wallLevel: number): number {
+  return { palisade: 0, earth: 1, stone: 2, grand: 2 }[wallStage(wallLevel)];
+}
+/** 이미 built개 있을 때 다음 치 하나의 비용·시간 */
+export const chiCost = (built: number): Cost => scaleCost({ stone: 800, wood: 300 }, built + 1);
+export const chiMs = (built: number): number => (built + 1) * 8 * 60_000;
+
 /**
  * 전투 뒤 병력 손실: 쓰러진 칸은 50%, 살아남은 칸은 입은 피해 비율의 30%.
  * 종류별로 같은 비율로 줄인다.
@@ -262,9 +270,14 @@ export function troopLosses(troops: TroopCounts, hpRatioLost: number, died: bool
 export interface BuildJob {
   key: BuildingKey;
   toLevel: number;
+  /** 성벽에 치를 세우는 공사면 완공 뒤 치의 수 (성벽 레벨은 그대로) */
+  chi?: number;
   startedAt: number;
   endsAt: number;
 }
+/** 공사 이름: "성벽 Lv.5" 또는 "치 2번째" */
+export const buildJobLabel = (job: BuildJob): string =>
+  job.chi ? `치 ${job.chi}번째` : `${BUILDING_BY_KEY[job.key].name} Lv.${job.toLevel}`;
 export interface ResearchJob {
   key: TechKey;
   toLevel: number;
@@ -328,6 +341,8 @@ export interface CityState {
   v: 2;
   res: { stone: number; wood: number; iron: number };
   buildings: Record<BuildingKey, number>;
+  /** 성벽에 세운 치의 수 */
+  chi: number;
   tech: Record<TechKey, number>;
   build: BuildJob | null;
   research: ResearchJob | null;
@@ -359,6 +374,7 @@ export function newCityState(now: number): CityState {
     v: 2,
     res: { stone: 500, wood: 500, iron: 200 },
     buildings,
+    chi: 0,
     tech: { husbandry: 0, gathering: 0, drill: 0, armor: 0, marching: 0 },
     build: null,
     research: null,
@@ -422,6 +438,7 @@ export function parseCityState(raw: unknown, now: number): CityState {
     v: 2,
     res: { stone: Math.max(0, num(res.stone, base.res.stone)), wood: Math.max(0, num(res.wood, base.res.wood)), iron: Math.max(0, num(res.iron, base.res.iron)) },
     buildings,
+    chi: Math.max(0, Math.min(chiLimit(buildings.wall), Math.floor(num(raw.chi)))),
     tech,
     build: job<BuildJob>(raw.build, (o) => isBuildingKey(o.key) && typeof o.endsAt === "number"),
     research: job<ResearchJob>(raw.research, (o) => isTechKey(o.key) && typeof o.endsAt === "number"),
@@ -491,8 +508,9 @@ export function settleCity(state: CityState, now: number): { state: CityState; g
   s.settledAt = Math.max(s.settledAt, now);
 
   if (s.build && s.build.endsAt <= now) {
-    s.buildings[s.build.key] = s.build.toLevel;
-    events.push(`${BUILDING_BY_KEY[s.build.key].name} Lv.${s.build.toLevel} 완공`);
+    if (s.build.chi) s.chi = Math.min(chiLimit(s.buildings.wall), s.build.chi);
+    else s.buildings[s.build.key] = s.build.toLevel;
+    events.push(`${buildJobLabel(s.build)} 완공`);
     s.build = null;
   }
   if (s.research && s.research.endsAt <= now) {

@@ -16,6 +16,8 @@ function parseAction(body: unknown): CityAction | null {
   switch (b.type) {
     case "upgrade":
       return isBuildingKey(b.building) ? { type: "upgrade", building: b.building } : null;
+    case "chi":
+      return { type: "chi" };
     case "research":
       return isTechKey(b.tech) ? { type: "research", tech: b.tech } : null;
     case "train":
@@ -51,7 +53,7 @@ function parseAction(body: unknown): CityAction | null {
   }
 }
 
-/** POST /api/city/action — 건설·연구·훈련·병력 배치·일꾼 파견·회수. */
+/** POST /api/city/action — 건설·치 세우기·연구·훈련·병력 배치·일꾼 파견·회수. */
 export async function POST(request: Request): Promise<NextResponse> {
   const userId = await requireSessionUserId();
   if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });

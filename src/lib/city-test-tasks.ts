@@ -1,4 +1,4 @@
-import { BUILDING_BY_KEY, RESOURCE_LABEL, TECH_BY_KEY, TROOP_KINDS, TROOP_LABEL, type CityState } from "@/lib/city";
+import { buildJobLabel, RESOURCE_LABEL, TECH_BY_KEY, TROOP_KINDS, TROOP_LABEL, type CityState } from "@/lib/city";
 
 export interface CityTestTask {
   id: string;
@@ -23,7 +23,7 @@ export function cityTestTasks(state: CityState, now: number): TimedTask[] {
   const add = (key: string, label: string, job: { startedAt: number; endsAt: number }): void => {
     tasks.push({ id: `${key}:${job.startedAt}:${job.endsAt}`, label, endsAt: job.endsAt, finish: (at) => { job.endsAt = at; } });
   };
-  if (state.build) add("build", `${BUILDING_BY_KEY[state.build.key].name} Lv.${state.build.toLevel} 건설`, state.build);
+  if (state.build) add("build", `${buildJobLabel(state.build)} 건설`, state.build);
   if (state.research) add("research", `${TECH_BY_KEY[state.research.key].name} Lv.${state.research.toLevel} 연구`, state.research);
   for (const kind of TROOP_KINDS) {
     const job = state.training[kind];

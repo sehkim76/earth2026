@@ -214,6 +214,8 @@ export interface MassWallSpec {
   segmentHp: number;
   gateHp: number;
   level: number;
+  /** 성벽에 세운 치의 수 (없으면 0) */
+  chi?: number;
 }
 
 export interface MassBattleSpec {
@@ -340,6 +342,8 @@ export interface MassWall {
   gate: number;
   height: number;
   breached: boolean;
+  /** 치가 붙은 구간 번호 */
+  chi: number[];
 }
 
 export const WALL_Z = -26;
@@ -355,6 +359,19 @@ const LADDER_REACH = 2.6;
 const LADDER_SPAN_X = 2;
 const LADDER_DMG_UP = 0.7;
 const LADDER_DMG_DOWN = 1.3;
+/**
+ * 치: 정문에서 두 구간 옆 앞 성벽에 붙는다 (첫 번째 오른쪽, 두 번째 왼쪽).
+ * 계산에서는 길을 막지 않는다. 막으면 공격군이 사다리 싸움을 피해 오히려 수비가 불리해진다.
+ */
+export const CHI_X: readonly number[] = [16, -16];
+export const CHI_HALF_W = 2.5;
+/** 성벽 바깥 면에서 앞으로 나온 길이 */
+export const CHI_DEPTH = 4;
+/** 치의 궁수: 사격 간격(차례)·한 번에 쏘는 화살(처음 공격군 수에 대한 비율)·사거리. 성벽에 이만큼 가까이 붙은 적을 먼저 쏜다. */
+const CHI_PERIOD = 24;
+const CHI_SHARE = 0.05;
+const CHI_RANGE = BOW_RANGE * 1.25;
+const CHI_FLANK = 6;
 /** 걷는 길 높이 */
 export const WALL_WALK_Y = 2.0;
 
@@ -701,7 +718,10 @@ export function createMassBattle(spec: MassBattleSpec, formation0?: FormationKey
       gate,
       height: WALL_HEIGHT,
       breached: false,
+      chi: [],
     };
+    const w = b.wall;
+    w.chi = CHI_X.slice(0, Math.max(0, Math.floor(spec.walls.chi ?? 0))).map((x) => segmentAt(w, x));
   }
   let i = 0;
   spec.armies.forEach((army, sideIdx) => {
@@ -920,20 +940,24 @@ export function launchStone(b: MassBattle, from: number, toX: number, toZ: numbe
 
 /** 화살 쏘기. target이 -1이면 맞히지 않는다 (연출용). */
 export function launchArrow(b: MassBattle, from: number, toX: number, toZ: number, target: number, dmg: number): void {
+  launchArrowFrom(b, b.x[from]!, b.z[from]!, b.side[from]! as 0 | 1, toX, toZ, target, dmg);
+}
+
+function launchArrowFrom(b: MassBattle, fromX: number, fromZ: number, side: 0 | 1, toX: number, toZ: number, target: number, dmg: number): void {
   let arrow = b.arrows.find((a) => !a.active);
   if (!arrow) {
     arrow = { active: false, fromX: 0, fromZ: 0, toX: 0, toZ: 0, t: 0, duration: 1, target: -1, side: 0, dmg: 0 };
     b.arrows.push(arrow);
   }
   arrow.active = true;
-  arrow.fromX = b.x[from]!;
-  arrow.fromZ = b.z[from]!;
+  arrow.fromX = fromX;
+  arrow.fromZ = fromZ;
   arrow.toX = toX;
   arrow.toZ = toZ;
   arrow.t = -ARROW_RELEASE;
   arrow.duration = Math.max(0.4, dlen(toX - arrow.fromX, toZ - arrow.fromZ) / ARROW_SPEED);
   arrow.target = target;
-  arrow.side = b.side[from]! as 0 | 1;
+  arrow.side = side;
   arrow.dmg = dmg;
 }
 
@@ -976,6 +1000,30 @@ function fire(b: MassBattle, from: number, target: number): void {
     target,
     s.atkMul * FORMATIONS[b.formation[s.side]].mods.ranged,
   );
+}
+
+/** 치의 궁수가 성벽에 붙은 적을 옆에서 쏜다. 붙은 적이 없으면 사거리 안의 적을 쏜다. */
+function fireFromChi(b: MassBattle): void {
+  const w = b.wall;
+  if (!w || !w.chi.length || b.tick % CHI_PERIOD !== 0) return;
+  const volley = Math.max(2, Math.round(b.squads.reduce((sum, s) => sum + (s.side === 0 ? s.initial : 0), 0) * CHI_SHARE));
+  for (const seg of w.chi) {
+    if (w.hp[seg]! <= 0) continue;
+    const cx = segmentCenter(w, seg), cz = w.z + WALL_FACE + CHI_DEPTH / 2;
+    const close: number[] = [], far: number[] = [];
+    for (let i = 0; i < b.count; i += 1) {
+      if (b.side[i] !== 0 || b.state[i]! >= STATE_DYING) continue;
+      if (dlen(b.x[i]! - cx, b.z[i]! - cz) > CHI_RANGE) continue;
+      far.push(i);
+      if (b.z[i]! >= w.z && b.z[i]! - w.z <= CHI_FLANK) close.push(i);
+    }
+    const pool = close.length ? close : far;
+    if (!pool.length) continue;
+    for (let k = 0; k < volley; k += 1) {
+      const t = pool[Math.floor(b.rng() * pool.length)]!;
+      launchArrowFrom(b, cx, cz, 1, b.x[t]! + (b.rng() - 0.5) * 1.2, b.z[t]! + (b.rng() - 0.5) * 1.2, t, 1);
+    }
+  }
 }
 
 function hurl(b: MassBattle, from: number, toX: number, toZ: number): void {
@@ -1444,6 +1492,7 @@ export function stepMassBattle(b: MassBattle): void {
     b.z[i] = Math.max(-FIELD_HALF + 1, Math.min(FIELD_HALF - 1, nz));
   }
 
+  fireFromChi(b);
   advanceProjectiles(b, dt);
 
   // 자동으로 싸우는 부대의 중심은 싸우는 병사들 쪽으로 따라간다 (흩어진 대열이 다시 모이는 기준점)
