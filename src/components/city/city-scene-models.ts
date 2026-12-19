@@ -9,7 +9,10 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { cityGlbModel, cityWallPieces, type WallPiece } from "@/components/city/city-glb";
 import { buildGateDoor } from "@/components/city/gate-door";
 import { makeSiegeCart } from "@/lib/siege-cart-model";
-import type { BuildingKey } from "@/lib/city";
+import { LOTS, MAIN_ROADS, WALL, propYaw, type CityItem, type CityLotKey, type CityRoad, type LotDef } from "@/lib/city-layout";
+
+export { LOTS, WALL };
+export type { CityLotKey, LotDef };
 
 // ───────── 재질 ─────────
 
@@ -643,42 +646,12 @@ function fenceLine(c: Ctx, x1: number, z1: number, x2: number, z2: number): void
 
 // ───────── 건물별 모양 ─────────
 
-export interface LotDef {
-  x: number;
-  z: number;
-  w: number;
-  d: number;
-}
-
-export const WALL = { x0: -36, x1: 36, z0: -34, z1: 38, t: 2.6, h: 3.8, gate: 6 } as const;
-
 // 정문 옆과 양쪽 성벽의 보행 구간. 목책의 발판과 순찰 경로가 같은 위치를 쓴다.
 export const PATROL_POSTS = [
   { x: WALL.x0, z: -6, alongX: false },
   { x: -17, z: WALL.z1, alongX: true },
   { x: WALL.x1, z: 0, alongX: false },
 ] as const;
-
-/** 성 안 건물 자리 (정문은 +z 쪽) */
-export type CityLotKey = BuildingKey | "gyeongdang";
-
-export const LOTS: Record<CityLotKey, LotDef> = {
-  keep: { x: 0, z: -21, w: 20, d: 14 },
-  academy: { x: -21, z: -20, w: 12, d: 12 },
-  storehouse: { x: 21, z: -20, w: 12, d: 12 },
-  camp: { x: -24, z: -3, w: 11, d: 10 },
-  mint: { x: -10, z: -3, w: 11, d: 10 },
-  forge: { x: 10, z: -3, w: 11, d: 10 },
-  tower: { x: 24, z: -3, w: 10, d: 10 },
-  sawmill: { x: -24, z: 13.5, w: 11, d: 10 },
-  quarry: { x: -10, z: 13.5, w: 11, d: 10 },
-  barracks: { x: 10, z: 13.5, w: 11, d: 10 },
-  range: { x: 24, z: 13.5, w: 11, d: 10 },
-  gyeongdang: { x: -9, z: 28, w: 9, d: 9 },
-  stable: { x: 20, z: 29, w: 13, d: 10 },
-  // 성벽은 둘레 전체, 이름표는 정문 자리
-  wall: { x: 0, z: WALL.z1, w: 16, d: 7 },
-};
 
 type Builder = (c: Ctx, lv: number) => number;
 
@@ -1637,48 +1610,6 @@ export function buildLot(key: CityLotKey, level: number, building: boolean, m: M
 // ───────── 성곽·땅·나무 ─────────
 
 
-/** 길: 정문에서 본관까지 큰길 + 가로길 두 줄 + 성 밖 길 */
-export const ROADS: Array<{ x: number; z: number; w: number; d: number; main?: boolean }> = [
-  { x: 0, z: 11.5, w: 5, d: 53, main: true },
-  { x: 0, z: 6, w: 66, d: 4 },
-  { x: 0, z: 21, w: 66, d: 4 },
-  { x: 0, z: 80, w: 5.5, d: 84, main: true },
-  { x: -10, z: -11.5, w: 26, d: 3 },
-  { x: 14, z: -11.5, w: 22, d: 3 },
-  { x: -17, z: -11.5, w: 3, d: 35 },
-  { x: 17, z: -11.5, w: 3, d: 35 },
-];
-
-/** 일꾼·백성이 걷는 길 (꺾은선) */
-export const WALK_PATHS: Array<Array<[number, number]>> = [
-  [
-    [0, 70],
-    [0, 36],
-    [0, 6],
-    [0, -12],
-  ],
-  [
-    [-31, 6],
-    [31, 6],
-  ],
-  [
-    [-31, 21],
-    [31, 21],
-  ],
-  [
-    [0, 21],
-    [-17, 21],
-    [-17, -11.5],
-    [17, -11.5],
-    [17, 21],
-  ],
-  [
-    [-30, 6],
-    [-17, 6],
-    [-17, -11],
-  ],
-];
-
 /** Tripo 소품으로 바꿔 끼우는 장식: 소나무·활엽수·석등·우물 */
 export type CityPropKind = "pine" | "roundTree" | "lantern" | "well" | "pavilion" | "flowerbed" | "chogaA" | "chogaB";
 export interface CityPropSpot {
@@ -1689,27 +1620,95 @@ export interface CityPropSpot {
   /** 방향(라디안) */
   yaw: number;
 }
-export interface CityProps {
-  spots: Record<CityPropKind, CityPropSpot[]>;
-  /** 종류별 기본(절차) 모델. Tripo 소품을 못 받았을 때만 보인다. */
-  fallback: Record<CityPropKind, THREE.Group>;
+
+/** 옮길 수 있는 장식을 소품 종류별 자리로 나눈다 (연못 위에는 정자가 선다). */
+export function decorSpots(items: readonly CityItem[]): Record<CityPropKind, CityPropSpot[]> {
+  const spots: Record<CityPropKind, CityPropSpot[]> = { pine: [], roundTree: [], lantern: [], well: [], pavilion: [], flowerbed: [], chogaA: [], chogaB: [] };
+  for (const item of items) {
+    if (item.type !== "decor") continue;
+    if (item.kind === "pond") spots.pavilion.push({ x: item.x - 0.4, z: item.z - 0.2, s: 1, yaw: 0 });
+    else spots[item.kind].push({ x: item.x, z: item.z, s: item.s, yaw: item.yaw });
+  }
+  return spots;
 }
 
-export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Group; smoke: THREE.Vector3[]; props: CityProps } {
+/** Tripo 소품을 못 받았을 때 쓰는 기본(절차) 모델 */
+export function buildFallbackProps(m: Mats, kind: CityPropKind, spots: readonly CityPropSpot[]): THREE.Group {
   const out = new THREE.Group();
-  const kinds: CityPropKind[] = ["pine", "roundTree", "lantern", "well", "pavilion", "flowerbed", "chogaA", "chogaB"];
-  const propCtx = Object.fromEntries(kinds.map((k) => [k, newCtx(m)])) as Record<CityPropKind, Ctx>;
-  const spots: Record<CityPropKind, CityPropSpot[]> = { pine: [], roundTree: [], lantern: [], well: [], pavilion: [], flowerbed: [], chogaA: [], chogaB: [] };
-  // 자리마다 고정된 방향 (위치로 정해서 매번 같게)
-  const yawAt = (x: number, z: number): number => (Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % (Math.PI * 2);
-  const addPine = (x: number, z: number, sc: number): void => {
-    spots.pine.push({ x, z, s: sc, yaw: yawAt(x, z) });
-    pine(propCtx.pine, x, z, sc);
-  };
-  const addRound = (x: number, z: number, sc: number): void => {
-    spots.roundTree.push({ x, z, s: sc, yaw: yawAt(x, z) });
-    roundTree(propCtx.roundTree, x, z, sc);
-  };
+  const garden = rng(96);
+  for (const spot of spots) {
+    const c = newCtx(m);
+    if (kind === "pine") pine(c, 0, 0, spot.s);
+    else if (kind === "roundTree") roundTree(c, 0, 0, spot.s);
+    else if (kind === "lantern") lantern(c, 0, 0);
+    else if (kind === "well") {
+      cyl(c, 0.9, 1.0, 0.8, m.stone, 0, 0, 0, 10);
+      box(c, 0.12, 1.8, 0.12, m.wood, -0.9, 0.8, 0);
+      box(c, 0.12, 1.8, 0.12, m.wood, 0.9, 0.8, 0);
+      box(c, 2.2, 0.14, 0.14, m.wood, 0, 2.5, 0);
+    } else if (kind === "pavilion") {
+      // Tripo 정자에는 제 계단 다리가 있어, 기본 정자일 때만 널빤지 다리를 놓는다.
+      box(c, 0.8, 0.3, 4.4, m.wood, 6.4, 0.35, 0.2, 0.2);
+      for (const px of [1.8, -1.8]) cyl(c, 0.2, 0.22, 0.6, m.stone, px, 0, 0, 6);
+      hall(c, { x: 0, z: 0, y: 0.5, w: 3, d: 3, h: 1.8, base: 0.2, open: true, roofH: 1.4, over: 1.0, lift: 0.9 });
+    } else if (kind === "flowerbed") {
+      box(c, 3.2, 0.13, 1.6, m.paving, 0, 0, 0);
+      box(c, 2.88, 0.10, 1.28, m.earth, 0, 0.08, 0);
+      for (let index = 0; index < 5; index++) {
+        const x = -1.05 + (index % 3) * 0.84 + garden() * 0.3;
+        const z = -0.38 + Math.floor(index / 3) * 0.56 + garden() * 0.22;
+        ball(c, 0.26 + garden() * 0.09, index % 2 ? m.pine : m.pineFresh, x, 0.38, z, 1.3, 0.77, 1.05, 7);
+        if (index % 2 === 0) ball(c, 0.11, m.dancheongRed, x + 0.12, 0.61, z + 0.05, 1, 0.72, 1, 6);
+      }
+    } else {
+      hall(c, { x: 0, z: 0, w: 4.8, d: 3, h: 1.9, base: 0.25, wall: m.mud, roof: "thatch", roofH: 1.3, over: 0.9, plain: true });
+    }
+    if (kind === "flowerbed" || kind === "well") c.s.rotation.y = spot.yaw;
+    c.s.position.set(spot.x, 0, spot.z);
+    out.add(c.s);
+  }
+  return bake(out, true, 32);
+}
+
+/** 길바닥 한 장 (무늬가 이웃 길과 이어지도록 월드 좌표로 편다) */
+function roadPlane(r: CityRoad): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(r.w, r.d);
+  g.rotateX(-Math.PI / 2);
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (p.getX(i) + r.x) / 6, (p.getZ(i) + r.z) / 6);
+  return g;
+}
+
+/** 옮길 수 있는 길 하나 */
+export function buildRoad(m: Mats, road: CityRoad): THREE.Mesh {
+  const mesh = new THREE.Mesh(roadPlane(road), m.road);
+  mesh.position.set(road.x, 0.02, road.z);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** 연못 (정자는 소품으로 따로 선다). 가운데가 원점. */
+export function buildPond(m: Mats): THREE.Group {
+  const c = newCtx(m);
+  const pond = new THREE.CircleGeometry(5.2, 28);
+  pond.rotateX(-Math.PI / 2);
+  pond.scale(1.25, 1, 0.85);
+  put(c, pond, m.water, 0, 0.05, 0);
+  const rim = new THREE.TorusGeometry(5.2, 0.35, 5, 28);
+  rim.rotateX(Math.PI / 2);
+  rim.scale(1.25, 1, 0.85);
+  put(c, rim, m.stone, 0, 0.08, 0);
+  for (const [lx, lz] of [[-3, -1], [-1.5, 2], [2.5, -1.6], [3.5, 1.4], [-4, 1.2]] as const) {
+    cyl(c, 0.55, 0.55, 0.05, m.lotus, lx, 0.07, lz, 8);
+  }
+  return bake(c.s);
+}
+
+/** 옮길 수 없는 땅·큰길·성 밖 풍경. outside는 성 밖 나무·초가 자리. */
+export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Group; outside: Partial<Record<CityPropKind, CityPropSpot[]>> } {
+  const out = new THREE.Group();
+  const outside = { pine: [] as CityPropSpot[], roundTree: [] as CityPropSpot[], chogaA: [] as CityPropSpot[], chogaB: [] as CityPropSpot[] };
   // 땅
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), m.grass);
   ground.rotation.x = -Math.PI / 2;
@@ -1717,98 +1716,17 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
   out.add(ground);
 
   const c = newCtx(m);
-  // 길
-  for (const r of ROADS) {
-    const g = new THREE.PlaneGeometry(r.w, r.d);
-    g.rotateX(-Math.PI / 2);
-    const uv = g.attributes.uv as THREE.BufferAttribute;
-    const p = g.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, (p.getX(i) + r.x) / 6, (p.getZ(i) + r.z) / 6);
-    put(c, g, m.road, r.x, r.main ? 0.03 : 0.02, r.z);
-    if (r.main) {
-      for (const sx of [-1, 1]) {
-        const eg = new THREE.PlaneGeometry(0.35, r.d);
-        eg.rotateX(-Math.PI / 2);
-        put(c, eg, m.stoneLight, r.x + (sx * r.w) / 2, 0.04, r.z);
-      }
+  // 큰길
+  for (const r of MAIN_ROADS) {
+    put(c, roadPlane(r), m.road, r.x, 0.03, r.z);
+    for (const sx of [-1, 1]) {
+      const eg = new THREE.PlaneGeometry(0.35, r.d);
+      eg.rotateX(-Math.PI / 2);
+      put(c, eg, m.stoneLight, r.x + (sx * r.w) / 2, 0.04, r.z);
     }
   }
-
   flagstone(c, 0, 13.2, 2.55, 15.2, 46);
   flagstone(c, 0, 29.0, 2.55, 13.2, 55);
-  for (const x of [-3.45, 3.45]) {
-    for (const z of [3.5, 17.2, 32]) {
-      spots.lantern.push({ x, z, s: 1, yaw: 0 });
-      lantern(propCtx.lantern, x, z);
-    }
-  }
-
-  const garden = rng(96);
-  // 화단: Tripo 화단 모델(소품)로 세우고, 못 받으면 아래 상자 화단을 쓴다.
-  const fc = propCtx.flowerbed;
-  for (const [gx, gz] of [[-32, -24], [-30, 33.5], [-14, 34], [-5, -30], [6, -29], [31, -31], [10, 34], [33, 27]]) {
-    spots.flowerbed.push({ x: gx, z: gz, s: 1, yaw: 0 });
-    box(fc, 3.2, 0.13, 1.6, m.paving, gx, 0, gz);
-    box(fc, 2.88, 0.10, 1.28, m.earth, gx, 0.08, gz);
-    for (let index = 0; index < 5; index++) {
-      const x = gx - 1.05 + (index % 3) * 0.84 + garden() * 0.3;
-      const z = gz - 0.38 + Math.floor(index / 3) * 0.56 + garden() * 0.22;
-      ball(fc, 0.26 + garden() * 0.09, index % 2 ? m.pine : m.pineFresh, x, 0.38, z, 1.3, 0.77, 1.05, 7);
-      if (index % 2 === 0) ball(fc, 0.11, m.dancheongRed, x + 0.12, 0.61, z + 0.05, 1, 0.72, 1, 6);
-    }
-  }
-
-  // 성 안 장식: 연못과 정자
-  const pond = new THREE.CircleGeometry(5.2, 28);
-  pond.rotateX(-Math.PI / 2);
-  pond.scale(1.25, 1, 0.85);
-  put(c, pond, m.water, -21, 0.05, 29);
-  const rim = new THREE.TorusGeometry(5.2, 0.35, 5, 28);
-  rim.rotateX(Math.PI / 2);
-  rim.scale(1.25, 1, 0.85);
-  put(c, rim, m.stone, -21, 0.08, 29);
-  for (const [lx, lz] of [
-    [-24, 28],
-    [-22.5, 31],
-    [-18.5, 27.4],
-    [-17.5, 30.4],
-    [-25, 30.2],
-  ] as const)
-    cyl(c, 0.55, 0.55, 0.05, m.lotus, lx, 0.07, lz, 8);
-  // 정자 다리: Tripo 정자에는 제 계단 다리가 있어, 기본 정자일 때만 널빤지 다리를 놓는다.
-  box(propCtx.pavilion, 0.8, 0.3, 4.4, m.wood, -15.0, 0.35, 29, 0.2);
-  // 정자: Tripo 정자 모델(소품)로 세우고, 못 받으면 아래 상자 정자를 쓴다.
-  const pc = propCtx.pavilion;
-  spots.pavilion.push({ x: -21.4, z: 28.8, s: 1, yaw: 0 });
-  for (const [px, pz] of [
-    [-19.6, 28.8],
-    [-23.2, 28.8],
-  ] as const)
-    cyl(pc, 0.2, 0.22, 0.6, m.stone, px, 0, pz, 6);
-  hall(pc, { x: -21.4, z: 28.8, y: 0.5, w: 3, d: 3, h: 1.8, base: 0.2, open: true, roofH: 1.4, over: 1.0, lift: 0.9 });
-  // 우물
-  const wc = propCtx.well;
-  spots.well.push({ x: 6, z: 27, s: 1, yaw: 0 });
-  cyl(wc, 0.9, 1.0, 0.8, m.stone, 6, 0, 27, 10);
-  box(wc, 0.12, 1.8, 0.12, m.wood, 5.1, 0.8, 27);
-  box(wc, 0.12, 1.8, 0.12, m.wood, 6.9, 0.8, 27);
-  box(wc, 2.2, 0.14, 0.14, m.wood, 6, 2.5, 27);
-  // 성 안 나무
-  for (const [tx, tz, s] of [
-    [-31, -29, 1],
-    [31, -29, 0.9],
-    [-31, 34, 1],
-    [31, 34, 1.1],
-    [-5, -28.5, 0.8],
-    [5, -28.5, 0.8],
-    [-31, 22, 0.8],
-    [8, 32, 0.9],
-    [-13.8, 23.4, 0.75], // 경당 뒤 왼쪽 모서리 (앞에 두면 활쏘기를 가린다)
-    [31, 6.8, 0.7],
-  ] as const)
-    addPine(tx, tz, s);
-  addRound(30, 21.6, 0.8);
-  addRound(-3.5, 26.5, 0.9);
 
   // 성 밖: 초가 마을 + 숲 + 먼 산
   const r = rng(2026);
@@ -1821,10 +1739,9 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     [-11, 66],
   ] as const;
   houses.forEach(([hx, hz], i) => {
-    const ww = 4 + r() * 1.5; // 숲 배치 난수 순서를 지키려고 그대로 뽑는다
-    const kind: CityPropKind = i % 2 === 0 ? "chogaA" : "chogaB";
-    spots[kind].push({ x: hx, z: hz, s: 1, yaw: hx < 0 ? Math.PI / 2 : -Math.PI / 2 });
-    hall(propCtx[kind], { x: hx, z: hz, w: ww, d: 3, h: 1.9, base: 0.25, wall: m.mud, roof: "thatch", roofH: 1.3, over: 0.9, plain: true });
+    r(); // 숲 배치 난수 순서를 지키려고 하나 버린다
+    const kind = i % 2 === 0 ? "chogaA" : "chogaB";
+    outside[kind].push({ x: hx, z: hz, s: 1, yaw: hx < 0 ? Math.PI / 2 : -Math.PI / 2 });
   });
   for (let i = 0; i < 150; i++) {
     const a = r() * Math.PI * 2;
@@ -1833,8 +1750,8 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     const tz = Math.sin(a) * rad + 2;
     if (Math.abs(tx) < 9 && tz > 36) continue;
     if (Math.abs(tx) < 26 && tz > 44 && tz < 70) continue;
-    if (r() < 0.65) addPine(tx, tz, 0.9 + r() * 0.8);
-    else addRound(tx, tz, 0.9 + r() * 0.7);
+    if (r() < 0.65) outside.pine.push({ x: tx, z: tz, s: 0.9 + r() * 0.8, yaw: propYaw(tx, tz) });
+    else outside.roundTree.push({ x: tx, z: tz, s: 0.9 + r() * 0.7, yaw: propYaw(tx, tz) });
   }
   const mc = newCtx(m);
   for (let i = 0; i < 14; i++) {
@@ -1844,7 +1761,6 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
   }
   out.add(bake(c.s, true, 32));
   out.add(bake(mc.s, false));
-  const fallback = Object.fromEntries(kinds.map((k) => [k, bake(propCtx[k].s, true, 32)])) as Record<CityPropKind, THREE.Group>;
 
-  return { group: out, flags: new THREE.Group(), smoke: [], props: { spots, fallback } };
+  return { group: out, flags: new THREE.Group(), outside };
 }

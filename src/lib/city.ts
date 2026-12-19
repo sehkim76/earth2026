@@ -1,4 +1,5 @@
 import { LORD_MAX_LEVEL } from "@/lib/battle/commanders";
+import { parseCityLayout, type CityLayout } from "@/lib/city-layout";
 import { WORKER_BASE_SPEED_MPS } from "@/lib/map-movement";
 import { createRouteSampler } from "@/lib/route-sampler";
 
@@ -343,6 +344,8 @@ export interface CityState {
   /** 아직 지급하지 않은 금 소수점 */
   goldAcc: number;
   siege?: CitySiege;
+  /** 성 안 배치에서 기본과 다른 것 */
+  layout: CityLayout;
 }
 
 export function newCityState(now: number): CityState {
@@ -369,6 +372,7 @@ export function newCityState(now: number): CityState {
     nodeUsed: {},
     settledAt: now,
     goldAcc: 0,
+    layout: {},
   };
 }
 
@@ -432,6 +436,7 @@ export function parseCityState(raw: unknown, now: number): CityState {
     nodeUsed,
     settledAt: num(raw.settledAt, now),
     goldAcc: Math.max(0, num(raw.goldAcc)),
+    layout: parseCityLayout(raw.layout),
     ...(isObj(raw.lastCompletion) && typeof raw.lastCompletion.at === "number" && Array.isArray(raw.lastCompletion.messages)
       ? { lastCompletion: { at: raw.lastCompletion.at, messages: raw.lastCompletion.messages.filter((m): m is string => typeof m === "string").slice(-6) } } : {}),
     gatheredBefore: raw.gatheredBefore === true || gathers.some(g => !g.order) || Object.keys(nodeUsed).length > 0,

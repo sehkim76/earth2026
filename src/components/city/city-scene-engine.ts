@@ -9,8 +9,12 @@ import { wallStage } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { ensureCityGlb } from "@/components/city/city-glb";
 import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
-import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, tierOf, type CityPropKind, type Mats } from "@/components/city/city-scene-models";
-import { buildCityProps } from "@/components/city/city-props";
+import {
+  LOTS, PATROL_POSTS, WALL, buildFallbackProps, buildLot, buildPond, buildRoad, buildStaticWorld, createMaterials, decorSpots, tierOf,
+  type CityPropKind, type LotDef, type Mats,
+} from "@/components/city/city-scene-models";
+import { buildCityProps, type CityPropSet } from "@/components/city/city-props";
+import { cityItems, cityWalkPaths, layoutConflicts, swapLots, updatePlacement, type CityItem, type CityLayout } from "@/lib/city-layout";
 import { createCityInterface } from "@/components/city/city-scene-interface";
 import { createSiegeScene } from "@/components/city/city-scene-siege";
 
@@ -28,6 +32,12 @@ export interface CityWorldOptions {
   /** 건물 이름표 요소 (엔진이 매 프레임 위치를 옮긴다) */
   patrolLabelFor: (id: string) => HTMLElement | null;
   labelFor: (key: CityLotKey) => HTMLElement | null;
+  /** 배치 편집: 항목을 골랐다 (빈 땅이면 null) */
+  onEditSelect: (id: string | null) => void;
+  /** 배치 편집: 끌어다 놓았다 */
+  onEditChange: (layout: CityLayout) => void;
+  /** 배치 편집: 겹치는 자리라 되돌렸다 */
+  onEditBlocked: () => void;
 }
 
 export type CityDistrict = "buildings" | "research" | "troops" | "workers";
@@ -44,6 +54,8 @@ export interface CityWorld {
   setPatrol: (members: CityPatrolMember[], wallLevel: number) => void;
   setLots: (lots: SceneLotState[]) => void;
   setSelected: (key: CityLotKey | null) => void;
+  setLayout: (layout: CityLayout) => void;
+  setEditing: (editing: boolean, selectedId: string | null) => void;
   /** 그 건물로 카메라를 옮긴다 */
   focus: (key: CityLotKey) => void;
   dispose: () => void;
@@ -62,6 +74,7 @@ interface LotEntry {
 
 interface SmokePuff {
   sprite: THREE.Sprite;
+  /** 건물 자리 기준 */
   origin: THREE.Vector3;
   phase: number;
 }
@@ -231,21 +244,51 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     });
   };
 
+  let disposed = false;
   const world = buildStaticWorld(mats);
   scene.add(world.group, world.flags);
+
+  // ── 배치 ──
+  let layout: CityLayout = {};
+  let items = cityItems(layout);
+  let itemById = new Map(items.map((item) => [item.id, item]));
+  const lotAt = (key: CityLotKey): LotDef => (key === "wall" ? LOTS.wall : itemById.get(`lot:${key}`) ?? LOTS[key]);
+
   // 나무·석등·우물: Tripo 소품을 받는 동안은 비워 두고, 받으면 인스턴스로 세운다. 실패하면 기본 모델.
-  for (const kind of Object.keys(world.props.spots) as CityPropKind[]) {
-    const fallback = world.props.fallback[kind];
-    void buildCityProps(kind, world.props.spots[kind]).then((props) => {
-      if (disposed || !props) {
-        if (!disposed) world.group.add(fallback);
-        else disposeTree(fallback, sharedMats);
-        return;
-      }
-      world.group.add(props);
-      disposeTree(fallback, sharedMats); // 안 쓰는 기본 모델 정리
+  interface PropSlot {
+    set: CityPropSet | null;
+    failed: boolean;
+    fallback: THREE.Group | null;
+  }
+  const propSlots = new Map<CityPropKind, PropSlot>();
+  const spotsOf = (kind: CityPropKind): ReturnType<typeof decorSpots>[CityPropKind] => [...(world.outside[kind] ?? []), ...decorSpots(items)[kind]];
+  const placeProps = (kind: CityPropKind): void => {
+    const slot = propSlots.get(kind);
+    if (!slot) return;
+    slot.set?.setSpots(spotsOf(kind));
+    if (!slot.failed) return;
+    if (slot.fallback) {
+      world.group.remove(slot.fallback);
+      disposeTree(slot.fallback, sharedMats);
+    }
+    slot.fallback = buildFallbackProps(mats, kind, spotsOf(kind));
+    world.group.add(slot.fallback);
+  };
+  for (const kind of Object.keys(decorSpots(items)) as CityPropKind[]) {
+    const slot: PropSlot = { set: null, failed: false, fallback: null };
+    propSlots.set(kind, slot);
+    void buildCityProps(kind, spotsOf(kind).length).then((props) => {
+      if (disposed) return;
+      slot.set = props;
+      slot.failed = !props;
+      if (props) world.group.add(props.group);
+      placeProps(kind);
+      renderer.shadowMap.needsUpdate = true;
     });
   }
+  const pond = buildPond(mats);
+  scene.add(pond);
+  const roads = new Map<string, THREE.Mesh>();
   const flagMeshes: THREE.Object3D[] = [...world.flags.children];
 
   // ── 건물 자리 ──
@@ -257,12 +300,20 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   pickRoot.visible = false;
   scene.add(pickRoot);
   const pickMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+  const lotPicks = new Map<CityLotKey, THREE.Mesh>();
   for (const [key, lot] of Object.entries(LOTS) as Array<[CityLotKey, (typeof LOTS)[CityLotKey]]>) {
+    if (key === "wall") continue;
     const pb = new THREE.Mesh(new THREE.BoxGeometry(lot.w * 0.9, 9, lot.d * 0.9), pickMat);
     pb.position.set(lot.x, 4.5, lot.z);
     pb.userData.key = key;
     pickRoot.add(pb);
+    lotPicks.set(key, pb);
   }
+  // 정문 표지
+  const gatePick = new THREE.Mesh(new THREE.BoxGeometry(LOTS.wall.w * 0.9, 9, LOTS.wall.d * 0.9), pickMat);
+  gatePick.position.set(LOTS.wall.x, 4.5, LOTS.wall.z);
+  gatePick.userData.key = "wall";
+  pickRoot.add(gatePick);
 
   // 정문 표지 외에도 실제 성곽의 네 면을 눌러 배치 창을 열 수 있다.
   for (const [x, z, width, depth] of [
@@ -308,20 +359,18 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const walkers: Walker[] = [];
   const walkerRoot = new THREE.Group();
   scene.add(walkerRoot);
+  const routeOf = (path: Array<[number, number]>): Pick<Walker, "path" | "lens" | "total"> => {
+    const lens = path.slice(1).map(([x, z], j) => Math.hypot(x - path[j]![0], z - path[j]![1]));
+    return { path, lens, total: lens.reduce((sum, l) => sum + l, 0) };
+  };
+  let walkPaths = cityWalkPaths(items, layout);
   for (let i = 0; i < 16; i++) {
-    const path = WALK_PATHS[i % WALK_PATHS.length];
-    const lens: number[] = [];
-    let total = 0;
-    for (let j = 1; j < path.length; j++) {
-      const l = Math.hypot(path[j][0] - path[j - 1][0], path[j][1] - path[j - 1][1]);
-      lens.push(l);
-      total += l;
-    }
+    const route = routeOf(walkPaths[i % walkPaths.length]!);
     const body = makeWalker(mats, tex.gradient, rnd);
     noCastShadow(body.obj);
     addBlobShadow(body.obj, 1.25);
     walkerRoot.add(body.obj);
-    const walker: Walker = { ...body, path, lens, total, s: rnd() * total, dir: rnd() < 0.5 ? 1 : -1, speed: 1.3 + rnd() * 0.9, offset: (rnd() - 0.5) * 2.2 };
+    const walker: Walker = { ...body, ...route, s: rnd() * route.total, dir: rnd() < 0.5 ? 1 : -1, speed: 1.3 + rnd() * 0.9, offset: (rnd() - 0.5) * 2.2 };
     walkers.push(walker);
     // 기본 모델 키(약 1.6)에 맞춘 Tripo 백성으로 갈아 끼운다. obj 배율 1.28은 그대로 받는다.
     // 받는 동안은 숨겨서 기본 모델이 잠깐 보였다 바뀌지 않게 하고, 실패할 때만 기본 모델을 보인다.
@@ -392,11 +441,12 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   };
 
   // 정문 밖까지 이어지는 백성의 첫 경로는 제외하고 성 안의 도로만 걷는다.
-  const courtyardRoutes = WALK_PATHS.filter(points => points.every(([x, z]) =>
-    x > WALL.x0 && x < WALL.x1 && z > WALL.z0 && z < WALL.z1)).map(points => {
+  const streetRoutes = (): Array<{ path: THREE.Path; length: number }> => walkPaths.filter((points) => points.every(([x, z]) =>
+    x > WALL.x0 && x < WALL.x1 && z > WALL.z0 && z < WALL.z1)).map((points) => {
     const path = new THREE.Path(points.map(([x, z]) => new THREE.Vector2(x, z)));
     return { path, length: path.getLength() };
   });
+  let courtyardRoutes = streetRoutes();
   const streetPoint = new THREE.Vector2();
   const streetAhead = new THREE.Vector2();
 
@@ -534,12 +584,183 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     if (key) opts.onPick(key);
   };
 
+  // ── 배치 적용·편집 ──
+  let editing = false;
+  let editSelected: string | null = null;
+  let drag: { id: string; start: CityLayout; dx: number; dz: number; moved: boolean } | null = null;
+  const editRoot = new THREE.Group();
+  editRoot.visible = false;
+  scene.add(editRoot);
+  const grid = new THREE.GridHelper(72, 36, 0xfff0cc, 0xfff0cc);
+  grid.position.set(0, 0.06, 2);
+  const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
+  for (const mat of gridMats) {
+    mat.transparent = true;
+    mat.opacity = 0.16;
+    mat.depthWrite = false;
+  }
+  const markRoot = new THREE.Group();
+  editRoot.add(grid, markRoot);
+  const markGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const markMats = {
+    selected: new THREE.MeshBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0.5, depthWrite: false }),
+    blocked: new THREE.MeshBasicMaterial({ color: 0xd8402a, transparent: true, opacity: 0.6, depthWrite: false }),
+  };
+  const refreshMarks = (): void => {
+    markRoot.clear();
+    if (!editing) return;
+    const blocked = layoutConflicts(items);
+    for (const item of items) {
+      const bad = blocked.has(item.id);
+      if (!bad && item.id !== editSelected) continue;
+      const mark = new THREE.Mesh(markGeo, bad ? markMats.blocked : markMats.selected);
+      mark.position.set(item.x, 0.13, item.z);
+      mark.scale.set(item.w, 1, item.d);
+      mark.renderOrder = 2;
+      markRoot.add(mark);
+    }
+  };
+
+  // 편집용 집기 상자. 그리지 않고 광선 검사에만 쓴다.
+  const editPicks = new THREE.Group();
+  editPicks.visible = false;
+  scene.add(editPicks);
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const pickHeight = (item: CityItem): number => {
+    if (item.type === "road") return 0.1;
+    if (item.type === "lot") return 3; // 높으면 뒤쪽 장식을 가려 집을 수 없다
+    return { pine: 4 * item.s, roundTree: 3.4 * item.s, lantern: 2, well: 2.6, pond: 0.5, flowerbed: 1 }[item.kind];
+  };
+  const editPickById = new Map<string, THREE.Mesh>();
+  for (const item of items) {
+    const mesh = new THREE.Mesh(unitBox, pickMat);
+    mesh.userData.id = item.id;
+    editPicks.add(mesh);
+    editPickById.set(item.id, mesh);
+  }
+
+  /** 바뀐 항목만 장면에서 옮긴다. settled가 아니면(끄는 중) 보행 경로는 그대로 둔다. */
+  const applyLayout = (next: CityLayout, settled: boolean, force = false): void => {
+    const before = itemById;
+    layout = next;
+    items = cityItems(next);
+    itemById = new Map(items.map((item) => [item.id, item]));
+    const kinds = new Set<CityPropKind>();
+    for (const item of items) {
+      const old = before.get(item.id);
+      if (!force && old && old.x === item.x && old.z === item.z && old.w === item.w && old.d === item.d &&
+        (item.type !== "decor" || old.type !== "decor" || old.yaw === item.yaw)) continue;
+      const height = pickHeight(item);
+      const pick = editPickById.get(item.id);
+      pick?.position.set(item.x, height / 2, item.z);
+      pick?.scale.set(item.w, height, item.d);
+      if (item.type === "lot") {
+        lots.get(item.key)?.group.position.set(item.x, 0, item.z);
+        lotPicks.get(item.key)?.position.set(item.x, 4.5, item.z);
+        if (selected === item.key) ring.position.set(item.x, 0.12, item.z);
+      } else if (item.type === "road") {
+        const prior = roads.get(item.id);
+        if (prior) {
+          scene.remove(prior);
+          prior.geometry.dispose();
+        }
+        const road = buildRoad(mats, item);
+        scene.add(road);
+        roads.set(item.id, road);
+      } else if (item.kind === "pond") {
+        pond.position.set(item.x, 0, item.z);
+        kinds.add("pavilion");
+      } else {
+        kinds.add(item.kind);
+      }
+    }
+    if (!force) for (const kind of kinds) placeProps(kind);
+    renderer.shadowMap.needsUpdate = true;
+    if (settled) {
+      walkPaths = cityWalkPaths(items, layout);
+      courtyardRoutes = streetRoutes();
+      walkers.forEach((walker, i) => {
+        Object.assign(walker, routeOf(walkPaths[i % walkPaths.length]!));
+        walker.s = Math.min(walker.s, walker.total);
+      });
+    }
+    refreshMarks();
+  };
+  applyLayout(layout, false, true);
+
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const groundPoint = new THREE.Vector3();
+  const aimAt = (clientX: number, clientY: number): boolean => {
+    const rect = canvas.getBoundingClientRect();
+    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    return raycaster.ray.intersectPlane(groundPlane, groundPoint) !== null;
+  };
+  const editItemAt = (clientX: number, clientY: number): CityItem | null => {
+    if (!aimAt(clientX, clientY)) return null;
+    const hits = raycaster.intersectObjects(editPicks.children, false)
+      .map((hit) => itemById.get(hit.object.userData.id as string))
+      .filter((item) => item !== undefined);
+    // 길은 건물·장식 밑에 깔려 있으므로 마지막에 고른다
+    return hits.find((item) => item.type !== "road") ?? hits[0] ?? null;
+  };
+  const selectEdit = (id: string | null): void => {
+    if (editSelected === id) return;
+    editSelected = id;
+    refreshMarks();
+    opts.onEditSelect(id);
+  };
+  const cancelDrag = (): void => {
+    if (!drag) return;
+    const { start } = drag;
+    drag = null;
+    applyLayout(start, true);
+  };
+  const startDrag = (e: PointerEvent): void => {
+    const item = editItemAt(e.clientX, e.clientY);
+    if (!item) return;
+    // 터치와 길은 먼저 고른 다음에만 끌린다 (화면을 옮기려다 건드리지 않게)
+    if (item.id !== editSelected && (e.pointerType !== "mouse" || item.type === "road")) return;
+    drag = { id: item.id, start: layout, dx: item.x - groundPoint.x, dz: item.z - groundPoint.z, moved: false };
+  };
+  const moveDrag = (e: PointerEvent): void => {
+    if (!drag || moved < 8 || !aimAt(e.clientX, e.clientY)) return;
+    drag.moved = true;
+    selectEdit(drag.id);
+    const snap = (v: number): number => Math.round(v * 2) / 2;
+    applyLayout(updatePlacement(layout, drag.id, { x: snap(groundPoint.x + drag.dx), z: snap(groundPoint.z + drag.dz) }), false);
+  };
+  const endDrag = (): void => {
+    if (!drag) return;
+    if (!drag.moved) {
+      drag = null;
+      return;
+    }
+    let next: CityLayout | null = layout;
+    if (layoutConflicts(items).has(drag.id)) {
+      const held = itemById.get(drag.id)!;
+      next = swapLots(drag.start, drag.id, held.x, held.z);
+    }
+    if (!next) {
+      cancelDrag();
+      opts.onEditBlocked();
+      return;
+    }
+    drag = null;
+    applyLayout(next, true);
+    opts.onEditChange(layout);
+  };
+
   const onDown = (e: PointerEvent): void => {
     framing = null;
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size === 1) moved = 0;
+    if (pointers.size === 1) {
+      moved = 0;
+      if (editing) startDrag(e);
+    }
     if (pointers.size === 2) {
+      cancelDrag();
       const [a, b] = [...pointers.values()];
       pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
       moved = 999;
@@ -556,6 +777,10 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     p.y = e.clientY;
     if (pointers.size === 1) {
       moved += Math.abs(dx) + Math.abs(dy);
+      if (drag) {
+        moveDrag(e);
+        return;
+      }
       const d = panBy(dx, dy);
       const now = performance.now();
       const dt = Math.max(8, now - lastMoveAt);
@@ -574,9 +799,12 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const onUp = (e: PointerEvent): void => {
     const wasSingle = pointers.size === 1;
     pointers.delete(e.pointerId);
+    if (e.type === "pointerup") endDrag();
+    else cancelDrag();
     if (e.type === "pointerup" && wasSingle && moved < 8) {
       vel = { x: 0, z: 0 };
-      pickAt(e.clientX, e.clientY);
+      if (editing) selectEdit(editItemAt(e.clientX, e.clientY)?.id ?? null);
+      else pickAt(e.clientX, e.clientY);
     }
     if (performance.now() - lastMoveAt > 80) vel = { x: 0, z: 0 };
     if (pointers.size < 2) pinchDist = 0;
@@ -614,7 +842,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     for (const key of Object.keys(LOTS) as CityLotKey[]) {
       const el = opts.labelFor(key);
       if (!el) continue;
-      const lot = LOTS[key];
+      const lot = lotAt(key);
       const entry = lots.get(key);
       tmp.set(lot.x, (entry?.top ?? 3) + 0.8, lot.z).project(camera);
       if (hideAll || tmp.z > 1 || tmp.x < -1.3 || tmp.x > 1.3 || tmp.y < -1.3 || tmp.y > 1.3) {
@@ -699,7 +927,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       f.rotation.y = Math.sin(t * 2.2 + ph) * 0.35 + 0.2;
       f.rotation.z = Math.sin(t * 3.1 + ph) * 0.05;
     }
-    for (const entry of lots.values()) {
+    for (const [key, entry] of lots) {
+      const lot = lotAt(key);
       entry.operation?.animate(reducedMotion.matches ? 0.4 : t);
       if (!reducedMotion.matches) for (const rig of entry.builders) rig.update(dt);
       for (const o of entry.animated) {
@@ -719,7 +948,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       }
       for (const p of entry.smoke) {
         const a = (t * 0.22 + p.phase) % 1;
-        p.sprite.position.set(p.origin.x + Math.sin(a * 3 + p.phase * 9) * 0.5 + a * 1.4, p.origin.y + a * 5.5, p.origin.z - a * 0.8);
+        p.sprite.position.set(lot.x + p.origin.x + Math.sin(a * 3 + p.phase * 9) * 0.5 + a * 1.4, p.origin.y + a * 5.5, lot.z + p.origin.z - a * 0.8);
         p.sprite.scale.setScalar(0.8 + a * 2.6);
         (p.sprite.material as THREE.SpriteMaterial).opacity = 0.55 * (1 - a) * Math.min(1, a * 6);
       }
@@ -765,7 +994,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
 
     if (selected && ring.visible) {
       const k = 1 + Math.sin(t * 4) * 0.04;
-      const lot = LOTS[selected];
+      const lot = lotAt(selected);
       ring.scale.set(Math.max(lot.w, lot.d) * 0.62 * k, Math.max(lot.w, lot.d) * 0.62 * k, 1);
       ringMat.opacity = 0.6 + Math.sin(t * 4) * 0.25;
     }
@@ -832,7 +1061,6 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   };
 
   let lastLots: SceneLotState[] = [];
-  let disposed = false;
   const api: CityWorld = {
     setDistrict(next) {
       if (district === next) return;
@@ -842,7 +1070,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       if (next === "buildings") {
         framing = { x: overview.tx, z: overview.tz, distance: overview.dist };
       } else {
-        const lot = LOTS[DISTRICT_LOTS[next]];
+        const lot = lotAt(DISTRICT_LOTS[next]);
         framing = { x: lot.x, z: lot.z, distance: host.clientWidth < 768 ? 55 : 58 };
       }
       placeCamera();
@@ -902,7 +1130,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         renderer.shadowMap.needsUpdate = true;
         if (cur) clearLot(cur);
         const built = buildLot(l.key, l.level, l.building, mats);
-        const lot = LOTS[l.key];
+        const lot = lotAt(l.key);
         built.group.position.set(lot.x, 0, lot.z);
         lotRoot.add(built.group);
         if (l.key === "wall") {
@@ -913,7 +1141,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         built.group.traverse((o) => {
           if (typeof o.userData.wave === "number" || typeof o.userData.pulse === "number" || typeof o.userData.hammerPhase === "number") animated.push(o);
         });
-        const smoke = built.smoke.flatMap((v) => makeSmoke(v.clone().add(new THREE.Vector3(lot.x, 0, lot.z))));
+        const smoke = built.smoke.flatMap(makeSmoke);
         const entry: LotEntry = { sig, group: built.group, top: built.top, smoke, animated, operation: null, builders: [] };
         lots.set(l.key, entry);
         // 공사장 목수: 절차 인물을 먼저 보여 주고, Tripo 일꾼을 받으면 같은 자리에서 바꿔 넣는다.
@@ -967,7 +1195,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       if (district === "buildings" && key !== previous) {
         if (key) {
           if (!previous && !framing) overview = { ...cam };
-          const lot = LOTS[key];
+          const lot = lotAt(key);
           framing = { x: lot.x, z: lot.z, distance: Math.min(cam.dist, 68) };
         } else {
           framing = { x: overview.tx, z: overview.tz, distance: overview.dist };
@@ -976,15 +1204,26 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         placeCamera();
       }
       if (key) {
-        const lot = LOTS[key];
+        const lot = lotAt(key);
         ring.position.set(lot.x, 0.12, lot.z);
         ring.visible = true;
       } else {
         ring.visible = false;
       }
     },
+    setLayout(next) {
+      // 끄는 중에 서버 갱신이 와도 손에 든 것을 놓치지 않는다
+      if (!drag) applyLayout(next, true);
+    },
+    setEditing(next, selectedId) {
+      if (!next) cancelDrag();
+      editing = next;
+      editSelected = selectedId;
+      editRoot.visible = next;
+      refreshMarks();
+    },
     focus(key) {
-      const lot = LOTS[key];
+      const lot = lotAt(key);
       cam.tx = lot.x;
       cam.tz = lot.z + 6;
       cam.dist = Math.min(cam.dist, 70);
@@ -1011,6 +1250,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       cityInterface?.dispose();
       disposeTree(scene, new Set());
       smokeMatBase.dispose();
+      markGeo.dispose();
+      for (const mat of Object.values(markMats)) mat.dispose();
       for (const tx of tex.all) tx.dispose();
       renderer.dispose();
       canvas.remove();
