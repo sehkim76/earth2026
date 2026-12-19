@@ -14,6 +14,10 @@ export default $config({
     },
 
     async run() {
+        // 배포마다 에셋 전체를 다시 올리는 SST 버그를 피해 바뀐 파일만 올린다. new Nextjs보다 먼저 불러야 한다.
+        const { skipUnchangedAssets } = await import("./scripts/sst-skip-unchanged-assets.mjs");
+        skipUnchangedAssets($util, $cli.paths.work);
+
         // 국가 선포 투표 마감 정산: 주기 Cron 대신 선포마다 마감 시각에 1회 예약 실행한다
         // (1분·1시간 Cron은 Neon DB를 주기적으로 깨워 컴퓨트 한도를 소모했다).
         const voteSettle = $app.stage === "production" ? (() => {
