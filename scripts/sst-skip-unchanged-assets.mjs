@@ -6,7 +6,10 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+
+// SST 플랫폼(.sst/platform)에 들어 있는 SDK를 쓴다. SST는 플랫폼을 설치하기 전에도 sst.config.ts를 읽으므로
+// 맨 위에서 import하면 새로 받은 폴더에서 배포가 시작되지 않는다. 쓸 때 불러온다.
+const loadS3 = () => import("@aws-sdk/client-s3");
 
 // S3 목록에는 헤더가 없으므로 지난 배포의 헤더를 이 파일에 남겨 비교한다.
 // SST는 .html을 다른 파일이 모두 올라간 뒤에 올린다. 중간에 실패한 배포가 기록을 남기지 않도록 .html로 둔다.
@@ -18,6 +21,7 @@ const headersOf = (file) => JSON.stringify([file.cacheControl ?? null, file.cont
 
 /** 버킷 전체의 key → ETag */
 async function listEtags(client, bucketName) {
+  const { ListObjectsV2Command } = await loadS3();
   const etags = new Map();
   let token;
   do {
@@ -30,6 +34,7 @@ async function listEtags(client, bucketName) {
 
 /** 지난 배포가 남긴 key → 헤더. 저장 형식은 { 헤더: [key, ...] } */
 async function readHeaders(client, bucketName) {
+  const { GetObjectCommand } = await loadS3();
   const object = await client.send(new GetObjectCommand({ Bucket: bucketName, Key: MANIFEST_KEY }));
   const groups = JSON.parse(await object.Body.transformToString());
   return new Map(Object.entries(groups).flatMap(([headers, keys]) => keys.map((key) => [key, headers])));
@@ -83,6 +88,7 @@ export function skipUnchangedAssets(pulumi, workDir) {
         // purge는 목록에 없는 파일을 버킷에서 지우므로 목록을 줄이면 안 된다.
         if (purge) return allFiles;
         try {
+          const { S3Client } = await loadS3();
           const client = new S3Client({
             region,
             // SST가 sst.config.ts의 AWS 프로파일로 얻어 넘겨주는 자격 증명
