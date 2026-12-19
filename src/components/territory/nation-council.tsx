@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { DashboardIcon } from "@/components/territory/dashboard-icon";
+import { CloseButton, GameBar, GameButton, HelpTip } from "@/components/ui/game-ui";
 import { pollActiveMap } from "@/lib/map-polling";
 
 interface Proclamation {
@@ -61,8 +63,6 @@ interface CouncilProps {
   castleKey: string | null;
 }
 
-const command = "joseon-command min-h-9 rounded-lg bg-[#263b31] px-3 text-sm font-bold text-[#fff4d8] disabled:opacity-50";
-
 type CouncilAction =
   | { action: "vote"; id: string; consent: boolean }
   | { action: "propose"; castleKey: string; name: string }
@@ -112,56 +112,58 @@ export function NationCouncil({ council, castleKey }: CouncilProps) {
     }
   };
   return (
-    <div className="mt-3 border-t border-[#ae976a] pt-3">
-      <button type="button" aria-haspopup="dialog" className={`${command} w-full`}
+    <div className="mt-2">
+      <GameButton tone="gold" aria-haspopup="dialog" className="w-full"
         onClick={() => { setName(""); setFeedback(""); setFinished(null); setPanelOpen(true); }}>
-        {heading}
-      </button>
+        <DashboardIcon kind="king" size={32} />{heading}
+      </GameButton>
       {panelOpen && <dialog ref={panel} aria-labelledby="city-council-heading" data-city-scroll
-        className="fixed inset-0 m-auto max-h-[80dvh] w-[min(25rem,calc(100%_-_2rem))] overflow-y-auto overscroll-contain rounded-xl border-2 border-[#987847] bg-[#fff4da] p-4 text-[#342d21] shadow-xl backdrop:bg-black/45"
+        className="gx-panel fixed inset-0 m-auto max-h-[80dvh] w-[min(25rem,calc(100%_-_2rem))] overflow-y-auto overscroll-contain p-4 backdrop:bg-black/60"
         onCancel={(event) => { if (inFlight.current) event.preventDefault(); }}
         onClose={() => setPanelOpen(false)}>
-        <header className="mb-3 flex items-center justify-between gap-2 border-b border-[#c6ac77] pb-2">
-          <h3 id="city-council-heading" className="city-sign-title font-black">{finished === "propose" ? "국가 선포" : finished === "dissolve" ? "국가 해체" : heading}</h3>
-          <button type="button" className="joseon-button" disabled={busy} onClick={() => panel.current?.close()}>닫기</button>
+        <header className="gx-title">
+          <DashboardIcon kind="king" size={44} />
+          <h3 id="city-council-heading">{finished === "propose" ? "국가 선포" : finished === "dissolve" ? "국가 해체" : heading}</h3>
+          {!isKing && castleKey && !finished ? <HelpTip>이 동네의 플레이어에게 알려 모두 동의하면 나라를 세웁니다. 한 명이라도 반대하면 부결됩니다. 24시간이 지나면 동의한 사람만 참여합니다. 선포한 사람이 국왕, 동의한 사람이 제후가 되고, 답하지 않은 사람은 가입하지 않습니다.</HelpTip> : null}
+          <CloseButton disabled={busy} onClick={() => panel.current?.close()} />
         </header>
         {!finished && <>
           {!council.snapshot && !council.loadError && <p role="status">국가 소식을 불러오는 중…</p>}
           {council.snapshot && !castleKey && !nation && !declarations?.length && <p>아직 국가 선포 소식이 없습니다.</p>}
-          {nation && <p className="mb-2 font-bold">{nation.name} · {council.title}</p>}
+          {nation && <p className="mb-2 text-lg">{nation.name} · {council.title}</p>}
           {isKing && <>
-            <p className="text-sm">국가를 해체하면 모든 구성원의 소속이 해제되고 지도에서 영토 표시가 사라집니다.</p>
-            <button type="button" className={`${command} mt-2`} disabled={busy}
-              onClick={() => void submit({ action: "dissolve", nationId: nation.id })}>국가 해체</button>
+            <p className="text-base">모두의 소속이 풀리고 지도에서 영토가 사라집니다.</p>
+            <GameButton tone="red" className="mt-2 w-full" disabled={busy}
+              onClick={() => void submit({ action: "dissolve", nationId: nation.id })}>해체하기</GameButton>
           </>}
           {council.loadError && <p role="status">소식을 불러오지 못했습니다. <button className="underline" onClick={() => void council.refresh()}>다시 불러오기</button></p>}
           {council.snapshot && !isKing && castleKey && <form className="grid gap-2" onSubmit={e => {
             e.preventDefault();
             void submit({ action: "propose", castleKey, name: name.trim() });
           }}>
-            <label htmlFor="city-proclamation-name" className="text-sm font-bold">국호</label>
+            <label htmlFor="city-proclamation-name" className="sr-only">국호</label>
             <input id="city-proclamation-name" autoFocus required minLength={2} maxLength={30}
-              className="w-full rounded-md border border-[#aa9062] bg-[#fffaf0] px-3 py-2"
-              value={name} onChange={e => setName(e.target.value)} placeholder="국호 (2~30자)" />
-            <p className="text-xs leading-5">이 동에 성이 있거나 마지막 게임 위치가 이 동인 플레이어에게 알립니다. 전원 동의 시 즉시 건국하며, 한 명이라도 반대하면 부결됩니다. 24시간이 지나면 동의한 사람만 참여합니다. 선포자는 국왕, 동의자는 제후가 되며 미응답자는 가입하지 않습니다.</p>
-            <button type="submit" className={command} disabled={busy || name.trim().length < 2}>선포하기</button>
+              className="min-h-12 w-full rounded-2xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base"
+              value={name} onChange={e => setName(e.target.value)} placeholder="나라 이름 (2자 이상)" />
+            <p className="flex items-center gap-2 text-base">이웃 모두가 동의하면 건국! <HelpTip>이 동네에 성이 있거나 머무는 사람에게 묻습니다. 한 명이라도 반대하면 무산됩니다. 24시간이 지나면 동의한 사람만 함께합니다. 선포자는 국왕, 동의자는 제후가 됩니다.</HelpTip></p>
+            <GameButton type="submit" size="lg" shine disabled={busy || name.trim().length < 2}>선포하기</GameButton>
           </form>}
           {isKing && !!declarations?.length && <h4 className="mt-3 font-bold">다른 국가의 선포 알림</h4>}
           {declarations?.map(p => (
-            <article key={p.id} className="mt-2 rounded-lg border border-[#aa9062] bg-[#fffaf0] px-3 py-2 text-sm">
+            <article key={p.id} className="gx-card mt-2 px-3 py-2 text-base">
               <div className="flex items-start justify-between gap-2"><strong className="break-all">{p.name}</strong><span className="shrink-0">{p.status === "pending" ? "동의 대기" : p.status === "approved" ? "건국 성립" : "부결"}</span></div>
-              <p>{p.castleName} · 선포자 {p.proposer}</p>
+              <p className="text-sm text-[#7a5a34]">{p.castleName} · {p.proposer}</p>
               {p.status === "approved" && p.consent === null && <p>응답 기한 만료 · 미가입</p>}
-              {p.status === "pending" && <p>응답 기한 {new Date(p.deadline).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>}
-              {p.status === "pending" && <p className="mt-1">동의 {p.agreed} / {p.total}명{p.consent === true ? " · 내 동의 완료" : ""}</p>}
+              {p.status === "pending" && <p className="text-sm text-[#7a5a34]">{new Date(p.deadline).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}까지</p>}
+              {p.status === "pending" && <GameBar value={p.total ? p.agreed / p.total * 100 : 0} label="동의한 사람" className="mt-1">동의 {p.agreed}/{p.total}{p.consent === true ? " ✓" : ""}</GameBar>}
               {p.status === "pending" && p.consent === null && <div className="mt-2 flex gap-2">
-                <button className={command} disabled={busy} onClick={() => void submit({ action: "vote", id: p.id, consent: true })}>동의</button>
-                <button className="rounded-lg border border-[#90784e] px-3 font-bold" disabled={busy} onClick={() => void submit({ action: "vote", id: p.id, consent: false })}>반대</button>
+                <GameButton className="flex-1" disabled={busy} onClick={() => void submit({ action: "vote", id: p.id, consent: true })}>동의</GameButton>
+                <GameButton className="flex-1" tone="red" disabled={busy} onClick={() => void submit({ action: "vote", id: p.id, consent: false })}>반대</GameButton>
               </div>}
             </article>
           ))}
         </>}
-        {feedback && <p role="status" className="mt-2 text-sm font-bold">{feedback}</p>}
+        {feedback && <p role="status" className="mt-2 text-center text-base">{feedback}</p>}
       </dialog>}
     </div>
   );

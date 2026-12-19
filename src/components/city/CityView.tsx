@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
+import { BookOpen, Castle, Check, Clock, FastForward, Footprints, Hammer, Heart, Lock, Pickaxe, ShieldHalf, Swords, Undo2, Users, Wheat, Wrench, type LucideIcon } from "lucide-react";
 
 import {
   BUILDINGS,
@@ -21,7 +22,6 @@ import {
   RESOURCE_KINDS,
   RESOURCE_LABEL,
   TECHS,
-  TECH_BY_KEY,
   TROOP_COST,
   TROOP_KINDS,
   TROOP_LABEL,
@@ -54,7 +54,8 @@ import {
 
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { UNIT_TRAINING_DURATION_MS } from "@/lib/units";
-import { BuildingIcon, ResourceIcon } from "@/components/city/CityIcons";
+import { BuildingIcon, ResourceIcon, TroopIcon, UnitImage } from "@/components/city/CityIcons";
+import { CloseButton, GameBar, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
 import { coverMap, mapPollingActive, pollActiveMap } from "@/lib/map-polling";
 import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, lastCityView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
 import type { CityPatrolMember, CitySceneLot } from "@/components/city/CityScene3D";
@@ -66,7 +67,7 @@ import "@/components/city/city-interface.css";
 // three.js는 성 화면을 열 때만 불러온다
 const CityScene3D = dynamic(() => import("@/components/city/CityScene3D"), {
   ssr: false,
-  loading: () => <p className="absolute inset-0 grid place-items-center text-sm font-bold text-[#f3e8ce]">성 안 풍경을 그리는 중…</p>,
+  loading: () => <p className="absolute inset-0 grid place-items-center text-lg text-[#fff1d0]">성문을 여는 중…</p>,
 });
 
 const CITY_TABS = [
@@ -77,10 +78,8 @@ const CITY_TABS = [
 ] as const satisfies ReadonlyArray<readonly [CityDistrict, string]>;
 
 const DISTRICT_NAMES = { research: "학당", troops: "병영", workers: "일꾼 막사" } as const;
-const PANEL_CLASS = "pointer-events-auto absolute inset-x-2 bottom-2 max-h-[49%] overflow-y-auto overscroll-contain px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-[#32291d] [scrollbar-width:thin] md:inset-x-auto md:top-3 md:right-3 md:bottom-3 md:w-[min(33rem,42vw)] md:max-h-none md:px-4 md:py-4";
-const ACTION_CLASS = "min-h-10 shrink-0 px-3 text-xs font-bold text-[#fff3d7]";
-const ROW_CLASS = "px-3 py-2.5";
-const META_CLASS = "text-xs font-semibold leading-relaxed text-[#6b5438]";
+const PANEL_CLASS = "city-sheet pointer-events-auto absolute inset-x-2 bottom-0 max-h-[66%] overflow-y-auto overscroll-contain p-3 md:inset-x-auto md:top-3 md:right-3 md:w-[min(30rem,44vw)] md:max-h-none";
+const TECH_ICON: Readonly<Record<TechKey, LucideIcon>> = { husbandry: Wheat, gathering: Pickaxe, marching: Footprints, drill: Swords, armor: ShieldHalf };
 
 export type CityOffice = "keep" | "storehouse" | "gyeongdang" | "wall";
 
@@ -113,7 +112,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
   const [tab, setTab] = useState<CityDistrict>("buildings");
   const [selected, setSelected] = useState<CityLotKey | null>(initialOffice ?? null);
   const [busy, setBusy] = useState(false);
-  const [testPanelOpen, setTestPanelOpen] = useState(true);
+  const [testPanelOpen, setTestPanelOpen] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [, setTick] = useState(0);
@@ -233,14 +232,15 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
   };
   const affordable = (cost: Cost): boolean => RESOURCE_KINDS.every((k) => (cost[k] ?? 0) <= liveRes(k) + 1e-6);
 
-  const costLine = (cost: Cost): ReactElement => (
-    <span className="flex flex-wrap gap-x-2 gap-y-0.5">
+  const costLine = (cost: Cost, ms?: number): ReactElement => (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-base tabular-nums">
       {RESOURCE_KINDS.filter((k) => (cost[k] ?? 0) > 0).map((k) => (
-        <span key={k} className={`inline-flex items-center gap-0.5 font-bold tabular-nums ${(cost[k] ?? 0) > liveRes(k) ? "text-red-600" : "text-slate-700"}`}>
-          <ResourceIcon kind={k} size={13} />
+        <span key={k} className={`inline-flex items-center ${(cost[k] ?? 0) > liveRes(k) ? "gx-lack" : ""}`}>
+          <ResourceIcon kind={k} size={28} /><span className="sr-only">{RESOURCE_LABEL[k]} </span>
           {fmtNum(cost[k] ?? 0)}
         </span>
       ))}
+      {ms !== undefined ? <span className="inline-flex items-center gap-0.5 text-sm text-[#7a5a34]"><Clock aria-label="걸리는 시간" size={18} />{fmtRemain(ms)}</span> : null}
     </span>
   );
 
@@ -282,8 +282,9 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
       progress: recruiting ? progress(recruitEndsAt - UNIT_TRAINING_DURATION_MS, recruitEndsAt) : 0,
       remain: recruiting ? fmtRemain(recruitEndsAt - now) : null });
   }
+  const shortcuts = [["keep", "본관"], ["gyeongdang", "경당"], ["storehouse", "창고"], ["wall", "성벽"]] as const;
   return createPortal(
-    <div data-city-interface className="fixed inset-0 z-[3800] isolate flex flex-col overflow-hidden text-[#2b2118]" role="dialog" aria-label="영주성">
+    <div data-city-interface className="fixed inset-0 z-[3800] isolate flex flex-col overflow-hidden text-[#43290f]" role="dialog" aria-label="영주성">
       {s ? (
         <CityScene3D
           lots={sceneLots}
@@ -294,100 +295,78 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
           onSelect={selectBuilding}
         />
       ) : null}
-      <header data-city-surface="gatehouse" className="relative z-10 mx-1.5 mt-[max(0.25rem,env(safe-area-inset-top))] grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 pt-[21px] pb-3 text-[#fff0cc] sm:mx-3 md:grid-cols-[minmax(0,1fr)_minmax(19rem,32rem)_auto] md:px-5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center border border-[#d2b781]/65 bg-[#163b35] md:size-11">
-            <span className="city-gate-emblem" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="city-sign-title truncate text-lg leading-tight md:text-2xl">{view?.home?.name ?? "영주성"}</h2>
-            <p className="text-[10px] leading-4 font-medium text-[#e0d4b7] md:text-xs">본관 Lv.{s?.buildings.keep ?? 1} · 창고 한도 {fmtNum(cap)}</p>
-          </div>
+      <header data-city-blocker className="gx-panel-dark relative z-10 mx-2 mt-[max(0.4rem,env(safe-area-inset-top))] shrink-0 px-2 pt-1.5 pb-2 sm:mx-auto sm:w-[36rem]">
+        <div className="flex items-center gap-2">
+          <BuildingIcon kind="keep" level={s?.buildings.keep} size={56} className="-my-1.5" />
+          <h2 className="min-w-0 flex-1 truncate text-xl">{view?.home?.name ?? "영주성"}</h2>
+          <LevelBadge level={s?.buildings.keep ?? 1} />
+          <CloseButton onClick={onClose} label="지도로 돌아가기" className="ml-0" />
         </div>
-        <button type="button" onClick={onClose} data-city-surface="woodTag" className="min-h-11 justify-self-end px-3 text-xs font-semibold text-[#fff2d6] md:col-start-3 md:row-start-1">
-          <span aria-hidden="true">← </span>지도로
-        </button>
-        <dl aria-label="성 자원" data-city-surface="ledger" className="col-span-2 grid grid-cols-4 divide-x divide-[#91734c]/35 px-1 py-1 text-[#372b1d] md:col-span-1 md:col-start-2 md:row-start-1">
-          {RESOURCE_KINDS.map((k) => (
-            <div key={k} className="min-w-0 px-1.5 md:px-3">
-              <dt className="flex items-center gap-1 text-[10px] leading-3 font-semibold text-[#58412c]">
-                <ResourceIcon kind={k} size={12} />{RESOURCE_LABEL[k]}
-              </dt>
-              <dd className="flex flex-wrap items-baseline gap-x-1.5">
-                <strong className="text-sm leading-4 tabular-nums">{fmtNum(liveRes(k))}</strong>
-                <span className="text-[10px] leading-3 whitespace-nowrap tabular-nums text-[#405745]">+{fmtNum(rates?.[k] ?? 0)}/시간</span>
-              </dd>
-            </div>
-          ))}
+        <dl aria-label="성 자원" className="mt-1.5 grid grid-cols-4 gap-1">
+          {RESOURCE_KINDS.map((k) => {
+            const full = k !== "gold" && liveRes(k) >= cap;
+            return (
+              <div key={k} className="min-w-0 text-center" title={k === "gold" ? RESOURCE_LABEL[k] : `${RESOURCE_LABEL[k]} · 창고 한도 ${fmtNum(cap)}`}>
+                <dt className="sr-only">{RESOURCE_LABEL[k]}</dt>
+                <dd>
+                  <strong className={`gx-pill w-full font-normal ${full ? "text-[#ff9d86]" : ""}`}>
+                    <ResourceIcon kind={k} size={32} /><span className="flex-1">{fmtNum(liveRes(k))}</span>
+                  </strong>
+                  <span className="text-[13px] leading-none text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
+                </dd>
+              </div>
+            );
+          })}
         </dl>
       </header>
 
-      <nav aria-label="성 내부" className="relative z-10 mx-3 flex shrink-0 gap-1 overflow-x-auto sm:mx-5 md:w-fit md:gap-1.5">
-        {CITY_TABS.map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={tab === key && (key !== "buildings" || !selected)}
-            onClick={() => {
-              setTab(key);
-              setSelected(null);
-            }}
-            data-city-surface={tab === key && (key !== "buildings" || !selected) ? "sealTag" : "woodTag"}
-            className="city-sign-title flex min-h-11 min-w-fit flex-1 items-center justify-center gap-1.5 px-2 pt-1 text-sm text-[#fff0cd] md:min-w-24 md:px-4"
-          >
-            <span aria-hidden="true" className={`size-1.5 rotate-45 border border-[#dbc394] ${tab === key ? "bg-[#f6d798]" : ""}`} />
-            {label}
-          </button>
-        ))}
-        {([["keep", "본관"], ["gyeongdang", "경당"], ["storehouse", "창고"], ["wall", "성벽"]] as const).map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={tab === "buildings" && selected === key}
-            onClick={() => selectBuilding(key)}
-            data-city-surface={tab === "buildings" && selected === key ? "sealTag" : "woodTag"}
-            className="city-sign-title min-h-11 shrink-0 px-3 text-sm text-[#fff0cd]">{label}</button>
-        ))}
-      </nav>
-
       <main className="pointer-events-none relative min-h-0 flex-1">
         {!view || !s ? (
-          <div className="pt-10 text-center text-sm font-bold text-[#f3e8ce]">
-            <p role="status">{loadError ?? "성 안을 불러오는 중…"}</p>
-            {loadError ? (
-              <button type="button" data-city-surface="button" className="pointer-events-auto mt-3 min-h-10 px-4" onClick={() => void reload()}>
-                다시 불러오기
-              </button>
-            ) : null}
+          <div className="grid h-full place-content-center justify-items-center gap-3 text-lg text-[#fff1d0]">
+            <UnitImage kind="builder" size={110} className="gx-bob" />
+            <p role="status">{loadError ?? "성문을 여는 중…"}</p>
+            {loadError ? <GameButton className="pointer-events-auto" onClick={() => void reload()}>다시 시도</GameButton> : null}
           </div>
         ) : (
           <>
-            <div aria-live="polite" className="absolute top-3 left-2 flex w-[min(25rem,calc(100%_-_1rem))] flex-col gap-1.5 md:left-3">
+            <div aria-live="polite" className="absolute top-2 left-2 flex w-[min(21rem,calc(100%_-_1rem))] flex-col gap-2">
               {activeSiege ? (
-                <div data-city-surface="warning" className="px-3 py-2 text-orange-50">
-                  <p className="text-xs font-bold">
-                    {activeSiege.by}님의 공성 공격 · {now - activeSiege.at < 60_000 ? "방금 전" : `${Math.floor((now - activeSiege.at) / 60_000)}분 전`}
+                <div className="gx-panel-dark gx-alert flex items-center gap-2 px-3 py-2">
+                  <Swords aria-hidden="true" size={30} className="shrink-0 text-[#ff8f73]" />
+                  <p className="min-w-0 text-base">
+                    {activeSiege.by}님의 공격!
+                    {activeSiege.defended !== null ? <span className={`block text-sm ${activeSiege.defended ? "text-[#c8ee93]" : "text-[#ff9d86]"}`}>{activeSiege.defended ? "막아냈습니다" : "전투에서 졌습니다"}</span> : null}
                   </p>
-                  {activeSiege.defended !== null ? (
-                    <p className="mt-0.5 text-[11px]">
-                      {activeSiege.defended ? "수비대가 공격을 막아냈습니다." : "공격군이 이번 전투에서 승리했습니다."}
-                    </p>
-                  ) : null}
                 </div>
               ) : null}
               {tab === "buildings" && s.build ? (
-                <div data-city-surface="frame" className="px-3 py-2 text-[#f3e8ce]">
-                  <p className="text-xs font-bold">
-                    공사 중 · {buildJobLabel(s.build)} · {fmtRemain(s.build.endsAt - now)}
-                  </p>
-                  <CityProgress value={progress(s.build.startedAt, s.build.endsAt)} label="공사 진행률" />
+                <div className="gx-panel-dark flex items-center gap-2 py-1.5 pr-3 pl-1.5">
+                  <UnitImage kind="builder" size={46} className="gx-bob" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm">{buildJobLabel(s.build)}</p>
+                    <GameBar value={progress(s.build.startedAt, s.build.endsAt)} label="공사 진행률" tone="gold" busy>{fmtRemain(s.build.endsAt - now)}</GameBar>
+                  </div>
                 </div>
               ) : null}
             </div>
+            {tab === "buildings" && !selected ? (
+              <nav aria-label="주요 건물" data-city-blocker className="pointer-events-auto absolute right-2 bottom-2 grid gap-2.5">
+                {shortcuts.map(([key, label]) => (
+                  <button key={key} type="button" aria-label={label} onClick={() => selectBuilding(key)} className="relative grid justify-items-center active:scale-90">
+                    <span className="gx-round"><BuildingIcon kind={key} level={key === "gyeongdang" ? 1 : s.buildings[key]} size={50} /></span>
+                    <span aria-hidden="true" className="gx-round-label">{label}</span>
+                  </button>
+                ))}
+              </nav>
+            ) : null}
             {tab === "buildings" && selected === "gyeongdang" && (
-              <section aria-label="경당" data-city-surface="sheet" data-city-scroll className={PANEL_CLASS}>
-                <header className="flex items-center justify-between">
-                  <h2 className="font-serif text-xl font-black">경당</h2>
-                  <button type="button" onClick={() => setSelected(null)} data-city-surface="row" className="min-h-10 px-3 text-xs font-bold">닫기</button>
+              <section aria-label="경당" data-city-surface="sheet" data-city-blocker data-city-scroll className={PANEL_CLASS}>
+                <header className="gx-title">
+                  <span className="gx-slot size-[4.5rem]"><BuildingIcon kind="gyeongdang" size={68} /></span>
+                  <h2>경당</h2>
+                  <HelpTip>부대를 지휘할 부하를 기르는 곳입니다.</HelpTip>
+                  <CloseButton onClick={() => setSelected(null)} />
                 </header>
-                <p className={META_CLASS}>글과 활쏘기를 익힌 부하에게 부대의 지휘를 맡깁니다.</p>
                 {offices.gyeongdang}
               </section>
             )}
@@ -418,100 +397,86 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
               />
             ) : null}
             {tab !== "buildings" ? (
-              <section key={tab} aria-label={DISTRICT_NAMES[tab]} data-city-surface="sheet" data-city-scroll className={PANEL_CLASS}>
-                <h2 className="mb-3 border-b border-[#aa8b5e] pb-2 font-serif text-xl font-black tracking-tight">{DISTRICT_NAMES[tab]}</h2>
+              <section key={tab} aria-label={DISTRICT_NAMES[tab]} data-city-surface="sheet" data-city-blocker data-city-scroll className={PANEL_CLASS}>
+                <header className="gx-title">
+                  <h2>{DISTRICT_NAMES[tab]}</h2>
+                  {tab === "research" ? <LevelBadge level={s.buildings.academy} /> : null}
+                  {tab === "workers" ? <span className="gx-pill"><UnitImage kind="farmer" size={34} />{s.gathers.length}/{gatherParties(s.buildings.camp)}</span> : null}
+                  <HelpTip>
+                    {tab === "research" ? "한 번에 하나씩 연구합니다. 기술은 학당 레벨까지 올릴 수 있습니다." :
+                      tab === "troops" ? `영주는 레벨마다 ${LORD_TROOPS_PER_LEVEL}명을 거느립니다. 전투에서 입은 피해만큼 병력을 잃습니다.` :
+                      `지도에서 자원지를 눌러 일꾼을 보냅니다. 성에서 4km 안, 길이 이어진 곳만 갈 수 있습니다. 한 번에 ${fmtNum(gatherLoad(s.buildings.camp))}까지 나릅니다.`}
+                  </HelpTip>
+                  <CloseButton onClick={() => setTab("buildings")} />
+                </header>
                 {tab === "research" ? (
-                    <div className="flex flex-col gap-2">
-                      <p className={META_CLASS}>
-                        학당 Lv.{s.buildings.academy} · 기술은 학당 레벨까지 올릴 수 있으며 한 번에 하나씩 연구합니다.
-                      </p>
-                      {s.research ? (
-                        <div data-city-surface="row" className={ROW_CLASS}>
-                          <p className="text-xs font-black">
-                            연구 중: {TECH_BY_KEY[s.research.key].name} → Lv.{s.research.toLevel} · {fmtRemain(s.research.endsAt - now)}
-                          </p>
-                          <CityProgress value={progress(s.research.startedAt, s.research.endsAt)} label="연구 진행률" />
+                  <div className="gx-stagger grid gap-2">
+                    {TECHS.map((t) => {
+                      const lv = s.tech[t.key];
+                      const maxed = lv >= MAX_TECH_LEVEL;
+                      const cost = researchCost(t.key, lv);
+                      const blocked = lv + 1 > s.buildings.academy;
+                      const job = s.research?.key === t.key ? s.research : null;
+                      const Icon = TECH_ICON[t.key];
+                      return (
+                        <div key={t.key} className="gx-card flex items-center gap-3 p-2">
+                          <span className="gx-slot relative size-16 text-[#8a5a1c]">
+                            <Icon aria-hidden="true" size={38} strokeWidth={2.2} />
+                            <LevelBadge level={lv} className="absolute -right-2 -bottom-2" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-base" title={t.desc}>{t.name}</p>
+                            <p className="text-sm text-[#7a5a34]">
+                              {t.desc} {lv * t.perLevel}%{maxed ? "" : <span className="gx-up"> ➜ {(lv + 1) * t.perLevel}%</span>}
+                            </p>
+                            {job ? (
+                              <GameBar value={progress(job.startedAt, job.endsAt)} label="연구 진행률" tone="blue" busy className="mt-1">{fmtRemain(job.endsAt - now)}</GameBar>
+                            ) : maxed ? null : costLine(cost, researchMs(t.key, lv))}
+                          </div>
+                          {job ? null : maxed ? <span className="gx-pill px-2.5">최고</span> : (
+                            <GameButton size="sm" disabled={busy || !!s.research || blocked || !affordable(cost)}
+                              onClick={() => void act({ type: "research", tech: t.key as TechKey })}
+                              aria-label={blocked ? `${t.name}: 학당 레벨 ${lv + 1} 필요` : `${t.name} 연구`}>
+                              {blocked ? <><Lock aria-hidden="true" size={18} />{lv + 1}</> : <><BookOpen aria-hidden="true" size={20} />연구</>}
+                            </GameButton>
+                          )}
                         </div>
-                      ) : null}
-                      {TECHS.map((t) => {
-                        const lv = s.tech[t.key];
-                        const maxed = lv >= MAX_TECH_LEVEL;
-                        const cost = researchCost(t.key, lv);
-                        const blocked = lv + 1 > s.buildings.academy;
-                        return (
-                          <div key={t.key} data-city-surface="row" className={ROW_CLASS}>
-                            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-                              <p className="text-sm font-black">
-                                {t.name} <span className="text-xs text-[#7a5a1e]">Lv.{lv}/{MAX_TECH_LEVEL}</span>
-                              </p>
-                              <p className="text-xs font-bold text-[#354b3c]">
-                                {t.desc} +{lv * t.perLevel}%{maxed ? "" : ` → +${(lv + 1) * t.perLevel}%`}
-                              </p>
-                            </div>
-                            {maxed ? (
-                              <p className="mt-1 text-xs font-bold text-slate-500">최고 레벨</p>
-                            ) : (
-                              <div className="mt-1 flex items-center justify-between gap-2">
-                                <div className="text-xs">
-                                  {costLine(cost)}
-                                  <span className="text-[11px] text-slate-500">{fmtRemain(researchMs(t.key, lv))}</span>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={busy || !!s.research || blocked || !affordable(cost)}
-                                  onClick={() => void act({ type: "research", tech: t.key as TechKey })}
-                                  data-city-surface="action" className={ACTION_CLASS}
-                                >
-                                  {blocked ? `학당 Lv.${lv + 1} 필요` : "연구"}
-                                </button>
-                              </div>
+                      );
+                    })}
+                  </div>
+                ) : tab === "troops" ? (
+                  <TroopsTab view={view} busy={busy} onAssign={(id, troops) => act({ type: "assign", commanderId: id, troops })} />
+                ) : s.gathers.length === 0 ? (
+                  <div className="grid justify-items-center gap-1 py-3 text-base text-[#7a5a34]">
+                    <UnitImage kind="farmer" size={92} className="gx-bob" />모두 성에서 쉬는 중
+                  </div>
+                ) : (
+                  <div className="gx-stagger grid gap-2">
+                    {s.gathers.map((g) => {
+                      const ph = gatherPhase(g, now);
+                      const label = WORKER_PHASE_LABEL[ph.phase];
+                      const until = ph.phase === "going" ? g.arriveAt : ph.phase === "gathering" ? g.doneAt : g.returnAt;
+                      return (
+                        <div key={g.id} className="gx-card flex items-center gap-3 p-2">
+                          <span className="gx-slot size-14"><UnitImage kind={g.kind === "wood" ? "woodcutter" : g.kind === "stone" ? "stonemason" : "farmer"} size={52} /></span>
+                          <div className="min-w-0 flex-1">
+                            <p className="flex items-center gap-1 text-base">
+                              {g.order && !g.amount ? "일꾼 부대" : <><ResourceIcon kind={g.kind} size={30} /><span className="sr-only">{RESOURCE_LABEL[g.kind]}</span>{fmtNum(g.amount)}</>}
+                              <span className="ml-auto text-sm text-[#7a5a34]">{label}</span>
+                            </p>
+                            {ph.phase !== "waiting" && (
+                              <GameBar value={progress(g.startedAt, g.order && ph.phase === "going" ? g.arriveAt : g.returnAt)} label="일꾼 일정 진행률" busy>{fmtRemain(until - now)}</GameBar>
                             )}
                           </div>
-                        );
-                      })}
-                    </div>
-                  ) : tab === "troops" ? (
-                    <TroopsTab view={view} busy={busy} onAssign={(id, troops) => act({ type: "assign", commanderId: id, troops })} />
-                  ) : (
-                    <div className="flex flex-col gap-1.5">
-                      <p className={META_CLASS}>
-                        일꾼 부대 {s.gathers.length}/{gatherParties(s.buildings.camp)} · 1회 운반 {fmtNum(gatherLoad(s.buildings.camp))}
-                        <br />
-                        지도에서 자원지(금·석재·나무·철광석)를 눌러 일꾼을 보내세요. 일꾼은 길로만 다니며, 영주성에서 4km 안만 갈 수 있습니다.
-                      </p>
-                      {s.gathers.length === 0 ? (
-                        <p data-city-surface="row" className="px-3 py-5 text-sm font-bold">나가 있는 일꾼이 없습니다.</p>
-                      ) : (
-                        s.gathers.map((g) => {
-                          const ph = gatherPhase(g, now);
-                          const label = WORKER_PHASE_LABEL[ph.phase];
-                          const until = ph.phase === "going" ? g.arriveAt : ph.phase === "gathering" ? g.doneAt : g.returnAt;
-                          return (
-                            <div key={g.id} data-city-surface="row" className={ROW_CLASS}>
-                              <div className="flex items-center justify-between">
-                                <p className="flex items-center gap-1 text-sm font-black">
-                                  {g.order && !g.amount ? "일꾼 부대" : <><ResourceIcon kind={g.kind} /> {RESOURCE_LABEL[g.kind]} {fmtNum(g.amount)}</>}
-                                </p>
-                                <p className="text-xs font-bold text-[#354b3c]">
-                                  {label}{ph.phase !== "waiting" && ` · ${fmtRemain(until - now)}`}
-                                </p>
-                              </div>
-                              {ph.phase !== "waiting" && <CityProgress value={progress(g.startedAt, g.order && ph.phase === "going" ? g.arriveAt : g.returnAt)} label="일꾼 일정 진행률" />}
-                              {ph.phase !== "returning" ? (
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void act({ type: "recall", gatherId: g.id })}
-                                  data-city-surface="action" className={`mt-2 ${ACTION_CLASS}`}
-                                >
-                                  불러들이기
-                                </button>
-                              ) : null}
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
+                          {ph.phase !== "returning" ? (
+                            <GameButton size="sm" tone="paper" disabled={busy} onClick={() => void act({ type: "recall", gatherId: g.id })}>
+                              <Undo2 aria-hidden="true" size={20} />귀환
+                            </GameButton>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </section>
             ) : null}
@@ -519,36 +484,46 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
         )}
       </main>
 
+      <nav aria-label="성 내부" data-city-blocker className="gx-dock relative z-10 mx-2 mt-5 mb-[max(0.5rem,env(safe-area-inset-bottom))] shrink-0 sm:mx-auto sm:w-[30rem]">
+        {CITY_TABS.map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={tab === key}
+            onClick={() => {
+              setTab(key);
+              setSelected(null);
+            }}>
+            {key === "buildings" ? <BuildingIcon kind="keep" level={s?.buildings.keep} size={60} /> :
+              <UnitImage kind={key === "research" ? "scholar" : key === "troops" ? "soldier" : "farmer"} size={60} />}
+            {label}
+          </button>
+        ))}
+      </nav>
+
       {view?.home && (
-        <aside aria-label="성내 테스트 도구" data-city-surface="sheet"
-          className="relative z-10 mr-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] w-[min(20rem,calc(100%_-_1rem))] shrink-0 self-end px-3 py-2 text-[#392b1c] md:mr-3">
-          <div className="flex items-center justify-between gap-2">
-            <button type="button" aria-expanded={testPanelOpen} aria-controls="city-test-jobs"
-              onClick={() => setTestPanelOpen((open) => !open)} className="min-h-9 font-bold">
-              테스트 작업 <span className="text-xs tabular-nums">{testRows.length}건 {testPanelOpen ? "▾" : "▸"}</span>
-            </button>
-            <button type="button" data-city-surface="action" disabled={busy} onClick={() => void testAction({ type: "grantResources" })}
-              className={ACTION_CLASS}>모든 자원 +1,000</button>
-          </div>
-          {testPanelOpen && (
-            <div id="city-test-jobs" data-city-scroll className="mt-1 max-h-[22dvh] overflow-y-auto overscroll-contain border-t border-[#af9469]">
-              {testRows.length ? <ul className="divide-y divide-[#c8b58c]">
+        <aside aria-label="성내 테스트 도구" className="absolute bottom-[calc(env(safe-area-inset-bottom)+6.6rem)] left-2 z-10">
+          {testPanelOpen ? (
+            <div id="city-test-jobs" data-city-blocker className="gx-panel w-[min(21rem,calc(100vw_-_1rem))] p-3">
+              <div className="gx-title"><h3>테스트 작업</h3><CloseButton onClick={() => setTestPanelOpen(false)} /></div>
+              <GameButton tone="gold" size="sm" className="w-full" disabled={busy} onClick={() => void testAction({ type: "grantResources" })}>모든 자원 +1,000</GameButton>
+              {testRows.length ? <ul className="mt-2 grid max-h-[30dvh] gap-1.5 overflow-y-auto overscroll-contain">
                 {testRows.map((row) => (
-                  <li key={row.id} className="flex items-center justify-between gap-2 py-1">
-                    <div className="min-w-0 text-xs"><p className="font-bold">{row.label}</p>
-                      <p className="tabular-nums text-[#634f37]">{fmtRemain(row.endsAt - now)} 남음</p></div>
-                    <button type="button" data-city-surface="row" disabled={busy} aria-label={`${row.label} 즉시 완료`}
-                      onClick={() => void testAction(row.action)} className="min-h-9 shrink-0 px-2 text-xs font-bold">즉시 완료</button>
+                  <li key={row.id} className="gx-card flex items-center justify-between gap-2 px-2.5 py-1">
+                    <div className="min-w-0 text-sm"><p className="truncate">{row.label}</p><p className="text-[#7a5a34]">{fmtRemain(row.endsAt - now)}</p></div>
+                    <GameButton size="sm" tone="blue" disabled={busy} aria-label={`${row.label} 즉시 완료`} onClick={() => void testAction(row.action)}><FastForward aria-hidden="true" size={22} /></GameButton>
                   </li>
                 ))}
-              </ul> : <p className="py-2 text-xs text-[#634f37]">진행 중인 작업이 없습니다.</p>}
+              </ul> : null}
             </div>
-          )}
+          ) : !selected && tab === "buildings" ? (
+            <button type="button" aria-label={`테스트 작업 ${testRows.length}건`} aria-expanded={false} onClick={() => setTestPanelOpen(true)} className="gx-round">
+              <Wrench aria-hidden="true" size={26} />
+              {testRows.length ? <span className="absolute -top-1 -right-1 grid size-6 place-items-center rounded-full bg-[#dc4632] text-sm">{testRows.length}</span> : null}
+            </button>
+          ) : null}
         </aside>
       )}
       {notice || toast ? (
-        <div role="status" data-city-surface="frame" className="pointer-events-none absolute top-1/3 left-1/2 z-20 w-max max-w-[calc(100%_-_2rem)] -translate-x-1/2 px-4 py-3 text-center text-sm font-bold text-[#fff4d8]">
-          {notice || toast}
+        <div className="pointer-events-none absolute inset-x-4 top-1/3 z-20 grid place-items-center">
+          <div role="status" className="gx-toast">{notice || toast}</div>
         </div>
       ) : null}
     </div>,
@@ -556,13 +531,8 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
   );
 }
 
-function CityProgress({ value, label }: { value: number; label: string }): ReactElement {
-  return (
-    <div role="progressbar" aria-label={label} aria-valuenow={Math.round(value)} data-city-surface="track" className="relative mt-2 h-2">
-      <div data-city-surface="fill" className="absolute inset-y-0 left-0" style={{ width: `${value}%` }} />
-    </div>
-  );
-}
+/** 건물 효과 한 줄: 이름과 값 */
+type Effect = readonly [label: string, value: string];
 
 function BuildingSheet({
   services,
@@ -588,7 +558,7 @@ function BuildingSheet({
   now: number;
   busy: boolean;
   affordable: (c: Cost) => boolean;
-  costLine: (c: Cost) => ReactElement;
+  costLine: (c: Cost, ms?: number) => ReactElement;
   progress: (a: number, b: number) => number;
   onClose: () => void;
   onUpgrade: () => void;
@@ -606,141 +576,138 @@ function BuildingSheet({
   const cost = upgradeCost(k, lv);
   const keepBlock = k !== "keep" && lv + 1 > s.buildings.keep;
   const [count, setCount] = useState(10);
-  const effect = (level: number): string => {
+  const effects = (level: number): Effect[] => {
     const at = { ...s, buildings: { ...s.buildings, [k]: level } };
-    if (k === "forge") return `철광석 ${fmtNum(productionPerHour(at).iron)}/시간 · 병력 공격 +${level * FORGE_ATK_PCT}%`;
-    if (def.produces) return `${RESOURCE_LABEL[def.produces]} ${fmtNum(productionPerHour(at)[def.produces])}/시간`;
-    if (k === "storehouse") return `석재·나무·철광석 각 ${fmtNum(storageCap(level))}까지`;
-    if (k === "camp") return `일꾼 부대 ${gatherParties(level)} · 운반 ${fmtNum(gatherLoad(level))}`;
-    if (k === "keep") return `일반 지휘관 병력 상한 +${Math.max(0, level - 1) * 30} · 병력 체력 +${Math.max(0, level - 1) * KEEP_HP_PCT}% (건물 최대 Lv.${level})`;
+    if (def.produces) {
+      const made: Effect = [`시간당 ${RESOURCE_LABEL[def.produces]}`, `+${fmtNum(productionPerHour(at)[def.produces])}`];
+      return k === "forge" ? [made, ["병력 공격", `+${level * FORGE_ATK_PCT}%`]] : [made];
+    }
+    if (k === "storehouse") return [["저장 한도", fmtNum(storageCap(level))]];
+    if (k === "camp") return [["일꾼 부대", `${gatherParties(level)}`], ["운반량", fmtNum(gatherLoad(level))]];
+    if (k === "keep") return [["건물 최대 레벨", `${level}`], ["지휘 병력", `+${Math.max(0, level - 1) * 30}`], ["병력 체력", `+${Math.max(0, level - 1) * KEEP_HP_PCT}%`]];
     if (k === "wall") {
       const w = wallDefense(level);
-      return `본거지 수비 지휘관 체력 +${w.hp} · 공격 +${w.atk}`;
+      return [["수비 체력", `+${w.hp}`], ["수비 공격", `+${w.atk}`]];
     }
-    if (k === "academy") return `기술 최대 Lv.${Math.min(level, MAX_TECH_LEVEL)}`;
-    if (def.trains)
-      return `${TROOP_LABEL[def.trains]} 체력·공격 +${level * TROOP_BUILDING_PCT}% · 1회 ${trainBatchMax(level)}명 · 1명 ${(troopTrainMs(def.trains, Math.max(1, level)) / 1000).toFixed(1)}초`;
-    return "";
+    if (k === "academy") return [["기술 최대 레벨", `${Math.min(level, MAX_TECH_LEVEL)}`]];
+    if (def.trains) {
+      return [
+        [`${TROOP_LABEL[def.trains]} 강화`, `+${level * TROOP_BUILDING_PCT}%`],
+        ["한 번에", `${trainBatchMax(level)}명`],
+        ["1명 훈련", `${(troopTrainMs(def.trains, Math.max(1, level)) / 1000).toFixed(1)}초`],
+      ];
+    }
+    return [];
   };
+  const current = effects(lv);
+  const next = maxed ? null : effects(lv + 1);
   const trainJob = def.trains ? s.training[def.trains] : undefined;
   const batchMax = trainBatchMax(lv);
-  const trainCost = def.trains ? multiplyCost(TROOP_COST[def.trains], Math.min(count, batchMax)) : {};
+  const amount = Math.min(count, batchMax);
+  const trainCost = def.trains ? multiplyCost(TROOP_COST[def.trains], amount) : {};
+  const chiNext = chiCost(s.chi);
 
   return (
-    <section data-city-surface="sheet" data-city-scroll className={PANEL_CLASS} aria-label={def.name}>
-      <div className="flex items-start gap-3">
-        <BuildingIcon kind={k} size={56} />
-        <div className="min-w-0 flex-1">
-          <h2 className="font-serif text-xl font-black tracking-tight">
-            {def.name} <span className="text-sm text-[#7a5a1e]">{lv > 0 ? `Lv.${lv}` : "미건설"}</span>
-          </h2>
-          <p className="text-xs text-slate-600">{def.desc}</p>
-        </div>
-        <button type="button" onClick={onClose} data-city-surface="row" className="min-h-10 shrink-0 px-3 text-xs font-bold">
-          닫기
-        </button>
-      </div>
-      {services}
-      <div data-city-surface="row" className="mt-3 px-3 py-2 text-xs">
-        <p className="font-bold text-slate-700">현재: {lv > 0 ? effect(lv) : "없음"}</p>
-        {!maxed ? <p className="font-bold text-[#354b3c]">Lv.{lv + 1}: {effect(lv + 1)}</p> : null}
-      </div>
-      {maxed ? (
-        <p className="mt-2 text-sm font-bold text-slate-500">최고 레벨입니다.</p>
-      ) : (
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <div className="text-xs">
-            {costLine(cost)}
-            <span className="text-[11px] text-slate-500">공사 {fmtRemain(upgradeMs(k, lv))}</span>
-          </div>
-          <button
-            type="button"
-            // 본관 레벨이 모자라면 눌러서 본관으로 이동한다
-            disabled={keepBlock ? false : busy || !!s.build || !affordable(cost)}
-            onClick={
-              keepBlock
-                ? () => onGoTo("keep", `${def.name} Lv.${lv + 1}을(를) 지으려면 본관을 Lv.${lv + 1}로 올려야 합니다.`)
-                : onUpgrade
-            }
-            data-city-surface="action" className={ACTION_CLASS}
-          >
-            {keepBlock ? `본관 Lv.${lv + 1} 필요 ›` : s.build ? "공사 중" : lv === 0 ? "건설" : "업그레이드"}
-          </button>
-        </div>
-      )}
-      {k === "wall" ? (
-        <div data-city-surface="row" className="mt-3 px-3 py-2">
-          <p className="text-sm font-black">
-            치 <span className="text-xs text-slate-600">{s.chi}/{chiMax}개</span>
-          </p>
-          <p className="text-xs text-slate-600">성벽에서 튀어나온 방어 시설. 본거지가 공격받으면 성벽에 붙은 적을 옆에서 활로 쏩니다. 토성에 1개, 석성부터 2개까지 세울 수 있습니다.</p>
-          {s.chi < chiMax ? (
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <div className="text-xs">
-                {costLine(chiCost(s.chi))}
-                <span className="text-[11px] text-slate-500">공사 {fmtRemain(chiMs(s.chi))}</span>
+    <section data-city-surface="sheet" data-city-blocker data-city-scroll className={PANEL_CLASS} aria-label={def.name}>
+      <header className="gx-title">
+        <span className="gx-slot relative size-[5.5rem]">
+          <BuildingIcon kind={k} level={Math.max(1, lv)} size={84} className={lv > 0 ? "" : "opacity-50 grayscale"} />
+          {lv > 0 ? <LevelBadge level={lv} className="absolute -right-2 -bottom-1" /> : null}
+        </span>
+        <h2>{def.name}</h2>
+        <HelpTip>{def.desc}</HelpTip>
+        <CloseButton onClick={onClose} className="self-start" />
+      </header>
+
+      {def.trains && lv > 0 ? (
+        <div className="gx-card mb-2 p-2.5">
+          <div className="flex items-center gap-3">
+            <span className="gx-slot size-16"><TroopIcon kind={def.trains} size={60} /></span>
+            {trainJob ? (
+              <div className="min-w-0 flex-1">
+                <p className="text-base">{TROOP_LABEL[def.trains]} {trainJob.count}명 훈련 중</p>
+                <GameBar value={progress(trainJob.startedAt, trainJob.endsAt)} label="훈련 진행률" tone="blue" busy>{fmtRemain(trainJob.endsAt - now)}</GameBar>
               </div>
-              <button type="button" disabled={busy || !!s.build || !affordable(chiCost(s.chi))} onClick={onBuildChi}
-                data-city-surface="action" className={ACTION_CLASS}>
-                {s.build ? "공사 중" : "치 세우기"}
-              </button>
+            ) : (
+              <div className="min-w-0 flex-1">
+                <p className="flex items-baseline justify-between text-base">
+                  <span>{TROOP_LABEL[def.trains]}</span><strong className="text-xl font-normal tabular-nums">{amount}명</strong>
+                </p>
+                <input type="range" min={1} max={batchMax} value={amount} onChange={(e) => setCount(Number(e.target.value))} className="gx-range" aria-label="훈련 인원" />
+              </div>
+            )}
+          </div>
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            {trainJob ? <span className="text-sm text-[#7a5a34]">대기 {s.reserve[def.trains].toLocaleString("ko-KR")}명</span> : (
+              <>
+                {costLine(trainCost, troopTrainMs(def.trains, lv) * amount)}
+                <GameButton tone="red" disabled={busy || !affordable(trainCost)} onClick={() => def.trains && onTrain(def.trains, amount)}>
+                  <Swords aria-hidden="true" size={22} />훈련
+                </GameButton>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="gx-card px-3 py-2">
+        <dl className="grid gap-1">
+          {(lv > 0 ? current : next ?? []).map(([label, value], i) => {
+            const after = lv > 0 ? next?.[i]?.[1] : null;
+            return (
+              <div key={label} className="flex items-baseline gap-2 text-base">
+                <dt className="min-w-0 flex-1 text-sm text-[#7a5a34]">{label}</dt>
+                <dd className="tabular-nums">{value}</dd>
+                {after && after !== value ? <dd className="gx-up tabular-nums">➜ {after}</dd> : null}
+              </div>
+            );
+          })}
+        </dl>
+        {maxed ? <p className="pt-1 text-center text-base text-[#c27a0c]">★ 최고 레벨 ★</p> : (
+          <div className="mt-2 flex items-center justify-between gap-2 border-t-2 border-dashed border-[#e0bd80] pt-2">
+            {costLine(cost, upgradeMs(k, lv))}
+            <GameButton
+              className="shrink-0"
+              shine={!keepBlock && !s.build}
+              tone={keepBlock ? "blue" : "green"}
+              // 본관 레벨이 모자라면 눌러서 본관으로 이동한다
+              disabled={keepBlock ? false : busy || !!s.build || !affordable(cost)}
+              onClick={keepBlock ? () => onGoTo("keep", `본관을 Lv.${lv + 1}로 먼저 올려 주세요`) : onUpgrade}
+              aria-label={keepBlock ? `본관 레벨 ${lv + 1} 필요` : undefined}
+            >
+              {keepBlock ? <><Lock aria-hidden="true" size={20} />본관 {lv + 1}</> :
+                <><Hammer aria-hidden="true" size={22} />{s.build ? "공사 중" : lv === 0 ? "건설" : "올리기"}</>}
+            </GameButton>
+          </div>
+        )}
+      </div>
+
+      {k === "wall" ? (
+        <div className="gx-card mt-2 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 text-base">
+            <span>치</span>
+            <span role="img" aria-label={`${s.chi}/${chiMax}개`} className="flex gap-1">
+              {Array.from({ length: 2 }, (_, i) => (
+                <Castle key={i} aria-hidden="true" size={30} strokeWidth={2.4} className={i < s.chi ? "text-[#d8850c]" : i < chiMax ? "text-[#cbb28a]" : "text-[#cbb28a] opacity-35"} />
+              ))}
+            </span>
+            <HelpTip>성벽에서 튀어나온 방어 시설입니다. 성벽에 붙은 적을 활로 쏩니다. 토성(Lv.4)에 1개, 석성(Lv.7)부터 2개를 세웁니다.</HelpTip>
+            {s.chi >= chiMax && chiMax < 2 ? <span className="ml-auto flex items-center gap-1 text-sm text-[#7a5a34]"><Lock aria-hidden="true" size={18} />성벽 {chiMax === 0 ? 4 : 7}</span> : null}
+          </div>
+          {s.chi < chiMax ? (
+            <div className="mt-1 flex items-center justify-between gap-2">
+              {costLine(chiNext, chiMs(s.chi))}
+              <GameButton disabled={busy || !!s.build || !affordable(chiNext)} onClick={onBuildChi}>
+                <Hammer aria-hidden="true" size={22} />{s.build ? "공사 중" : "세우기"}
+              </GameButton>
             </div>
-          ) : (
-            <p className="mt-1 text-xs font-bold text-slate-500">
-              {chiMax === 0 ? "성벽 Lv.4(토성)부터 세울 수 있습니다." : chiMax === 1 ? "성벽 Lv.7(석성)이 되면 하나 더 세울 수 있습니다." : "치를 모두 세웠습니다."}
-            </p>
-          )}
+          ) : null}
         </div>
       ) : null}
       {k === "academy" && lv > 0 ? (
-        <button type="button" onClick={onResearch} data-city-surface="button" className={`mt-3 w-full ${ACTION_CLASS}`}>
-          연구 보러 가기
-        </button>
+        <GameButton tone="blue" onClick={onResearch} className="mt-2 w-full"><BookOpen aria-hidden="true" size={24} />연구하기</GameButton>
       ) : null}
-      {def.trains && lv > 0 ? (
-        <div data-city-surface="row" className={`mt-3 ${ROW_CLASS}`}>
-          <p className="text-sm font-black text-[#8e2f2f]">
-            {TROOP_LABEL[def.trains]} 훈련 <span className="text-xs text-slate-600">대기 병력 {s.reserve[def.trains].toLocaleString("ko-KR")}명</span>
-          </p>
-          {trainJob ? (
-            <>
-              <p className="mt-1 text-xs font-bold">
-                {trainJob.count}명 훈련 중 · {fmtRemain(trainJob.endsAt - now)}
-              </p>
-              <CityProgress value={progress(trainJob.startedAt, trainJob.endsAt)} label="훈련 진행률" />
-            </>
-          ) : (
-            <>
-              <div className="mt-1 flex items-center gap-2">
-                <input
-                  type="range"
-                  min={1}
-                  max={batchMax}
-                  value={Math.min(count, batchMax)}
-                  onChange={(e) => setCount(Number(e.target.value))}
-                  className="flex-1"
-                  aria-label="훈련 인원"
-                />
-                <span className="shrink-0 text-right text-sm font-black tabular-nums">훈련할 인원 {Math.min(count, batchMax)}명</span>
-              </div>
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <div className="text-xs">
-                  {costLine(trainCost)}
-                  <span className="text-[11px] text-slate-500">{fmtRemain(troopTrainMs(def.trains, lv) * Math.min(count, batchMax))}</span>
-                </div>
-                <button
-                  type="button"
-                  disabled={busy || !affordable(trainCost)}
-                  onClick={() => def.trains && onTrain(def.trains, Math.min(count, batchMax))}
-                  data-city-surface="action" className={ACTION_CLASS}
-                >
-                  훈련
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      ) : null}
+      {services ? <div className="mt-2">{services}</div> : null}
       {footer}
     </section>
   );
@@ -759,99 +726,70 @@ function TroopsTab({
   const s = view.state;
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<TroopCounts>(emptyTroops());
-  const cmd = view.commanders.find((c) => c.id === editing) ?? null;
-  const cap = cmd?.cap ?? 0;
-  const total = troopTotal(draft);
-  const bonus = armyStats(cmd?.id ?? "", draft, s.tech, s.buildings);
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div data-city-surface="row" className={ROW_CLASS}>
-        <p className="text-xs font-black">예비 병력 (성에 대기 중)</p>
-        <p className="mt-0.5 flex flex-wrap gap-x-3 text-sm font-black tabular-nums">
+    <div className="gx-stagger grid gap-2">
+      <div className="gx-card p-2">
+        <p className="mb-1 text-center text-sm text-[#7a5a34]">성에서 대기 중</p>
+        <div className="grid grid-cols-4 gap-1">
           {TROOP_KINDS.map((k) => (
-            <span key={k}>
-              {TROOP_LABEL[k]} {s.reserve[k].toLocaleString("ko-KR")}명
-            </span>
+            <div key={k} className="grid justify-items-center text-base">
+              <TroopIcon kind={k} size={52} />
+              <span className="sr-only">{TROOP_LABEL[k]}</span>
+              <span className="tabular-nums">{s.reserve[k].toLocaleString("ko-KR")}</span>
+            </div>
           ))}
-        </p>
-        <p className={META_CLASS}>
-          영주는 레벨마다 {LORD_TROOPS_PER_LEVEL}명을 지휘할 수 있습니다. 배치한 병종과 인원이 영주 부대의 전투력을 결정합니다. 전투에서 입은 피해만큼 병력을 잃습니다.
-        </p>
+        </div>
       </div>
       {view.commanders.map((c) => {
-        const b = armyStats(c.id, c.troops, s.tech, s.buildings);
+        const open = editing === c.id;
+        const troops = open ? draft : c.troops;
+        const total = troopTotal(troops);
+        const power = armyStats(c.id, troops, s.tech, s.buildings);
+        const plus = c.id === "lord" ? "" : "+";
         return (
-          <div key={c.id} data-city-surface="row" className={ROW_CLASS}>
-            <div className="flex items-center justify-between gap-2">
-              <p className="min-w-0 truncate text-sm font-black">
-                {c.name} <span className="text-xs text-[#7a5a1e]">Lv.{c.level}</span>
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditing(c.id);
-                  setDraft({ ...c.troops });
-                }}
-                data-city-surface="action" className={ACTION_CLASS}
-              >
-                배치
-              </button>
+          <div key={c.id} className="gx-card p-2.5">
+            <div className="flex items-center gap-2">
+              <LevelBadge level={c.level} />
+              <p className="min-w-0 flex-1 truncate text-base">{c.name}</p>
+              {open ? <CloseButton label="배치 닫기" onClick={() => setEditing(null)} className="ml-0" /> : (
+                <GameButton size="sm" onClick={() => { setEditing(c.id); setDraft({ ...c.troops }); }}><Users aria-hidden="true" size={20} />배치</GameButton>
+              )}
             </div>
-            <p className="text-xs font-bold tabular-nums text-slate-700">
-              {troopTotal(c.troops)}/{c.cap}명 ·{" "}
-              {TROOP_KINDS.filter((k) => c.troops[k] > 0)
-                .map((k) => `${TROOP_LABEL[k]} ${c.troops[k]}`)
-                .join(" · ") || "병력 없음"}
-            </p>
-            {troopTotal(c.troops) > 0 ? <p className="text-[11px] font-bold text-[#354b3c]">전투 체력 {c.id === "lord" ? "" : "+"}{b.hp} · 공격력 {c.id === "lord" ? "" : "+"}{b.atk}</p> : null}
-            {cmd?.id === c.id ? (
-              <div className="mt-3 border-t border-[#baa075] pt-2">
-                <div className="flex items-center justify-between">
-                  <p className="text-base font-black">{cmd.name} 병력 배치</p>
-                  <button type="button" onClick={() => setEditing(null)} data-city-surface="row" className="min-h-10 px-3 text-xs font-bold">
-                    닫기
-                  </button>
-                </div>
-                <p className="text-xs font-bold text-slate-600">
-                  {total}/{cap}명 · 전투 체력 {cmd.id === "lord" ? "" : "+"}{bonus.hp} · 공격력 {cmd.id === "lord" ? "" : "+"}{bonus.atk}
-                </p>
+            <GameBar value={c.cap ? total / c.cap * 100 : 0} tone="gold" label="지휘 병력" className="my-1.5">{total.toLocaleString("ko-KR")}/{c.cap.toLocaleString("ko-KR")}</GameBar>
+            <div className="flex flex-wrap items-center gap-x-3 text-base tabular-nums">
+              {open ? null : TROOP_KINDS.filter((k) => c.troops[k] > 0).map((k) => (
+                <span key={k} className="flex items-center"><TroopIcon kind={k} size={34} /><span className="sr-only">{TROOP_LABEL[k]}</span>{c.troops[k]}</span>
+              ))}
+              {total > 0 ? (
+                <span className="ml-auto flex items-center gap-1 text-sm">
+                  <Heart aria-label="체력" size={20} className="fill-[#e2503c] text-[#8d2217]" />{plus}{power.hp}
+                  <Swords aria-label="공격력" size={20} className="ml-1 text-[#8a5a1c]" />{plus}{power.atk}
+                </span>
+              ) : null}
+            </div>
+            {open ? (
+              <div className="mt-1">
                 {TROOP_KINDS.map((k: TroopKind) => {
-                  const available = s.reserve[k] + cmd.troops[k];
+                  const available = s.reserve[k] + c.troops[k];
                   const remaining = available - draft[k];
-                  const max = Math.min(available, draft[k] + Math.max(0, cap - total));
+                  const max = Math.min(available, draft[k] + Math.max(0, c.cap - total));
                   return (
-                    <label key={k} className="mt-1.5 grid grid-cols-[3rem_minmax(0,1fr)_auto] items-center gap-x-2 text-sm font-bold">
-                      <span className="w-12 shrink-0">{TROOP_LABEL[k]}</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={Math.max(0, max)}
-                        value={draft[k]}
-                        disabled={max <= 0 && draft[k] === 0}
+                    <label key={k} className="grid grid-cols-[3rem_minmax(0,1fr)_4.5rem] items-center gap-x-2 text-base">
+                      <TroopIcon kind={k} size={46} />
+                      <input type="range" min={0} max={Math.max(0, max)} value={draft[k]} disabled={max <= 0 && draft[k] === 0}
                         onChange={(e) => setDraft((d) => ({ ...d, [k]: Number(e.target.value) }))}
-                        aria-label={`${TROOP_LABEL[k]} 배치 인원`}
-                        className="w-full"
-                      />
-                      <span className="text-right tabular-nums">
-                        배치 {draft[k].toLocaleString("ko-KR")}명
-                      </span>
-                      <span className="col-span-3 text-right text-xs text-[#64553e]">
-                        {remaining >= 0 ? `배치 후 예비 ${remaining.toLocaleString("ko-KR")}명` : `예비 ${(-remaining).toLocaleString("ko-KR")}명 부족`}
+                        aria-label={`${TROOP_LABEL[k]} 배치 인원`} className="gx-range" />
+                      <span className="text-right leading-tight tabular-nums">
+                        {draft[k].toLocaleString("ko-KR")}
+                        <span className={`block text-[13px] ${remaining < 0 ? "gx-lack" : "text-[#7a5a34]"}`}>{remaining < 0 ? `${(-remaining).toLocaleString("ko-KR")} 부족` : `남음 ${remaining.toLocaleString("ko-KR")}`}</span>
                       </span>
                     </label>
                   );
                 })}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    if (await onAssign(cmd.id, draft)) setEditing(null);
-                  }}
-                  data-city-surface="action" className={`mt-2 w-full ${ACTION_CLASS}`}
-                >
-                  저장
-                </button>
+                <GameButton disabled={busy} className="mt-2 w-full" onClick={async () => { if (await onAssign(c.id, draft)) setEditing(null); }}>
+                  <Check aria-hidden="true" size={24} strokeWidth={4} />배치 완료
+                </GameButton>
               </div>
             ) : null}
           </div>

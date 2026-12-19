@@ -569,7 +569,7 @@ function applyAction(
       const cur = state.assigned[cmd.id] ?? emptyTroops();
       for (const k of TROOP_KINDS) {
         const delta = want[k] - cur[k];
-        if (delta > state.reserve[k]) throw new CityError("reserve", 400, `예비 ${TROOP_LABEL[k]}이(가) 부족합니다.`);
+        if (delta > state.reserve[k]) throw new CityError("reserve", 400, `예비 ${TROOP_LABEL[k]} 부족`);
       }
       for (const k of TROOP_KINDS) state.reserve[k] -= want[k] - cur[k];
       if (troopTotal(want) === 0) delete state.assigned[cmd.id];

@@ -1,3 +1,4 @@
+import type { ResourceKind } from "@/lib/city";
 import type { CityOffice } from "@/components/city/CityView";
 import type { CastleBattleRequest } from "@/components/battle/AutoBattleHost";
 /** 지도에서 고른 전투 상대 */
@@ -23,6 +24,8 @@ export interface MarkerPanel {
   pvpTarget?: { type: "unit" | "lord"; ownerId: string; targetId: string; name: string };
   /** 자원지 (일꾼 보내기 버튼) */
   resourceNodeId?: string;
+  /** 자원지 그림과 남은 양 막대 */
+  resource?: { kind: ResourceKind; left: number; total: number };
   bankMineId?: string;
   eventKey?: string;
   isProximity?: boolean;

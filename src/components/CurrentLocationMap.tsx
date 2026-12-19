@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Box, Check, ChevronRight, Flag, Footprints, Globe, Hammer, LocateFixed, Map as MapIcon, MapPinOff, Minus, Plus, Settings, Swords } from "lucide-react";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -139,6 +140,8 @@ import type { WalkableSurface } from "@/lib/walkable-surface";
 import { mapPollingActive, noteMapActivity, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
 import { nodesInBounds } from "@/lib/resource-nodes";
 import { useNationCouncil } from "@/components/territory/nation-council";
+import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
+import { CloseButton, GameBar, GameButton } from "@/components/ui/game-ui";
 import TerritoryDash from "@/components/territory/TerritoryDash";
 import TerritoryStartPicker, { type TerritoryStart } from "@/components/TerritoryStartPicker";
 import type { AttackApproachRequest, CastleBuildDraft } from "@/components/territory/TerritoryUI";
@@ -821,12 +824,9 @@ const outlawTierLines = (wildId: number, winRate: number | null | undefined): st
   const tier = outlawTierForId(wildId);
   const diff = difficultyOf(winRate ?? null);
   return [
-    `등급: ${OUTLAW_TIER_LABEL[tier]} ${OUTLAW_TIER_STARS[tier]} · Lv.${OUTLAW_AUTO_LEVEL[tier]}`,
-    `권장: ${OUTLAW_AUTO_ADVICE[tier]}`,
-    ...(tier === 2 ? ["기술 사용 권장 · 시작 병력으로는 기본 공격만 하면 어렵습니다."] : []),
-    ...(typeof winRate === "number"
-      ? [`기술 사용 시 예상 승률: ${winRate}% (${diff === "easy" ? "쉬움" : diff === "even" ? "보통" : "어려움"})`]
-      : []),
+    `난이도: ${OUTLAW_TIER_STARS[tier]}`,
+    `추천: ${OUTLAW_AUTO_ADVICE[tier]}`,
+    ...(typeof winRate === "number" ? [`예상 승률: ${winRate}% (${diff === "easy" ? "쉬움" : diff === "even" ? "보통" : "어려움"})`] : []),
   ];
 };
 /** 무법자 이름표 난이도 클래스 */
@@ -844,9 +844,7 @@ const isNeutralEventKey = (eventKey?: string | null): boolean =>
 const buildNeutralPanel = (label?: string, eventKey?: string, lat?: number, lon?: number): MarkerPanel => ({
   title: "산적 산채",
   lines: [
-    `이름: ${label?.trim() || "산적 산채"}`,
-    "유형: 산적 산채 (중립)",
-    "상태: 점령 불가·공격 가능",
+    "상태: 공격 가능",
   ],
   eventKey: eventKey?.trim() || undefined,
   lat: Number.isFinite(lat) ? lat : undefined,
@@ -1334,7 +1332,7 @@ export default function CurrentLocationMap({
             setPlacementNotice({ id: Date.now(), message: "영주가 성에 도착해 주둔합니다." });
           } else {
             setPlacementNotice({ id: Date.now(), message: result.code === "garrison_full"
-              ? "주둔 정원이 가득 차 영주가 성 앞에서 대기합니다." : "영주가 주둔할 수 없어 성 밖에서 대기합니다." });
+              ? "주둔이 가득 차 성 앞에서 기다립니다." : "성 밖에서 기다립니다." });
           }
         } catch {
           if (!cancelled) timer = window.setTimeout(() => void settle(), 15000);
@@ -1855,7 +1853,7 @@ export default function CurrentLocationMap({
       myTerritory.contribution < 5
     ) {
       // contribution 필드에는 서버가 전투 승리 수를 넣는다 (PROMOTION_RULES.foundLordCastle).
-      return `동 최초 영주성 창시에는 전투 승리 5회가 필요합니다. (현재 ${myTerritory.contribution}회)`;
+      return `전투 승리 ${myTerritory.contribution}/5회가 필요합니다.`;
     }
     return null;
   }, [castlePlacement, myTerritory, dongCastleCounts]);
@@ -1882,13 +1880,13 @@ export default function CurrentLocationMap({
     const baseLat = playerLocation?.lat;
     const baseLon = playerLocation?.lon;
     if (typeof baseLat !== "number" || typeof baseLon !== "number") {
-      backToPlacement("현재 위치를 확인할 수 없습니다. 위치를 켜주세요.");
+      backToPlacement("위치를 켜 주세요.");
       return;
     }
     setPlacementBusy(true);
     const snappedLocation = await snapToNearestWalkableLocation(current.lat, current.lon).catch(() => null);
     if (!snappedLocation) {
-      backToPlacement("이동가능영역 좌표를 찾지 못했습니다. 위치를 다시 지정해주세요.");
+      backToPlacement("여기는 지을 수 없습니다. 다른 곳을 골라 주세요.");
       return;
     }
     const base = { lat: baseLat, lon: baseLon };
@@ -1909,19 +1907,19 @@ export default function CurrentLocationMap({
         return;
       }
       if (baseDong !== pickedDong) {
-        backToPlacement("현재 위치의 동 영역 안에서만 세울 수 있습니다.");
+        backToPlacement("지금 있는 동네에만 세울 수 있습니다.");
         return;
       }
       dong = baseDong;
     }
     if (!dong) {
-      backToPlacement("동을 확인할 수 없습니다. 지도에서 구역을 선택하세요.");
+      backToPlacement("지도에서 동네를 골라 주세요.");
       return;
     }
     setPlacementBusy(true);
     const codeMessage: Record<string, string> = {
       class_ineligible: "계급 조건을 만족하지 않습니다.",
-      founder_ineligible: "동 최초 영주성 창시에는 평민 이상 + 전투 승리 5회가 필요합니다.",
+      founder_ineligible: "평민 이상 + 전투 승리 5회가 필요합니다.",
       funds: "금이 부족합니다.",
       limit: "축성 상한을 초과했습니다.",
       already_home: "이미 본거지 영주성이 있습니다.",
@@ -1929,7 +1927,7 @@ export default function CurrentLocationMap({
       distance: "성과의 간격 조건을 만족하지 않습니다.",
       no_lord: "영주성이 없어 귀족성을 지을 수 없습니다.",
       accuracy: "GPS 정확도가 낮습니다. 실외로 이동하세요.",
-      stale_location: "최근 GPS 기록이 없습니다. 위치를 켜고 잠시 걸어주세요.",
+      stale_location: "위치를 켜고 잠시 걸어 주세요.",
       invalid: "입력값이 올바르지 않습니다.",
       invalid_coordinates: "좌표가 올바르지 않습니다.",
       login: "로그인이 필요합니다.",
@@ -3547,13 +3545,6 @@ interface UnitMoveAnimation {
     applyZoomLevel(zoomLevel - 1);
   }, [applyZoomLevel, mapStyle, zoomLevel]);
 
-  const handleZoomSliderChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      applyZoomLevel(Number(event.target.value));
-    },
-    [applyZoomLevel]
-  );
-
   const requestLocation = useCallback(() => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setStatus(hasCachedLocationRef.current ? "success" : "error");
@@ -3619,10 +3610,10 @@ interface UnitMoveAnimation {
         if (err.code === err.PERMISSION_DENIED) {
           setPermissionState("denied");
           setErrorMessage(
-            "위치 권한이 거부되었습니다. 아래 버튼으로 다시 요청하거나 브라우저 설정에서 위치를 허용해주세요."
+            "브라우저 설정에서 위치를 허용해 주세요."
           );
         } else if (err.code === err.POSITION_UNAVAILABLE) {
-          setErrorMessage("현재 위치를 확인할 수 없습니다. GPS 신호를 확인한 뒤 다시 시도해주세요.");
+          setErrorMessage("GPS 신호가 약합니다. 다시 시도해 주세요.");
         } else if (err.code === err.TIMEOUT) {
           setErrorMessage("위치 확인 시간이 초과되었습니다. 다시 시도해주세요.");
         } else {
@@ -5725,7 +5716,7 @@ interface UnitMoveAnimation {
       const size = map.getSize();
       const width = size.x;
       const height = size.y;
-      const padding = 34;
+      const padding = 52;
       const toolbarHeight = bottomToolbarRef.current?.offsetHeight ?? EDGE_INDICATOR_FALLBACK_TOOLBAR_HEIGHT;
       const bottomReserved = Math.max(0, toolbarHeight + EDGE_INDICATOR_BOTTOM_SAFE_GAP);
       const minX = padding;
@@ -6154,9 +6145,8 @@ interface UnitMoveAnimation {
                 showMarkerPanel({
                   title: name,
                   lines: [
-                    name,
                     `상태: ${injured ? "부상 중" : "활동 중"}`,
-                    ...(dist !== null ? [`거리: 약 ${dist}m (영주)`] : []),
+                    ...(dist !== null ? [`거리: ${dist}m`] : []),
                   ],
                   pvpTarget: { type: "lord", ownerId, targetId: "lord", name },
                   lat: latest.lat,
@@ -6588,10 +6578,8 @@ interface UnitMoveAnimation {
           showMarkerPanel({
             title: fresh.ownerName ? `${fresh.ownerName}의 ${fresh.name}` : fresh.name,
             lines: [
-              `부대: ${fresh.name}`,
-              `주인: ${fresh.ownerName || "다른 영주"}`,
               `상태: ${fresh.injured ? "부상 중" : fresh.moving ? "이동 중" : "대기 중"}`,
-              ...(dist !== null ? [`거리: 약 ${dist}m (영주)`] : []),
+              ...(dist !== null ? [`거리: ${dist}m`] : []),
             ],
             pvpTarget: { type: "unit", ownerId, targetId: mark.id, name: fresh.name },
             lat: pos.lat,
@@ -6643,14 +6631,12 @@ interface UnitMoveAnimation {
             tapLoc && Number.isFinite(tapLoc.lat) && Number.isFinite(tapLoc.lon)
               ? Math.max(0, Math.round(calculateDistance(tapLoc.lat, tapLoc.lon, liveLat, liveLon)))
               : null;
-          const name = `${OUTLAW_TIER_LABEL[outlawTierForId(wildId)]} #${wildId}`;
+          const name = `${OUTLAW_TIER_LABEL[outlawTierForId(wildId)]} Lv.${OUTLAW_AUTO_LEVEL[outlawTierForId(wildId)]}`;
           showMarkerPanel({
             title: name,
             lines: [
-              `이름: ${name}`,
               ...outlawTierLines(wildId, freshMark.outlawWinRate),
-              "상태: 배회 중",
-              ...(tapDist !== null ? [`거리: 약 ${tapDist}m (플레이어)`] : []),
+              ...(tapDist !== null ? [`거리: ${tapDist}m`] : []),
             ],
             wildId,
             lat: liveLat,
@@ -7188,26 +7174,25 @@ const isMapPerfEnabled = (): boolean => {
     };
     const resourcePanel = (node: ResourceNode, label: string, remain: number, busy: boolean): MarkerPanel => {
       const c = cityForMapRef.current;
-      const lines = [`매장량: ${Math.floor(remain).toLocaleString("ko-KR")} / ${node.amount.toLocaleString("ko-KR")}`];
-      if (node.mine?.name) lines.push(`은행: ${node.mine.name}`);
+      const lines: string[] = node.mine?.name ? [`은행: ${node.mine.name}`] : [];
       if (c?.home) {
         const dist = cityDistanceM(c.home, node);
         const load = Math.min(gatherLoad(c.state.buildings.camp), node.mine?.available ?? remain);
         const travelMin = dist / workerSpeedMps(c.state) / 60;
         const gatherMin = load / gatherRatePerSec(c.state) / 60;
-        lines.push(`영주성에서 ${(dist / 1000).toFixed(1)}km${dist > 4000 ? " (4km 초과: 보낼 수 없음)" : ""}`);
-        lines.push(`일꾼 1회: ${Math.floor(load).toLocaleString("ko-KR")} 운반 · 성 출발 기준 왕복 약 ${Math.ceil(travelMin * 2 * 1.3)}분(길 따라) + 채집 ${Math.ceil(gatherMin)}분`);
+        lines.push(`거리: ${(dist / 1000).toFixed(1)}km${dist > 4000 ? " (너무 멀어요)" : ""}`);
+        lines.push(`한 번에: ${Math.floor(load).toLocaleString("ko-KR")} · 약 ${Math.ceil(travelMin * 2 * 1.3) + Math.ceil(gatherMin)}분`);
       } else {
-        lines.push("영주성을 세우면 일꾼을 보낼 수 있습니다.");
+        lines.push("내 성을 세우면 일꾼을 보낼 수 있어요");
       }
       if (node.mine) {
-        if (node.mine.respawnAt) lines.push(`재생성까지: ${Math.max(1, Math.ceil((node.mine.respawnAt - serverNow()) / 1000))}초`);
-        else if (!node.mine.available) lines.push("상태: 남은 금 채굴 중");
-        else lines.push("재생성: 고갈 후 15분");
-      } else lines.push(`사라지기까지 ${Math.max(1, Math.ceil((node.expiresAt - serverNow()) / 60_000))}분`);
+        if (node.mine.respawnAt) lines.push(`다시 생기기까지: ${Math.max(1, Math.ceil((node.mine.respawnAt - serverNow()) / 1000))}초`);
+        else if (!node.mine.available) lines.push("상태: 캐는 중");
+      } else lines.push(`남은 시간: ${Math.max(1, Math.ceil((node.expiresAt - serverNow()) / 60_000))}분`);
       return {
         title: node.mine ? "은행 금광" : `${label} 자원지`,
         bankMineId: node.mine ? node.id : undefined,
+        resource: { kind: node.kind, left: Math.floor(remain), total: node.amount },
         lines,
         resourceNodeId: (node.mine?.available ?? remain) > 0 && !busy ? node.id : undefined,
         lat: node.lat,
@@ -8795,37 +8780,19 @@ const isMapPerfEnabled = (): boolean => {
         >
           {status === "error" ? (
             <>
-              <div className="flex h-14 w-14 items-center justify-center rounded-full border border-red-300/40 bg-red-500/20">
-                <svg className="h-7 w-7 text-red-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                  <circle cx="12" cy="10" r="3" />
-                  <line x1="4" y1="4" x2="20" y2="20" />
-                </svg>
-              </div>
-              <div>
-                <p className="text-base font-semibold">{statusLabel}</p>
-                <p className="text-sm text-white/70">{subtitle}</p>
-              </div>
-              <button
-                type="button"
-                onClick={requestLocation}
-                className="rounded-lg border border-sky-300/50 bg-sky-500 px-5 py-2 text-sm font-semibold text-white shadow-[0_4px_14px_rgba(14,165,233,0.4)] transition hover:bg-sky-400 active:scale-95"
-              >
-                위치 권한 다시 요청
-              </button>
+              <MapPinOff aria-hidden="true" size={64} className="text-[#ff9d86]" />
+              <p className="text-xl">{statusLabel}</p>
+              <p className="text-base text-white/80">{subtitle}</p>
+              <GameButton size="lg" onClick={requestLocation}><LocateFixed aria-hidden="true" size={26} />위치 켜기</GameButton>
               {permissionState === "denied" ? (
-                <p className="max-w-xs text-xs leading-relaxed text-white/60">
-                  브라우저에서 위치 접근이 차단되어 있습니다. 주소창의 자물쇠(또는 설정) 아이콘 → 사이트 설정 → 위치 허용으로 변경한 뒤 다시 요청을 눌러주세요.
-                </p>
+                <p className="max-w-xs text-base text-white/80">주소창의 자물쇠를 눌러 위치를 「허용」으로 바꿔 주세요.</p>
               ) : null}
             </>
           ) : (
             <>
-              <div className="h-14 w-14 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-              <div>
-                <p className="text-base font-semibold">{statusLabel}</p>
-                <p className="text-sm text-white/70">{subtitle}</p>
-              </div>
+              <UnitImage kind="farmer" size={110} className="gx-bob" />
+              <p className="text-xl">{statusLabel}</p>
+              <p className="text-base text-white/80">{subtitle}</p>
             </>
           )}
         </div>
@@ -8843,8 +8810,8 @@ const isMapPerfEnabled = (): boolean => {
           aria-label="선택된 행정구역"
         >
           <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
-          <p className="truncate text-xs font-bold text-white">
-            선택: {selectedAdminDisplayName ?? selectedAdminCode}
+          <p className="truncate text-sm text-white">
+            {selectedAdminDisplayName ?? selectedAdminCode}
           </p>
           <button
             type="button"
@@ -8853,7 +8820,7 @@ const isMapPerfEnabled = (): boolean => {
               setSelectedAdminCode(null);
               setSelectedAdminName(null);
             }}
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/15 text-[11px] font-bold leading-none text-white transition hover:bg-white/30"
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/15 text-base leading-none text-white"
           >
             ×
           </button>
@@ -8868,24 +8835,12 @@ const isMapPerfEnabled = (): boolean => {
           role="dialog"
           data-map-panel="marker"
           aria-labelledby="map-marker-dialog-title"
-          className={
-            territoryEnabled
-              ? (() => {
-                  // 중립성·무법자 정보창은 하단 가운데, 나머지는 화면 중앙.
-                  const isBottomEntry =
-                    markerPanel.wildId !== undefined ||
-                    markerPanel.pvpTarget !== undefined ||
-                    (markerPanel.eventKey !== undefined && isNeutralEventKey(markerPanel.eventKey));
-                  return isBottomEntry
-                    ? "pointer-events-auto fixed bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] left-1/2 z-[1200] mx-auto w-max min-w-[35%] max-w-[92%] -translate-x-1/2 overflow-hidden rounded-2xl border-2 border-amber-200/40 bg-[linear-gradient(135deg,#1e293b_0%,#0f172a_55%,#020617_100%)] shadow-[0_20px_50px_rgba(0,0,0,0.55)]"
-                    : "pointer-events-auto fixed left-1/2 top-1/2 z-[1200] mx-auto w-max min-w-[35%] max-w-[92%] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border-2 border-amber-200/40 bg-[linear-gradient(135deg,#1e293b_0%,#0f172a_55%,#020617_100%)] shadow-[0_20px_50px_rgba(0,0,0,0.55)]";
-                })()
-              : "pointer-events-auto absolute bottom-[calc(env(safe-area-inset-bottom)+7.25rem)] left-1/2 z-[1200] w-max min-w-[35%] max-w-[92%] -translate-x-1/2 overflow-hidden rounded-2xl border-2 border-amber-200/40 bg-[linear-gradient(135deg,#1e293b_0%,#0f172a_55%,#020617_100%)] shadow-[0_20px_50px_rgba(0,0,0,0.55)]"
-          }
+          className={cn("gx-panel pointer-events-auto fixed inset-x-2 z-[1200] mx-auto max-w-md p-3",
+            territoryEnabled ? "bottom-[calc(env(safe-area-inset-bottom)+0.5rem)]" : "bottom-[calc(env(safe-area-inset-bottom)+7.25rem)]")}
         >
-          <div className="flex items-center gap-2.5 border-b border-amber-200/25 bg-amber-300/10 px-3.5 py-2.5">
+          <div className="flex items-center gap-3">
             <div
-              className="relative flex h-8 w-8 shrink-0 touch-none select-none items-center justify-center rounded-md border border-amber-200/35 bg-amber-200/15"
+              className="gx-slot relative size-20 touch-none select-none"
               style={{ WebkitTouchCallout: "none" }}
               onTouchStart={() => setShowPanelEventKey(true)}
               onTouchEnd={() => setShowPanelEventKey(false)}
@@ -8895,31 +8850,40 @@ const isMapPerfEnabled = (): boolean => {
               onMouseLeave={() => setShowPanelEventKey(false)}
               onContextMenu={(e) => e.preventDefault()}
             >
-              <svg className="h-4 w-4 text-amber-100" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                <circle cx="12" cy="10" r="3" />
-              </svg>
+              {markerPanel.wildId !== undefined ? (
+                <span aria-hidden="true" className="outlaw-animal-sprite" data-outlaw-tier={outlawTierForId(markerPanel.wildId)} style={{ width: 74, height: 74 }} />
+              ) : markerPanel.resource ? <ResourceIcon kind={markerPanel.resource.kind} size={72} /> :
+                markerPanel.pvpTarget ? <UnitImage kind="soldier" size={72} /> : <UiImage src="/markers/castle-t2.webp" size={74} />}
               {markerPanel.eventKey && showPanelEventKey ? (
                 <div className="absolute left-full top-1/2 z-10 ml-2 w-max max-w-[13rem] -translate-y-1/2 rounded-lg border border-slate-600/60 bg-slate-900/95 px-2.5 py-1.5 text-left shadow-xl">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">EventKey</p>
-                  <p className="whitespace-pre-line break-all text-[11px] font-semibold text-slate-50">{markerPanel.eventKey}</p>
+                  <p className="break-all text-sm text-white">{markerPanel.eventKey}</p>
                 </div>
               ) : null}
             </div>
-            <p id="map-marker-dialog-title" className="min-w-0 flex-1 truncate text-sm font-bold text-amber-50">{markerPanel.title}</p>
+            <div className="min-w-0 flex-1 self-start">
+              <div className="flex items-start gap-2">
+                <p id="map-marker-dialog-title" className="min-w-0 flex-1 text-xl leading-tight text-[#5a3110]">{markerPanel.title}</p>
+                <CloseButton onClick={closeMarkerPanel} />
+              </div>
+              {markerPanel.resource ? (
+                <GameBar value={markerPanel.resource.left / Math.max(1, markerPanel.resource.total) * 100} label="남은 양" tone="gold" className="mt-1">
+                  {markerPanel.resource.left.toLocaleString("ko-KR")}/{markerPanel.resource.total.toLocaleString("ko-KR")}
+                </GameBar>
+              ) : null}
+            </div>
           </div>
-          <div className="space-y-1.5 px-4 py-3">
+          <dl className="mt-2 grid gap-0.5">
             {markerPanel.lines.map((line, index) => {
               const [label, value] = line.split(": ");
-              return (
-                <div key={`${markerPanel.title}-${index}`} className="flex items-center justify-between gap-3 text-xs">
-                  <span className="text-slate-400">{label}</span>
-                  <span className="max-w-[60%] truncate text-right font-semibold text-slate-50">{value}</span>
+              return value === undefined ? <dd key={`${markerPanel.title}-${index}`} className="text-base">{label}</dd> : (
+                <div key={`${markerPanel.title}-${index}`} className="flex items-baseline justify-between gap-3 text-base">
+                  <dt className="shrink-0 text-[#7a5a34]">{label}</dt>
+                  <dd className="min-w-0 text-right">{value}</dd>
                 </div>
               );
             })}
-          </div>
-          <div className="flex justify-end gap-2 border-t border-amber-200/15 bg-amber-200/5 px-4 py-2.5">
+          </dl>
+          <div className="mt-2 flex items-center gap-2 empty:hidden [&>*:not(.gx-round)]:flex-1">
             {Number.isFinite(markerPanel.lat) && Number.isFinite(markerPanel.lon)
               ? (() => {
                   // 대상이 이미 지도 화면 안에 있으면 버튼을 숨긴다.
@@ -8935,14 +8899,8 @@ const isMapPerfEnabled = (): boolean => {
                     // bounds 확인 실패 시 버튼을 표시한다.
                   }
                   return (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        panTerritoryTo(tlat, tlon);
-                      }}
-                      className="whitespace-nowrap rounded-lg border border-sky-300/50 bg-sky-600/80 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500/80"
-                    >
-                      위치로 이동
+                    <button type="button" aria-label="위치로 이동" onClick={() => panTerritoryTo(tlat, tlon)} className="gx-round">
+                      <LocateFixed aria-hidden="true" size={28} />
                     </button>
                   );
                 })()
@@ -8965,9 +8923,11 @@ const isMapPerfEnabled = (): boolean => {
                     });
                   }
                 }}
-                className="whitespace-nowrap rounded-lg border border-red-300/60 bg-[linear-gradient(#b02c38,#5e121c)] px-4 py-1.5 text-xs font-bold text-white transition hover:brightness-110"
+                data-tone="red"
+                data-size="lg"
+                className="gx-btn gx-shine"
               >
-                토벌
+                <Swords aria-hidden="true" size={26} />사냥
               </button>
             ) : null}
             {territoryEnabled && markerPanel.pvpTarget ? (
@@ -8984,18 +8944,13 @@ const isMapPerfEnabled = (): boolean => {
                     });
                   }
                 }}
-                className="whitespace-nowrap rounded-lg border border-red-300/60 bg-[linear-gradient(#b02c38,#5e121c)] px-4 py-1.5 text-xs font-bold text-white transition hover:brightness-110"
+                data-tone="red"
+                data-size="lg"
+                className="gx-btn gx-shine"
               >
-                공격
+                <Swords aria-hidden="true" size={26} />공격
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={closeMarkerPanel}
-              className="whitespace-nowrap rounded-lg border border-slate-600/60 bg-slate-800/80 px-4 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700/80"
-            >
-              닫기
-            </button>
           </div>
         </div>
       ) : null}
@@ -9016,7 +8971,7 @@ const isMapPerfEnabled = (): boolean => {
                   />
                 ) : (
                   <span
-                    className="inline-block text-[10px] leading-none"
+                    className="inline-block text-sm leading-none"
                     style={{ transform: `rotate(${indicator.angle}deg)` }}
                   >
                     ▲
@@ -9027,7 +8982,7 @@ const isMapPerfEnabled = (): boolean => {
             );
 
             const distanceNode = indicator.nearestDistanceMeters !== null ? (
-              <span className="inline-flex items-center tabular-nums text-[10px] leading-none text-amber-200/95">
+              <span className="inline-flex items-center tabular-nums text-sm leading-none text-[#ffd166]">
                 {formatEdgeIndicatorDistance(indicator.nearestDistanceMeters)}
               </span>
             ) : null;
@@ -9043,7 +8998,7 @@ const isMapPerfEnabled = (): boolean => {
                 style={{ left: `${indicator.left}px`, top: `${indicator.top}px` }}
               >
                 <div
-                  className={`select-none whitespace-nowrap flex ${directionClass} ${rightEdgeWidthClass} gap-1 rounded-full border border-amber-200/45 bg-black/70 px-2 py-1 text-[11px] font-bold text-amber-100 shadow-[0_8px_20px_rgba(0,0,0,0.35)]`}
+                  className={`select-none whitespace-nowrap flex ${directionClass} ${rightEdgeWidthClass} gap-1 rounded-full border-2 border-[#35200f] bg-[#4a2c14e6] px-2.5 py-1 text-base text-[#fff4d8] shadow-[inset_0_0_0_1.5px_#d79b43]`}
                 >
                   {edge === "right" ? distanceNode : null}
                   {edge === "bottom" ? distanceNode : null}
@@ -9060,7 +9015,7 @@ const isMapPerfEnabled = (): boolean => {
       <div className={`pointer-events-none absolute top-3 z-1200 ${territoryEnabled ? "left-3 right-12 flex flex-col items-start gap-2" : "left-3 flex w-auto max-w-[calc(100%-6rem)] items-center gap-1.5"}`}>
         {territoryEnabled ? (
           <>
-            <TerritoryDash title={council.title} army={army} />
+            <TerritoryDash title={council.title} army={army} lord={selectedCharacter} />
             {showAdminBoundaries && selectedAdminCode ? (
               <div
                 className={cn(
@@ -9072,8 +9027,8 @@ const isMapPerfEnabled = (): boolean => {
                 aria-label="선택된 행정구역"
               >
                 <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
-                <p className="truncate text-xs font-bold text-white">
-                  선택: {selectedAdminDisplayName ?? selectedAdminCode}
+                <p className="truncate text-sm text-white">
+                  {selectedAdminDisplayName ?? selectedAdminCode}
                 </p>
                 <button
                   type="button"
@@ -9082,7 +9037,7 @@ const isMapPerfEnabled = (): boolean => {
                     setSelectedAdminCode(null);
                     setSelectedAdminName(null);
                   }}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/15 text-[11px] font-bold leading-none text-white transition hover:bg-white/30"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/15 text-base leading-none text-white"
                 >
                   ×
                 </button>
@@ -9090,7 +9045,7 @@ const isMapPerfEnabled = (): boolean => {
             ) : null}
             {territoryLegend.length > 0 ? (
               <div
-                className="pointer-events-auto flex max-h-28 w-44 flex-col gap-0.5 overflow-y-auto rounded-md border border-white/20 bg-black/60 px-2 py-1.5 shadow-lg backdrop-blur-sm"
+                className="pointer-events-auto flex max-h-28 w-48 flex-col gap-0.5 overflow-y-auto rounded-2xl border-2 border-[#35200f] bg-[#3c2411d9] px-2.5 py-1.5"
                 aria-label="영토 범례"
               >
                 {territoryLegend.map((entry) => (
@@ -9105,16 +9060,16 @@ const isMapPerfEnabled = (): boolean => {
                           : undefined,
                       }}
                     />
-                    <span className="min-w-0 truncate text-[11px] font-bold text-white/90">{entry.label}</span>
+                    <span className="min-w-0 truncate text-sm text-[#fff1d0]">{entry.label}</span>
                     {TERRITORY_RELATION_LABEL[entry.relation] ? (
                       <span
-                        className="shrink-0 rounded px-1 text-[9px] font-black leading-tight text-black"
+                        className="shrink-0 rounded-md px-1 text-[13px] leading-tight text-black"
                         style={{ backgroundColor: TERRITORY_RELATION_STROKE[entry.relation] ?? "#ddd" }}
                       >
                         {TERRITORY_RELATION_LABEL[entry.relation]}
                       </span>
                     ) : null}
-                    <span className="ml-auto text-[11px] tabular-nums text-white/60">
+                    <span className="ml-auto text-sm tabular-nums text-[#ffd9a0]">
                       {entry.count}
                     </span>
                   </div>
@@ -9125,8 +9080,8 @@ const isMapPerfEnabled = (): boolean => {
         ) : null}
       </div>
 
-      <div data-map-panel="controls" className="pointer-events-none absolute right-4 top-4 z-[1200]">
-        <div className="relative">
+      <div data-map-panel="controls" className="pointer-events-none absolute top-3 right-2 z-[1200]">
+        <div className="relative grid gap-2">
           <button
             type="button"
             onClick={() => {
@@ -9136,13 +9091,13 @@ const isMapPerfEnabled = (): boolean => {
                 enableHeadingUpMode();
               }
             }}
-            className="pointer-events-auto mb-2 flex h-8 w-8 items-center justify-center rounded-xl border border-white/25 bg-black/55 p-0.5 text-white backdrop-blur-xl shadow-[0_10px_24px_rgba(0,0,0,0.34)] transition active:translate-y-0.5"
+className="gx-round pointer-events-auto"
             aria-label={isHeadingUpMode ? "북쪽 고정 모드로 전환" : "진행방향 고정 모드로 전환"}
             title={isHeadingUpMode ? "진행방향 고정 모드: 켜짐" : "북쪽 고정 모드: 켜짐"}
           >
             <span
-              className="pointer-events-none absolute text-[10px] font-black leading-none text-rose-400 drop-shadow-[0_0_4px_rgba(248,113,113,0.45)]"
-              style={{ transform: `rotate(${mapVisualRotationDeg.toFixed(2)}deg) translateY(-13px)` }}
+              className="pointer-events-none absolute text-sm leading-none text-[#ff8f73] [text-shadow:0_1px_2px_#000]"
+              style={{ transform: `rotate(${mapVisualRotationDeg.toFixed(2)}deg) translateY(-17px)` }}
             >
               N
             </span>
@@ -9150,7 +9105,7 @@ const isMapPerfEnabled = (): boolean => {
               <img
                 src={compassIconDataUrl}
                 alt="나침반"
-                className="h-7 w-7 object-contain"
+                className="h-8 w-8 object-contain"
                 style={{ transform: `rotate(${mapVisualRotationDeg.toFixed(2)}deg)` }}
               />
             ) : (
@@ -9163,7 +9118,7 @@ const isMapPerfEnabled = (): boolean => {
               const tier = gpsAccuracyTier(location.accuracy);
               return (
                 <div
-                  className="pointer-events-auto absolute right-full top-0 mr-2 inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-sky-200/35 bg-black/60 px-2 py-1 text-[10px] font-semibold text-sky-100 backdrop-blur-xl shadow-[0_8px_20px_rgba(0,0,0,0.32)]"
+                  className="pointer-events-auto absolute right-full top-0 mr-2 inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#35200f] bg-[#3c2411d9] px-2.5 py-1 text-sm text-[#fff1d0]"
                   title={`GPS 상태: ${tier} (${location.accuracy.toFixed(1)}m)`}
                 >
                   <svg
@@ -9188,81 +9143,17 @@ const isMapPerfEnabled = (): boolean => {
             })()
           ) : null}
 
-          <div className="pointer-events-auto flex w-8 flex-col items-center gap-1.5 rounded-xl border border-white/25 bg-black/55 py-1.5 text-white backdrop-blur-xl shadow-[0_10px_24px_rgba(0,0,0,0.34)]">
-            <button
-              type="button"
-              aria-label="지도 확대"
-              onClick={handleZoomIn}
-              className="flex h-5 w-5 items-center justify-center rounded-full border border-white/20 bg-white/15 text-xs font-bold leading-none text-white transition active:translate-y-0.5"
-            >
-              +
-            </button>
-
-            <div className="flex h-16 w-5 items-center justify-center">
-              <input
-                type="range"
-                min={ZOOM_RANGE_BY_STYLE[mapStyle].min}
-                max={ZOOM_RANGE_BY_STYLE[mapStyle].max}
-                step={1}
-                value={zoomLevel}
-                onChange={handleZoomSliderChange}
-                aria-label="지도 축소 확대 슬라이더"
-                className="map-zoom-slider -rotate-90"
-              />
-            </div>
-
-            <button
-              type="button"
-              aria-label="지도 축소"
-              onClick={handleZoomOut}
-              className="flex h-5 w-5 items-center justify-center rounded-full border border-white/20 bg-white/15 text-xs font-bold leading-none text-white transition active:translate-y-0.5"
-            >
-              -
-            </button>
-          </div>
-          <div
-            className="mt-1 flex w-12 justify-center gap-1 text-[9px] leading-none text-white/60"
-            aria-hidden="true"
-          >
-            <span>{ZOOM_RANGE_BY_STYLE[mapStyle].min}</span>
-            <span className="text-white/40">/</span>
-            <span className="font-bold text-white">{zoomLevel}</span>
-            <span className="text-white/40">/</span>
-            <span>{ZOOM_RANGE_BY_STYLE[mapStyle].max}</span>
-          </div>
-
-          <button
-            type="button"
-            aria-label="설정"
-            onClick={() => {
-              openDialog({ kind: "settings" });
-            }}
-            className="pointer-events-auto mt-2 flex h-8 w-8 items-center justify-center rounded-xl border border-white/25 bg-black/55 text-white backdrop-blur-xl shadow-[0_10px_24px_rgba(0,0,0,0.34)] transition active:translate-y-0.5"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-              className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.55V21a2 2 0 0 1-4 0v-.09a1.7 1.7 0 0 0-1.04-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1.04H3a2 2 0 0 1 0-4h.09A1.7 1.7 0 0 0 4.6 8a1.7 1.7 0 0 0-.34-1.87L4.2 6.07a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.7 1.7 0 0 0 8.96 3a1.7 1.7 0 0 0 1.04-1.55V1.4a2 2 0 0 1 4 0v.09A1.7 1.7 0 0 0 15.04 3a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.7 1.7 0 0 0 19.4 8a1.7 1.7 0 0 0 1.55 1.04H21a2 2 0 0 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15z" />
-            </svg>
-          </button>
+          <button type="button" aria-label="지도 확대" onClick={handleZoomIn} className="gx-round pointer-events-auto"><Plus aria-hidden="true" size={30} strokeWidth={3.5} /></button>
+          <button type="button" aria-label="지도 축소" onClick={handleZoomOut} className="gx-round pointer-events-auto"><Minus aria-hidden="true" size={30} strokeWidth={3.5} /></button>
+          <button type="button" aria-label="설정" onClick={() => openDialog({ kind: "settings" })} className="gx-round pointer-events-auto"><Settings aria-hidden="true" size={28} /></button>
         </div>
       </div>
 
       {walkableLoading && territoryEnabled ? (
         <div className="pointer-events-none absolute left-1/2 top-1/2 z-[1250] -translate-x-1/2 -translate-y-1/2">
-          <div className="flex items-center gap-2 rounded-full border border-white/20 bg-black/60 px-3 py-1.5 shadow-lg backdrop-blur-sm">
-            <div className="h-3.5 w-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-            <span className="text-xs font-semibold text-white/90">
-              {walkablePending ? `이동가능영역 불러오는 중 (${walkablePending.done}/${walkablePending.total})` : "이동가능영역 불러오는 중"}
-            </span>
+          <div className="gx-panel-dark flex items-center gap-2 px-4 py-2 text-base">
+            <Footprints aria-hidden="true" size={24} className="gx-bob text-[#ffd166]" />
+            길 여는 중{walkablePending ? ` ${walkablePending.done}/${walkablePending.total}` : "…"}
           </div>
         </div>
       ) : null}
@@ -9283,7 +9174,7 @@ const isMapPerfEnabled = (): boolean => {
               className="relative h-14 w-14 shrink-0 rounded-lg border border-white/20 bg-white/10 backdrop-blur-md shadow-lg shadow-indigo-900/30 active:translate-y-0.5"
             >
               <img src="/exit_icon.png" alt="나가기" className="h-full w-full rounded-lg object-contain px-1 pt-[2px] pb-4" />
-              <span className="absolute inset-x-0 bottom-1 text-center text-[9px] font-semibold leading-none text-white drop-shadow-md">나가기</span>
+              <span className="absolute inset-x-0 bottom-1 text-center text-[13px] leading-none text-white drop-shadow-md">나가기</span>
             </button>
           </div>
         </div>
@@ -9292,154 +9183,70 @@ const isMapPerfEnabled = (): boolean => {
 
       {showSettingsModal ? (
         <div data-map-panel="settings" className="pointer-events-auto fixed inset-0 z-[2100] bg-white">
-          <div className="flex h-full w-full flex-col px-5 py-4">
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                aria-label="설정 닫기"
-                onClick={() => {
-                  closeDialog("settings");
-                }}
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-300 text-slate-700 transition active:scale-95"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                  className="h-5 w-5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.25"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M15 18l-6-6 6-6" />
-                </svg>
-              </button>
-              <h2 className="text-lg font-bold text-slate-900">설정</h2>
-              <div className="h-10 w-10" aria-hidden="true" />
-            </div>
+          <div className="mx-auto flex h-full w-full max-w-xl flex-col px-4 py-3">
+            <header className="gx-title">
+              <Settings aria-hidden="true" size={32} /><h2>설정</h2>
+              <CloseButton label="설정 닫기" onClick={() => closeDialog("settings")} />
+            </header>
 
-            <div className="mt-8 min-h-0 flex-1 space-y-8 overflow-y-auto overscroll-contain pb-10">
-              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <h3 className="text-base font-semibold text-slate-900">계정 정보</h3>
-                <div className="space-y-1">
-                  <p className="text-xs text-slate-500">아이디</p>
-                  <p className="break-all text-sm font-bold text-slate-900">{locationCacheKey}</p>
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain pb-10">
+              <section>
+                <h3 className="mb-2 text-lg">내 영주</h3>
+                <div className="grid grid-cols-3 gap-2">
+                  {(["고구려", "백제", "신라"] as const).flatMap((kingdom) => LORDS.filter((lord) => lord.kingdom === kingdom)).map((lord) => (
+                    <button key={lord.id} type="button" aria-pressed={selectedCharacter === lord.id} onClick={() => setSelectedCharacter(lord.id)}
+                      className="gx-card relative grid justify-items-center px-1 pt-1 pb-1.5 text-center">
+                      <img src={lordImage(lord.id)} alt="" width={76} height={76} className="size-[76px]" />
+                      <span className="text-base leading-tight">{lord.name}</span>
+                      <span className="text-[13px] leading-tight text-[#7a5a34]">{lord.kingdom}</span>
+                      {selectedCharacter === lord.id && <Check aria-hidden="true" size={24} strokeWidth={4} className="absolute top-1 right-1 text-[#2f8a1c]" />}
+                    </button>
+                  ))}
                 </div>
-                <div className="space-y-1">
-                  <p className="text-xs text-slate-500">ARMissionKey</p>
-                  <p className="break-all text-sm font-bold text-slate-900">{missionKey ?? "-"}</p>
+              </section>
+
+              <section>
+                <h3 className="mb-2 text-lg">지도 모양</h3>
+                <div className="grid grid-cols-3 gap-2">
+                  {([["satellite", "위성", MapIcon], ["globe", "지구본", Globe], ["cesium", "3D", Box]] as const).map(([style, label, Icon]) => (
+                    <button key={style} type="button" aria-pressed={mapStyle === style} onClick={() => setMapStyle(style)} className="gx-card grid justify-items-center gap-1 py-3 text-base">
+                      <Icon aria-hidden="true" size={36} className="text-[#8a5a1c]" />{label}
+                    </button>
+                  ))}
                 </div>
-              </div>
+              </section>
 
-              <div className="space-y-4">
-                <h3 className="text-base font-semibold text-slate-900">조작 설정</h3>
+              {territoryEnabled ? (
+                <button type="button" className="gx-card flex w-full items-center gap-3 px-3 py-3 text-left text-base"
+                  onClick={() => {
+                    if (dialog) openDialog({ kind: "start", parent: dialog });
+                  }}>
+                  <Flag aria-hidden="true" size={30} className="text-[#c53a28]" />
+                  <span className="min-w-0 flex-1">시작 동네<span className="block truncate text-sm text-[#7a5a34]">{territoryStart ? `${territoryStart.sigungu} ${territoryStart.dong}` : "미설정"}</span></span>
+                  <ChevronRight aria-hidden="true" size={26} />
+                </button>
+              ) : null}
 
-                {territoryEnabled ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (dialog) openDialog({ kind: "start", parent: dialog });
-                    }}
-                    className="flex w-full items-center justify-between rounded-2xl border border-slate-300 bg-white px-4 py-4 text-left transition"
-                  >
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">시작 위치 변경</p>
-                      <p className="text-xs text-slate-500">
-                        {territoryStart
-                          ? `${territoryStart.sido} ${territoryStart.sigungu} ${territoryStart.dong}`
-                          : "미설정"}
-                      </p>
-                    </div>
-                    <span className="rounded-full border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-600">
-                      변경
-                    </span>
-                  </button>
-                ) : null}
-
-              </div>
-
-              <div className="space-y-3">
-                <h3 className="text-base font-semibold text-slate-900">지도 스타일</h3>
-                <div className="grid grid-cols-3 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setMapStyle("satellite")}
-                    aria-pressed={mapStyle === "satellite"}
-                    className={cn(
-                      "rounded-2xl border px-4 py-4 text-left transition",
-                      mapStyle === "satellite"
-                        ? "border-sky-400 bg-sky-50"
-                        : "border-slate-300 bg-white"
-                    )}
-                  >
-                    <p className="text-sm font-bold text-slate-900">위성 지도</p>
-                    <p className="text-xs text-slate-500">기존 Esri 위성</p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMapStyle("globe")}
-                    aria-pressed={mapStyle === "globe"}
-                    className={cn(
-                      "rounded-2xl border px-4 py-4 text-left transition",
-                      mapStyle === "globe"
-                        ? "border-sky-400 bg-sky-50"
-                        : "border-slate-300 bg-white"
-                    )}
-                  >
-                    <p className="text-sm font-bold text-slate-900">지구본 지도</p>
-                    <p className="text-xs text-slate-500">MapLibre 지구본</p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMapStyle("cesium")}
-                    aria-pressed={mapStyle === "cesium"}
-                    className={cn(
-                      "rounded-2xl border px-4 py-4 text-left transition",
-                      mapStyle === "cesium"
-                        ? "border-sky-400 bg-sky-50"
-                        : "border-slate-300 bg-white"
-                    )}
-                  >
-                    <p className="text-sm font-bold text-slate-900">3D 지구</p>
-                    <p className="text-xs text-slate-500">Cesium 3D</p>
-                  </button>
-                </div>
-                <p className="text-xs text-slate-500">{mapStyle === "cesium" ? "3D 지구본으로 위성 지도를 표시합니다 (Cesium)" : mapStyle === "globe" ? "지구본 형태로 위성 지도를 표시합니다 (MapLibre)" : "기존 위성 지도 (Esri)를 표시합니다"}</p>
-              </div>
-
-              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-bold text-slate-900">행정구역 표시</h4>
-                  <label className={`relative inline-flex items-center ${territoryEnabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
-                    <input
-                      type="checkbox"
-                      checked={territoryEnabled || showAdminBoundaries}
-                      disabled={territoryEnabled}
-                      onChange={(e) => {
-                        if (!territoryEnabled) {
-                          setShowAdminBoundaries(e.target.checked);
-                        }
-                      }}
-                      className="peer sr-only"
-                    />
-                    <div className="peer h-6 w-11 rounded-full bg-slate-300 peer-checked:bg-sky-500 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition" />
+              <details className="gx-card px-3 py-2 text-base">
+                <summary className="cursor-pointer py-1">행정구역 표시</summary>
+                <div className="space-y-3 py-2">
+                {territoryEnabled ? null : (
+                  <label className="flex items-center justify-between">
+                    <span>지도에 보이기</span>
+                    <input type="checkbox" checked={showAdminBoundaries} onChange={(e) => setShowAdminBoundaries(e.target.checked)} className="size-6 accent-[#58b02c]" />
                   </label>
-                </div>
-                {territoryEnabled ? (
-                  <p className="text-xs text-slate-500">영토전 모드에서는 항상 표시됩니다</p>
-                ) : null}
+                )}
                 {territoryEnabled || showAdminBoundaries ? (
                   <>
-                    <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2">
-                      <span className="text-sm font-medium text-slate-700">
-                        지도 중심 따라 자동 전환{adminAutoCountry && adminCountry ? ` (${adminCountry})` : ""}
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <span>
+                        보는 곳에 맞춰 전환{adminAutoCountry && adminCountry ? ` (${adminCountry})` : ""}
                       </span>
                       <input
                         type="checkbox"
                         checked={adminAutoCountry}
                         onChange={(e) => setAdminAutoCountry(e.target.checked)}
-                        className="h-4 w-4 accent-sky-500"
+                        className="size-6 accent-[#58b02c]"
                       />
                     </label>
                     <div className="grid grid-cols-2 gap-2">
@@ -9451,7 +9258,7 @@ const isMapPerfEnabled = (): boolean => {
                           setSelectedAdminCode(null);
                           setSelectedAdminName(null);
                         }}
-                        className="rounded-xl border border-slate-300 bg-white px-3 py-1 text-sm disabled:opacity-50"
+                        className="min-h-11 rounded-xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base disabled:opacity-50"
                       >
                         {SUPPORTED_COUNTRIES.map((iso) => (
                           <option key={iso} value={iso}>
@@ -9466,7 +9273,7 @@ const isMapPerfEnabled = (): boolean => {
                           setSelectedAdminCode(null);
                           setSelectedAdminName(null);
                         }}
-                        className="rounded-xl border border-slate-300 bg-white px-3 py-1 text-sm"
+                        className="min-h-11 rounded-xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base"
                       >
                         {(["country", "sido", "sigungu", "dong"] as AdminLevel[]).map((lv) => (
                           <option key={lv} value={lv}>
@@ -9475,45 +9282,20 @@ const isMapPerfEnabled = (): boolean => {
                         ))}
                       </select>
                     </div>
-                    {adminLoading ? <p className="text-xs text-slate-500">불러오는 중…</p> : null}
-                    {selectedAdminName ? (
-                      <div className="rounded-xl border border-amber-300 bg-white px-3 py-2">
-                        <p className="text-xs text-slate-500">선택된 구역</p>
-                        <p className="text-sm font-bold text-slate-900">
-                          {selectedAdminName}
-                        </p>
-                      </div>
-                    ) : null}
-                    {!selectedAdminName && !adminLoading ? (
-                      <p className="text-xs text-slate-500">
-                        구역을 클릭하면 이름이 표시됩니다 ({ADMIN_LEVEL_LABEL[adminLevel]} 수준)
-                      </p>
-                    ) : null}
-                    <p className="text-[11px] text-slate-400">
-                      {`데이터: /boundaries/${adminCountry.toLowerCase()}_${adminLevel}.topojson${useDongHd ? ` · 확대(z${DONG_HD_MIN_ZOOM}+) 시 고해상도 경계` : ""} · 동 수준은 읍면동(한국) / 동등 최하위 행정구역`}
-                    </p>
+                    {adminLoading ? <p>불러오는 중…</p> : null}
+                    {selectedAdminName ? <p>선택: {selectedAdminName}</p> : null}
                   </>
                 ) : null}
-              </div>
+                </div>
+              </details>
 
-              <h3 className="text-base font-bold text-slate-900">영주 캐릭터 선택</h3>
-              {(["고구려", "백제", "신라"] as const).map((kingdom) => (
-                <fieldset key={kingdom} className="mb-3">
-                  <legend className="mb-1.5 text-xs font-bold text-stone-600">{kingdom}</legend>
-                  <div className="grid grid-cols-2 gap-2">
-                    {LORDS.filter((lord) => lord.kingdom === kingdom).map((lord) => (
-                      <button key={lord.id} type="button" aria-pressed={selectedCharacter === lord.id}
-                        onClick={() => setSelectedCharacter(lord.id)}
-                        className={cn("flex items-center rounded-lg border px-1.5 py-1 text-left text-xs font-semibold",
-                          selectedCharacter === lord.id ? "border-teal-700 bg-teal-50 text-teal-950" : "border-stone-300 bg-amber-50/60 text-stone-800")}>
-                        <img src={lordImage(lord.id)} alt="" width={48} height={48} className="h-12 w-12 shrink-0" />
-                        <span>{lord.name}</span>
-                        {selectedCharacter === lord.id && <span aria-hidden="true" className="ml-auto text-teal-700">✓</span>}
-                      </button>
-                    ))}
-                  </div>
-                </fieldset>
-              ))}
+              <details className="gx-card px-3 py-2 text-base">
+                <summary className="cursor-pointer py-1">계정 정보</summary>
+                <dl className="space-y-1 py-2 text-sm">
+                  <div><dt className="text-[#7a5a34]">아이디</dt><dd className="break-all">{locationCacheKey}</dd></div>
+                  <div><dt className="text-[#7a5a34]">ARMissionKey</dt><dd className="break-all">{missionKey ?? "-"}</dd></div>
+                </dl>
+              </details>
             </div>
           </div>
         </div>
@@ -9657,43 +9439,24 @@ const isMapPerfEnabled = (): boolean => {
         <CastlePlacementGhost src={CASTLE_IMAGE_BY_KIND[castlePlacement.kind]} size={buildingMarkerPx(castlePlacement.kind)} />
       ) : null}
       {castlePlacement && !castlePlacement.confirming ? (
-        <div className="pointer-events-auto fixed left-1/2 top-[4.5rem] z-[1150] w-max max-w-[92vw] -translate-x-1/2 rounded-2xl border border-white/30 bg-slate-900/95 px-4 py-1.5 text-center shadow-xl">
-          <p className="text-sm font-black text-white">
-            {castlePlacement.kind === "lord" ? "영주성" : "귀족성"} {castlePlacement.name}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-300">현재 위치의 동 안에서 클릭해 위치를 정하세요</p>
-          <button
-            type="button"
-            onClick={cancelCastlePlacement}
-            className="mt-1.5 rounded-lg border border-slate-500 bg-slate-700 px-4 py-1.5 text-xs font-bold text-white"
-          >
-            취소
-          </button>
+        <div className="gx-panel-dark pointer-events-auto fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+1rem)] z-[1150] mx-auto flex max-w-md items-center gap-3 p-2.5">
+          <UiImage src={CASTLE_IMAGE_BY_KIND[castlePlacement.kind]} size={60} className="gx-bob" />
+          <p className="min-w-0 flex-1 text-base"><span className="block truncate text-lg text-[#ffd166]">{castlePlacement.name}</span>세울 자리를 누르세요</p>
+          <CloseButton label="취소" onClick={cancelCastlePlacement} />
         </div>
       ) : null}
       {castlePlacement?.confirming &&
       castlePlacement.lat !== null &&
       castlePlacement.lon !== null ? (
-        <div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-[1250] mx-auto w-full max-w-xl rounded-[24px] border border-white/30 bg-white/95 p-4 shadow-[0_24px_80px_rgba(15,23,42,0.45)]">
-          <p className="text-base font-black text-slate-900">이 위치에 세우시겠습니까?</p>
-          <p className="mt-1 text-sm font-bold text-slate-700">
-            {castlePlacement.kind === "lord" ? "영주성" : "귀족성"} {castlePlacement.name}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">
-            위도 {castlePlacement.lat.toFixed(6)} · 경도 {castlePlacement.lon.toFixed(6)}
-          </p>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={cancelCastlePlacement}
-              disabled={placementBusy}
-              className="min-h-[33px] rounded-[16px] border border-slate-300 bg-white px-4 py-1.5 text-sm font-black tracking-wide text-slate-700 disabled:opacity-40"
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              title={placementBlockReason ?? ""}
+        <div role="dialog" aria-label="성 세우기" className="gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[1250] mx-auto max-w-md p-3">
+          <div className="flex items-center gap-3">
+            <UiImage src={CASTLE_IMAGE_BY_KIND[castlePlacement.kind]} size={76} />
+            <p className="min-w-0 flex-1 text-xl text-[#5a3110]"><span className="block truncate">{castlePlacement.name}</span><span className="text-base">여기에 세울까요?</span></p>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <GameButton tone="paper" onClick={cancelCastlePlacement} disabled={placementBusy}>취소</GameButton>
+            <GameButton size="lg" shine={!placementBlockReason} title={placementBlockReason ?? ""} className="flex-1"
+              tone={placementBlockReason ? "paper" : "green"}
               onClick={() => {
                 if (placementBlockReason) {
                   setPlacementReason(placementBlockReason);
@@ -9702,37 +9465,28 @@ const isMapPerfEnabled = (): boolean => {
                 confirmCastlePlacement();
               }}
               disabled={placementBusy}
-              aria-disabled={placementBlockReason !== null}
-              className={`min-h-[33px] rounded-[16px] px-4 py-1.5 text-sm font-black tracking-wide text-white disabled:opacity-40 ${
-                placementBlockReason ? "bg-slate-400" : "bg-slate-900"
-              }`}
-            >
-              {placementBusy ? "세우는 중…" : "세우기"}
-            </button>
+              aria-disabled={placementBlockReason !== null}>
+              <Hammer aria-hidden="true" size={26} />{placementBusy ? "세우는 중…" : "세우기"}
+            </GameButton>
           </div>
         </div>
       ) : null}
       {builtCastle && (
         <GameResultPanel outcome={builtCastle.pending ? "pending" : "castle"}
-          title={builtCastle.pending ? "귀족성 승인 대기" : "축성 완료"}
+          title={builtCastle.pending ? "승인 대기" : "성 완성!"}
           subject={builtCastle.name} image={CASTLE_IMAGE_BY_KIND[builtCastle.kind]}
           onDismiss={() => window.location.reload()}
-          actions={<button type="button" onClick={() => window.location.reload()}>지도로 돌아가기</button>}>
-          <p>{builtCastle.pending ? "축성 요청을 보냈습니다. 영주의 승인을 기다립니다." : "새 영주성이 문을 열었습니다!"}</p>
+          actions={<button type="button" onClick={() => window.location.reload()}>지도로</button>}>
+          <p>{builtCastle.pending ? "영주의 승인을 기다립니다." : "성문이 열렸습니다!"}</p>
         </GameResultPanel>
       )}
       {placementReason ? (
         <div className="fixed inset-0 z-[1350] flex items-end justify-center bg-black/40 p-4">
-          <div className="w-full max-w-xl rounded-[24px] border border-white/30 bg-white/95 p-4 shadow-[0_24px_80px_rgba(15,23,42,0.45)]">
-            <p className="text-base font-black text-slate-900">축성할 수 없습니다</p>
-            <p className="mt-1 text-sm font-bold text-slate-700">{placementReason}</p>
-            <button
-              type="button"
-              onClick={() => setPlacementReason(null)}
-              className="mt-3 min-h-[33px] w-full rounded-[16px] bg-slate-900 px-4 py-1.5 text-sm font-black tracking-wide text-white"
-            >
-              확인
-            </button>
+          <div role="alertdialog" aria-label="축성할 수 없습니다" className="gx-panel grid w-full max-w-sm justify-items-center gap-2 p-4 text-center">
+            <UnitImage kind="builder" size={104} className="-mt-16" />
+            <p className="text-xl text-[#5a3110]">여기엔 못 세워요</p>
+            <p className="text-base">{placementReason}</p>
+            <GameButton size="lg" className="w-full" onClick={() => setPlacementReason(null)}>확인</GameButton>
           </div>
         </div>
       ) : null}

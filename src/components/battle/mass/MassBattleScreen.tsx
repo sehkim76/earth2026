@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Eye, Flag, Gauge, Shield, Swords, Undo2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, BrickWall, DoorClosed, Eye, Flag, Footprints, Map as MapIcon, RefreshCw, Shield, Swords, Undo2, Users, Volume2, VolumeX } from "lucide-react";
+import { UnitImage } from "@/components/city/CityIcons";
+import { FORMATION_PERKS, FormationPicture } from "@/components/battle/mass/formation-picture";
+import { GameBar, GameButton, HelpTip } from "@/components/ui/game-ui";
 import { GameResultPanel } from "@/components/game-result-panel";
 import { fetchCity } from "@/components/city/city-client";
 import { loadSfxMuted, playSfx, setSfxMuted } from "@/components/battle/auto-battle-sfx";
@@ -59,6 +62,7 @@ interface Hud {
 }
 
 const KIND_LABEL = ["보병", "궁병", "기병", "투석기"] as const;
+const KIND_IMAGE = ["soldier", "archer", "horse", "siege"] as const;
 const LOOK_LABEL = ["", "멧돼지", "곰", "호랑이"] as const;
 const MODE_LABEL: Record<number, string> = { 0: "자동", 1: "이동", 2: "대기", 3: "후퇴" };
 const SPEEDS = [1, 2, 3] as const;
@@ -325,7 +329,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
           formation,
           ticks: b.tick,
           kills: [b.kills[0], b.kills[1]],
-          reward: [`적 ${b.kills[0]}명 격파`, drill ? "모의 훈련 · 실제 병력과 전적은 그대로입니다." : "모의 전투 · 실제 병력과 전적은 그대로입니다."],
+          reward: [`적 ${b.kills[0]}명 격파`, drill ? "모의 훈련" : "모의 전투"],
           auto: false,
         },
       });
@@ -384,12 +388,10 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
   if (phase === "error") {
     return (
       <main className="fixed inset-0 grid place-items-center bg-[#14100b] p-6 text-amber-50">
-        <div className="joseon-sheet max-w-sm p-5 text-center">
-          <Swords className="mx-auto mb-2" size={32} />
-          <p className="mb-3 font-bold">{error || "전투를 찾을 수 없습니다."}</p>
-          <a className="inline-block rounded bg-amber-300 px-4 py-2 font-bold text-black" href="/map">
-            지도로
-          </a>
+        <div className="gx-panel grid w-full max-w-sm justify-items-center gap-3 p-5 text-center">
+          <UnitImage kind="soldier" size={110} className="-mt-16" />
+          <p className="text-lg">{error || "전투를 찾을 수 없습니다."}</p>
+          <a className="gx-btn w-full" data-size="lg" href="/map">지도로</a>
         </div>
       </main>
     );
@@ -413,19 +415,20 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
               }}
               type="button"
               onClick={() => tapLabel(i)}
-              className={`pointer-events-auto absolute left-0 top-0 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-bold leading-tight shadow ${
+              className={`pointer-events-auto absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-full border-2 py-0.5 pr-2.5 pl-0.5 text-sm leading-none shadow ${
                 own
                   ? isSel
-                    ? "border-amber-200 bg-amber-300 text-black"
-                    : "border-sky-200/60 bg-sky-900/80 text-sky-50"
-                  : "border-red-200/50 bg-red-900/75 text-red-50"
+                    ? "border-white bg-[#ffc73d] text-[#3d1f05]"
+                    : "border-[#0f3350] bg-[#2477b8e6] text-white"
+                  : "border-[#4a110a] bg-[#b93523e6] text-white"
               }`}
+              aria-label={`${q.look ? LOOK_LABEL[q.look] : KIND_LABEL[q.kind]}${own ? ` ${i + 1}부대` : ""} ${h?.alive ?? q.initial}명`}
               style={{ display: "none" }}
             >
-              {q.look ? LOOK_LABEL[q.look] : KIND_LABEL[q.kind]}
-              {own ? <span className="ml-1 opacity-80">{i + 1}</span> : null}
-              <span className="ml-1 tabular-nums opacity-80">{h?.alive ?? q.initial}</span>
-              {own && h && h.mode !== 0 ? <span className="ml-1 rounded bg-black/30 px-0.5 text-[9px]">{MODE_LABEL[h.mode]}</span> : null}
+              {q.look ? <span aria-hidden="true" className="outlaw-animal-sprite" data-outlaw-tier={q.look} style={{ width: 26, height: 26 }} /> :
+                <UnitImage kind={KIND_IMAGE[q.kind]} size={28} className="-my-1" />}
+              <span className="tabular-nums">{h?.alive ?? q.initial}</span>
+              {own && h && h.mode !== 0 ? <span className="text-[13px]">{MODE_LABEL[h.mode]}</span> : null}
             </button>
           );
         })}
@@ -433,55 +436,43 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
 
       {/* 위: 상황판 */}
       <header className="pointer-events-none absolute inset-x-0 top-0 p-2 pt-[calc(env(safe-area-inset-top)+0.5rem)]">
-        <div className="pointer-events-auto mx-auto flex max-w-xl items-center gap-2 rounded-xl border border-amber-200/25 bg-[#1b140d]/85 px-2 py-1.5 shadow-lg">
-          <a href={mapHref} aria-label="지도로" className="rounded p-1 text-amber-100/80" onClick={(e) => {
+        <div className="gx-panel-dark pointer-events-auto mx-auto flex max-w-xl items-center gap-2 px-2 py-1.5">
+          <a href={mapHref} aria-label="지도로" className="gx-round size-11" onClick={(e) => {
             if (fighting && !practice) {
               e.preventDefault();
               setConfirmRetreat(true);
             }
           }}>
-            <ArrowLeft size={18} />
+            <ArrowLeft aria-hidden="true" size={26} />
           </a>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold">
-              {view?.castle ? "공성 · " : ""}
-              <span className="text-red-200">{view?.defenderName ?? "전투"}</span>
+            <p className="flex items-baseline justify-between gap-2 text-base leading-tight">
+              <span className="truncate text-[#ffb3a1]">{view?.castle ? "공성 · " : ""}{view?.defenderName ?? "전투"}</span>
+              <span className="shrink-0 text-sm tabular-nums text-[#ffd9a0]">{hud ? formatTime(hud.time) : "0:00"}</span>
             </p>
-            <div className="mt-0.5 flex h-2 overflow-hidden rounded bg-red-700/80">
-              <div className="bg-sky-400 transition-[width] duration-300" style={{ width: `${ratio * 100}%` }} />
+            <div className="relative mt-0.5 flex h-6 overflow-hidden rounded-full border-2 border-[#20130a] bg-[linear-gradient(#ff9a80,#d23c2a)]">
+              <div className="bg-[linear-gradient(#93dcff,#2d8bd2)] transition-[width] duration-300" style={{ width: `${ratio * 100}%` }} />
+              <span className="absolute inset-0 flex items-center justify-between px-2.5 text-[15px] leading-none tabular-nums text-white [text-shadow:0_0_3px_#000,0_1px_2px_#000]">
+                <span aria-label="아군">{hud?.alive[0] ?? "-"}</span><Swords aria-hidden="true" size={17} /><span aria-label="적군">{hud?.alive[1] ?? "-"}</span>
+              </span>
             </div>
-            <p className="mt-0.5 flex justify-between text-[10px] tabular-nums text-amber-100/75">
-              <span className="text-sky-200">아군 {hud?.alive[0] ?? "-"}</span>
-              {hud?.gate !== null && hud?.gate !== undefined ? (
-                <span>
-                  성문 {hud.gate}% · 성벽 {hud.wall}%
-                </span>
-              ) : null}
-              <span className="text-red-200">적군 {hud?.alive[1] ?? "-"}</span>
-            </p>
+            {hud?.gate !== null && hud?.gate !== undefined ? (
+              <p className="mt-0.5 flex justify-center gap-4 text-sm leading-tight tabular-nums text-[#ffd9a0]">
+                <span className="flex items-center gap-1"><DoorClosed aria-label="성문" size={17} />{hud.gate}%</span>
+                <span className="flex items-center gap-1"><BrickWall aria-label="성벽" size={17} />{hud.wall}%</span>
+              </p>
+            ) : null}
           </div>
-          <span className="w-10 text-center text-xs tabular-nums text-amber-100/80">{hud ? formatTime(hud.time) : "0:00"}</span>
-          <button
-            type="button"
-            aria-label="속도"
-            onClick={() => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]!)}
-            className="flex items-center gap-0.5 rounded bg-amber-300/15 px-1.5 py-1 text-xs font-bold"
-          >
-            <Gauge size={14} />
-            {speed}x
-          </button>
-          <button
-            type="button"
-            aria-label={muted ? "소리 켜기" : "소리 끄기"}
+          <button type="button" aria-label={`속도 ${speed}배`} className="gx-round size-11 text-lg"
+            onClick={() => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]!)}>{speed}x</button>
+          <button type="button" aria-label={muted ? "소리 켜기" : "소리 끄기"} className="gx-round size-11"
             onClick={() => {
               setMuted((m) => {
                 setSfxMuted(!m);
                 return !m;
               });
-            }}
-            className="rounded p-1 text-amber-100/80"
-          >
-            {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            }}>
+            {muted ? <VolumeX aria-hidden="true" size={23} /> : <Volume2 aria-hidden="true" size={23} />}
           </button>
         </div>
       </header>
@@ -489,18 +480,11 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
       {/* 부대 시점 */}
       {pov >= 0 && (fighting || phase === "ending") ? (
         <div className="absolute inset-x-0 bottom-0 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
-          <div className="mx-auto flex max-w-md items-center gap-2 rounded-xl border border-amber-200/25 bg-[#1b140d]/85 p-2">
-            <Eye size={18} className="shrink-0 text-amber-200" />
-            <p className="min-w-0 flex-1 truncate text-sm font-bold">
-              {battle.current?.squads[pov]?.name ?? ""} 부대 시점
-              <span className="block text-[10px] font-normal text-amber-100/60">부대 뒤 5m 위에서 따라갑니다 · 좌우로 끌면 둘러봅니다</span>
-            </p>
-            <button type="button" onClick={() => watchSquad(true)} className="rounded bg-amber-300/20 px-2 py-1.5 text-xs font-bold">
-              다른 부대
-            </button>
-            <button type="button" onClick={leavePov} className="rounded bg-amber-300 px-2 py-1.5 text-xs font-bold text-black">
-              전장 보기
-            </button>
+          <div className="gx-panel-dark mx-auto flex max-w-md items-center gap-2 p-2">
+            {battle.current?.squads[pov] ? <UnitImage kind={KIND_IMAGE[battle.current.squads[pov]!.kind]} size={50} /> : null}
+            <p className="min-w-0 flex-1 truncate text-lg">{battle.current?.squads[pov]?.name ?? ""}</p>
+            <button type="button" aria-label="다른 부대" onClick={() => watchSquad(true)} className="gx-round"><RefreshCw aria-hidden="true" size={26} /></button>
+            <GameButton tone="gold" onClick={leavePov}><MapIcon aria-hidden="true" size={22} />전장</GameButton>
           </div>
         </div>
       ) : null}
@@ -508,36 +492,29 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
       {/* 진형 선택 */}
       {phase === "deploy" && view ? (
         <div className="absolute inset-x-0 bottom-0 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
-          <div className="mx-auto max-w-md rounded-2xl border-2 border-amber-200/40 bg-[linear-gradient(135deg,#2a2016_0%,#120c08_100%)] p-3 shadow-2xl">
-            <p className="text-base font-bold">진형을 고르세요</p>
-            <p className="mb-2 text-xs text-amber-100/70">
-              {view.castle
-                ? "성벽과 성문을 부수고 들어가 수비군을 물리치세요. 투석기는 성벽을, 보병은 성문을 부숩니다."
-                : "명령하지 않은 부대는 알아서 싸웁니다. 전투 중에 부대를 골라 움직일 수 있습니다."}
-            </p>
-            <div className="grid grid-cols-2 gap-1.5">
+          <div className="gx-panel mx-auto max-w-md p-3">
+            <header className="gx-title">
+              <h2>진형을 고르세요</h2>
+              <HelpTip>{view.castle
+                ? "투석기는 성벽을, 보병은 성문을 부숩니다. 명령하지 않은 부대는 알아서 싸웁니다."
+                : "명령하지 않은 부대는 알아서 싸웁니다. 전투 중에 부대를 골라 움직일 수 있습니다."}</HelpTip>
+              <span className="ml-auto text-base text-[#b3301d]">적 {FORMATIONS[view.spec.armies[1].formation].name}{view.spec.walls ? ` · 성벽 ${view.spec.walls.level}` : ""}</span>
+            </header>
+            <div className="grid grid-cols-2 gap-2">
               {FORMATION_KEYS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setFormation(key)}
-                  className={`rounded-lg border-2 px-2 py-1.5 text-left ${
-                    formation === key ? "border-amber-300 bg-amber-300/20" : "border-amber-200/20 bg-black/30"
-                  }`}
-                >
-                  <span className="block text-sm font-bold">{FORMATIONS[key].name}</span>
-                  <span className="block text-[10px] leading-snug text-amber-100/70">{FORMATIONS[key].summary}</span>
+                <button key={key} type="button" aria-pressed={formation === key} title={FORMATIONS[key].summary} onClick={() => setFormation(key)}
+                  className="gx-card grid justify-items-center px-1 py-2">
+                  <FormationPicture kind={key} />
+                  <span className="text-lg leading-tight">{FORMATIONS[key].name}</span>
+                  <span className="flex gap-2 text-base leading-tight tabular-nums">
+                    {FORMATION_PERKS[key].map(({ icon: Icon, label, value, good }) => (
+                      <span key={label} className={`flex items-center gap-0.5 ${good ? "gx-up" : "gx-lack"}`}><Icon aria-label={label} size={18} />{value}</span>
+                    ))}
+                  </span>
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-[11px] text-amber-100/60">
-              상대 진형: {FORMATIONS[view.spec.armies[1].formation].name}
-              {view.spec.walls ? ` · 성벽 Lv.${view.spec.walls.level}` : ""}
-            </p>
-            <button type="button" onClick={start} className="mt-2 w-full rounded-lg bg-amber-300 py-2.5 text-base font-bold text-black">
-              <Swords className="mr-1 inline" size={18} />
-              전투 시작
-            </button>
+            <GameButton size="lg" tone="red" shine onClick={start} className="mt-3 w-full"><Swords aria-hidden="true" size={28} />전투 시작!</GameButton>
           </div>
         </div>
       ) : null}
@@ -545,139 +522,90 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
       {/* 전투 중 명령 */}
       {fighting && pov < 0 ? (
         <div className="absolute inset-x-0 bottom-0 p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]">
-          <div className="mx-auto max-w-xl rounded-2xl border border-amber-200/25 bg-[#1b140d]/88 p-2 shadow-2xl">
-            <div className="flex gap-1 overflow-x-auto pb-1">
-              <button
-                type="button"
-                onClick={() => setSelected((p) => (p === "all" ? null : "all"))}
-                className={`flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-xs font-bold ${
-                  sel === "all" ? "border-amber-200 bg-amber-300 text-black" : "border-amber-200/30 bg-black/30"
-                }`}
-              >
-                <Users size={14} /> 전군
+          <div className="gx-panel-dark mx-auto max-w-xl p-2">
+            <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+              <button type="button" aria-label="전군" aria-pressed={sel === "all"} onClick={() => setSelected((p) => (p === "all" ? null : "all"))}
+                className="gx-card grid min-w-16 shrink-0 place-items-center px-2 py-1 text-base">
+                <Users aria-hidden="true" size={30} className="text-[#8a5a1c]" />전군
               </button>
               {ownSquads.map(({ q, i }) => {
                 const h = hud?.squads[i];
-                const dead = (h?.alive ?? q.alive) <= 0;
+                const alive = h?.alive ?? q.alive;
                 return (
-                  <button
-                    key={i}
-                    type="button"
-                    disabled={dead}
-                    onClick={() => setSelected((p) => (p === i ? null : i))}
-                    className={`shrink-0 rounded-lg border px-2 py-1 text-left text-[11px] leading-tight disabled:opacity-35 ${
-                      sel === i ? "border-amber-200 bg-amber-300 text-black" : "border-sky-200/30 bg-sky-950/50"
-                    }`}
-                  >
-                    <span className="block max-w-[7.5rem] truncate font-bold">
-                      {i + 1}. {q.name}
-                    </span>
-                    <span className="block tabular-nums opacity-80">
-                      {h && h.arriveIn > 0 ? (
-                        // 뒤따라 행군 중인 부대: 도착하면 전장에 들어온다
-                        <>
-                          {KIND_LABEL[q.kind]} {q.initial} · 오는 중 {Math.floor(h.arriveIn / 60)}:{String(h.arriveIn % 60).padStart(2, "0")}
-                        </>
-                      ) : (
-                        <>
-                          {KIND_LABEL[q.kind]} {h?.alive ?? q.alive}/{q.initial}
-                          {h && h.mode !== 0 ? ` · ${MODE_LABEL[h.mode]}` : ""}
-                        </>
-                      )}
-                    </span>
+                  <button key={i} type="button" disabled={alive <= 0} aria-pressed={sel === i} onClick={() => setSelected((p) => (p === i ? null : i))}
+                    aria-label={`${q.name} ${KIND_LABEL[q.kind]} ${alive}명`}
+                    className="gx-card relative grid w-[4.75rem] shrink-0 justify-items-center px-1.5 pt-0.5 pb-1 disabled:opacity-40 disabled:grayscale">
+                    <UnitImage kind={KIND_IMAGE[q.kind]} size={44} />
+                    <span className="w-full truncate text-center text-[13px] leading-tight">{q.name}</span>
+                    {h && h.arriveIn > 0 ? (
+                      // 뒤따라 행군 중인 부대: 도착하면 전장에 들어온다
+                      <span className="flex items-center gap-0.5 text-sm leading-tight tabular-nums"><Footprints aria-label="오는 중" size={15} />{Math.floor(h.arriveIn / 60)}:{String(h.arriveIn % 60).padStart(2, "0")}</span>
+                    ) : (
+                      <GameBar value={alive / Math.max(1, q.initial) * 100} label="남은 병력" className="h-[19px] w-full">{alive}</GameBar>
+                    )}
+                    {h && h.mode !== 0 ? <span className="absolute top-0.5 right-0.5 rounded-md bg-[#8b5a24] px-1 text-[13px] leading-tight text-white">{MODE_LABEL[h.mode]}</span> : null}
                   </button>
                 );
               })}
             </div>
             {sel !== null ? (
-              <>
-                <div className="mt-1 grid grid-cols-4 gap-1">
-                  <button type="button" onClick={() => issue(ORDER_CHARGE)} className="rounded-lg bg-red-500/30 py-2 text-xs font-bold text-red-50">
-                    <Swords className="mx-auto mb-0.5" size={16} />
-                    돌격
-                  </button>
-                  <button type="button" onClick={() => issue(ORDER_HOLD)} className="rounded-lg bg-amber-300/20 py-2 text-xs font-bold">
-                    <Shield className="mx-auto mb-0.5" size={16} />
-                    대기
-                  </button>
-                  <button type="button" onClick={() => issue(ORDER_RETREAT)} className="rounded-lg bg-amber-300/20 py-2 text-xs font-bold">
-                    <Undo2 className="mx-auto mb-0.5" size={16} />
-                    후퇴
-                  </button>
-                  <button type="button" onClick={() => watchSquad()} className="rounded-lg bg-sky-400/25 py-2 text-xs font-bold">
-                    <Eye className="mx-auto mb-0.5" size={16} />
-                    부대 시점
-                  </button>
-                </div>
-                <p className="mt-1 text-center text-[10px] text-amber-100/65">
-                  땅을 누르면 그곳으로 이동 · 붉은 적 깃발을 누르면 그 부대를 공격
-                </p>
-              </>
-            ) : (
-              <div className="mt-1 flex items-center gap-1">
-                <p className="min-w-0 flex-1 text-[10px] leading-snug text-amber-100/65">
-                  부대를 고르면 이동·돌격·대기·후퇴를 명령할 수 있습니다. 명령하지 않은 부대는 알아서 싸웁니다.
-                </p>
-                <button type="button" onClick={() => watchSquad()} className="shrink-0 rounded-lg bg-sky-400/25 px-2 py-1.5 text-xs font-bold">
-                  <Eye className="mr-0.5 inline" size={14} />
-                  부대 시점
-                </button>
-                <button type="button" onClick={() => setConfirmRetreat(true)} className="shrink-0 rounded-lg bg-black/40 px-2 py-1.5 text-xs font-bold text-amber-100/80">
-                  <Flag className="mr-0.5 inline" size={14} />
-                  퇴각
-                </button>
+              <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                {([["돌격", "red", Swords, () => issue(ORDER_CHARGE)], ["대기", "gold", Shield, () => issue(ORDER_HOLD)],
+                  ["후퇴", "paper", Undo2, () => issue(ORDER_RETREAT)], ["보기", "blue", Eye, () => watchSquad()]] as const).map(([label, tone, Icon, run]) => (
+                  <GameButton key={label} tone={tone} onClick={run} className="flex-col gap-0 px-1"><Icon aria-hidden="true" size={26} />{label}</GameButton>
+                ))}
               </div>
-            )}
+            ) : null}
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <p className="min-w-0 flex-1 text-center text-[15px] text-[#ffd9a0]">{sel !== null ? "땅 = 이동 · 적 = 공격" : "부대를 눌러 명령하세요"}</p>
+              {sel === null ? (
+                <>
+                  <button type="button" aria-label="부대 시점" onClick={() => watchSquad()} data-tone="blue" className="gx-round"><Eye aria-hidden="true" size={27} /></button>
+                  <button type="button" aria-label="퇴각" onClick={() => setConfirmRetreat(true)} className="gx-round"><Flag aria-hidden="true" size={25} /></button>
+                </>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}
 
       {phase === "ending" && pov < 0 ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-24 text-center">
-          <p className="inline-block rounded-xl bg-black/60 px-4 py-2 text-lg font-bold">
-            {localWinner === 0 ? "적군이 무너졌습니다" : localWinner === 1 ? "아군이 무너졌습니다" : "전투가 끝났습니다"}
+          <p className="gx-toast inline-block text-2xl">
+            {localWinner === 0 ? "적이 무너졌다!" : localWinner === 1 ? "아군이 무너졌다…" : "전투 끝!"}
           </p>
           {error ? (
-            <p className="pointer-events-auto mt-2 text-sm text-red-200">
+            <p className="pointer-events-auto mt-2 text-base text-red-200">
               {error}{" "}
               <button type="button" className="underline" onClick={() => void submit()}>
                 다시 보내기
               </button>
             </p>
           ) : (
-            <p className="mt-1 text-xs text-amber-100/70">결과를 확인하는 중…</p>
+            <p className="mt-2 text-base [text-shadow:0_1px_3px_#000]">결과 확인 중…</p>
           )}
         </div>
       ) : null}
 
       {phase === "loading" ? (
         <div className="absolute inset-0 grid place-items-center bg-[#14100b]">
-          <p className="joseon-sheet p-4 font-bold">전장으로 가는 중…</p>
+          <div className="grid justify-items-center gap-2 text-xl"><UnitImage kind="horse" size={130} className="gx-bob" />전장으로!</div>
         </div>
       ) : null}
 
       {confirmRetreat && fighting ? (
         <div className="absolute inset-0 grid place-items-center bg-black/55 p-4">
-          <section role="dialog" aria-modal="true" aria-label="퇴각 확인" className="joseon-sheet max-w-xs p-4 text-center">
-            <Flag className="mx-auto mb-1" size={28} />
-            <h2 className="text-lg font-bold">퇴각하시겠습니까?</h2>
-            <p className="mb-3 text-sm text-amber-100/75">
-              {practice ? "모의 전투를 끝냅니다." : "퇴각하면 패배로 기록되고 선두 지휘관이 부상합니다. 지금까지 쓰러진 병사만 잃습니다."}
-            </p>
-            <div className="flex justify-center gap-2">
-              <button type="button" onClick={() => setConfirmRetreat(false)} className="rounded bg-black/40 px-3 py-1.5 font-bold">
-                계속 싸우기
-              </button>
-              <button
-                type="button"
+          <section role="dialog" aria-modal="true" aria-label="퇴각 확인" className="gx-panel w-full max-w-xs p-4 text-center">
+            <Flag aria-hidden="true" className="mx-auto mb-1 text-[#c53a28]" size={48} />
+            <h2 className="text-2xl text-[#5a3110]">퇴각할까요?</h2>
+            <p className="mt-1 mb-3 text-base">{practice ? "모의 전투를 끝냅니다." : "패배로 남고 선두가 다칩니다."}</p>
+            <div className="flex gap-2">
+              <GameButton className="flex-1" onClick={() => setConfirmRetreat(false)}>계속</GameButton>
+              <GameButton tone="red" className="flex-1"
                 onClick={() => {
                   setConfirmRetreat(false);
                   issue(ORDER_FORFEIT);
-                }}
-                className="rounded bg-red-500/70 px-3 py-1.5 font-bold"
-              >
-                퇴각
-              </button>
+                }}>퇴각</GameButton>
             </div>
           </section>
         </div>
@@ -686,13 +614,13 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
       {phase === "result" && view?.result ? (
         <GameResultPanel
           outcome={view.result.winner === 0 ? "victory" : view.result.winner === 1 ? "defeat" : "draw"}
-          title={view.result.winner === 0 ? "전투 승리" : view.result.winner === 1 ? "전투 패배" : "무승부"}
+          title={view.result.winner === 0 ? "승리!" : view.result.winner === 1 ? "패배" : "무승부"}
           subject={view.defenderName}
           onDismiss={() => window.location.assign(mapHref)}
           actions={
             <>
-              {nextAction && <a href={`/map?next=${nextAction}`}>{nextAction === "castle" ? "이 동네에 내 성 세우기" : "첫 채집 보내기"}</a>}
-              <a href={mapHref}>지도로 돌아가기</a>
+              {nextAction && <a href={`/map?next=${nextAction}`}>{nextAction === "castle" ? "내 성 세우기" : "첫 채집!"}</a>}
+              <a href={mapHref}>지도로</a>
             </>
           }
         >

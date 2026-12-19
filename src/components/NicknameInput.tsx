@@ -4,7 +4,8 @@ import { watchFirstPlay } from "@/lib/first-play";
 import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { ArrowRight, Shuffle } from "lucide-react";
+import { Dices, Swords } from "lucide-react";
+import { GameButton } from "@/components/ui/game-ui";
 import { signIn } from 'next-auth/react';
 import {
   AUTH_DEVICE_STORAGE_KEY,
@@ -41,7 +42,7 @@ type NicknameInputProps = {
 
 export default function NicknameInput({
     title = '닉네임을 입력해 주세요',
-    subtitle = '게임에서 표시될 이름이에요',
+    subtitle = '영주 이름',
     defaultValue = '',
     minLen = AUTH_MIN_NICKNAME_LENGTH,
     maxLen = AUTH_MAX_NICKNAME_LENGTH,
@@ -298,31 +299,26 @@ export default function NicknameInput({
         }
     };
 
-    const primaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-sm bg-[#184b3c] px-5 font-bold text-white hover:bg-[#10382d] disabled:cursor-not-allowed disabled:bg-[#56695d]";
-    const secondaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-sm px-3 font-bold text-[#274e41] hover:bg-[#e5e8d9]";
-
     if (useSavedView && savedNickname) {
         return (
-            <div className="space-y-3">
-                <p className="text-lg font-bold">{savedNickname} 님, 다시 오셨군요.</p>
-                <div className="flex flex-wrap gap-2">
-                    <button type="button" className={primaryButton} onClick={() => onConfirmedNickname(savedNickname)}>
-                        계속하기 <ArrowRight size={18} aria-hidden="true" />
-                    </button>
-                    <button type="button" className={secondaryButton} onClick={changeNickname}>닉네임 변경</button>
-                </div>
-                {authError && <p role="alert" className="text-sm text-red-800">{authError}</p>}
+            <div className="gx-panel grid grid-cols-1 gap-3 p-4 text-center">
+                <p className="truncate text-2xl text-[#5a3110]">{savedNickname}</p>
+                <GameButton size="lg" shine className="w-full" onClick={() => onConfirmedNickname(savedNickname)}>
+                    <Swords size={28} aria-hidden="true" />계속하기
+                </GameButton>
+                <GameButton tone="paper" size="sm" className="justify-self-center" onClick={changeNickname}>다른 이름</GameButton>
+                {authError && <p role="alert" className="gx-lack text-base">{authError}</p>}
             </div>
         );
     }
 
     return (
-        <form onSubmit={event => { event.preventDefault(); void handleSubmit(); }} className="space-y-2">
-            <label htmlFor="home-nickname" className="block font-bold">{title}</label>
-            <div className="flex max-w-md gap-2">
+        <form onSubmit={event => { event.preventDefault(); void handleSubmit(); }} className="gx-panel grid grid-cols-1 gap-3 p-4">
+            <label htmlFor="home-nickname" className="sr-only">{title}</label>
+            <div className="flex items-center gap-2">
                 <input
                     id="home-nickname"
-                    className="min-h-11 min-w-0 flex-1 rounded-sm border border-[#788777] bg-white px-3 text-[#18372c]"
+                    className="min-h-14 min-w-0 flex-1 rounded-2xl border-2 border-[#b98a45] bg-[#fffdf4] px-4 text-xl text-[#43290f] outline-none focus:border-[#e38a10]"
                     aria-describedby="nickname-help"
                     placeholder={subtitle}
                     maxLength={maxLen + 10}
@@ -339,21 +335,15 @@ export default function NicknameInput({
                         }
                     }}
                 />
-                <button className={primaryButton} type="submit" disabled={!canSubmit}>
-                    시작하기 <ArrowRight size={16} aria-hidden="true" />
-                </button>
+                <button type="button" aria-label="랜덤 닉네임" title="랜덤 닉네임" className="gx-round" onClick={randomNick}><Dices size={30} aria-hidden="true" /></button>
             </div>
-            <div className="flex max-w-md flex-wrap items-center justify-between gap-x-2">
-                <p id="nickname-help" className="text-sm text-[#4e6054]">한글·영문·숫자·공백·밑줄 {minLen}~{maxLen}자</p>
-                <button className={secondaryButton} type="button" onClick={randomNick}>
-                    <Shuffle size={16} aria-hidden="true" /> 랜덤 닉네임
-                </button>
-            </div>
-            <p aria-live="polite" className="text-sm text-[#733822]">
-                {authError || (touched && canSubmit && nicknameCheck?.nickname === trimmed
-                    ? nicknameCheck.available ? "사용할 수 있는 닉네임입니다." : "이미 사용 중인 닉네임입니다."
-                    : "")}
+            <p id="nickname-help" aria-live="polite" className="min-h-6 text-center text-base">
+                {authError ? <span className="gx-lack">{authError}</span> :
+                    touched && canSubmit && nicknameCheck?.nickname === trimmed
+                        ? nicknameCheck.available ? <span className="gx-up">좋은 이름이에요!</span> : <span className="gx-lack">이미 있는 이름이에요</span>
+                        : `${minLen}~${maxLen}자 · 특수문자 제외`}
             </p>
+            <GameButton type="submit" size="lg" shine disabled={!canSubmit} className="w-full"><Swords size={28} aria-hidden="true" />시작하기</GameButton>
         </form>
     );
 }

@@ -797,10 +797,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         lastShadow = now;
       }
       renderer.render(scene, camera);
-      cityInterface?.render(renderer);
+      cityInterface?.update();
       placeLabels();
-    } else if (interfaceRoot) {
-      delete interfaceRoot.dataset.cityWebgl;
     }
   };
   raf = requestAnimationFrame(animate);

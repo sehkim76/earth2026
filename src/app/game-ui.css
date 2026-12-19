@@ -1,0 +1,361 @@
+/* 게임 화면 공통 부품: 입체 버튼, 나무 테 두른 한지 창, 알약 모양 자원 표시, 진행 막대. */
+:root {
+  --gx-wood: #5b3519;
+  --gx-wood-dark: #35200f;
+  --gx-gold: #ffd166;
+  --gx-paper: #fff3d6;
+  --gx-paper-deep: #f3dcae;
+  --gx-ink: #43290f;
+}
+
+/* ── 버튼 ── */
+.gx-btn, .joseon-command, .joseon-button, .castle-info-command, .game-result-actions :is(button, a),
+[data-city-interface] button:is([data-city-surface="action"], [data-city-surface="button"], [data-city-surface="row"]) {
+  --top: #a7e45a; --base: #58b02c; --foot: #2f6b15; --text: #fff;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 48px;
+  padding: .3rem 1rem .4rem;
+  border: 2px solid var(--gx-wood-dark);
+  border-radius: 16px;
+  background: linear-gradient(#fff6 0, #fff3 46%, #fff0 47%), linear-gradient(var(--top), var(--base));
+  box-shadow: inset 0 2px #ffffff80, inset 0 -4px var(--foot), 0 3px 5px #0005;
+  color: var(--text);
+  font-family: var(--font-game), sans-serif;
+  font-size: 1.0625rem;
+  font-weight: 400;
+  line-height: 1.15;
+  white-space: nowrap;
+  text-decoration: none;
+  text-shadow: 0 1.5px 0 #0007, 0 0 3px #0005;
+  cursor: pointer;
+  transition: transform .09s, filter .15s;
+  -webkit-tap-highlight-color: transparent;
+}
+:is(.gx-btn, .joseon-command, .joseon-button, .castle-info-command, .game-result-actions :is(button, a), [data-city-interface] button[data-city-surface]):active:not(:disabled) {
+  transform: translateY(2px) scale(.96);
+  filter: brightness(.94);
+}
+@media (hover: hover) {
+  :is(.gx-btn, .joseon-command, .castle-info-command, .game-result-actions :is(button, a)):hover:not(:disabled) { filter: brightness(1.07); }
+}
+:is(.gx-btn, .joseon-command, .joseon-button, .castle-info-command, [data-city-interface] button[data-city-surface]):disabled {
+  --top: #c9c2b4; --base: #9b9283; --foot: #6f675a; --text: #fffaf0;
+  cursor: default;
+  opacity: .85;
+}
+:is(.gx-btn, .joseon-command, .joseon-button, .gx-round, .gx-close, .gx-dock button, .gx-card):focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.gx-btn[data-tone="gold"] { --top: #ffe27a; --base: #f5a623; --foot: #b06a08; }
+.gx-btn[data-tone="red"], .castle-info-command[data-emblem="soldier"] { --top: #ff9a7c; --base: #dc4632; --foot: #8d2217; }
+.gx-btn[data-tone="blue"], .castle-info-command[data-emblem="vassal"] { --top: #86d6ff; --base: #2f8fd8; --foot: #195889; }
+.gx-btn[data-tone="paper"], .joseon-button, [data-city-interface] button[data-city-surface="row"] {
+  --top: #fff0c9; --base: #e6c384; --foot: #b08b4a; --text: #5a3613; text-shadow: none;
+}
+.gx-btn[data-size="lg"] { min-height: 60px; padding-inline: 1.5rem; border-radius: 20px; font-size: 1.35rem; }
+.gx-btn[data-size="sm"] { min-height: 42px; padding-inline: .75rem; border-radius: 13px; font-size: 1rem; }
+/* 가장 중요한 버튼 하나에만 붙이는 빛줄기 */
+.gx-shine { overflow: hidden; }
+.gx-shine:not(:disabled)::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% -30%;
+  width: 22%;
+  background: linear-gradient(90deg, #fff0, #ffffffa6, #fff0);
+  transform: rotate(18deg);
+  animation: gx-shine 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* 둥근 그림 단추 */
+.gx-round {
+  --top: #8a5a30; --base: #5d3818;
+  position: relative;
+  display: grid;
+  width: 52px;
+  height: 52px;
+  flex: none;
+  place-items: center;
+  border: 2px solid var(--gx-wood-dark);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 22%, #fff5, #fff0 55%), linear-gradient(var(--top), var(--base));
+  box-shadow: inset 0 0 0 2px var(--gx-gold), 0 3px 6px #0007;
+  color: #fff;
+  cursor: pointer;
+  transition: transform .09s, filter .15s;
+}
+.gx-round > svg { filter: drop-shadow(0 1.5px 0 #0008); }
+.gx-round[data-tone="red"] { --top: #ff8f73; --base: #c53a28; }
+.gx-round[data-tone="blue"] { --top: #7fd0fb; --base: #2b7fc0; }
+.gx-round[data-tone="green"] { --top: #a2e05a; --base: #4d9d27; }
+.gx-round[aria-pressed="true"] { --top: #ffe27a; --base: #f09d1b; }
+.gx-round:active:not(:disabled) { transform: scale(.9); }
+.gx-round:disabled { opacity: .6; }
+.gx-round-label {
+  display: block;
+  margin-top: -.45rem;
+  position: relative;
+  text-align: center;
+  color: #fff;
+  font-size: .8125rem;
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow: 0 0 3px #000, 0 1.5px 2px #000, 0 0 5px #000;
+}
+
+/* 빨간 X 단추 */
+.gx-close {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  border: 2px solid var(--gx-wood-dark);
+  border-radius: 14px;
+  background: linear-gradient(#fff5 0, #fff0 48%), linear-gradient(#ff9478, #cf3a28);
+  box-shadow: inset 0 2px #fff8, inset 0 -4px #8d2217, 0 2px 4px #0005;
+  color: #fff;
+  cursor: pointer;
+  transition: transform .09s;
+}
+.gx-close:active { transform: scale(.9); }
+.gx-help {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  border: 2px solid #8b6230;
+  border-radius: 50%;
+  background: linear-gradient(#fff6d8, #f0cd86);
+  color: #7a4d17;
+  font-size: 1.125rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.gx-help[aria-expanded="true"] { background: #8b5a24; color: #fff; }
+.gx-help-text {
+  flex-basis: 100%;
+  margin: .25rem 0;
+  padding: .6rem .8rem;
+  border-radius: 12px;
+  background: #5b3519e6;
+  color: #ffeecb;
+  font-size: 1rem;
+  line-height: 1.45;
+  animation: gx-pop .2s ease-out both;
+}
+
+/* ── 창 ── */
+.gx-panel, .joseon-sheet, [data-city-interface] [data-city-surface="sheet"] {
+  border: 4px solid var(--gx-wood);
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse at 50% 0, #fffdf2, #fff0 70%),
+    linear-gradient(var(--gx-paper), var(--gx-paper-deep));
+  box-shadow: 0 0 0 2px var(--gx-wood-dark), inset 0 0 0 3px #f4c45e, 0 14px 34px #000a;
+  color: var(--gx-ink);
+  scrollbar-width: none;
+}
+.gx-panel, .joseon-sheet { animation: gx-sheet .28s cubic-bezier(.2, .9, .3, 1.25) both; }
+.gx-panel-dark {
+  border: 3px solid var(--gx-wood-dark);
+  border-radius: 22px;
+  background: linear-gradient(#6b4120f2, #3c2411f5);
+  box-shadow: inset 0 0 0 2px #d79b43, 0 8px 22px #0009;
+  color: #fff1d0;
+}
+.gx-card {
+  border: 2px solid #c79a55;
+  border-radius: 18px;
+  background: linear-gradient(#fffdf4, #ffeec6);
+  box-shadow: inset 0 2px #fff, 0 3px 0 #c79a5580;
+  color: var(--gx-ink);
+}
+button.gx-card { cursor: pointer; transition: transform .1s; }
+button.gx-card:active { transform: scale(.97); }
+.gx-card[aria-pressed="true"], .gx-card[data-on="true"] {
+  border-color: #e38a10;
+  background: linear-gradient(#fff7cf, #ffd873);
+  box-shadow: inset 0 2px #fff, 0 0 0 3px #ffc53d88;
+}
+/* 창 머리의 띠 */
+.gx-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  margin-bottom: .6rem;
+  color: #5a3110;
+  font-size: 1.4rem;
+  line-height: 1.15;
+}
+.gx-title :is(h2, h3) { font-size: inherit; }
+/* 그림 받침 */
+.gx-slot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  border: 2px solid #b98a45;
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 35%, #fffbe9, #e9c98c);
+  box-shadow: inset 0 -3px #0000001c;
+}
+
+/* 첫 화면 이름 */
+.gx-logo {
+  color: #ffd75e;
+  font-size: clamp(4.5rem, 22vw, 8rem);
+  line-height: 1;
+  -webkit-text-stroke: 10px #4a2410;
+  paint-order: stroke fill;
+  filter: drop-shadow(0 6px 0 #2a1306) drop-shadow(0 12px 16px #000a);
+  animation: gx-toast .5s cubic-bezier(.2, .9, .3, 1.5) both;
+}
+
+/* ── 작은 표시 ── */
+.gx-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-height: 30px;
+  padding: 0 .65rem 0 .2rem;
+  border: 2px solid #20130a;
+  border-radius: 999px;
+  background: #2b1a0ee0;
+  box-shadow: inset 0 2px 4px #0008, 0 1px 0 #fff3;
+  color: #fff;
+  font-size: 1rem;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.gx-pill > img { margin-block: -5px; filter: drop-shadow(0 1px 1px #0009); }
+.gx-level {
+  display: inline-grid;
+  min-width: 28px;
+  height: 28px;
+  padding-inline: .35rem;
+  place-items: center;
+  border: 2px solid #6e3f08;
+  border-radius: 10px 10px 14px 14px;
+  background: linear-gradient(#ffe58a, #f0a020);
+  box-shadow: inset 0 1.5px #fff9;
+  color: #5b3000;
+  font-size: 1rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.gx-up { color: #2f8a1c; }
+.gx-lack { color: #d42a1b; }
+
+/* ── 막대 ── */
+.gx-bar {
+  position: relative;
+  height: 22px;
+  overflow: hidden;
+  border: 2px solid #35200f;
+  border-radius: 999px;
+  background: #4a2e17;
+  box-shadow: inset 0 2px 4px #0009;
+}
+.gx-bar > i {
+  --fill-top: #b6f065; --fill: #56b02c;
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: linear-gradient(#fff8, #fff0 50%), linear-gradient(var(--fill-top), var(--fill));
+  transition: width .5s linear;
+}
+.gx-bar[data-tone="gold"] > i { --fill-top: #ffe27a; --fill: #ef9d1d; }
+.gx-bar[data-tone="red"] > i { --fill-top: #ff9a80; --fill: #d23c2a; }
+.gx-bar[data-tone="blue"] > i { --fill-top: #93dcff; --fill: #2d8bd2; }
+.gx-bar[data-busy="true"] > i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: repeating-linear-gradient(115deg, #fff0 0 9px, #ffffff4d 9px 18px);
+  background-size: 40px 100%;
+  animation: gx-stripes .9s linear infinite;
+}
+.gx-bar > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: .9375rem;
+  line-height: 1;
+  text-shadow: 0 0 3px #000, 0 1px 2px #000;
+}
+.gx-range { width: 100%; height: 32px; accent-color: #58b02c; }
+
+/* ── 화면 아래 도크 ── */
+.gx-dock {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: end;
+  gap: .25rem;
+  padding: .3rem .4rem .45rem;
+  border: 3px solid var(--gx-wood-dark);
+  border-radius: 24px;
+  background: linear-gradient(#8b5a30, #56331a);
+  box-shadow: inset 0 0 0 2px #e1a94e, 0 8px 20px #0009;
+}
+.gx-dock button {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 .1rem .15rem;
+  border-radius: 16px;
+  color: #fff4d6;
+  font-size: 1rem;
+  line-height: 1.1;
+  text-shadow: 0 1.5px 2px #000;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform .12s;
+}
+.gx-dock button > img { margin-top: -18px; filter: drop-shadow(0 4px 3px #0007); transition: transform .2s cubic-bezier(.2, .9, .3, 1.6); }
+.gx-dock button:active { transform: scale(.93); }
+.gx-dock button[aria-pressed="true"] { background: radial-gradient(ellipse at 50% 70%, #ffd66b, #ffb52b00 75%); color: #fff; }
+.gx-dock button[aria-pressed="true"] > img { transform: translateY(-6px) scale(1.14); }
+
+/* ── 알림 ── */
+.gx-toast {
+  padding: .65rem 1.4rem;
+  border: 3px solid var(--gx-wood-dark);
+  border-radius: 18px;
+  background: linear-gradient(#f4b63f, #cf7717);
+  box-shadow: inset 0 0 0 2px #ffe699, 0 8px 20px #0009;
+  color: #fff;
+  font-size: 1.125rem;
+  line-height: 1.3;
+  text-align: center;
+  text-shadow: 0 1.5px 2px #0009;
+  animation: gx-toast .35s cubic-bezier(.2, .9, .3, 1.5) both;
+}
+.gx-alert { animation: gx-alert 1s ease-in-out infinite; }
+.gx-bob { animation: gx-bob 2.2s ease-in-out infinite; }
+.gx-stagger > * { animation: gx-pop .28s ease-out both; }
+.gx-stagger > :nth-child(2) { animation-delay: .04s; }
+.gx-stagger > :nth-child(3) { animation-delay: .08s; }
+.gx-stagger > :nth-child(4) { animation-delay: .12s; }
+.gx-stagger > :nth-child(n + 5) { animation-delay: .16s; }
+
+@keyframes gx-shine { 0%, 55% { left: -30%; } 85%, 100% { left: 125%; } }
+@keyframes gx-pop { from { opacity: 0; transform: translateY(8px) scale(.96); } }
+@keyframes gx-sheet { from { opacity: 0; translate: 0 28px; } }
+@keyframes gx-toast { from { opacity: 0; scale: .6; } }
+@keyframes gx-stripes { to { background-position-x: 40px; } }
+@keyframes gx-bob { 50% { translate: 0 -5px; } }
+@keyframes gx-alert { 50% { box-shadow: inset 0 0 0 2px #fff, 0 0 18px 4px #ff4b35; } }
+@media (prefers-reduced-motion: reduce) {
+  .gx-panel, .joseon-sheet, .gx-help-text, .gx-toast, .gx-alert, .gx-bob, .gx-stagger > *, .gx-shine::after, .gx-bar > i::after { animation: none !important; }
+}

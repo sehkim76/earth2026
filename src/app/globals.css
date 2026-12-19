@@ -4,12 +4,27 @@
 /* 정적 에셋(public/, 수백 MB의 JSON·모델)은 클래스 소스가 아니므로 자동 스캔에서 제외 (PostCSS 타임아웃 방지). */
 @source not "../../public";
 
+/* 휴대전화에서 읽기 쉽도록 기본 글자 단계를 키운다. */
+@theme {
+  --text-xs: 0.9375rem;
+  --text-xs--line-height: 1.35;
+  --text-sm: 1.0625rem;
+  --text-sm--line-height: 1.4;
+  --text-base: 1.1875rem;
+  --text-base--line-height: 1.4;
+  --text-lg: 1.3125rem;
+  --text-lg--line-height: 1.35;
+  --text-xl: 1.5rem;
+  --text-xl--line-height: 1.3;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: "Malgun Gothic", "맑은 고딕", sans-serif;
+  --font-sans: var(--font-game), "Malgun Gothic", "맑은 고딕", sans-serif;
+  --font-serif: var(--font-game), "Malgun Gothic", "맑은 고딕", sans-serif;
   --font-mono: "Malgun Gothic", "맑은 고딕", monospace;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -140,7 +155,8 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family: "Malgun Gothic", "맑은 고딕", sans-serif;
+    font-family: var(--font-game), "Malgun Gothic", "맑은 고딕", sans-serif;
+    font-synthesis: none;
   }
 }
 
@@ -243,14 +259,14 @@
 /* 이름표 전용 (스프라이트도 span이므로 요소 선택자 대신 클래스로 지정한다). */
 .unit-pin > .unit-pin-label {
   margin-top: 1px;
-  max-width: 72px;
+  max-width: 108px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.85);
   padding: 1px 6px;
-  font-size: 10px;
+  font-size: 14px;
   font-weight: 800;
   color: #fff;
 }
@@ -537,57 +553,12 @@
   }
 }
 
-.map-zoom-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 3.75rem;
-  height: 0.75rem;
-  background: transparent;
-  cursor: pointer;
-}
-
-.map-zoom-slider::-webkit-slider-runnable-track {
-  width: 100%;
-  height: 4px;
-  border-radius: 9999px;
-  background: var(--map-slider-track, linear-gradient(180deg, rgba(125, 211, 252, 0.95), rgba(14, 116, 144, 0.9)));
-}
-
-.map-zoom-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--map-slider-rim, #cffafe);
-  border-radius: 9999px;
-  background: var(--map-slider-thumb, #0ea5e9);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.32);
-  margin-top: -5px;
-}
-
-.map-zoom-slider::-moz-range-track {
-  width: 100%;
-  height: 4px;
-  border: none;
-  border-radius: 9999px;
-  background: var(--map-slider-track, linear-gradient(180deg, rgba(125, 211, 252, 0.95), rgba(14, 116, 144, 0.9)));
-}
-
-.map-zoom-slider::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--map-slider-rim, #cffafe);
-  border-radius: 9999px;
-  background: var(--map-slider-thumb, #0ea5e9);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.32);
-}
-
 .map-poi-caption {
   border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 0.25rem;
   background: rgba(2, 6, 23, 0.72);
   color: #f8fafc;
-  font-size: 11px;
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.2;
   padding: 4px 8px;
@@ -607,7 +578,7 @@
   border-radius: 0.25rem;
   background: rgba(8, 47, 73, 0.72);
   color: #e0f2fe;
-  font-size: 11px;
+  font-size: 15px;
   font-weight: 800;
   line-height: 1.15;
   padding: 4px 8px;
@@ -732,7 +703,7 @@
   border-radius: 0.5rem;
   background: rgba(15, 23, 42, 0.82);
   color: #e0e7ff;
-  font-size: 10px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.3;
   padding: 6px 10px;
@@ -920,7 +891,7 @@
   background: linear-gradient(90deg, #facc15, #fde047);
 }
 .siege-gauge__text {
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 900;
   line-height: 1;
   color: #fff;
@@ -986,9 +957,9 @@
   margin-top: -2px;
   border-radius: 7px;
   padding: 0 5px;
-  font-size: 10px;
+  font-size: 14px;
   font-weight: 900;
-  line-height: 15px;
+  line-height: 20px;
   color: #fff;
   white-space: nowrap;
   background: rgba(15, 23, 42, 0.85);
@@ -1033,9 +1004,9 @@
   border-radius: 6px;
   box-shadow: 0 0 0 1.5px var(--worker-color, #fff4d8);
   padding: 0 4px;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 900;
-  line-height: 14px;
+  line-height: 18px;
   color: #fff4d8;
   background: rgba(38, 59, 49, 0.9);
 }
@@ -1052,158 +1023,21 @@
 
 /* 영토 지도와 지휘 화면: 성 안 문루의 단청·놋쇠와 한지 장부를 공유한다. */
 [data-territory-map] {
-  --map-slider-track: #b59d6d;
-  --map-slider-rim: #f4e3b9;
-  --map-slider-thumb: #a3773d;
   --palace-ink: #392d20;
   --palace-pine: #284d43;
   --palace-brass: #a48450;
   --palace-paper: #f8edcf;
   --palace-ridge: repeating-linear-gradient(96deg,#283b3b 0 6px,#52605a 7px 9px,#303e40 10px 14px);
   --palace-grain: repeating-linear-gradient(4deg,transparent 0 4px,#97703e08 5px,transparent 6px 11px);
-  --palace-serif: "Noto Serif KR", "AppleMyungjo", "Batang", serif;
+  --palace-serif: var(--font-game), sans-serif;
 }
-.joseon-sheet, [data-territory-map] [data-map-panel="settings"] {
-  color: var(--palace-ink);
-  border: 1px solid var(--palace-brass);
-  border-top: 5px solid var(--palace-pine);
-  border-radius: 4px;
-  background: var(--palace-grain), linear-gradient(100deg,#ecddba,#fff5dc 45%,#f1e3c5);
-  box-shadow: inset 0 2px #c5a16b,inset 0 0 0 4px #ad8d5525,0 4px 15px #241b1160;
-}
-.joseon-sheet :is(h2,h3,.text-base.font-black), .joseon-dashboard header, .joseon-tab,
-[data-territory-map] :is(#map-marker-dialog-title,[data-map-panel="settings"] h2,[data-map-panel="settings"] h3) {
-  font-family: var(--palace-serif); letter-spacing: .035em;
-}
-.joseon-sheet > div:first-child:has(> p.text-base) {
-  border-bottom: 1px solid #bda276; padding: .35rem .3rem .5rem; margin-bottom: .5rem;
-}
-.joseon-command,.joseon-button,.joseon-tab {
-  border: 1px solid #9e8350; border-radius: 3px; min-height: 36px;
-  padding: .35rem .85rem; font-weight: 750; font-size: .875rem;
-  box-shadow: inset 0 0 0 2px #fff4d61a;
-}
-.joseon-command { background: linear-gradient(#395f51,#24483e); color: #fff3d1; }
-.joseon-button { background: #eddfbb; color: #453426; }
-.joseon-tab { background: #3b3025; color: #ffecc0; }
-.joseon-tab:first-child { background: #805041; color: #fff4d1; }
-.joseon-sheet button:focus-visible,.joseon-tab:focus-visible,.gather-worker:focus-visible { outline: 2px solid #b86832; outline-offset: 2px; }
-.joseon-sheet button:disabled { opacity: .5; cursor: default; }
-.joseon-dock,.joseon-dashboard,.joseon-war-panel,[data-territory-map] [data-map-panel="marker"] {
-  border: 1px solid var(--palace-brass); border-radius: 4px;
-  background: linear-gradient(115deg,#293f38,#263930 65%,#382c22);
-  box-shadow: inset 0 0 0 2px #e2c99222,0 4px 14px #271b1354;
-}
-.joseon-dashboard { background: #352b20; }
-.joseon-dashboard header,.joseon-dock {
-  background: var(--palace-ridge) top/100% 6px no-repeat,linear-gradient(#31594c,#223e36);
-  padding-top: .65rem; border-bottom: 2px solid #996546;
-}
-.joseon-dashboard header + div { background: #3c3327; }
-.joseon-dashboard [aria-label="자원"] { background: #302c23; }
-[data-territory-map] [data-map-panel="marker"] > div:first-child { background: #31564a; border-bottom: 2px solid #b68d57; }
-[data-territory-map] [data-map-panel="controls"] :is(button,[class*="backdrop-blur"]) { background-color: #293d32f2; border-color: #ac915e; color: #fff0cb; }
-[data-territory-map] [data-map-panel="controls"] input { accent-color: #ccaa64; }
-[data-territory-map] [data-map-panel="settings"] :is(button.bg-white,.bg-slate-50) { background-color: #fff3d8; border-color: #ae956f; border-radius: 4px; }
-.worker-roster-row { display:flex; align-items:center; gap:.65rem; padding:.35rem .7rem; text-align:left; background:#fff5dc; border:1px solid #bc9e72; border-left:3px solid #577361; border-radius:3px; }
-.worker-portrait { display:inline-block; width:38px; height:38px; flex:none; background:#e9dcbf url("/markers/farmer_walk_pick_sheet.png") left center/800% 100% no-repeat; border:1px solid #b49b73; border-radius:3px; }
+[data-territory-map] [data-map-panel="settings"] { background: linear-gradient(#fff3d6, #f3dcae); color: var(--gx-ink); }
+.worker-roster-row { display:flex; align-items:center; gap:.65rem; padding:.4rem .7rem; text-align:left; background:linear-gradient(#fffdf4,#ffeec6); border:2px solid #c79a55; border-radius:16px; }
+.worker-portrait { display:inline-block; width:46px; height:46px; flex:none; background:#e9dcbf url("/markers/farmer_walk_pick_sheet.png") left center/800% 100% no-repeat; border:2px solid #b98a45; border-radius:12px; }
 button.gather-worker { border:0; background:transparent; padding:0; cursor:pointer; margin:auto; }
 .gather-worker[aria-pressed="true"] .gather-worker__label { outline:2px solid #efc16b; outline-offset:2px; }
 .farmer--idle .farmer-sprite { animation:none; }
 
-.joseon-side-actions button { border: 1px solid #aa8957; border-radius: 3px; padding-inline: .15rem; font-size: .75rem; }
 
-/* 지도에서 성을 눌렀을 때 여는 작은 현판. */
-.joseon-sheet.castle-info {
-  border-top-width: 3px;
-  border-radius: 12px;
-  padding: 0 8px 8px;
-}
-.castle-info-heading {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 32px;
-  margin-bottom: 5px;
-  border-bottom: 1px solid #c9ad7c;
-  color: #493922;
-}
-.castle-info-kind {
-  flex: none;
-  padding: 1px 6px;
-  border: 1px solid #b49a62;
-  border-radius: 5px;
-  background: #eee2bd;
-  color: #535d3e;
-  font-size: 10px;
-  font-weight: 800;
-}
-.castle-info-close {
-  position: relative;
-  display: grid;
-  flex: none;
-  width: 42px;
-  height: 32px;
-  place-items: center;
-  color: #fff5d6;
-  cursor: pointer;
-}
-.castle-info-close::before {
-  content: "";
-  position: absolute;
-  width: 24px;
-  height: 22px;
-  border: 1.5px solid #784034;
-  border-radius: 8px 7px 9px 7px;
-  background: linear-gradient(#d78368,#b45946);
-  box-shadow: inset 0 1.5px #efaa87, 0 2px #754331;
-  transform: rotate(4deg);
-}
-.castle-info-close svg { position: relative; }
-.castle-info-command {
-  --sign-top: #54826c;
-  --sign-base: #355e4d;
-  --sign-foot: #273e31;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 40px;
-  width: 100%;
-  margin-bottom: 2px;
-  padding: 3px 34px;
-  border: 2px solid var(--sign-foot);
-  border-radius: 13px;
-  background: linear-gradient(var(--sign-top),var(--sign-base));
-  box-shadow: inset 0 2px #fff5c349, inset 0 -1px #0002, 0 3px var(--sign-foot);
-  color: #fff6d9;
-  font: 800 14px/1.25 var(--palace-serif);
-  cursor: pointer;
-}
-.castle-info-command[data-emblem="soldier"] {
-  --sign-top: #b96f59; --sign-base: #8a483b; --sign-foot: #663c32;
-}
-.castle-info-command[data-emblem="vassal"] {
-  --sign-top: #986c43; --sign-base: #805634; --sign-foot: #5b432c;
-}
-.castle-command-emblem {
-  display: grid;
-  width: 29px;
-  height: 27px;
-  place-items: center;
-  border: 1px solid #664e32;
-  border-radius: 9px;
-  background: #f6dfac;
-  box-shadow: inset 0 2px #fff1cb;
-}
-.castle-command-arrow { position: absolute; right: 14px; color: #f3d593; }
-@media (hover: hover) {
-  .castle-info-command:hover:not(:disabled), .castle-info-close:hover::before { filter: brightness(1.08); }
-}
-.castle-info-command:active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 1px #fff5c349, 0 1px var(--sign-foot); }
-.castle-info-close:active { transform: translateY(1px); }
-@media (pointer: coarse) {
-  .castle-info-close { width: 44px; height: 36px; }
-  .castle-info-command { min-height: 44px; }
-}
+/* 지도에서 성을 눌렀을 때의 명령 단추 */
+.castle-info-command { width: 100%; min-height: 56px; margin-bottom: 4px; padding-inline: 1rem; font-size: 1.25rem; }

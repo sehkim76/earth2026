@@ -2,8 +2,11 @@
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
+import { BookOpen, GraduationCap, Hammer, Swords } from "lucide-react";
+
 import type { LordId } from "@/lib/lord-roster";
 import { CommanderPortrait } from "@/components/territory/commander-portrait";
+import { GameBar, LevelBadge } from "@/components/ui/game-ui";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { createCityWorld, type CityDistrict, type CityWorld } from "@/components/city/city-scene-engine";
 
@@ -132,38 +135,27 @@ export default function CityScene3D({ lots, patrol, district, siege: { active, w
             <button
               type="button"
               onClick={() => onSelect(l.key)}
-              className={`pointer-events-auto flex flex-col items-center drop-shadow-[0_2px_3px_rgba(0,0,0,0.55)] transition active:scale-95 ${
-                selected === l.key ? "scale-110" : ""
-              }`}
+              data-selected={selected === l.key}
+              className="city-tag pointer-events-auto flex min-h-11 flex-col items-center justify-end"
             >
               {l.building || l.training || l.researching ? (
-                <span
-                  className={`mb-0.5 flex items-center gap-1 rounded-full px-1.5 py-[1px] text-[10px] font-black tabular-nums text-white ${
-                    l.building ? "bg-[#c9852a]" : "bg-[#8e2f2f]"
-                  }`}
-                >
-                  {l.building ? "공사" : l.researching ? "연구" : l.key === "gyeongdang" ? "육성" : "훈련"}
-                  {l.remain ? <span>{l.remain}</span> : null}
+                <span className="mb-0.5 flex items-center gap-1">
+                  <span aria-hidden="true" className="gx-bob grid size-8 place-items-center rounded-full border-2 border-[#35200f] bg-[#ffd166] text-[#5a3110]">
+                    {l.building ? <Hammer size={18} strokeWidth={2.6} /> : l.researching ? <BookOpen size={18} strokeWidth={2.6} /> : <Swords size={18} strokeWidth={2.6} />}
+                  </span>
+                  <GameBar value={l.progress} tone={l.building ? "gold" : "blue"} busy className="w-24"
+                    label={`${l.name} ${l.building ? "공사" : l.researching ? "연구" : l.key === "gyeongdang" ? "육성" : "훈련"} 진행률`}>
+                    {l.remain}
+                  </GameBar>
                 </span>
               ) : null}
-              <span
-                className={`flex items-center overflow-hidden rounded-md border text-[11px] font-black leading-none ${
-                  l.level > 0 ? "border-[#e7c66f] bg-[#2a2016]/88 text-[#fff4d8]" : "border-dashed border-[#f3e8ce]/80 bg-black/45 text-[#f3e8ce]"
-                }`}
-              >
-                <span className={`px-1.5 py-1 ${l.level > 0 ? "bg-[#e7c66f] text-[#2a2016]" : "bg-[#f3e8ce]/25"}`}>
-                  {l.key === "gyeongdang" ? "弓" : l.level > 0 ? l.level : "+"}
-                </span>
-                <span className="px-1.5 py-1">{l.name}</span>
+              <span className={`flex items-center gap-1 rounded-full border-2 py-0.5 pr-2.5 pl-0.5 text-sm leading-none ${
+                l.level > 0 ? "border-[#35200f] bg-[#4a2c14eb] text-[#fff4d8]" : "border-dashed border-[#ffe9bd] bg-black/55 text-[#ffe9bd]"
+              }`}>
+                {l.key === "gyeongdang" ? <GraduationCap aria-hidden="true" size={22} className="ml-1 text-[#ffd166]" /> :
+                  l.level > 0 ? <LevelBadge level={l.level} /> : <span className="gx-level" aria-label="짓지 않음">+</span>}
+                {l.name}
               </span>
-              {l.building || l.training || l.researching ? (
-                <span className="mt-0.5 h-1 w-14 overflow-hidden rounded bg-black/60">
-                  <span
-                    className={`block h-full ${l.building ? "bg-[#f0d99d]" : "bg-[#e88a7a]"}`}
-                    style={{ width: `${Math.round(l.progress)}%` }}
-                  />
-                </span>
-              ) : null}
             </button>
           </div>
         ))}
@@ -171,7 +163,7 @@ export default function CityScene3D({ lots, patrol, district, siege: { active, w
           <div key={member.id} data-city-patrol={member.id} data-duty={member.defending ? "wall" : "courtyard"}
             ref={(el) => { if (el) patrolLabels.current.set(member.id, el); else patrolLabels.current.delete(member.id); }}
             style={{ visibility: "hidden" }}
-            className="pointer-events-none absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#bc9557] bg-[#fff3d8] p-0.5 pr-2 text-[11px] font-black text-[#36291d] shadow-md after:absolute after:left-1/2 after:top-full after:-ml-1 after:border-x-4 after:border-t-[5px] after:border-x-transparent after:border-t-[#bc9557] [&>img]:size-6 [&>svg]:size-6">
+            className="pointer-events-none absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#bc9557] bg-[#fff3d8] p-0.5 pr-2 text-xs text-[#36291d] shadow-md after:absolute after:left-1/2 after:top-full after:-ml-1 after:border-x-4 after:border-t-[5px] after:border-x-transparent after:border-t-[#bc9557] [&>img]:size-6 [&>svg]:size-6">
             <CommanderPortrait compact seed={member.id} lordCharacter={member.lordCharacter} />
             {member.name}
           </div>

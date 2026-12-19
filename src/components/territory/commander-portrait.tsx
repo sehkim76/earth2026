@@ -15,8 +15,8 @@ interface CommanderPortraitProps {
 
 export function CommanderPortrait({ lordCharacter, name, compact, className, seed }: CommanderPortraitProps): ReactElement {
   const frame = cn(
-    "shrink-0 rounded-md border border-[#ad8b54] bg-[radial-gradient(ellipse_at_top,#f7e8c5,#bfa477)]",
-    compact ? "size-10" : "size-12 sm:size-14",
+    "shrink-0 overflow-hidden rounded-2xl border-2 border-[#b98a45] bg-[radial-gradient(ellipse_at_top,#fff4cf,#d9ae68)]",
+    compact ? "size-12" : "size-16",
     className,
   );
   if (!lordCharacter && seed) {

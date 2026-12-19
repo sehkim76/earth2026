@@ -2,6 +2,10 @@
 
 import { milestone } from "@/lib/first-play";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Flag, MapPin, Search } from "lucide-react";
+
+import { UiImage } from "@/components/city/CityIcons";
+import { CloseButton, GameButton, HelpTip } from "@/components/ui/game-ui";
 
 /** 영토전 시작 위치 (시-도/군-구/동-읍 선택). 미션별 로컬 저장. */
 export interface TerritoryStart {
@@ -142,135 +146,76 @@ export default function TerritoryStartPicker({
     return [...list].sort((a, b) => a.name.localeCompare(b.name, "ko")).slice(0, 500);
   }, [regions, sidoCode, sigunguCode, query, desktop]);
 
-  const listClass =
-    "min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-2";
+  const listClass = "gx-card min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-2";
+  const rowClass = "block w-full rounded-xl px-2.5 py-2 text-left text-base aria-pressed:bg-[#58b02c] aria-pressed:text-white";
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-[3000] flex items-center justify-center bg-black/60 p-4">
-      <div className="joseon-sheet flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl bg-slate-50 p-4 shadow-2xl">
-        <h2 className="text-lg font-black text-slate-900">영토전 시작 위치</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          영토전에서는 GPS를 사용하지 않습니다. 시작 동네를 선택해 주세요.
-          {initial ? ` (현재: ${initial.sido} ${initial.sigungu} ${initial.dong})` : null}
-        </p>
+    <div className="pointer-events-auto fixed inset-0 z-[3000] flex items-center justify-center bg-black/60 p-3">
+      <div role="dialog" aria-labelledby="start-picker-title" className="gx-panel flex max-h-[88vh] w-full max-w-lg flex-col p-4">
+        {required ? <div className="mx-auto -mt-2"><UiImage src="/markers/castle-t4.webp" size={130} className="gx-bob" /></div> : null}
+        <header className="gx-title">
+          <h2 id="start-picker-title">어디서 시작할까요?</h2>
+          <HelpTip>GPS는 쓰지 않습니다. 고른 동네에서 영주가 출발합니다.{initial ? ` 지금은 ${initial.sigungu} ${initial.dong}입니다.` : ""}</HelpTip>
+          {!required && onClose ? <CloseButton onClick={onClose} /> : null}
+        </header>
         {!loadedRegions && !loadError ? (
-          <p className="py-8 text-center text-sm text-slate-500">행정구역 불러오는 중…</p>
+          <p className="py-8 text-center text-lg">동네를 찾는 중…</p>
         ) : loadError ? (
-          <div className="py-8 text-center">
-            <p className="text-sm text-slate-600">행정구역을 불러오지 못했습니다.</p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="mt-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white"
-            >
-              다시 시도
-            </button>
+          <div className="grid justify-items-center gap-2 py-6 text-center text-base">
+            동네를 불러오지 못했습니다.
+            <GameButton onClick={() => window.location.reload()}>다시 시도</GameButton>
           </div>
         ) : (
           <>
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => { setQuery(e.target.value); setSelection(null); }}
-              placeholder="동 이름 검색 (예: 사직동)"
-              className="mt-3 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-            />
-            {recommended && <button type="button" className="my-2 rounded-xl bg-[#365748] p-3 font-bold text-white" onClick={() => onPick(address(recommended))}>추천 동네에서 바로 시작 · {address(recommended).sigungu} {recommended.name}</button>}
+            {recommended && <GameButton size="lg" shine className="w-full" onClick={() => onPick(address(recommended))}>
+              <MapPin aria-hidden="true" size={28} />추천 · {address(recommended).sigungu} {recommended.name}
+            </GameButton>}
+            <label className="relative mt-3 block">
+              <Search aria-hidden="true" size={24} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#a37736]" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => { setQuery(e.target.value); setSelection(null); }}
+                aria-label="동 이름 검색"
+                placeholder="우리 동네 찾기 (사직동)"
+                className="min-h-13 w-full rounded-2xl border-2 border-[#b98a45] bg-[#fffdf4] pr-3 pl-11 text-base outline-none focus:border-[#e38a10]"
+              />
+            </label>
             {desktop && <div className="mt-2 flex min-h-0 flex-1 gap-2">
-              <div className={listClass}>
-                <p className="px-1 text-[11px] font-bold text-slate-400">시·도</p>
+              <div className={listClass} aria-label="시·도">
                 {regions.sido.map((s) => (
-                  <button
-                    key={s.code}
-                    type="button"
-                    ref={sidoCode === s.code ? sidoButton : null}
-                    aria-pressed={sidoCode === s.code}
-                    onClick={() => setSelection({ level: "sido", region: s })}
-                    className={`block w-full rounded-lg px-2 py-1.5 text-left text-sm ${
-                      sidoCode === s.code
-                        ? "bg-slate-900 font-bold text-white"
-                        : "text-slate-700"
-                    }`}
-                  >
-                    {s.name}
-                  </button>
+                  <button key={s.code} type="button" ref={sidoCode === s.code ? sidoButton : null} aria-pressed={sidoCode === s.code}
+                    onClick={() => setSelection({ level: "sido", region: s })} className={rowClass}>{s.name}</button>
                 ))}
               </div>
-              <div className={listClass}>
-                <p className="px-1 text-[11px] font-bold text-slate-400">시·군·구</p>
+              <div className={listClass} aria-label="시·군·구">
                 {sigunguList.map((s) => (
-                  <button
-                    key={s.code}
-                    type="button"
-                    ref={sigunguCode === s.code ? sigunguButton : null}
-                    aria-pressed={sigunguCode === s.code}
-                    onClick={() => setSelection({ level: "sigungu", region: s })}
-                    className={`block w-full rounded-lg px-2 py-1.5 text-left text-sm ${
-                      sigunguCode === s.code
-                        ? "bg-slate-900 font-bold text-white"
-                        : "text-slate-700"
-                    }`}
-                  >
-                    {s.name}
-                  </button>
+                  <button key={s.code} type="button" ref={sigunguCode === s.code ? sigunguButton : null} aria-pressed={sigunguCode === s.code}
+                    onClick={() => setSelection({ level: "sigungu", region: s })} className={rowClass}>{s.name}</button>
                 ))}
               </div>
-              <div className={listClass}>
-                <p className="px-1 text-[11px] font-bold text-slate-400">동·읍·면</p>
+              <div className={listClass} aria-label="동·읍·면">
                 {dongList.map((d) => (
-                  <button
-                    key={d.code}
-                    type="button"
-                    aria-pressed={selectedDong?.code === d.code}
-                    onClick={() => setSelection({ level: "dong", region: d })}
-                    className={`block w-full rounded-lg px-2 py-1.5 text-left text-sm ${
-                      selectedDong?.code === d.code
-                        ? "bg-slate-900 font-bold text-white"
-                        : "text-slate-700"
-                    }`}
-                  >
+                  <button key={d.code} type="button" aria-pressed={selectedDong?.code === d.code} onClick={() => setSelection({ level: "dong", region: d })} className={rowClass}>
                     {query.trim() ? [address(d).sido, address(d).sigungu, d.name].join(" ") : d.name}
                   </button>
                 ))}
               </div>
             </div>}
-            {!desktop && query.trim() && <div className="min-h-0 overflow-y-auto sm:hidden">
-              {dongList.length === 0 && <p>검색 결과가 없습니다.</p>}
+            {!desktop && query.trim() && <div className="gx-card mt-2 min-h-0 overflow-y-auto p-1.5">
+              {dongList.length === 0 && <p className="p-2 text-base">찾는 동네가 없어요.</p>}
               {dongList.map(d => <button type="button" key={d.code} aria-pressed={selectedDong?.code === d.code}
-                onClick={() => setSelection({ level: "dong", region: d })}
-                className="block w-full rounded-lg p-2 text-left aria-pressed:bg-[#e4d4b2]">
+                onClick={() => setSelection({ level: "dong", region: d })} className={rowClass}>
                 {[address(d).sido, address(d).sigungu, d.name].join(" ")}
               </button>)}
             </div>}
-            <button
-              type="button"
-              disabled={!selectedDong || !selectedSigungu || !selectedSido}
-              onClick={() => {
-                if (!selectedDong || !selectedSigungu || !selectedSido) {
-                  return;
-                }
-                onPick({
-                  lat: selectedDong.lat,
-                  lon: selectedDong.lon,
-                  sido: selectedSido.name,
-                  sigungu: selectedSigungu.name,
-                  dong: selectedDong.name,
-                });
-              }}
-              className="mt-3 w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-black text-white disabled:opacity-40"
-            >
-              {selectedDong
-                ? `${selectedSido?.name ?? ""} ${selectedSigungu?.name ?? ""} ${selectedDong.name}에서 시작`
-                : "동을 선택해 주세요"}
-            </button>
-            {!required && onClose ? (
-              <button
-                type="button"
-                onClick={onClose}
-                className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700"
-              >
-                닫기
-              </button>
+            {selectedDong && selectedSigungu && selectedSido ? (
+              <GameButton size="lg" tone="gold" className="mt-3 w-full" onClick={() => onPick({
+                lat: selectedDong.lat, lon: selectedDong.lon,
+                sido: selectedSido.name, sigungu: selectedSigungu.name, dong: selectedDong.name,
+              })}>
+                <Flag aria-hidden="true" size={26} />{selectedDong.name}에서 시작!
+              </GameButton>
             ) : null}
           </>
         )}

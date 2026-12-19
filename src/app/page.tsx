@@ -54,40 +54,23 @@ export default async function Home({ searchParams }: HomeProps) {
     }
     const trackTerritoryVisit = isTerritoryEnabled(trackingKey || DEFAULT_MISSION_KEY);
     return (
-        <div className="territory-home min-h-screen bg-[#f8f6ed] font-sans leading-relaxed text-[#18382e] [word-break:keep-all]">
-            <header className="bg-[#153d32] text-[#fff9e9]">
-                <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3 sm:px-10">
-                    <span className="font-serif text-3xl font-black tracking-tight">Tribes</span>
-                    <nav aria-label="영토전 안내" className="flex flex-wrap gap-x-4 text-sm font-bold sm:gap-x-7 sm:text-base">
-                        <a className="py-2 hover:underline" href="#settle">첫 정착</a>
-                        <a className="py-2 hover:underline" href="#gather">자원 도감</a>
-                        <a className="py-2 hover:underline" href="#battle">첫 출정</a>
-                    </nav>
-                </div>
-            </header>
+        <div className="territory-home min-h-screen bg-[#2a1a0d] text-[#fff1d0] [word-break:keep-all]">
             <main>
-                <section className="bg-[#eeefdf]" aria-labelledby="home-title">
-                    <div className="mx-auto grid max-w-[1440px] lg:grid-cols-[0.9fr_1.1fr]">
-                        <div className="self-center px-5 py-9 sm:px-10 sm:py-12 lg:py-14 lg:pl-[max(2.5rem,calc((100vw-1280px)/2+2.5rem))] xl:pr-12 2xl:pl-24">
-                            <h1 id="home-title" className="font-serif text-[clamp(2.6rem,5vw,4.8rem)] leading-[1.13] font-bold tracking-[-.045em]">우리 동네에<br />성을 세우다</h1>
-                            <p className="mt-5 max-w-md text-lg">Tribes는 실제 동네 지도를 무대로 펼쳐지는 영토 전략 게임입니다. 한 동네의 부족장으로 시작해 일꾼을 보내고, 병력을 길러 나만의 영지를 일구세요.</p>
-                            <div id="play" className="mt-7 scroll-mt-6">
-                                <Suspense fallback={<p>게임 입장을 준비하고 있습니다.</p>}>
-                                    <NicknameInput trackTerritoryVisit={trackTerritoryVisit} defaultValue="" initialMissionKey={initialMissionKey.trim()} />
-                                </Suspense>
-                            </div>
-                        </div>
-                        <Image src="/guide/first-castle.webp" width={1400} height={933} preload sizes="(min-width: 1440px) 792px, (min-width: 1024px) 55vw, 100vw" alt="소나무와 산으로 둘러싸인 영주성 삽화. 길을 따라 돌다리를 건너면 붉은 깃발이 달린 성문에 닿는다." className="h-full min-h-0 w-full object-cover max-lg:aspect-[2.25] max-lg:h-auto" />
+                <section id="play" aria-labelledby="home-title" className="relative isolate flex min-h-dvh flex-col items-center justify-between overflow-hidden px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-6">
+                    <Image src="/guide/first-castle.webp" width={1400} height={933} preload sizes="(min-aspect-ratio: 3/2) 100vw, 150vh" alt="소나무와 산으로 둘러싸인 영주성. 돌다리를 건너면 붉은 깃발이 달린 성문에 닿는다." className="absolute inset-0 -z-10 h-full w-full object-cover object-[62%_50%]" />
+                    <div aria-hidden="true" className="absolute inset-0 -z-10 bg-[linear-gradient(#1b0f05b3,#1b0f0500_32%,#1b0f0500_50%,#1b0f05d9)]" />
+                    <div className="text-center">
+                        <h1 id="home-title" className="gx-logo">Tribes</h1>
+                        <p className="mt-1 text-xl text-white [text-shadow:0_2px_4px_#000]">우리 동네에 성을 세우자!</p>
+                    </div>
+                    <div className="w-full max-w-md">
+                        <Suspense fallback={<p className="text-center text-lg">준비 중…</p>}>
+                            <NicknameInput trackTerritoryVisit={trackTerritoryVisit} defaultValue="" initialMissionKey={initialMissionKey.trim()} />
+                        </Suspense>
                     </div>
                 </section>
                 <TerritoryFieldGuide />
             </main>
-            <footer className="bg-[#153d32] text-[#fff9e9]">
-                <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-7 sm:px-10">
-                    <span className="font-serif text-2xl font-bold">Tribes</span>
-                    <a href="#play" className="py-2 font-bold underline underline-offset-4">게임 시작으로 돌아가기 ↑</a>
-                </div>
-            </footer>
         </div>
     );
 }

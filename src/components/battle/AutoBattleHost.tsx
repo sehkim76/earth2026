@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Crown, Flag, Swords, WandSparkles } from "lucide-react";
 import { milestone } from "@/lib/first-play";
 import { createPortal } from "react-dom";
 
@@ -15,7 +16,8 @@ import { ATTACK_RANGE_M, OUTLAW_AUTO_ADVICE, OUTLAW_AUTO_LEVEL, type AutoUnitKin
 
 import type { TroopCounts } from "@/lib/city";
 import { estimateWinRate } from "@/lib/auto-battle-estimate";
-import { FORMATION_KEYS, FORMATIONS } from "@/lib/mass-battle/sim";
+import { UiImage, UnitImage } from "@/components/city/CityIcons";
+import { CloseButton, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
 
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
 import type { LordId } from "@/lib/lord-roster";
@@ -210,7 +212,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
         if (alive) {
           setOptions([]);
           setStarting(false);
-          setError("출전 지휘관을 불러오지 못했습니다. 지도로 돌아가 다시 시도해 주세요.");
+          setError("지휘관을 불러오지 못했습니다.");
         }
       });
     return () => {
@@ -263,7 +265,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
       const lead = order.find((id) => canLead(byId.get(id)));
       if (!lead) {
         setStarting(false);
-        setError("주둔 중인 지휘관만으로는 출전할 수 없습니다. 상대 곁에 있는 지휘관을 함께 고르세요.");
+        setError("상대 곁에 있는 지휘관도 골라 주세요.");
         return;
       }
       order = [lead, ...order.filter((id) => id !== lead)];
@@ -306,7 +308,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
 
   if (firstSortie && !error && (!options || starting)) {
     return <div role="status" className="fixed inset-0 z-[3900] grid place-items-center bg-black/55">
-      <p className="joseon-sheet p-4 font-bold">영주가 멧돼지 무리 토벌에 나섭니다…</p>
+      <p className="gx-toast text-xl">사냥하러 출발!</p>
     </div>;
   }
 
@@ -316,141 +318,84 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
       onClick={() => !starting && onCancel()}
     >
       <div
-        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border-2 border-amber-200/40 bg-[linear-gradient(135deg,#2a2016_0%,#120c08_100%)] text-amber-50 shadow-[0_20px_50px_rgba(0,0,0,0.6)]"
+        role="dialog"
+        aria-labelledby="formation-title"
+        className="gx-panel max-h-[90vh] w-full max-w-md overflow-y-auto p-3"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="border-b border-amber-200/25 bg-amber-300/10 px-4 py-2.5">
-          {target.type === "castle" ? (
-            <>
-              <p className="text-lg font-bold">
-                <span className="text-red-300">{target.name}</span> 공성 — 출전
-              </p>
-              <p className="mt-0.5 text-sm text-amber-100/70">
-                성벽과 성문을 부수고 수비군을 물리치면 공성 게이지가 오르고, 100%가 되면 점령합니다. 투석기(공성병)가 성벽을 부숩니다.
-              </p>
-            </>
-          ) : target.type === "outlaw" ? (
-            <>
-              <p className="text-lg font-bold">
-                {OUTLAW_TIER_LABEL[baseTier]} <span className="text-amber-300">{OUTLAW_TIER_STARS[baseTier]}</span> 토벌 — 출전
-              </p>
-              <p className="mt-0.5 text-sm text-amber-100/70">
-                Lv.{OUTLAW_AUTO_LEVEL[baseTier]} · 권장 {OUTLAW_AUTO_ADVICE[baseTier]}. 패배해도 보상이 일부 남고 선두만 30분 부상.
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="text-lg font-bold">
-                <span className="text-red-300">{target.name}</span> 공격 — 출전
-              </p>
-              <p className="mt-0.5 text-sm text-amber-100/70">
-                상대는 자기 지휘관과 병력으로 맞섭니다. 선두가 {ATTACK_RANGE_M}m 안에 있어야 합니다.
-              </p>
-            </>
-          )}
+        <header className="gx-title">
+          <span className="gx-slot size-[4.5rem]">
+            {target.type === "castle" ? <UiImage src="/markers/castle-t4.webp" size={68} /> :
+              target.type === "outlaw" ? <span aria-hidden="true" className="outlaw-animal-sprite" data-outlaw-tier={tier ?? baseTier} style={{ width: 66, height: 66 }} /> :
+              <UnitImage kind="soldier" size={66} />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 id="formation-title" className="truncate">{target.type === "outlaw" ? `${OUTLAW_TIER_LABEL[baseTier]} ${OUTLAW_TIER_STARS[baseTier]}` : target.name}</h2>
+            <p className="flex items-center gap-2 text-base">
+              {target.type === "castle" ? "공성전" : target.type === "outlaw" ? `Lv.${OUTLAW_AUTO_LEVEL[baseTier]}` : "부대 전투"}
+              {winRate !== null ? <span className={winRate >= 70 ? "gx-up" : winRate >= 40 ? "text-[#b9720b]" : "gx-lack"}>승률 {winRate}%</span> : null}
+            </p>
+          </div>
+          <HelpTip>
+            첫 번째로 고른 지휘관이 선두입니다. 보병 ▶ 궁병 ▶ 기병 ▶ 투석기 ▶ 보병 순서로 강합니다.{" "}
+            {target.type === "castle" ? "투석기로 성벽을 부수세요. 점령 게이지가 100%가 되면 성을 차지합니다." :
+              target.type === "outlaw" ? `추천: ${OUTLAW_AUTO_ADVICE[baseTier]}. 지면 선두가 30분 동안 다칩니다.` : `선두가 ${ATTACK_RANGE_M}m 안에 있어야 합니다.`}
+          </HelpTip>
+          <CloseButton disabled={starting} onClick={onCancel} className="self-start" />
+        </header>
+
+        <div className="mb-2 flex items-center gap-2 text-base">
+          <span className="gx-pill pl-2"><Flag aria-label="출전 지휘관" size={18} />{picked.length}/{MAX_COMMANDERS}</span>
+          <span className="gx-pill"><UnitImage kind="soldier" size={32} /><span className="sr-only">병력</span>{troopSum}</span>
+          <GameButton size="sm" tone="paper" className="ml-auto" disabled={starting || !options}
+            onClick={() => setPicked((prev) => recommendList(prev[0] ?? null, (options ?? []).filter((o) => usable(o) && !o.garrisonCastle)))}>
+            <WandSparkles aria-hidden="true" size={20} />추천
+          </GameButton>
         </div>
-        <div className="p-3">
-          {tier !== null ? (
-            <div className="mb-2 flex items-center gap-2 rounded-lg border border-red-300/25 bg-red-950/30 p-2">
-              <span aria-hidden="true" className="outlaw-animal-sprite inline-block size-9 shrink-0" data-outlaw-tier={tier} />
-              <p className="min-w-0 flex-1 text-xs text-red-100">
-                {OUTLAW_TIER_LABEL[tier]} 무리 — 짐승들이 한꺼번에 덤빕니다.
-              </p>
-              {winRate !== null ? (
-                <span className={`shrink-0 text-sm font-bold ${winRate >= 70 ? "text-emerald-300" : winRate >= 40 ? "text-amber-300" : "text-red-300"}`}>
-                  예상 승률 {winRate}%
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div className="mb-2 rounded-lg bg-black/30 px-2 py-1.5 text-[11px] leading-snug text-amber-100/80">
-            고른 순서대로 부대가 서고, <b className="text-amber-200">첫 번째가 선두</b>입니다. 진형은 전장에서 고릅니다:{" "}
-            {FORMATION_KEYS.map((k) => FORMATIONS[k].name).join(" · ")}.
-            <span className="block text-amber-100/60">상성 보병 ▶ 궁병 ▶ 기병 ▶ 공성병 ▶ 보병</span>
-          </div>
-
-          <p className="mb-1 flex items-center justify-between text-sm font-bold text-amber-200">
-            <span>출전 지휘관 ({picked.length}/{MAX_COMMANDERS})</span>
-            <span className="text-xs font-normal text-sky-200">병력 {troopSum}</span>
-          </p>
-          {options === null ? (
-            <p className="py-3 text-center text-sm text-amber-100/70">불러오는 중…</p>
-          ) : options.length === 0 ? (
-            <p className="py-3 text-center text-sm text-red-300">지휘관 목록을 불러오지 못했습니다.</p>
-          ) : (
-            <div className="max-h-[46vh] space-y-1 overflow-y-auto">
-              {options.map((o) => {
-                const injured = o.injuredUntil !== null && o.injuredUntil > now;
-                const order = picked.indexOf(o.id);
-                const on = order >= 0;
-                const enabled = (usable(o) && !starting && (on || picked.length < MAX_COMMANDERS)) || on;
-                return (
-                  <div
-                    key={o.id}
-                    className={`flex items-center gap-2 rounded-lg border px-2 py-1 text-sm ${on ? "border-amber-300 bg-amber-300/15" : "border-amber-200/25 bg-black/30"} ${enabled ? "" : "opacity-45"}`}
-                  >
-                    <button type="button" disabled={!enabled} onClick={() => toggle(o)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                      <span className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-black ${on ? "bg-amber-300 text-black" : "border border-amber-200/40 text-amber-100/50"}`}>
-                        {on ? order + 1 : ""}
+        {options === null ? (
+          <p className="py-3 text-center text-base">불러오는 중…</p>
+        ) : options.length === 0 ? (
+          <p className="gx-lack py-3 text-center text-base">지휘관 목록을 불러오지 못했습니다.</p>
+        ) : (
+          <div className="max-h-[46vh] space-y-1.5 overflow-y-auto">
+            {options.map((o) => {
+              const injured = o.injuredUntil !== null && o.injuredUntil > now;
+              const order = picked.indexOf(o.id);
+              const on = order >= 0;
+              const enabled = (usable(o) && !starting && (on || picked.length < MAX_COMMANDERS)) || on;
+              return (
+                <div key={o.id} data-on={on} className={`gx-card flex items-center gap-2 px-2 py-1.5 ${enabled ? "" : "opacity-55 grayscale"}`}>
+                  <button type="button" disabled={!enabled} aria-pressed={on} onClick={() => toggle(o)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                    <span className="relative shrink-0">
+                      <CommanderPortrait compact name={o.name} seed={o.id} lordCharacter={o.id === "lord" ? lordId : undefined} />
+                      {on ? <span className="absolute -top-1.5 -left-1.5 grid size-7 place-items-center rounded-full border-2 border-[#35200f] bg-[#58b02c] text-base text-white">{order + 1}</span> : null}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5"><LevelBadge level={o.level} /><span className="truncate text-base">{o.name}</span></span>
+                      <span className="flex items-center gap-1 text-base text-[#7a5a34]">
+                        <span className="sr-only">{KIND_SHORT[o.kind]}</span>
+                        {o.troopCount > 0 ? <><UnitImage kind="soldier" size={26} />{o.troopCount}</> : null}
+                        {o.garrisonCastle ? <span className="text-sm">주둔 중</span> : null}
                       </span>
-                      <CommanderPortrait name={o.name} seed={o.id} lordCharacter={o.id === "lord" ? lordId : undefined} className="size-9 sm:size-9" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-bold">{o.name}</span>
-                        <span className="block text-xs text-amber-100/70">
-                          {KIND_SHORT[o.kind]} · Lv.{o.level}
-                          {o.troopCount > 0 ? <span className="ml-1 text-sky-200">병력 {o.troopCount}</span> : null}
-                          {o.garrisonCastle ? <span className="ml-1 text-amber-300">{on ? "주둔 중 · 출전하면 출성" : "주둔 중"}</span> : null}
-                        </span>
-                      </span>
-                    </button>
-                    {on && order === 0 ? (
-                      <span className="shrink-0 rounded bg-amber-300 px-1.5 py-0.5 text-[10px] font-black text-black">선두</span>
-                    ) : on && canLead(o) ? (
-                      <button type="button" disabled={starting} onClick={() => makeLead(o.id)} className="shrink-0 rounded bg-amber-300/20 px-1.5 py-0.5 text-[10px] font-bold">
-                        선두로
-                      </button>
-                    ) : on ? null : (
-                      <span className="shrink-0 text-xs text-amber-100/70">
-                        {injured && o.injuredUntil ? formatRemain(o.injuredUntil - now) : (o.reason ?? "대기")}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <div className="mt-1 flex justify-end">
-            <button
-              type="button"
-              disabled={starting || !options}
-              onClick={() => setPicked((prev) => recommendList(prev[0] ?? null, (options ?? []).filter((o) => usable(o) && !o.garrisonCastle)))}
-              className="rounded bg-amber-300/20 px-2 py-0.5 text-xs font-bold text-amber-100"
-            >
-              추천 편성
-            </button>
+                    </span>
+                  </button>
+                  {on && order === 0 ? (
+                    <span className="flex shrink-0 items-center gap-1 text-base text-[#b9720b]"><Crown aria-hidden="true" size={22} className="fill-[#ffcb45]" />선두</span>
+                  ) : on && canLead(o) ? (
+                    <GameButton size="sm" tone="paper" disabled={starting} onClick={() => makeLead(o.id)}>선두로</GameButton>
+                  ) : on ? null : (
+                    <span className="shrink-0 text-sm text-[#7a5a34]">{injured && o.injuredUntil ? formatRemain(o.injuredUntil - now) : (o.reason ?? "")}</span>
+                  )}
+                </div>
+              );
+            })}
           </div>
+        )}
 
-          {error && <p role="alert" className="text-sm text-red-200">{error}</p>}
-          <div className="mt-2 flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={starting}
-              onClick={onCancel}
-              className="rounded-lg border border-slate-600/60 bg-slate-800/80 px-5 py-2 text-base font-semibold text-slate-200"
-            >
-              취소
-            </button>
-            <button
-              type="button"
-              disabled={starting || picked.length === 0}
-              onClick={() => void start()}
-              className="rounded-lg bg-amber-300 px-5 py-2 text-base font-bold text-black disabled:opacity-45"
-            >
-              {starting ? "출전 중…" : `전장으로 (${picked.length}기)`}
-            </button>
-          </div>
-        </div>
+        {error && <p role="alert" className="gx-lack mt-2 text-center text-base">{error}</p>}
+        <GameButton size="lg" tone="red" shine disabled={starting || picked.length === 0} onClick={() => void start()} className="mt-3 w-full">
+          <Swords aria-hidden="true" size={28} />{starting ? "출전 중…" : "출전!"}
+        </GameButton>
       </div>
     </div>
   );

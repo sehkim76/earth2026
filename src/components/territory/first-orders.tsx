@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import Link from "next/link";
+import { UiImage, UnitImage } from "@/components/city/CityIcons";
+import { CloseButton, GameButton } from "@/components/ui/game-ui";
 import { milestone } from "@/lib/first-play";
 import { distanceM, type ResourceNode } from "@/lib/city";
 import { nodesInBounds } from "@/lib/resource-nodes";
@@ -48,7 +50,7 @@ export function FirstOrders(props: Props): ReactElement | null {
     if (pending.current) return;
     if (props.stage === "castle") { props.onCastle(); return; }
     const origin = props.origin();
-    if (!origin) { setMessage("지도에서 영주의 위치를 확인한 뒤 다시 눌러 주세요."); return; }
+    if (!origin) { setMessage("영주의 위치를 확인한 뒤 다시 눌러 주세요."); return; }
     const abort = new AbortController();
     pending.current = abort;
     setBusy(true);
@@ -69,7 +71,7 @@ export function FirstOrders(props: Props): ReactElement | null {
         } else if ("amount" in item) props.onGather(item);
         return;
       }
-      setMessage(hunt ? "가까운 길에서 아기 멧돼지를 찾지 못했습니다. 훈련장에서 먼저 연습할 수 있습니다." : "주변에 파견할 수 있는 자원지를 찾지 못했습니다. 지도에서 다른 자원지를 선택해 주세요.");
+      setMessage(hunt ? "가까운 멧돼지가 없어요. 먼저 연습해 보세요." : "갈 수 있는 자원지가 없어요. 지도에서 골라 주세요.");
       setDrill(hunt);
     } catch {
       if (!abort.signal.aborted) setMessage("길을 확인하지 못했습니다. 다시 시도해 주세요.");
@@ -86,19 +88,21 @@ export function FirstOrders(props: Props): ReactElement | null {
     return () => clearTimeout(timer);
   }, [props.requested, props.stage]);
   if (hidden) return null;
-  return <aside className="joseon-sheet fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+3.5rem)] z-[1100] mx-auto max-w-sm p-2 text-sm">
-    {message && <p role="status" className="mb-2">{message}</p>}
-    <div className="flex items-center gap-1">
-      <button type="button" disabled={busy} onClick={() => void run()} className="flex-1 rounded-lg bg-[#365748] px-2 py-2 font-bold text-white disabled:opacity-60">
-        {busy ? "가는 길 확인 중…" : props.stage === "sortie" ? `보병 ${props.troops}명과 첫 출정` : props.stage === "castle" ? "이 동네에 내 성 세우기" : "첫 채집 · 자원지 찾기"}
-      </button>
-      <button type="button" aria-label="이 안내 닫기" className="rounded px-2 py-2" onClick={() => {
+  return <aside className="gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] z-[1100] mr-[4.6rem] ml-0 max-w-sm p-2">
+    {message && <p role="status" className="mb-2 px-1 text-base">{message}</p>}
+    <div className="flex items-center gap-2">
+      {props.stage === "sortie" ? <span aria-hidden="true" className="outlaw-animal-sprite gx-bob shrink-0" data-outlaw-tier="1" style={{ width: 52, height: 52 }} /> :
+        props.stage === "castle" ? <UiImage src="/markers/castle-t4.webp" size={56} className="gx-bob" /> : <UnitImage kind="farmer" size={56} className="gx-bob" />}
+      <GameButton shine disabled={busy} onClick={() => void run()} className="min-w-0 flex-1 px-2">
+        {busy ? "길 찾는 중…" : props.stage === "sortie" ? "첫 사냥!" : props.stage === "castle" ? "성 세우기" : "첫 채집!"}
+      </GameButton>
+      <CloseButton label="이 안내 닫기" className="ml-0" onClick={() => {
         pending.current?.abort(); setHidden(true); try { localStorage.setItem(storageKey, "1"); } catch {}
-      }}>닫기</button>
+      }} />
     </div>
-    {props.stage === "sortie" && <div className="flex justify-between pt-1">
-      <button onClick={props.onCastle} className="px-1 py-1 underline">성부터 세우기</button>
-      {drill && <Link prefetch={false} className="px-1 py-1 font-bold underline" href="/battle/first-drill">첫 토벌 연습</Link>}
+    {props.stage === "sortie" && <div className="mt-2 flex gap-2">
+      <GameButton size="sm" tone="paper" className="flex-1" onClick={props.onCastle}>성부터 세우기</GameButton>
+      {drill && <Link prefetch={false} className="gx-btn flex-1" data-size="sm" data-tone="blue" href="/battle/first-drill">연습</Link>}
     </div>}
   </aside>;
 }

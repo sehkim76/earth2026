@@ -1,11 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Castle, Flag } from "lucide-react";
 
 import { CITY_EVENT, fmtNum, lastCityView, type CityViewData } from "@/components/city/city-client";
-import { ResourceIcon } from "@/components/city/CityIcons";
+import { ResourceIcon, UiImage } from "@/components/city/CityIcons";
 import { DashboardIcon } from "@/components/territory/dashboard-icon";
 
+import { RESOURCE_LABEL } from "@/lib/city";
+
+import type { LordId } from "@/lib/lord-roster";
 import type { ArmyCount } from "@/lib/units";
 
 interface TerritoryMe extends ArmyCount {
@@ -17,7 +21,7 @@ interface TerritoryMe extends ArmyCount {
 }
 
 /** 영토전 모드 좌상단 플레이어 대시. */
-export default function TerritoryDash({ title, army }: { title: string; army: ArmyCount | null }) {
+export default function TerritoryDash({ title, army, lord }: { title: string; army: ArmyCount | null; lord: LordId }) {
   const [me, setMe] = useState<TerritoryMe | null>(null);
   // 금·석재·나무·철광석 (성 내정 갱신 알림으로 받는다)
   const [res, setRes] = useState<{ gold: number; stone: number; wood: number; iron: number } | null>(null);
@@ -62,47 +66,31 @@ export default function TerritoryDash({ title, army }: { title: string; army: Ar
     };
   }, []);
 
-  if (!me) {
-    return (
-      <div className="joseon-dashboard pointer-events-auto w-max max-w-[72vw] whitespace-nowrap rounded-2xl border border-[#b9995d]/70 bg-[#14201f]/95 p-3 text-[#f3e8ce]">
-        <p className="flex items-center gap-1 text-sm font-black"><DashboardIcon kind="scroll" />영지 상황판</p>
-        <p className="mt-1 text-xs text-[#c8bea8]">전황을 불러오는 중…</p>
-      </div>
-    );
-  }
-
+  const shown = army ?? me;
+  const resources = [["gold", res?.gold ?? me?.influence], ["stone", res?.stone], ["wood", res?.wood], ["iron", res?.iron]] as const;
   return (
-    <section
-      aria-label="영토전 지휘 상황"
-      className="joseon-dashboard pointer-events-auto w-max max-w-[72vw] overflow-hidden rounded-2xl border border-[#b9995d]/75 bg-[#14201f]/95 text-[#f3e8ce]"
-    >
-      <header className="flex items-center gap-2 whitespace-nowrap bg-[#1c2c28] px-2.5 py-1.5">
-        <p className="flex items-center gap-1 text-xs font-black leading-none"><DashboardIcon kind="scroll" size={20} /><span className="max-w-[40vw] truncate">{me.nickname || "영지 상황판"}</span></p>
-        <span className="inline-flex items-center gap-1 rounded-md bg-[#344333] px-1.5 py-0.5 text-[11px] font-black text-[#f0d99d]">
-          <DashboardIcon kind={title === "국왕" ? "king" : title === "제후" ? "vassal" : "chief"} />
-          {title}
+    <section aria-label="영토전 지휘 상황" className="pointer-events-auto w-[min(17.5rem,72vw)]">
+      <div className="gx-panel-dark relative ml-5 flex h-[58px] items-center gap-2 pr-3 pl-12">
+        <span className="absolute -left-5 grid size-[68px] place-items-center overflow-hidden rounded-full border-[3px] border-[#35200f] bg-[radial-gradient(circle_at_50%_30%,#fff4cf,#d79b43)] shadow-[inset_0_0_0_2px_#ffd166,0_4px_8px_#0008]">
+          <UiImage src={`/map-assets/lords/${lord}-portrait.webp`} size={64} />
         </span>
-      </header>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#263631] px-2.5 py-1">
-        <div className="inline-flex items-center gap-1 whitespace-nowrap" title="보유 성">
-          <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="gate" size={26} />성</span>
-          <span className="text-sm font-black leading-none tabular-nums">{me.ownedCastles}</span>
-        </div>
-        <div className="inline-flex items-center gap-1 whitespace-nowrap" title="부대">
-          <span className="flex items-center gap-1 text-[11px] font-bold text-[#e3d6bb]"><DashboardIcon kind="soldier" size={26} />부대</span>
-          <span className="text-sm font-black leading-none tabular-nums">{(army ?? me).unitsAlive}/{(army ?? me).unitCap}</span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-base leading-tight">{me?.nickname || "내 영지"}</p>
+          <div className="flex items-center gap-2.5 text-sm leading-tight tabular-nums text-[#ffd9a0]">
+            <span className="flex items-center gap-0.5" title={title}><DashboardIcon kind={title === "국왕" ? "king" : title === "제후" ? "vassal" : "chief"} size={22} />{title}</span>
+            <span className="flex items-center gap-0.5" title="보유 성"><Castle aria-label="보유 성" size={18} />{me?.ownedCastles ?? "·"}</span>
+            <span className="flex items-center gap-0.5" title="부대"><Flag aria-label="부대" size={17} />{shown ? `${shown.unitsAlive}/${shown.unitCap}` : "·"}</span>
+          </div>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-[#b9995d]/30 bg-[#1c2c28] px-2.5 py-1 text-[13px] font-black tabular-nums" aria-label="자원">
-        <span title="금" aria-label="금" className="inline-flex items-center gap-1 whitespace-nowrap text-[#f0d99d]"><ResourceIcon kind="gold" size={24} />{fmtNum(res?.gold ?? me.influence)}</span>
-        {res ? (
-          <>
-            <span title="석재" aria-label="석재" className="inline-flex items-center gap-1 whitespace-nowrap text-[#cfd6dc]"><ResourceIcon kind="stone" size={24} />{fmtNum(res.stone)}</span>
-            <span title="나무" aria-label="나무" className="inline-flex items-center gap-1 whitespace-nowrap text-[#b8d98a]"><ResourceIcon kind="wood" size={24} />{fmtNum(res.wood)}</span>
-            <span title="철광석" aria-label="철광석" className="inline-flex items-center gap-1 whitespace-nowrap text-[#9fb4cc]"><ResourceIcon kind="iron" size={24} />{fmtNum(res.iron)}</span>
-          </>
-        ) : null}
-      </div>
+      <dl aria-label="자원" className="mt-2 grid grid-cols-2 gap-x-1.5 gap-y-1.5">
+        {resources.map(([kind, amount]) => (
+          <div key={kind} className="gx-pill" title={RESOURCE_LABEL[kind]}>
+            <dt><span className="sr-only">{RESOURCE_LABEL[kind]}</span><ResourceIcon kind={kind} size={34} className="-my-1.5" /></dt>
+            <dd className="flex-1 text-center">{amount === undefined ? "…" : fmtNum(amount)}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }

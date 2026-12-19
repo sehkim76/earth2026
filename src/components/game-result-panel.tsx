@@ -32,10 +32,10 @@ export function GameResultPanel({ outcome, title, subject, image, children, acti
       onCancel={event => { event.preventDefault(); onDismiss(); }}>
       <div className="game-result-interior">
         <div className="game-result-emblem" aria-hidden="true">
-          {celebratory && Array.from({ length: 12 }, (_, i) => (
-            <i key={i} style={{ "--angle": `${i * 30 + 15}deg`, "--reach": i % 2 ? "66px" : "83px" } as CSSProperties} />
+          {celebratory && Array.from({ length: 16 }, (_, i) => (
+            <i key={i} style={{ "--angle": `${i * 22.5}deg`, "--reach": i % 2 ? "92px" : "120px" } as CSSProperties} />
           ))}
-          <span>{image ? <Image src={image} width={86} height={86} alt="" unoptimized /> : <Icon size={48} strokeWidth={1.7} />}</span>
+          <span>{image ? <Image src={image} width={112} height={112} alt="" unoptimized /> : <Icon size={72} strokeWidth={1.8} />}</span>
         </div>
         <h2 id={titleId}>{title}</h2>
         <p className="game-result-subject">{subject}</p>

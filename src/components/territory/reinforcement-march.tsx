@@ -79,7 +79,7 @@ export function ReinforcementMarch({ march, active, project, getLord, onArrival 
                 bottom: i < 3 ? 6 : -4, animationDelay: `-${i * 170}ms` }} />
           ))}
         </div>
-        <span className="absolute left-0 top-1 -translate-x-1/2 whitespace-nowrap rounded border border-[#e4c982] bg-[#253d32] px-1.5 py-0.5 text-[10px] font-bold text-[#fff1cc] shadow">
+        <span className="absolute left-0 top-1 -translate-x-1/2 whitespace-nowrap rounded-full border-2 border-[#35200f] bg-[#4a2c14e6] px-2.5 py-0.5 text-sm text-[#fff4d8] shadow">
           {description} 합류 중
         </span>
       </div>

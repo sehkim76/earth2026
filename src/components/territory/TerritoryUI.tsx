@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, Footprints, GraduationCap, Heart, HeartPulse, House, LocateFixed, Lock, LogOut, MapPin, Octagon, Shield, Swords, Telescope, Trophy, Wheat, X } from "lucide-react";
 
 import { FirstOrders } from "@/components/territory/first-orders";
 import { availableGatherWorkers, RESOURCE_LABEL, gatherParties, gatherPhase, WORKER_PHASE_LABEL, type VisibleWorker, type LordReinforcement, type TroopCounts } from "@/lib/city";
@@ -33,6 +34,8 @@ import { DashboardIcon } from "@/components/territory/dashboard-icon";
 import { CommanderPortrait } from "@/components/territory/commander-portrait";
 import { RosterTroops } from "@/components/territory/roster-troops";
 import { CommanderInfoCard } from "@/components/territory/CommanderInfoCard";
+import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
+import { CloseButton, GameBar, GameButton, HelpTip, RoundButton } from "@/components/ui/game-ui";
 
 export interface TerritoryCastlePoint {
   eventKey: string;
@@ -245,46 +248,24 @@ const RANK_MEDAL: Readonly<Record<number, string>> = {
   3: "bg-[linear-gradient(135deg,#f3c39a,#b7703a)] text-[#3d1f05] ring-2 ring-[#e0a774]",
 };
 
-/** 랭킹 한 줄: 순위 메달, 영토 색, 이름·소속, 승수, 승률 막대, 점령·토벌 */
+/** 랭킹 한 줄: 순위 메달, 영토 색, 이름, 승률 막대, 승리·점령 수 */
 function RankRow({ entry, rank, showOutlaw }: { entry: RankEntry; rank: number; showOutlaw: boolean }) {
   const games = entry.wins + entry.losses;
   const rate = games > 0 ? Math.round((entry.wins / games) * 100) : 0;
   return (
-    <li
-      className={`flex list-none items-center gap-2 rounded-xl border px-2 py-1.5 ${
-        entry.mine ? "border-[#c9852a] bg-[#fff1cf] shadow-[0_0_0_1px_#e7c26a]" : "border-[#8e7954]/35 bg-[#fffaf0]"
-      }`}
-    >
-      <span
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black tabular-nums ${
-          RANK_MEDAL[rank] ?? "bg-[#e5dac3] text-[#26352d]"
-        }`}
-      >
-        {rank}
-      </span>
-      <span
-        aria-hidden="true"
-        className="h-7 w-1.5 shrink-0 rounded-full"
-        style={{ backgroundColor: territoryOwnerColor(entry.colorKey) }}
-      />
+    <li data-on={entry.mine} className="gx-card flex list-none items-center gap-2.5 px-2 py-1.5">
+      <span className={`grid size-10 shrink-0 place-items-center rounded-full text-lg tabular-nums ${RANK_MEDAL[rank] ?? "bg-[#e5d2a8] text-[#5a3613]"}`}>{rank}</span>
+      <span aria-hidden="true" className="h-10 w-2 shrink-0 rounded-full" style={{ backgroundColor: territoryOwnerColor(entry.colorKey) }} />
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1">
-          <span className="truncate text-sm font-black text-slate-900">{entry.name}</span>
-          {entry.mine ? <span className="shrink-0 rounded bg-[#263b31] px-1 text-[9px] font-black text-[#fff4d8]">나</span> : null}
-          {entry.sub ? <span className="shrink-0 truncate text-[11px] font-bold text-slate-500">{entry.sub}</span> : null}
+        <span className="flex items-baseline gap-1.5">
+          <span className="truncate text-base">{entry.name}</span>
+          {entry.sub ? <span className="shrink-0 truncate text-sm text-[#7a5a34]">{entry.sub}</span> : null}
         </span>
-        <span className="mt-0.5 flex items-center gap-1.5">
-          <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#d1c5aa]" title={`승률 ${rate}%`}>
-            <span className="block h-full rounded-full bg-[linear-gradient(90deg,#4f7a4a,#8fbf6a)]" style={{ width: `${rate}%` }} />
-          </span>
-          <span className="shrink-0 text-[10px] font-bold tabular-nums text-slate-500">
-            {entry.wins}승 {entry.losses}패{games > 0 ? ` · ${rate}%` : ""}
-          </span>
-        </span>
+        <GameBar value={rate} label="승률" tone="gold" className="mt-0.5 h-5">{rate}%</GameBar>
       </span>
-      <span className="flex shrink-0 flex-col items-end leading-tight">
-        <span className="text-[11px] font-black text-[#7a5a1e]">점령 {entry.conquests}</span>
-        {showOutlaw ? <span className="text-[10px] font-bold text-slate-500">토벌 {entry.outlawWins}</span> : null}
+      <span className="grid shrink-0 grid-cols-[auto_auto] items-center gap-x-1 text-base tabular-nums" title={`${entry.wins}승 ${entry.losses}패 · 점령 ${entry.conquests}${showOutlaw ? ` · 토벌 ${entry.outlawWins}` : ""}`}>
+        <Trophy aria-label="승리" size={20} className="fill-[#ffcb45] text-[#a86a10]" /><span>{entry.wins}</span>
+        <Castle aria-label="점령" size={20} className="text-[#8a5a1c]" /><span>{entry.conquests}</span>
       </span>
     </li>
   );
@@ -298,25 +279,25 @@ const CODE_MESSAGE: Record<string, string> = {
   territory_disabled: "지원하지 않는 미션입니다.",
   accuracy: "GPS 정확도가 낮습니다. 실외로 이동하세요.",
   invalid_coordinates: "GPS 위치를 확인할 수 없습니다.",
-  stale_location: "최근 GPS 기록이 없습니다. 위치를 켜고 잠시 걸어주세요.",
+  stale_location: "위치를 켜고 잠시 걸어 주세요.",
   training_active: "이미 부하를 육성 중입니다.",
   training_failed: "부하 육성을 시작하지 못했습니다.",
   training_castle_required: "육성할 보유 성을 선택해 주세요.",
-  training_castle_not_owned: "직접 보유한 성에서만 부하를 육성할 수 있습니다.",
-  training_castle_unavailable: "현재 부하를 육성할 수 없는 성입니다. 활성화된 보유 성을 선택해 주세요.",
+  training_castle_not_owned: "내 성에서만 육성할 수 있습니다.",
+  training_castle_unavailable: "지금은 이 성에서 육성할 수 없습니다.",
   funds: "금이 부족합니다.",
   limit: "축성 상한을 초과했습니다.",
   distance: "성과의 간격 조건을 만족하지 않습니다.",
   no_lord: "영주성이 없어 귀족성을 지을 수 없습니다.",
   class_ineligible: "평민 이상부터 부하를 육성할 수 있습니다.",
   capacity: "정원이 가득 찼습니다.",
-  defense_full: "성벽 수비대가 가득 찼습니다. 다른 부대의 방어를 먼저 해제하세요.",
+  defense_full: "성벽 수비대가 가득 찼습니다.",
   not_garrisoned: "이 성에 주둔 중인 부대만 배치할 수 있습니다.",
   garrison_full: "주둔 정원이 가득 차 성 앞에서 대기합니다.",
   still_moving: "아직 성에 도착하지 않았습니다.",
   outlaw_busy: "다른 토벌에서 이 동물을 상대하고 있습니다.",
   outlaw_gone: "대상이 지도에서 사라졌습니다.",
-  approach_expired: "토벌 대기가 끝났습니다. 대상을 다시 추적해 주세요.",
+  approach_expired: "대상을 다시 추적해 주세요.",
   location_stale: "영주의 현재 위치를 확인할 수 없습니다.",
   out_of_range: "너무 멉니다. 가까이 이동하세요.",
   stale_order: "이동 중 상태가 바뀌었습니다. 다시 시도하세요.",
@@ -327,9 +308,9 @@ const CODE_MESSAGE: Record<string, string> = {
   cooldown: "공성 쿨다운 중입니다.",
   daily_cap: "오늘의 공성 상한을 썼습니다.",
   recall: "파견 반경을 벗어났습니다. 자동 귀환했습니다.",
-  recall_dest: "목적지가 파견 반경(3km)을 벗어났습니다. 가까운 목적지를 선택해 주세요.",
+  recall_dest: "3km 안쪽만 갈 수 있습니다.",
   too_fast: "너무 빠릅니다. 천천히 이동하세요.",
-  unit_full: "현재 계급에서 거느릴 수 있는 부하 수에 도달했습니다.",
+  unit_full: "부하 수가 가득 찼습니다.",
   unit_dead: "사망한 부대입니다.",
   unit_garrisoned: "주둔 중입니다. 해제 후 조작하세요.",
   castle_not_found: "성을 찾을 수 없습니다.",
@@ -339,6 +320,19 @@ const CODE_MESSAGE: Record<string, string> = {
   not_owner: "성 주인만 가능합니다.",
   not_member: "소속원이 아닙니다.",
   checkin_required: "이번 주 GPS 체크인이 필요합니다.",
+  not_lord: "이 영주성의 영주만 할 수 있습니다.",
+  target_ineligible: "기사만 귀족으로 임명할 수 있습니다.",
+  target_not_noble: "귀족만 해임할 수 있습니다.",
+  target_no_membership: "대상의 소속 정보를 찾을 수 없습니다.",
+  appoint_failed: "임명 처리 중 서버 오류가 발생했습니다. 다시 시도하세요.",
+};
+
+const CLASS_LABEL: Record<string, string> = {
+  slave: "평민 미만",
+  commoner: "평민",
+  knight: "기사",
+  noble: "귀족",
+  lord: "영주",
 };
 
 async function callApi<T>(url: string, body?: unknown): Promise<T> {
@@ -385,56 +379,13 @@ const messageOf = (error: unknown): string => {
 };
 
 const sheetStyle =
-  "joseon-sheet fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[1200] mx-auto max-h-[min(64dvh,620px)] w-auto max-w-xl overflow-y-auto rounded-[20px] border border-[#a77b35]/75 bg-[#f2ead8] p-2 text-[#202821]";
+  "gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-[1200] mx-auto max-h-[min(70dvh,640px)] w-auto max-w-xl overflow-y-auto p-3";
+const modalStyle = "fixed inset-0 z-[1400] flex items-center justify-center bg-[#101713]/70 p-4";
 
-const buttonPrimary =
-  "joseon-command min-h-[33px] rounded-xl bg-[#263b31] px-4 py-1 text-sm font-black tracking-wide text-[#fff4d8] active:translate-y-0.5 active:bg-[#344a3d] disabled:opacity-40";
-const buttonGhost =
-  "joseon-button min-h-[33px] rounded-xl border border-[#8e7954]/55 bg-[#e5dac3] px-3 py-1 text-sm font-black tracking-wide text-[#26352d] active:translate-y-0.5 active:bg-[#d9c9a8] disabled:opacity-40";
-const buttonOriginal =
-  "joseon-tab min-h-[33px] rounded-[16px] border border-slate-300 bg-white px-4 py-1 text-sm font-black tracking-wide text-slate-700 active:translate-y-0.5 disabled:opacity-40";
+const buttonPrimary = "joseon-command";
+const buttonGhost = "joseon-button";
 const inputStyle =
-  "min-h-[33px] w-full rounded-xl border border-[#8e7954]/50 bg-[#fffaf0] px-3 py-1 text-sm font-bold text-[#202821] outline-none focus:border-[#a77b35]";
-
-type TerritoryActionIconName = "castle" | "unit" | "build" | "harvest";
-
-function TerritoryActionIcon({ name }: { name: TerritoryActionIconName }) {
-  return (
-    <svg
-      aria-hidden="true"
-      focusable="false"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="h-5 w-5 shrink-0"
-    >
-      {name === "castle" ? (
-        <>
-          <path d="M3 21h18M5 21V8h4V5h3v5h3V7h4v14" />
-          <path d="M8 13h1m3 0h1m3 0h1M8 17h1m3 0h1m3 0h1M10 5V3h4v2" />
-        </>
-      ) : name === "unit" ? (
-        <>
-          <path d="M12 3 20 6v5c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10V6l8-3Z" />
-          <circle cx="12" cy="9" r="2" />
-          <path d="M8.5 16c.6-1.8 1.8-2.7 3.5-2.7s2.9.9 3.5 2.7" />
-        </>
-      ) : name === "build" ? (
-        <>
-          <path d="m14 6 4 4M4 20l9.5-9.5M11 5l2-2 6 6-2 2M3 21h8" />
-          <path d="M15 13v8m-4-4h8" />
-        </>
-      ) : (
-        <>
-          <path d="M12 21V4m0 4c-3 0-5-1.5-5-4 3 0 5 1.5 5 4Zm0 4c3 0 5-1.5 5-4-3 0-5 1.5-5 4Zm0 4c-3 0-5-1.5-5-4 3 0 5 1.5 5 4Zm0 4c3 0 5-1.5 5-4-3 0-5 1.5-5 4Z" />
-        </>
-      )}
-    </svg>
-  );
-}
+  "min-h-12 w-full rounded-2xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base text-[#43290f] outline-none focus:border-[#e38a10]";
 
 export default function TerritoryUI(props: TerritoryUIProps) {
   const {
@@ -899,7 +850,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         flash(body?.message ?? "영주를 치료하지 못했습니다.");
         return;
       }
-      flash(body.healed ? "영주의 부상을 치료했습니다. 다시 출전할 수 있습니다." : "영주는 부상 중이 아닙니다.");
+      flash(body.healed ? "영주가 다 나았습니다!" : "영주는 다치지 않았습니다.");
       setCommandersNonce((n) => n + 1);
     } catch {
       flash("영주를 치료하지 못했습니다.");
@@ -1415,7 +1366,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       if (busy) {
         showActionDialog({
           title: "요청을 처리할 수 없습니다",
-          message: "다른 작업을 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+          message: "잠시 후 다시 시도해 주세요.",
         });
         return;
       }
@@ -1563,7 +1514,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       setUnitTrainingName("");
       await refreshUnits();
       await fetchCity();
-      flash(`${castleName}에서 부하 육성을 시작했습니다. 30분 후 이 성에서 부대를 지휘합니다.`);
+      flash(`${castleName} · 부하 육성 시작! (30분)`);
     } catch (error) {
       showActionDialog({ title: "부하 육성을 시작할 수 없습니다", message: messageOf(error) });
     } finally {
@@ -1661,7 +1612,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         if (!tpos) {
           entry.misses += 1;
           if (entry.misses >= CHASE_GIVE_UP) {
-            endChase(cid, `${entry.name}이(가) 보이지 않아 추적을 끝냈습니다.`);
+            endChase(cid, `${entry.name} 놓침`);
           }
           continue;
         }
@@ -1861,7 +1812,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const beginAttackApproach = (req: AttackApproachRequest): void => {
     const tpos = props.getTrackTargetPosition?.(req.trackId) ?? null;
     if (!tpos) {
-      flash(`${req.name}을(를) 찾을 수 없습니다.`);
+      flash(`${req.name} 놓침`);
       return;
     }
     const now = Date.now();
@@ -1909,7 +1860,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       })();
     }
     startChase(picked.id, { id: req.trackId, name: req.name, lat: tpos.lat, lon: tpos.lon });
-    flash(`${label}이(가) ${req.name}에게 다가갑니다. ${ATTACK_RANGE_M}m 안에 들어가면 전투를 시작합니다.`);
+    flash(`${label} → ${req.name} 추적!`);
   };
   const attackCheckRef = useRef<() => void>(() => {});
   useEffect(() => {
@@ -2003,7 +1954,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     showActionDialog({
       title: `${req.name} 공성`,
-      message: res.code === "too_far" ? `성 가까이 가지 못해 공성을 시작하지 못했습니다. ${res.message}` : res.message,
+      message: res.code === "too_far" ? `성에 닿지 못했습니다. ${res.message}` : res.message,
     });
   };
   const marchCommander = (march: SiegeMarch, cid: string): void => {
@@ -2015,7 +1966,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         if (result !== "ok") {
           // 영주가 못 가면 나머지만 간다. 선두가 영주였다면 도착 후 서버가 거리를 알려 준다.
           march.members = march.members.filter((m) => m !== cid);
-          if (result === "fail") flash(`영주가 ${march.req.name}까지 가는 길을 찾지 못했습니다.`);
+          if (result === "fail") flash(`${march.req.name}까지 길이 없습니다.`);
         }
         march.issuedAt = Math.max(march.issuedAt, Date.now());
       });
@@ -2098,7 +2049,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       cid === LORD_UNIT_ID ? "영주" : (unitsRef.current.find((u) => u.id === cid)?.name ?? "부대"),
     );
     flash(
-      `${names.join(", ")}이(가) ${req.name}(으)로 행군합니다. 먼저 도착한 부대가 공성전을 시작하고, 뒤따르는 부대는 도착하는 대로 전장에 합류합니다.` +
+      `${names.join(", ")} → ${req.name} 행군!` +
         (skipped.length ? ` (${skipped.join(", ")}: 행군 불가)` : ""),
     );
   };
@@ -2243,7 +2194,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         const km = snapped.distanceM >= 1000
           ? `${(snapped.distanceM / 1000).toFixed(1)}km`
           : `${Math.round(snapped.distanceM)}m`;
-        flash(`목적지가 길에서 벗어나 가장 가까운 길로 보정했습니다 (${km})`);
+        flash(`가까운 길로 맞췄습니다 (${km})`);
       }
       const toLat = snapped?.lat ?? center.lat;
       const toLon = snapped?.lon ?? center.lon;
@@ -2311,7 +2262,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         }
         showActionDialog({
           title: "영주를 이동할 수 없습니다",
-          message: "길이 막혔습니다. 이동가능 영역으로 연결된 목적지를 선택해 주세요.",
+          message: "길이 막혔습니다. 다른 곳을 골라 주세요.",
         });
         return "fail";
       }
@@ -2620,11 +2571,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
               ? {
                   title: "길찾기가 시간 안에 끝나지 않았습니다",
                   message:
-                    "장거리라 경로 계산이 길어지고 있습니다. 이동가능영역 데이터는 저장되어 다음 시도가 빨라지니 잠시 후 다시 시도해 주세요.",
+                    "길이 멉니다. 잠시 후 다시 눌러 주세요.",
                 }
               : {
                   title: "부대를 이동할 수 없습니다",
-                  message: "길이 막혔습니다. 이동가능 영역으로 연결된 목적지를 선택해 주세요.",
+                  message: "길이 막혔습니다. 다른 곳을 골라 주세요.",
                 },
           );
         }
@@ -2633,7 +2584,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       if (partial && !strictEnd) {
         showActionDialog({
           title: "갈 수 있는 곳까지만 이동합니다",
-          message: "목적지까지 연결된 길이 없어 이동가능한 마지막 지점에서 멈춥니다.",
+          message: "길이 끊겨 갈 수 있는 곳까지만 갑니다.",
         });
       }
     }
@@ -2654,7 +2605,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       if (movingUnitIdsRef.current.has(unitId) || !stopRequestedRef.current.has(unitId)) {
         showActionDialog({
           title: "부대를 이동할 수 없습니다",
-          message: "길이 막혔습니다. 이동가능 영역으로 연결된 목적지를 선택해 주세요.",
+          message: "길이 막혔습니다. 다른 곳을 골라 주세요.",
         });
       }
       return fail;
@@ -3046,7 +2997,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         const km = snapped.distanceM >= 1000
           ? `${(snapped.distanceM / 1000).toFixed(1)}km`
           : `${Math.round(snapped.distanceM)}m`;
-        flash(`목적지가 길에서 벗어나 가장 가까운 길로 보정했습니다 (${km})`);
+        flash(`가까운 길로 맞췄습니다 (${km})`);
       }
       const toLat = snapped?.lat ?? rawToLat;
       const toLon = snapped?.lon ?? rawToLon;
@@ -3375,7 +3326,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (!unit || unit.state !== "field") {
       showActionDialog({
         title: "부대를 이동할 수 없습니다",
-        message: unit?.state === "garrisoned" ? "주둔 중인 부대는 먼저 주둔을 해제해야 이동할 수 있습니다." : "현재 이동 가능한 부대가 아닙니다.",
+        message: unit?.state === "garrisoned" ? "먼저 출성시켜 주세요." : "지금은 움직일 수 없습니다.",
       });
       return;
     }
@@ -3422,7 +3373,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (!isLord && unitsRef.current.find((unit) => unit.id === unitId)?.state !== "field") return;
     const activeRoute = isLord ? props.lordMoveTarget : activeUnitRoutes.current.get(unitId);
     if (!isLord && moveTasks.current.has(unitId) && !activeRoute) {
-      flash("이동 경로를 확인 중입니다. 잠시 후 다시 시도해 주세요.");
+      flash("길을 찾는 중입니다.");
       return;
     }
     endChase(unitId);
@@ -3484,18 +3435,20 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     })();
   }, [pendingReturns, cityHome, busy, flash]);
 
-  const returnButton = (unitId: string): React.ReactNode => cityHome && (
+  const returnButton = (unitId: string, iconOnly = false): React.ReactNode => cityHome && (
     <button
       type="button"
       disabled={busy || findingPathUnitId === unitId}
       onClick={() => void returnToCastle(unitId)}
-      className={`${buttonGhost} shrink-0`}
+      aria-label="성으로 귀환"
+      title="성으로 귀환"
+      className={iconOnly ? "gx-round" : `${buttonGhost} shrink-0`}
     >
-      성으로 귀환
+      <House aria-hidden="true" size={iconOnly ? 26 : 22} />{iconOnly ? null : "귀환"}
     </button>
   );
   const sortieButton = (id: string, key: string): React.ReactNode => (
-    <button type="button" disabled={busy} onClick={() => void stationUnit(id, key, "out")} className={buttonPrimary}>출성</button>
+    <button type="button" disabled={busy} onClick={() => void stationUnit(id, key, "out")} className={`${buttonPrimary} shrink-0`}><DoorOpen aria-hidden="true" size={22} />출성</button>
   );
   const selectedGarrison = selectedUnit === LORD_UNIT_ID ? props.lordGarrisonCastle : units.find((unit) => unit.id === selectedUnit && unit.state === "garrisoned")?.castleKey;
   useEffect(() => {
@@ -3522,9 +3475,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // 선택된 부대의 이동 진행률 (동시 이동 가능하므로 부대별 map에서 조회).
   const selectedMoveProgress =
     selectedUnit !== null ? moveProgressMap[selectedUnit] : undefined;
-  const movingUnitName = selectedMoveProgress
-    ? units.find((unit) => unit.id === selectedUnit)?.name ?? "부대"
-    : null;
   // 유효 분모: 저장된 추정치와 (경과 + 현 위치→목적지 직선 잔여) 중 큰 값.
   // 직선 잔여가 0이 되기 전에는 100%가 될 수 없어, 도착 전 100% 고착이 생기지 않는다.
   const effectiveMoveDurationMs = (
@@ -3736,7 +3686,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
 
   const subjects = detail?.members.filter((member) => !member.isOwner && member.userId !== detail.owner) ?? [];
   const castleSelector = (
-    <label className="my-2 flex items-center gap-2 text-sm font-bold">보유 성
+    <label className={ownedKeys.length > 1 || !ownedKeys.length ? "my-2 flex items-center gap-2" : "sr-only"}>
+      <Castle aria-hidden="true" size={28} className="shrink-0 text-[#8a5a1c]" />
       <select aria-label="보유 성 선택" value={castleKey ?? ""} disabled={busy || !ownedKeys.length}
         className={inputStyle} onChange={e => {
           if (dialog?.kind === "city") openDialog({ ...dialog, castleKey: e.target.value });
@@ -3755,8 +3706,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
 
   return (
     <>
-      {!dialog && recap && <aside role="status" className="joseon-sheet fixed right-3 top-24 z-[1100] max-w-xs p-2 text-sm">
-        <strong>영지 소식</strong><p>{recap}</p><button type="button" className="underline" onClick={() => setRecap("")}>확인</button>
+      {!dialog && recap && <aside role="status" className="gx-panel-dark fixed inset-x-3 top-36 z-[1100] mx-auto flex max-w-sm items-center gap-2 p-2">
+        <DashboardIcon kind="scroll" size={40} />
+        <p className="min-w-0 flex-1 text-base">{recap}</p>
+        <CloseButton onClick={() => setRecap("")} label="영지 소식 닫기" className="ml-0" />
       </aside>}
       {!dialog && !props.placingCastle && cityLoaded && props.workerCity && (cityHome || props.firstLord !== null) && (enrolled || nextOrder === "gather" || (!cityHome && !props.firstLord)) &&
         (!cityHome || (!props.workerCity.state.gatheredBefore && availableGatherWorkers(props.workerCity.state, serverNow()).length > 0)) && (
@@ -3776,88 +3729,53 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             setNextOrder("");
             panToLocation(node.lat, node.lon);
             openDialog({ kind: "marker", panel: { title: `${RESOURCE_LABEL[node.kind]} 자원지`, lat: node.lat, lon: node.lon,
-              resourceNodeId: node.id, lines: [`채집 가능 · ${node.mine?.available ?? Math.max(0,node.amount - (props.workerCity?.state.nodeUsed[node.id] ?? 0))}`] } });
+resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amount, left: node.mine?.available ?? Math.max(0, node.amount - (props.workerCity?.state.nodeUsed[node.id] ?? 0)) } } });
           }} />
       )}
       {!dialog && props.council.snapshot?.declarations.some(d => d.status === "pending" && d.consent === null) && (
-        <button type="button" className={`${buttonPrimary} fixed bottom-28 left-3 z-[1101] border border-[#bc9957]`} onClick={() => openCity("keep")}>
-          국가 선포 동의 요청
+        <button type="button" aria-label="국가 선포 동의 요청" onClick={() => openCity("keep")} className="gx-round gx-alert fixed bottom-32 left-3 z-[1101]">
+          <DashboardIcon kind="king" size={34} />
         </button>
       )}
       {notice ? (
-        <div className="fixed left-1/2 top-4 z-[1300] w-max max-w-[90vw] -translate-x-1/2 rounded-[16px] bg-slate-900/95 px-4 py-1.5 text-center text-sm font-black text-white">
-          {notice}
+        <div className="pointer-events-none fixed inset-x-4 top-36 z-[1300] grid place-items-center">
+          <div role="status" className="gx-toast">{notice}</div>
         </div>
       ) : null}
 
       {actionDialog ? (
-        <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-[#101713]/70 p-4">
-          <section
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="territory-action-dialog-title"
-            aria-describedby="territory-action-dialog-message"
-            className="joseon-sheet w-full max-w-sm rounded-2xl border border-[#a77b35] bg-[#f2ead8] p-4 text-[#202821]"
-          >
-            <h2 id="territory-action-dialog-title" className="text-base font-black">
-              {actionDialog.title}
-            </h2>
-            <p id="territory-action-dialog-message" className="mt-1.5 text-sm leading-6 text-[#4c554d]">
-              {actionDialog.message}
-            </p>
-            <button
-              type="button"
-              autoFocus
-              onClick={() => closeDialog("action")}
-              className={`${buttonPrimary} mt-3 w-full`}
-            >
-              확인
-            </button>
+        <div className={modalStyle}>
+          <section role="alertdialog" aria-modal="true" aria-labelledby="territory-action-dialog-title" aria-describedby="territory-action-dialog-message"
+            className="gx-panel grid w-full max-w-sm justify-items-center gap-2 p-4 text-center">
+            <UnitImage kind="scholar" size={104} className="-mt-16" />
+            <h2 id="territory-action-dialog-title" className="text-xl text-[#5a3110]">{actionDialog.title}</h2>
+            <p id="territory-action-dialog-message" className="text-base">{actionDialog.message}</p>
+            <GameButton size="lg" autoFocus onClick={() => closeDialog("action")} className="mt-1 w-full">확인</GameButton>
           </section>
         </div>
       ) : null}
 
       {scoutResult ? (
-        <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-[#101713]/70 p-4">
-          <section
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="territory-scout-dialog-title"
-            className="joseon-sheet w-full max-w-sm rounded-2xl border border-[#a77b35] bg-[#f2ead8] p-4 text-[#202821]"
-          >
-            <h2 id="territory-scout-dialog-title" className="text-base font-black">
-              {scoutResult.unitName} 정찰 결과
-            </h2>
+        <div className={modalStyle}>
+          <section role="alertdialog" aria-modal="true" aria-labelledby="territory-scout-dialog-title" className="gx-panel w-full max-w-sm p-4">
+            <header className="gx-title">
+              <Telescope aria-hidden="true" size={32} />
+              <h2 id="territory-scout-dialog-title">{scoutResult.unitName} 정찰</h2>
+              <CloseButton onClick={() => closeDialog("scout")} />
+            </header>
             {scoutResult.castles.length === 0 ? (
-              <p className="mt-1.5 text-sm leading-6 text-[#4c554d]">
-                500m 안에 성이 없습니다.
-              </p>
+              <p className="py-3 text-center text-base">500m 안에 성이 없습니다.</p>
             ) : (
-              <ul className="mt-1.5 flex max-h-64 flex-col gap-1.5 overflow-y-auto">
+              <ul className="gx-stagger flex max-h-64 flex-col gap-1.5 overflow-y-auto">
                 {scoutResult.castles.map((c) => (
-                  <li
-                    key={c.castleKey}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-[#8e7954]/35 bg-[#fffaf0] px-3 py-1.5"
-                  >
-                    <span className="truncate text-sm font-black text-slate-900">
-                      {c.name}
-                      {c.mine ? <span className="ml-1 text-xs font-bold text-[#526c49]">(내 성)</span> : null}
-                    </span>
-                    <span className="shrink-0 text-xs font-bold tabular-nums text-slate-500">
-                      {c.distance >= 0 ? `${c.distance}m` : c.castleKey}
-                    </span>
+                  <li key={c.castleKey} className="gx-card flex items-center gap-2 px-3 py-2 text-base">
+                    <Castle aria-hidden="true" size={24} className={c.mine ? "text-[#4d9d27]" : "text-[#c53a28]"} />
+                    <span className="min-w-0 flex-1 truncate">{c.name}{c.mine ? " (내 성)" : ""}</span>
+                    <span className="shrink-0 tabular-nums text-[#7a5a34]">{c.distance >= 0 ? `${c.distance}m` : c.castleKey}</span>
                   </li>
                 ))}
               </ul>
             )}
-            <button
-              type="button"
-              autoFocus
-              onClick={() => closeDialog("scout")}
-              className={`${buttonPrimary} mt-3 w-full`}
-            >
-              확인
-            </button>
           </section>
         </div>
       ) : null}
@@ -3868,242 +3786,96 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             <div className="pointer-events-none fixed left-1/2 top-1/2 z-[1300] -translate-x-1/2 -translate-y-1/2" aria-hidden="true">
               <div className="unit-target-center-pin" />
               {targetDistanceLabel ? (
-                <div className={`absolute bottom-full left-1/2 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg border bg-slate-900/85 px-2 py-0.5 text-xs font-bold tabular-nums shadow-[0_2px_6px_rgba(0,0,0,0.45)] ${aimLock ? "border-yellow-300 text-yellow-200" : "border-red-400/70 text-white"}`}>
+                <div className={`gx-pill absolute bottom-full left-1/2 mb-2 -translate-x-1/2 px-3 ${aimLock ? "text-[#ffd166]" : ""}`}>
                   {targetDistanceLabel}
                 </div>
               ) : null}
             </div>
           ) : null}
-          <div className="joseon-sheet fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[1200] mx-auto w-auto max-w-xl rounded-[20px] border border-[#a77b35]/75 bg-[#f2ead8] p-2 text-[#202821]" role="dialog" aria-modal="false" aria-labelledby="unit-movement-title">
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <div>
-                <p id="unit-movement-title" className="text-base font-black text-slate-900">{isLordSelected ? `${props.council.title} 이동` : "부대 이동"}</p>
-                {!isSelectedUnitMoving && !isLordSelected ? (
-                  <p className="text-xs font-bold text-slate-600">{isLordSelected ? `${props.council.title} (나)` : units.find((unit) => unit.id === selectedUnit)?.name ?? "부대"}</p>
+          <div className={sheetStyle} role="dialog" aria-modal="false" aria-labelledby="unit-movement-title">
+            <header className="gx-title">
+              <h2 id="unit-movement-title">{isLordSelected ? "영주 이동" : "부대 이동"}</h2>
+              {!isSelectedUnitMoving && !isFindingPath && !(isLordSelected && lordActive) ? (
+                <HelpTip>지도를 움직여 화면 가운데에 목적지를 맞추고 「이동」을 누르세요. 동물·상대 부대·영주에 맞추면 따라갑니다.</HelpTip>
+              ) : null}
+              {(() => {
+                void unitOffscreenTick;
+                const pos = isLordSelected ? props.getPlayerLocation() : units.find((item) => item.id === selectedUnit);
+                if (!pos || isLocationVisible(pos.lat, pos.lon)) return null;
+                return (
+                  <button type="button" aria-label={isLordSelected ? "내 위치로" : "부대 위치로"} onClick={() => panToLocation(pos.lat, pos.lon)} className="gx-round size-11">
+                    <LocateFixed aria-hidden="true" size={26} />
+                  </button>
+                );
+              })()}
+              <CloseButton onClick={() => closeDialog("sheet")} />
+            </header>
+            <CommanderInfoCard
+              key={selectedUnit}
+              commanderId={isLordSelected ? "lord" : selectedUnit}
+              lordCharacter={props.selectedCharacter}
+              lordClass={props.council.title}
+              moving={isLordSelected ? lordActive : isSelectedUnitMoving}
+              refreshKey={(props.neutralRefreshNonce ?? 0) + commandersNonce * 100000}
+            />
+            {chaseNames[selectedUnit] ? (
+              <p className="mb-2 flex items-center gap-1.5 text-base text-[#a1520a]">
+                <Crosshair aria-hidden="true" size={22} className="shrink-0" /><span className="truncate">{chaseNames[selectedUnit]} 추적 중</span>
+                {!isSelectedUnitMoving && !(isLordSelected && lordActive) ? (
+                  <GameButton size="sm" tone="paper" className="ml-auto" onClick={() => endChase(selectedUnit)}>해제</GameButton>
                 ) : null}
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {isLordSelected
-                  ? (() => {
-                    const loc = props.getPlayerLocation();
-                    if (!loc || isLocationVisible(loc.lat, loc.lon)) {
-                      return null;
-                    }
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => panToLocation(loc.lat, loc.lon)}
-                        className={buttonGhost}
-                      >
-                        내 위치로
-                      </button>
-                    );
-                  })()
-                  : null}
-                {(() => {
-                  void unitOffscreenTick;
-                  const unit = units.find((item) => item.id === selectedUnit);
-                  if (!unit || isLocationVisible(unit.lat, unit.lon)) {
-                    return null;
-                  }
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => panToLocation(unit.lat, unit.lon)}
-                      className={buttonGhost}
-                    >
-                      부대 위치로
-                    </button>
-                  );
-                })()}
-                <button type="button" onClick={() => closeDialog("sheet")} className={buttonGhost}>닫기</button>
-              </div>
-            </div>
-            {selectedUnit ? (
-              <CommanderInfoCard
-                key={selectedUnit}
-                commanderId={isLordSelected ? "lord" : selectedUnit}
-                lordCharacter={props.selectedCharacter}
-                lordClass={props.council.title}
-                moving={isLordSelected ? lordActive : isSelectedUnitMoving}
-                refreshKey={(props.neutralRefreshNonce ?? 0) + commandersNonce * 100000}
-              />
+              </p>
             ) : null}
             {isLordSelected && lordActive ? (
-              <div aria-live="polite" className="text-xs font-bold text-[#354b3c]">
-                <p className="mb-1 truncate">
-                  {chaseNames[LORD_UNIT_ID] ? `${chaseNames[LORD_UNIT_ID]} 추적 중` : "영주 이동 중"} ·{" "}
-                  <span className="tabular-nums">{lordCountdownLabel}</span>
-                </p>
-                <div
-                  role="progressbar"
-                  aria-label="영주 이동 진행도"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(lordProgressPct)}
-                  className="relative h-5 overflow-hidden rounded-full bg-[#d1c5aa]"
-                >
-                  <div
-                    className="h-full rounded-full bg-[#526c49] transition-[width] duration-500 ease-linear"
-                    style={{ width: `${lordProgressPct}%` }}
-                  />
-                  <span className="absolute inset-0 flex items-center justify-center text-[11px] font-black tabular-nums text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]">
-                    {Math.floor(lordProgressPct)}%
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    endChase(LORD_UNIT_ID);
-                    stopLordMovement();
-                  }}
-                  className={`${buttonGhost} mt-1 w-full`}
-                >
-                  이동 중지
-                </button>
+              <div aria-live="polite" className="flex items-center gap-2">
+                <GameBar value={lordProgressPct} label="영주 이동 진행도" busy className="h-7 flex-1">{lordCountdownLabel}</GameBar>
+                <GameButton tone="red" onClick={() => { endChase(LORD_UNIT_ID); stopLordMovement(); }}><Octagon aria-hidden="true" size={20} />정지</GameButton>
               </div>
             ) : isFindingPath ? (
-              <div aria-live="polite" className="flex items-center justify-center gap-2 py-1 text-sm font-bold text-[#354b3c]">
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-5 w-5 animate-spin rounded-full border-[3px] border-[#526c49]/30 border-t-[#526c49]"
-                />
-                <p>길 찾는 중{findingProgress ? ` (다리 ${findingProgress.done}/${findingProgress.total})` : ""}…</p>
+              <div aria-live="polite" className="flex items-center justify-center gap-2 py-2 text-lg">
+                <Footprints aria-hidden="true" size={30} className="gx-bob text-[#8a5a1c]" />
+                <p>길 찾는 중{findingProgress ? ` ${findingProgress.done}/${findingProgress.total}` : ""}…</p>
               </div>
             ) : isSelectedUnitMoving ? (
-              <div aria-live="polite" className="text-xs font-bold text-[#354b3c]">
-                <p className="mb-1 truncate">
-                  {movingUnitName ?? "부대"} {selectedUnit && chaseNames[selectedUnit] ? `${chaseNames[selectedUnit]} 추적 중` : "이동 중"}{selectedMoveProgress?.legLabel ? ` · ${selectedMoveProgress.legLabel}` : ""} ·{" "}
-                  <span className="tabular-nums">{moveCountdownLabel}</span>
-                </p>
-                <div
-                  role="progressbar"
-                  aria-label="부대 이동 진행도"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(moveProgressPct)}
-                  className="relative h-5 overflow-hidden rounded-full bg-[#d1c5aa]"
-                >
-                  <div
-                    className="h-full rounded-full bg-[#526c49] transition-[width] duration-500 ease-linear"
-                    style={{ width: `${moveProgressPct}%` }}
-                  />
-                  <span className="absolute inset-0 flex items-center justify-center text-[11px] font-black tabular-nums text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]">
-                    {Math.floor(moveProgressPct)}%
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (selectedUnit) {
-                      endChase(selectedUnit);
-                      void stopUnitMovement(selectedUnit);
-                    }
-                  }}
-                  className={`${buttonGhost} mt-1 w-full`}
-                >
-                  이동 중지
-                </button>
+              <div aria-live="polite" className="flex items-center gap-2">
+                <GameBar value={moveProgressPct} label="부대 이동 진행도" busy className="h-7 flex-1">
+                  {selectedMoveProgress?.legLabel ? `${selectedMoveProgress.legLabel} · ` : ""}{moveCountdownLabel}
+                </GameBar>
+                <GameButton tone="red" onClick={() => { endChase(selectedUnit); void stopUnitMovement(selectedUnit); }}><Octagon aria-hidden="true" size={20} />정지</GameButton>
               </div>
             ) : (
-              <>
-                {selectedUnit && chaseNames[selectedUnit] ? (
-                  <div className="mb-1.5 flex items-center justify-between gap-2 rounded-lg bg-yellow-100 px-2 py-1 text-xs font-bold text-yellow-900">
-                    <span className="truncate">{chaseNames[selectedUnit]} 곁에서 추적 중 (대상이 움직이면 따라갑니다)</span>
-                    <button type="button" onClick={() => endChase(selectedUnit)} className="shrink-0 underline">
-                      추적 해제
-                    </button>
-                  </div>
-                ) : null}
-                <p className="mb-1.5 text-sm text-slate-700">
-                  {aimLock
-                    ? `${aimLock.name}에 조준했습니다. 이동하면 목적지가 대상을 따라갑니다.`
-                    : "지도를 움직여 화면 중앙에 목적지를 맞춘 뒤 이동을 누르세요. 무법자·상대 부대·영주에 맞추면 추적합니다."}
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={moveSelectedToCenter}
-                    disabled={busy}
-                    className={buttonPrimary}
-                  >
-                    {aimLock ? "추적 이동" : "여기로 이동"}
-                  </button>
-                  <button type="button" onClick={() => closeDialog("sheet")} className={buttonGhost}>
-                    취소
-                  </button>
-                </div>
-              </>
+              <div className="flex gap-2">
+                <GameButton size="lg" shine disabled={busy} onClick={moveSelectedToCenter} className="flex-1">
+                  {aimLock ? <><Crosshair aria-hidden="true" size={26} />추적</> : <><Footprints aria-hidden="true" size={26} />이동</>}
+                </GameButton>
+                {returnButton(selectedUnit)}
+              </div>
             )}
-            {selectedUnit && <div className="mt-1.5 grid">{returnButton(selectedUnit)}</div>}
+            {isSelectedUnitMoving || isFindingPath || (isLordSelected && lordActive) ? <div className="mt-2 grid">{returnButton(selectedUnit)}</div> : null}
           </div>
         </>
       ) : sheet !== null || castleKey || props.placingCastle ? null : (
-        <div className="joseon-dock fixed bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] left-3 right-20 z-[1100] mx-auto grid w-auto max-w-md grid-cols-4 gap-1 whitespace-nowrap rounded-2xl [&>button]:px-0.5 max-sm:[&>button]:gap-0.5 max-sm:[&_svg]:size-4 border border-[#b9995d]/75 bg-[#14201f]/95 p-1.5">
-          <button type="button" onClick={() => openCity()} className={`${buttonOriginal} flex items-center justify-center gap-2`}>
-            <TerritoryActionIcon name="castle" /> 내 성
+        <nav aria-label="영토 메뉴" className="gx-dock fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+1.1rem)] z-[1100] mx-auto max-w-md">
+          <button type="button" onClick={() => openCity()}><UiImage src="/markers/castle-t3.webp" />내 성</button>
+          <button type="button" aria-label="새 성 축성" onClick={() => openSheet("build")}><UnitImage kind="builder" size={60} />축성</button>
+          <button type="button" onClick={() => { void refreshUnits(); openSheet("units"); }}><UnitImage kind="soldier" size={60} />부대</button>
+          <button type="button" onClick={() => { setRankScope("user"); void refreshRank("user"); openSheet("rank"); }}>
+            <span aria-hidden="true" className="-mt-[10px] grid h-[52px] place-items-center"><Trophy size={44} strokeWidth={1.8} className="fill-[#ffcb45] text-[#7a4706] drop-shadow-[0_4px_3px_#0007]" /></span>랭킹
           </button>
-          <button type="button" aria-label="새 성 축성" title="새 성 축성"
-            onClick={() => openSheet("build")} className={`${buttonOriginal} flex items-center justify-center gap-2`}>
-            <TerritoryActionIcon name="build" /> 축성
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void refreshUnits();
-              openSheet("units");
-            }}
-            className={`${buttonOriginal} flex items-center justify-center gap-2`}
-          >
-            <TerritoryActionIcon name="unit" />
-            부대
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setRankScope("user");
-              void refreshRank("user");
-              openSheet("rank");
-            }}
-            className={`${buttonOriginal} flex items-center justify-center gap-2`}
-          >
-            랭킹
-          </button>
-        </div>
+        </nav>
       )}
 
-      <div className="joseon-side-actions fixed bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] right-3 z-[1100] flex w-[4.25rem] flex-col gap-1.5">
-        <button
-          type="button"
-          disabled={healingLord}
-          onClick={() => void healLord()}
-          title="영주 부상을 바로 치료합니다"
-          className={`${buttonGhost} w-full px-1 text-xs leading-tight disabled:opacity-50`}
-        >
-          {healingLord ? "치료 중…" : "영주 치료"}
-        </button>
-        {props.territoryStart ? (
-          <button
-            type="button"
-            onClick={() => {
-              if (props.territoryStart) {
-                panToLocation(props.territoryStart.lat, props.territoryStart.lon);
-              }
-            }}
-            title={`${props.territoryStart.sido} ${props.territoryStart.sigungu} ${props.territoryStart.dong}`}
-            className={`${buttonGhost} w-full px-1 text-xs`}
-          >
-            시작지점
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => void props.onExit()}
-          className="min-h-[33px] w-full rounded-xl bg-[#7a342b] px-1 py-1 text-xs font-black tracking-wide text-[#fff4d8] active:translate-y-0.5 active:bg-[#8c4034]"
-        >
-          나가기
-        </button>
-      </div>
+      {!dialog && !props.placingCastle ? (
+        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] right-2 z-[1100] flex flex-col gap-2.5">
+          <RoundButton label={healingLord ? "치료 중" : "치료"} tone="green" disabled={healingLord} onClick={() => void healLord()}><HeartPulse aria-hidden="true" size={28} /></RoundButton>
+          {props.territoryStart ? (
+            <RoundButton label="시작점" onClick={() => {
+              if (props.territoryStart) panToLocation(props.territoryStart.lat, props.territoryStart.lon);
+            }}><Flag aria-hidden="true" size={26} /></RoundButton>
+          ) : null}
+          <RoundButton label="나가기" tone="red" onClick={() => void props.onExit()}><LogOut aria-hidden="true" size={25} /></RoundButton>
+        </div>
+      ) : null}
 
       {dialog?.kind === "city" && (
         <CityView open patrol={patrol} initialOffice={dialog.office} notice={notice}
@@ -4117,55 +3889,56 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           offices={{
             wall: <>
               {castleSelector}
-              {detail?.isOwner && castleKey && <section className="my-3 space-y-2" aria-label="성벽 부대 배치">
-                <h3 className="font-bold">주둔 {patrol.length}/{UNIT_GARRISON_CAP_PER_CASTLE}부대 · 방어 {detail.defenderCount}/{CASTLE_DEFENDER_CAP}부대</h3>
+              {detail?.isOwner && castleKey && <section className="grid gap-2" aria-label="성벽 부대 배치">
+                <h3 className="flex flex-wrap items-center gap-2 text-lg">
+                  주둔 부대
+                  <span className="gx-pill pl-2"><House aria-label="주둔" size={18} />{patrol.length}/{UNIT_GARRISON_CAP_PER_CASTLE}</span>
+                  <span className="gx-pill pl-2"><Shield aria-label="방어" size={18} />{detail.defenderCount}/{CASTLE_DEFENDER_CAP}</span>
+                  <HelpTip>성에서 100m 안에 멈춰 있는 부대가 주둔할 수 있습니다. 방패를 켜면 성벽을 지킵니다.</HelpTip>
+                </h3>
                 {patrol.map(member => {
                   const id = member.id === "lord" ? LORD_UNIT_ID : member.id;
-                  return <div key={id} data-city-surface="row" className="flex flex-wrap items-center gap-2 px-2 py-1.5 text-xs">
+                  return <div key={id} data-on={member.defending} className="gx-card flex items-center gap-2 p-2">
                     <CommanderPortrait compact seed={member.id} lordCharacter={member.id === "lord" ? props.selectedCharacter : undefined} />
-                    <div className="min-w-0 flex-1"><strong>{member.name}</strong><p>{member.allied ? "동맹 원군 · " : ""}{member.defending ? "성벽 수비" : "성내 대기"}</p></div>
+                    <p className="min-w-0 flex-1 truncate text-base">{member.name}<span className="block text-sm text-[#7a5a34]">{member.allied ? "동맹 원군" : member.defending ? "수비 중" : "대기"}</span></p>
                     {!member.allied && <>
-                    <button type="button" className={buttonPrimary}
+                    <button type="button" aria-label={member.defending ? "방어 해제" : "방어 배치"} aria-pressed={member.defending} className="gx-round"
                       disabled={busy || detailLoading || (!member.defending && patrol.filter(unit => unit.defending && !unit.allied).length >= CASTLE_DEFENDER_CAP)}
                       onClick={() => void runAction(async () => {
                         await callApi("/api/units/garrison", { castleKey, unitId: member.id, mode: member.defending ? "reserve" : "defend" });
                         await refreshDetail(castleKey);
                         return null;
-                      })}>{member.defending ? "방어 해제" : "방어 배치"}</button>
-                    <button type="button" className={buttonGhost} disabled={busy || detailLoading}
-                      onClick={() => void runAction(async () => { await stationUnit(id, castleKey, "out"); return null; })}>출성</button>
+                      })}><Shield aria-hidden="true" size={28} /></button>
+                    <button type="button" aria-label="출성" className="gx-round" disabled={busy || detailLoading}
+                      onClick={() => void runAction(async () => { await stationUnit(id, castleKey, "out"); return null; })}><DoorOpen aria-hidden="true" size={28} /></button>
                     </>}
                   </div>;
                 })}
-                {!patrol.length && <p className="text-sm">주둔 중인 부대가 없습니다.</p>}
-                <h4 className="pt-1 text-sm font-bold">성 밖의 부대</h4>
-                <p className="text-xs">성에서 100m 안에 멈춰 있는 부대가 주둔할 수 있습니다.</p>
+                {!patrol.length && <p className="text-base text-[#7a5a34]">비어 있음</p>}
                 {[
                   ...(!props.lordGarrisonCastle ? [{ id: LORD_UNIT_ID, name: props.playerNickname || "영주", pos: playerLoc, moving: !!props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now() }] : []),
                   ...units.filter(u => u.state === "field").map(u => ({ id: u.id, name: u.name, pos: u, moving: movingUnitIds.includes(u.id) || !!u.moveTarget && u.moveTarget.endsAt > Date.now() })),
                 ].map(unit => {
                   const near = unit.pos && meterDist(unit.pos, detail) <= 100;
-                  return <div key={unit.id} className="flex items-center gap-2 text-xs">
-                    <strong className="flex-1">{unit.name}</strong>
-                    <span>{unit.moving ? "이동 중" : near ? "성 근처" : "성 밖"}</span>
-                    <button type="button" className={buttonGhost} disabled={busy || detailLoading || !near || unit.moving || patrol.length >= UNIT_GARRISON_CAP_PER_CASTLE}
-                      onClick={() => void runAction(async () => { await stationUnit(unit.id, castleKey); return null; })}>주둔</button>
+                  return <div key={unit.id} className="gx-card flex items-center gap-2 p-2">
+                    <CommanderPortrait compact seed={unit.id} lordCharacter={unit.id === LORD_UNIT_ID ? props.selectedCharacter : undefined} />
+                    <p className="min-w-0 flex-1 truncate text-base">{unit.name}<span className="block text-sm text-[#7a5a34]">{unit.moving ? "이동 중" : near ? "성 근처" : "성 밖"}</span></p>
+                    <GameButton size="sm" disabled={busy || detailLoading || !near || unit.moving || patrol.length >= UNIT_GARRISON_CAP_PER_CASTLE}
+                      onClick={() => void runAction(async () => { await stationUnit(unit.id, castleKey); return null; })}><House aria-hidden="true" size={20} />주둔</GameButton>
                   </div>;
                 })}
               </section>}
             </>,
             keep: <>
               {castleSelector}
-              {castleKey && <button type="button" className={buttonGhost} disabled={busy || detailLoading}
-                onClick={() => void refreshDetail(castleKey)}>성 정보 새로고침</button>}
               {detail?.isOwner && castleKey && <>
-                <p className="my-2 text-sm font-bold">성 관리 · {detail.name}</p>
                 <CastleStatus detail={detail} subjectCount={subjects.length} />
                 {renderMembers(detail, subjects)}
                 <ManagePanels
                   key={castleKey}
                   castleKey={castleKey}
-                  members={detail.members}
+                  kind={detail.kind}
+                  members={subjects}
                   runAction={runAction}
                   busy={busy || detailLoading}
                   joinMode={detail.joinMode}
@@ -4178,134 +3951,68 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             </>,
             storehouse: <>
               {castleSelector}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" disabled={busy || !detail?.isOwner} className={`${buttonPrimary} inline-flex items-center gap-1`}
-                  onClick={() => castleKey && void doHarvest(castleKey)}><TerritoryActionIcon name="harvest" />선택한 성 수확</button>
-                <button type="button" disabled={busy || !ownedKeys.length} className={buttonGhost}
-                  onClick={() => void doHarvest()}>전체 수확</button>
+              <div className="flex gap-2">
+                <GameButton tone="gold" disabled={busy || !detail?.isOwner} className="flex-1" onClick={() => castleKey && void doHarvest(castleKey)}><Wheat aria-hidden="true" size={22} />수확</GameButton>
+                {ownedKeys.length > 1 ? <GameButton tone="paper" disabled={busy} className="flex-1" onClick={() => void doHarvest()}>모두 수확</GameButton> : null}
               </div>
             </>,
             gyeongdang: <>
               {castleSelector}
               {detail?.isOwner && detail.status === "active" && castleKey ? (
-                <div className="mt-1 rounded-xl border border-[#a77b35]/60 bg-[#e7ddc6] p-1.5">
-                  <p className="mb-1 text-sm font-black text-slate-900">부하 육성</p>
+                <div className="gx-card p-2.5">
                   {hasUnitTraining ? (
-                    <div aria-live="polite" className="text-xs font-bold text-[#354b3c]">
-                      <p className="mb-1 truncate">
-                        {trainingUnit?.name ?? "부하"} · 육성 중 ·{" "}
-                        {trainingUnit?.castleKey && props.castleNames?.[trainingUnit.castleKey] && `${props.castleNames[trainingUnit.castleKey]} · `}
-                        <span className="tabular-nums">{trainingCountdownLabel}</span>
-                      </p>
-                      <div
-                        role="progressbar"
-                        aria-label="부하 육성 진행도"
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={Math.round(trainingProgress)}
-                        className="relative h-4 overflow-hidden rounded-full bg-[#d1c5aa]"
-                      >
-                        <div
-                          className="h-full rounded-full bg-[#526c49] transition-[width] duration-1000 ease-linear"
-                          style={{ width: `${trainingProgress}%` }}
-                        />
+                    <div aria-live="polite" className="flex items-center gap-3">
+                      <CommanderPortrait compact seed={trainingUnit?.id ?? "training"} name={trainingUnit?.name} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-base">{trainingUnit?.name ?? "부하"}</p>
+                        <GameBar value={trainingProgress} label="부하 육성 진행도" tone="blue" busy>{trainingCountdownLabel}</GameBar>
                       </div>
                     </div>
                   ) : (
                     <>
-                      <input
-                        value={unitTrainingName}
-                        onChange={(event) => setUnitTrainingName(event.target.value.slice(0, 12))}
-                        maxLength={12}
-                        placeholder="부하 이름 (비우면 역사 인물 이름)"
-                        aria-label="육성할 부하 이름"
-                        className={`${inputStyle} mb-1.5`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void startUnitTraining(castleKey, detail.name)}
-                        disabled={busy}
-                        aria-label="부하 육성 시작, 금 50, 육성 시간 30분"
-                        className={buttonPrimary}
-                      >
-                        육성 시작 · 금 50 · 30분
-                      </button>
+                      <input value={unitTrainingName} onChange={(event) => setUnitTrainingName(event.target.value.slice(0, 12))} maxLength={12}
+                        placeholder="부하 이름 (비워도 됨)" aria-label="육성할 부하 이름" className={`${inputStyle} mb-2`} />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 text-base"><span className="flex items-center"><ResourceIcon kind="gold" size={28} />50</span><span className="flex items-center gap-1 text-[#7a5a34]"><Clock aria-hidden="true" size={18} />30분</span></span>
+                        <GameButton onClick={() => void startUnitTraining(castleKey, detail.name)} disabled={busy} aria-label="부하 육성 시작, 금 50, 육성 시간 30분">
+                          <GraduationCap aria-hidden="true" size={24} />육성
+                        </GameButton>
+                      </div>
                     </>
                   )}
                 </div>
-              ) : <p className="mt-2 text-sm">{detailLoading ? "성 정보를 불러오는 중…" : "활성화된 보유 성이 필요합니다."}</p>}
+              ) : <p className="mt-2 text-base">{detailLoading ? "불러오는 중…" : "내 성이 있어야 합니다."}</p>}
             </>,
           }}
         />
       )}
       {sheet === "build" && !firstCastleBuild ? (
         <section className={sheetStyle} role="dialog" aria-labelledby="castle-build-title">
-          <div className="mb-2 flex items-center justify-between">
-            <h2 id="castle-build-title" className="inline-flex items-center gap-1 text-base font-black">
-              <TerritoryActionIcon name="build" /> 새 성 축성
-            </h2>
-            <button type="button" onClick={() => closeDialog("sheet")} className={buttonGhost}>닫기</button>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <input
-              value={buildName}
-              onChange={(e) => setBuildName(e.target.value)}
-              aria-label="성 이름"
-              placeholder="성 이름 (30자)"
-              maxLength={30}
-              className={inputStyle}
-            />
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                aria-pressed={buildKind === "noble"}
-                onClick={() => setBuildKind("noble")}
-                disabled={!canBuildNoble}
-                title={canBuildNoble ? "" : "귀족 이상만 축성 가능"}
-                className={`${buildKind === "noble" ? buttonPrimary : buttonGhost} disabled:cursor-not-allowed disabled:opacity-40`}
-              >
-                귀족성
-              </button>
-              <button
-                type="button"
-                aria-pressed={buildKind === "lord"}
-                onClick={() => setBuildKind("lord")}
-                disabled={!canBuildLord}
-                title={canBuildLord ? "" : "평민 이상만 창시 가능"}
-                className={`${buildKind === "lord" ? buttonPrimary : buttonGhost} disabled:cursor-not-allowed disabled:opacity-40`}
-              >
-                영주성
-              </button>
+          <header className="gx-title">
+            <h2 id="castle-build-title">새 성 짓기</h2>
+            <HelpTip>이름과 종류를 고른 뒤 지도에서 자리를 정합니다. 영주성은 평민부터, 귀족성은 귀족부터 지을 수 있습니다.</HelpTip>
+            <CloseButton onClick={() => closeDialog("sheet")} />
+          </header>
+          <div className="flex flex-col gap-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              {([["noble", "귀족성", "/markers/castle-t2.webp", canBuildNoble, "귀족부터"], ["lord", "영주성", "/markers/castle-t4.webp", canBuildLord, "평민부터"]] as const).map(([kind, label, src, can, need]) => (
+                <button key={kind} type="button" aria-pressed={buildKind === kind} onClick={() => setBuildKind(kind)} disabled={!can}
+                  className="gx-card grid justify-items-center p-2 text-base disabled:opacity-60">
+                  <UiImage src={src} size={84} className={can ? "" : "grayscale"} />{label}
+                  {can ? null : <span className="flex items-center gap-1 text-sm text-[#b3401f]"><Lock aria-hidden="true" size={16} />{need}</span>}
+                </button>
+              ))}
             </div>
-            {!canBuildNoble && buildKind === "noble" ? (
-              <p className="text-xs text-amber-600">귀족 이상만 귀족성을 축성할 수 있습니다.</p>
-            ) : null}
-            {!canBuildLord && buildKind === "lord" ? (
-              <p className="text-xs text-amber-600">평민 이상만 영주성을 창시할 수 있습니다.</p>
-            ) : null}
+            <input value={buildName} onChange={(e) => setBuildName(e.target.value)} aria-label="성 이름" placeholder="성 이름" maxLength={30} className={inputStyle} />
             {buildKind === "noble" ? (
-              <label className="flex items-center gap-2 text-sm font-bold text-slate-700">
-                HP
-                <input
-                  type="number"
-                  min={2}
-                  max={3}
-                  value={buildHp}
-                  onChange={(e) => setBuildHp(Number(e.target.value))}
-                  className={inputStyle}
-                />
-              </label>
+              <div role="group" aria-label="성 체력" className="flex items-center gap-2 text-base">
+                <Heart aria-hidden="true" size={26} className="fill-[#e2503c] text-[#8d2217]" />
+                {[2, 3].map((hp) => <button key={hp} type="button" aria-pressed={buildHp === hp} onClick={() => setBuildHp(hp)} className="gx-card flex-1 py-2 text-lg">{hp}</button>)}
+              </div>
             ) : null}
-            <p className="text-xs text-slate-500">
-              지도에서 위치를 정해 세웁니다. 동(위치에서 자동 판별)·거리·잔액을 서버가 검증합니다.
-            </p>
-            {!buildName.trim() ? (
-              <p className="text-xs text-slate-500">
-                성 이름을 입력하면 위치를 정할 수 있습니다.
-              </p>
-            ) : null}
-            <button
-              type="button"
+            <GameButton
+              size="lg"
+              shine
               disabled={
                 busy ||
                 !buildName.trim() ||
@@ -4323,39 +4030,24 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                 });
                 closeDialog("sheet");
               }}
-              className={buttonPrimary}
             >
-              성 위치 정하기
-            </button>
+              <MapPin aria-hidden="true" size={26} />자리 고르기
+            </GameButton>
           </div>
         </section>
       ) : null}
       {(dialog?.kind === "homePrompt" || firstCastleBuild) && !cityHome ? (
         <div className="fixed inset-0 z-[3700] flex items-end justify-center bg-black/55 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:items-center">
-          <div className="w-full max-w-md rounded-2xl border-2 border-[#8e7954] bg-[#f3ead6] p-4 shadow-[0_20px_50px_rgba(0,0,0,0.6)]">
-            <p className="text-lg font-black text-slate-900">영주성을 세울 곳을 정하세요</p>
-            <p className="mt-1 text-sm text-slate-700">
-              영주성은 당신의 본거지입니다. 성 안에서 건물을 짓고, 자원을 모으고, 병력을 훈련합니다. 첫 영주성은 계급·비용 없이 세울
-              수 있습니다.
-            </p>
-            <ul className="mt-2 list-disc pl-5 text-xs text-slate-600">
-              <li>영주가 있는 동 안에서 위치를 정하세요. 다른 성이 있는 곳에도 세울 수 있습니다.</li>
-              <li>주변 4km 안의 자원지에 일꾼을 보낼 수 있으니 자원지가 많은 곳이 좋습니다.</li>
-            </ul>
-            <input
-              value={homeName}
-              onChange={(e) => setHomeName(e.target.value)}
-              maxLength={30}
-              placeholder="성 이름"
-              className={`${inputStyle} mt-3 w-full`}
-            />
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <button type="button" onClick={closeHomePrompt} className={buttonGhost}>
-                나중에
-              </button>
-              <button type="button" onClick={startHomePlacement} className={buttonPrimary}>
-                위치 정하기
-              </button>
+          <div role="dialog" aria-labelledby="home-prompt-title" className="gx-panel w-full max-w-md p-4">
+            <div className="relative mx-auto -mt-2 w-fit"><UiImage src="/markers/castle-t4.webp" size={150} className="gx-bob" /></div>
+            <header className="gx-title justify-center">
+              <h2 id="home-prompt-title">내 성을 세우세요!</h2>
+              <HelpTip>영주성은 본거지입니다. 첫 성은 무료이고, 영주가 있는 동 안에 세웁니다. 4km 안에 자원지가 많은 곳이 좋습니다.</HelpTip>
+            </header>
+            <input value={homeName} onChange={(e) => setHomeName(e.target.value)} maxLength={30} placeholder="성 이름" aria-label="성 이름" className={inputStyle} />
+            <div className="mt-3 flex gap-2">
+              <GameButton tone="paper" onClick={closeHomePrompt}>나중에</GameButton>
+              <GameButton size="lg" shine onClick={startHomePlacement} className="flex-1"><MapPin aria-hidden="true" size={26} />자리 고르기</GameButton>
             </div>
           </div>
         </div>
@@ -4363,29 +4055,24 @@ export default function TerritoryUI(props: TerritoryUIProps) {
 
       {sheet === "rank" ? (
         <div className={sheetStyle}>
-          <div className="mb-1.5 flex items-center justify-between">
-            <p className="text-base font-black text-slate-900">시즌 랭킹</p>
-            <button type="button" onClick={() => closeDialog("sheet")} className={buttonGhost}>
-              닫기
-            </button>
-          </div>
-          <div className="mb-1.5 flex gap-1">
+          <header className="gx-title">
+            <Trophy aria-hidden="true" size={34} className="fill-[#ffcb45] text-[#a86a10]" /><h2>랭킹</h2>
+            <HelpTip>{rankRows?.seasonId ? `${rankRows.seasonId} 시즌. ` : ""}승리가 많은 순서이고, 같으면 점령이 많은 순서입니다. 색 띠는 지도의 영토 색입니다.</HelpTip>
+            <CloseButton onClick={() => closeDialog("sheet")} />
+          </header>
+          <div className="mb-2 grid grid-cols-2 gap-2">
             {(["user", "nation"] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
+              <button key={s} type="button" aria-pressed={rankScope === s} className="gx-card flex items-center justify-center gap-1.5 py-1.5 text-base"
                 onClick={() => {
                   setRankScope(s);
                   void refreshRank(s);
-                }}
-                className={`flex-1 rounded-xl px-3 py-1 text-sm font-black ${rankScope === s ? "bg-[#263b31] text-[#fff4d8]" : "border border-[#8e7954]/55 bg-[#e5dac3] text-[#26352d]"}`}
-              >
-                {s === "user" ? "개인" : "국가"}
+                }}>
+                <DashboardIcon kind={s === "user" ? "chief" : "king"} size={30} />{s === "user" ? "개인" : "국가"}
               </button>
             ))}
           </div>
           {rankLoading && !rankRows ? (
-            <p className="py-3 text-center text-sm text-slate-500">불러오는 중…</p>
+            <p className="py-3 text-center text-base">불러오는 중…</p>
           ) : (
             (() => {
               const isUser = rankScope === "user";
@@ -4448,19 +4135,12 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                   : null;
               if (list.length === 0) {
                 return (
-                  <p className="py-3 text-center text-sm text-slate-500">
-                    아직 전적이 없습니다. 무법자 토벌이나 공성으로 첫 승리를 노리세요.
-                  </p>
+                  <p className="grid justify-items-center py-3 text-base"><UnitImage kind="soldier" size={88} className="gx-bob" />첫 승리를 노려 보세요!</p>
                 );
               }
               return (
                 <>
-                  {rankRows?.seasonId ? (
-                    <p className="mb-1 text-center text-[11px] font-bold text-slate-500">
-                      시즌 {rankRows.seasonId} · 승리 순, 같으면 점령 순 · 색은 지도 영토 색
-                    </p>
-                  ) : null}
-                  <ul className={`flex max-h-[46vh] flex-col gap-1 overflow-y-auto ${rankLoading ? "opacity-60" : ""}`}>
+                  <ul className={`flex max-h-[46vh] flex-col gap-1.5 overflow-y-auto ${rankLoading ? "opacity-60" : ""}`}>
                     {list.map((e, i) => (
                       <RankRow key={e.key} entry={e} rank={i + 1} showOutlaw={isUser} />
                     ))}
@@ -4484,17 +4164,14 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           ref={restoreRosterScroll}
           onScroll={(event) => rosterScroll.current.set(unitList, event.currentTarget.scrollTop)}
         >
-          <div className="mb-1 flex items-center justify-between">
-            <p className="text-base font-black text-slate-900">
-              부대 {props.army ? `${props.army.unitsAlive}/${props.army.unitCap}` : "…"}
-            </p>
-            <button type="button" onClick={() => closeDialog("sheet")} className={buttonGhost}>
-              닫기
-            </button>
-          </div>
+          <header className="gx-title">
+            <UnitImage kind="soldier" size={44} /><h2>부대</h2>
+            <span className="gx-pill px-2.5">{props.army ? `${props.army.unitsAlive}/${props.army.unitCap}` : "…"}</span>
+            <CloseButton onClick={() => closeDialog("sheet")} />
+          </header>
           {showUnitList ? (
             <>
-              <div className="mb-1 rounded-xl border border-[#8e7954]/35 bg-[#fffaf0] p-1.5" data-lord-row="1">
+              <div className="gx-card mb-2 p-2" data-lord-row="1">
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
@@ -4508,63 +4185,29 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                   >
                     <CommanderPortrait compact lordCharacter={props.selectedCharacter} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-black text-slate-900">
-                        {props.council.title} (나){props.lordGarrisonCastle ? " (주둔)" : lordActive ? " (이동 중)" : ""}
+                      <span className="block truncate text-base">
+                        {props.council.title}{props.lordGarrisonCastle ? <span className="ml-1 text-sm text-[#7a5a34]">주둔</span> : null}
                       </span>
                       <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned.lord : null} />
                     </span>
                   </button>
                   {props.lordGarrisonCastle ? sortieButton(LORD_UNIT_ID, props.lordGarrisonCastle) : lordActive ? (
-                    <button
-                      type="button"
-                      onClick={() => stopLordMovement()}
-                      disabled={busy}
-                      className={buttonPrimary}
-                    >
-                      이동 중지
-                    </button>
+                    <GameButton tone="red" onClick={() => stopLordMovement()} disabled={busy}>정지</GameButton>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => openLordMovement(unitList)}
-                      disabled={busy}
-                      className={buttonPrimary}
-                    >
-                      이동
-                    </button>
+                    <button type="button" aria-label="이동" data-tone="green" className="gx-round" onClick={() => openLordMovement(unitList)} disabled={busy}><Footprints aria-hidden="true" size={27} /></button>
                   )}
-                  {!props.lordGarrisonCastle && returnButton(LORD_UNIT_ID)}
+                  {!props.lordGarrisonCastle && returnButton(LORD_UNIT_ID, true)}
                 </div>
                 {lordActive ? (
-                  <div aria-live="polite" className="mt-1 text-xs font-bold text-[#354b3c]">
-                    <p className="mb-1 truncate">
-                      목적으로 이동 중 · <span className="tabular-nums">{lordCountdownLabel}</span>
-                    </p>
-                    <div
-                      role="progressbar"
-                      aria-label="영주 이동 진행도"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={Math.round(lordProgressPct)}
-                      className="relative h-4 overflow-hidden rounded-full bg-[#d1c5aa]"
-                    >
-                      <div
-                        className="h-full rounded-full bg-[#526c49] transition-[width] duration-500 ease-linear"
-                        style={{ width: `${lordProgressPct}%` }}
-                      />
-                      <span className="absolute inset-0 flex items-center justify-center text-[10px] font-black tabular-nums text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]">
-                        {Math.floor(lordProgressPct)}%
-                      </span>
-                    </div>
-                  </div>
+                  <GameBar value={lordProgressPct} label="영주 이동 진행도" busy className="mt-1.5">{lordCountdownLabel}</GameBar>
                 ) : null}
               </div>
               {units.length === 0 ? (
-              <p className="py-3 text-center text-sm text-slate-500">파견된 전투 부대가 없습니다.</p>
+              <p className="py-2 text-center text-base text-[#7a5a34]">경당에서 부하를 길러 보세요.</p>
             ) : (
-              <ul className="flex flex-col gap-1">
+              <ul className="gx-stagger flex flex-col gap-2">
               {units.map((s) => (
-                <li key={s.id} className="rounded-xl border border-[#8e7954]/35 bg-[#fffaf0] p-1.5">
+                <li key={s.id} data-on={selectedUnit === s.id} className="gx-card p-2">
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
@@ -4576,66 +4219,34 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                     >
                       <CommanderPortrait compact seed={s.id} name={s.name} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-black text-slate-900">
-                          {s.name} {s.state === "training" ? "(육성 중)" : s.state === "garrisoned" ? "(주둔)" : s.state === "dead" ? "(사망)" : ""}
+                        <span className="block truncate text-base">
+                          {s.name} {s.state === "field" ? null : <span className="text-sm text-[#7a5a34]">{s.state === "training" ? "육성 중" : s.state === "garrisoned" ? "주둔" : "사망"}</span>}
                         </span>
                         <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned[s.id] : null} />
                       </span>
                     </button>
                     {s.state === "field" ? (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            openUnitMovement(s.id, unitList);
-                          }}
-                          disabled={busy || movingUnitIds.includes(s.id)}
-                          className={buttonPrimary}
-                        >
-                          {movingUnitIds.includes(s.id) ? "이동 중" : "이동"}
-                        </button>
-                        {returnButton(s.id)}
+                        {movingUnitIds.includes(s.id) ? (
+                          <GameButton tone="red" onClick={() => void stopUnitMovement(s.id)}>정지</GameButton>
+                        ) : (
+                          <button type="button" aria-label="이동" data-tone="green" className="gx-round" onClick={() => openUnitMovement(s.id, unitList)} disabled={busy}><Footprints aria-hidden="true" size={27} /></button>
+                        )}
+                        {returnButton(s.id, true)}
                       </>
                     ) : s.state === "garrisoned" && s.castleKey && (ownedKeys.includes(s.castleKey) || cityHome?.castleKey === s.castleKey) ? sortieButton(s.id, s.castleKey) : null}
                   </div>
                   {s.state === "field" && movingUnitIds.includes(s.id) ? (
-                    <div aria-live="polite" className="mt-1 text-xs font-bold text-[#354b3c]">
-                      <p className="mb-1 truncate">
-                        목적으로 이동 중 · <span className="tabular-nums">{moveCountdownLabelFor(s.id)}</span>
-                      </p>
-                      <div
-                        role="progressbar"
-                        aria-label="부대 이동 진행도"
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={Math.round(moveProgressPctFor(s.id))}
-                        className="relative h-4 overflow-hidden rounded-full bg-[#d1c5aa]"
-                      >
-                        <div
-                          className="h-full rounded-full bg-[#526c49] transition-[width] duration-500 ease-linear"
-                          style={{ width: `${moveProgressPctFor(s.id)}%` }}
-                        />
-                        <span className="absolute inset-0 flex items-center justify-center text-[10px] font-black tabular-nums text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]">
-                          {Math.floor(moveProgressPctFor(s.id))}%
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void stopUnitMovement(s.id)}
-                        className={`${buttonGhost} mt-1 w-full`}
-                      >
-                        이동 중지
-                      </button>
-                    </div>
+                    <GameBar value={moveProgressPctFor(s.id)} label="부대 이동 진행도" busy className="mt-1.5">{moveCountdownLabelFor(s.id)}</GameBar>
                   ) : selectedUnit === s.id && s.state === "field" ? (
-                    <div className="mt-1 grid grid-cols-4 gap-1">
+                    <div className="mt-2 flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => void doUnitAct(s.id, "scout", s.lat, s.lon)}
                         disabled={busy || movingUnitIds.includes(s.id)}
                         className={buttonGhost}
                       >
-                        정찰
+                        <Telescope aria-hidden="true" size={20} />정찰
                       </button>
                       {(() => {
                         const owned = new Set(props.ownedCastleKeys ?? []);
@@ -4663,7 +4274,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                                 disabled={off}
                                 className={buttonGhost}
                               >
-                                공성
+                                <Swords aria-hidden="true" size={20} />공성
                               </button>
                             ) : null}
                             {nearby.some(c => owned.has(c.eventKey)) ? (
@@ -4673,7 +4284,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                                 disabled={off}
                                 className={buttonGhost}
                               >
-                                수성
+                                <Shield aria-hidden="true" size={20} />수성
                               </button>
                             ) : null}
                             {joinable.map(c => (
@@ -4691,8 +4302,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
               ))}
             </ul>
           )}
-              {props.workerCity?.home && <section className="mt-3 grid gap-1 border-t border-[#bc9e72] pt-2" aria-label="일꾼 부대 목록">
-                <h3 className="mb-1 text-sm font-black text-[#354b3c]">일꾼 부대</h3>
+              {props.workerCity?.home && <section className="mt-3 grid gap-1.5" aria-label="일꾼 부대 목록">
                 {Array.from({ length: gatherParties(props.workerCity.state.buildings.camp) }, (_, slot) => {
                   const now = serverNow();
                   const job = props.workerCity?.state.gathers.find(g => g.slot === slot && g.returnAt > now);
@@ -4702,9 +4312,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                     openDialog({ kind: "worker", selection: { slot }, parent: unitList });
                   }}>
                     <span className="worker-portrait" aria-hidden="true" />
-                    <strong>일꾼 {slot + 1}부대</strong>
-                    <span className="ml-auto text-xs">{job ? WORKER_PHASE_LABEL[gatherPhase(job, now).phase] : "성내 대기"}</span>
-                    <span aria-hidden="true">›</span>
+                    <span className="text-base">일꾼 {slot + 1}</span>
+                    <span className="ml-auto text-base text-[#7a5a34]">{job ? WORKER_PHASE_LABEL[gatherPhase(job, now).phase] : "성내 대기"}</span>
+                    <ChevronRight aria-hidden="true" size={22} />
                   </button>;
                 })}
               </section>}
@@ -4716,28 +4326,22 @@ export default function TerritoryUI(props: TerritoryUIProps) {
 
 
       {dialog?.kind === "castle" && castleKey && sheet === null ? (
-        <section className={`${sheetStyle} castle-info`} aria-labelledby="castle-info-title">
-          <header className="castle-info-heading">
-            {detail?.castleKey === castleKey && <span className="castle-info-kind">{detail.kind === "lord" ? "영주성" : "귀족성"}</span>}
-            <h2 id="castle-info-title" className="min-w-0 flex-1 truncate text-[15px] font-black leading-tight" title={detail?.name}>
+        <section className={sheetStyle} aria-labelledby="castle-info-title">
+          <header className="gx-title">
+            <UiImage src={detail?.castleKey === castleKey && detail.kind === "noble" ? "/markers/castle-t2.webp" : "/markers/castle-t4.webp"} size={76} className="-my-2" />
+            <h2 id="castle-info-title" className="min-w-0 flex-1 truncate" title={detail?.name}>
               {detail?.castleKey === castleKey ? detail.name : detailLoading ? "불러오는 중…" : castleKey}
             </h2>
-            <button type="button" aria-label="닫기" title="닫기" onClick={() => closeDialog("castle")} className="castle-info-close">
-              <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
-                <path d="m4.5 4.5 7 7m0-7-7 7" />
-              </svg>
-            </button>
+            <CloseButton onClick={() => closeDialog("castle")} />
           </header>
           {detail ? (
             <div className="flex flex-col gap-2">
               <CastleStatus detail={detail} subjectCount={subjects.length} />
               {detail.status !== "active" ? (
-                <p className="text-xs text-amber-600">승인 대기 중인 성입니다.</p>
+                <p className="text-base text-[#b3601f]">승인을 기다리는 성</p>
               ) : null}
               {detail.cooldownSec > 0 ? (
-                <p className="text-xs text-slate-500">
-                  공성 쿨다운 {Math.ceil(detail.cooldownSec / 60)}분 남음
-                </p>
+                <p className="flex items-center gap-1 text-base text-[#7a5a34]"><Clock aria-hidden="true" size={20} />{Math.ceil(detail.cooldownSec / 60)}분 뒤 공격 가능</p>
               ) : null}
               {showMembershipActions && !detail.myMemberCastle ? (
                 <CastleActionButton
@@ -4756,16 +4360,12 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                     if (castleKey) props.onCastleBattle?.(castleKey, detail.name);
                   }}
                 >
-                  공성전 시작
+                  공격
                 </CastleActionButton>
               ) : null}
               {showMembershipActions && !detail.myMemberCastle && castleDistM !== null && !canJoinHere ? (
-                <p className="text-xs text-slate-500">
-                  신하가 되려면 성에서 100m 이내로 이동하세요 (현재{" "}
-                  {castleDistM >= 1000
-                    ? `${(castleDistM / 1000).toFixed(1)}km`
-                    : `${Math.round(castleDistM)}m`}
-                  ).
+                <p className="flex items-center gap-1 text-base text-[#7a5a34]">
+                  <MapPin aria-hidden="true" size={20} />100m 안으로 오면 신하가 될 수 있어요 ({castleDistM >= 1000 ? `${(castleDistM / 1000).toFixed(1)}km` : `${Math.round(castleDistM)}m`})
                 </p>
               ) : null}
               {showMembershipActions && detail.myMemberCastle ? (
@@ -4774,21 +4374,21 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                   disabled={busy}
                   onClick={() => void doJoin(true)}
                 >
-                  이적하기 (100, 월 1회)
+                  이적 (금 100 · 월 1회)
                 </CastleActionButton>
               ) : null}
               {detail.myPending ? (
-                <p className="text-xs text-slate-500">승인 대기 중입니다.</p>
+                <p className="text-base text-[#7a5a34]">승인 대기 중</p>
               ) : null}
               {detail.isOwner && (
                 <CastleActionButton icon="gate" onClick={() => openCity("keep", detail.castleKey)}>
-                  {detail.castleKey === cityHome?.castleKey ? "성 안으로 들어가기" : "본관에서 관리"}
+                  {detail.castleKey === cityHome?.castleKey ? "들어가기" : "관리"}
                 </CastleActionButton>
               )}
               {!detail.isOwner && renderMembers(detail, subjects)}
             </div>
           ) : detailLoading ? null : (
-            <p className="py-4 text-center text-sm text-slate-500">불러오지 못했습니다.</p>
+            <p className="py-4 text-center text-base">불러오지 못했습니다.</p>
           )}
         </section>
       ) : null}
@@ -4806,72 +4406,48 @@ function CastleActionButton({ icon, children, onClick, disabled }: {
 }): React.ReactElement {
   return (
     <button type="button" disabled={disabled} onClick={onClick} data-emblem={icon} className="castle-info-command">
-      <span aria-hidden="true" className="castle-command-emblem"><DashboardIcon kind={icon} size={23} /></span>
-      <span>{children}</span>
-      <svg aria-hidden="true" viewBox="0 0 12 14" width="12" height="14" className="castle-command-arrow">
-        <path d="m3 2 6 5-6 5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <DashboardIcon kind={icon} size={32} />
+      {children}
     </button>
   );
 }
 
 function CastleStatus({ detail, subjectCount }: { detail: CastleDetail; subjectCount: number }): React.ReactElement {
   const stats = [
-    { label: "성 체력", icon: "heart", value: detail.hp, max: detail.maxHp, unit: "", color: "bg-[#a94e42]" },
-    { label: "신하", icon: "vassal", value: subjectCount, max: detail.capacity, unit: "명", color: "bg-[#417761]" },
-    { label: "주둔", icon: "soldier", value: detail.garrison, max: UNIT_GARRISON_CAP_PER_CASTLE, unit: "부대", color: "bg-[#90703b]" },
+    { label: "성 체력", icon: "heart", value: detail.hp, max: detail.maxHp, tone: "red" },
+    { label: "신하", icon: "vassal", value: subjectCount, max: detail.capacity, tone: "green" },
+    { label: "주둔 부대", icon: "soldier", value: detail.garrison, max: UNIT_GARRISON_CAP_PER_CASTLE, tone: "blue" },
   ] as const;
   return (
-    <div className="grid gap-x-4 gap-y-2 rounded-md border border-[#ba9c68]/60 bg-[#fff8e7] px-3 py-2 sm:grid-cols-3">
-      {stats.map(({ label, icon, value, max, unit, color }) => {
-        const amount = `${value}/${max}${unit}`;
-        const defense = icon === "soldier" ? `방어 ${detail.defenderCount}/${CASTLE_DEFENDER_CAP}부대 · +${detail.defenderCount * UNIT_GARRISON_DEFENSE_EACH}` : "";
-        return (
-          <div key={label} className="min-w-0">
-            <div className="mb-1 flex items-center gap-1 text-xs font-bold text-[#463924]">
-              <DashboardIcon kind={icon} size={18} />
-              <span>{label}</span>
-              <span className="ml-auto whitespace-nowrap tabular-nums">{amount}</span>
-            </div>
-            <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max}
-              aria-valuenow={value} aria-valuetext={defense ? `${amount}, ${defense}` : amount}
-              className="h-1.5 overflow-hidden rounded-full bg-[#dfd1b6]">
-              <div className={`h-full rounded-full ${color}`} style={{ width: `${max > 0 ? Math.min(100, value / max * 100) : 0}%` }} />
-            </div>
-            {defense && <p className="mt-0.5 text-right text-[11px] text-[#67553a]">{defense}</p>}
-          </div>
-        );
-      })}
+    <div className="gx-card grid grid-cols-3 gap-2 px-3 py-2">
+      {stats.map(({ label, icon, value, max, tone }) => (
+        <div key={label} className="grid min-w-0 justify-items-center" title={icon === "soldier" ? `방어 ${detail.defenderCount}/${CASTLE_DEFENDER_CAP}부대 · +${detail.defenderCount * UNIT_GARRISON_DEFENSE_EACH}` : label}>
+          <DashboardIcon kind={icon} size={34} />
+          <GameBar value={max > 0 ? value / max * 100 : 0} label={label} tone={tone} className="-mt-1 w-full">{value}/{max}</GameBar>
+          <span aria-hidden="true" className="mt-0.5 text-sm text-[#7a5a34]">{label}</span>
+        </div>
+      ))}
     </div>
   );
 }
 
 function renderMembers(detail: CastleDetail, subjects: CastleMember[]) {
   const owner = detail.members.find((member) => member.isOwner || member.userId === detail.owner);
+  if (!owner && !subjects.length) return null;
   return (
-    <div className="mt-1">
-      {owner && <p className="mb-2 text-xs font-bold text-slate-700">성주 · {owner.nickname}</p>}
-      <p className="mb-1 text-xs font-black tracking-widest text-slate-500">신하</p>
-      {subjects.length === 0 ? (
-        <p className="text-xs text-slate-500">없음</p>
-      ) : (
-        <ul className="flex flex-col gap-1">
-          {subjects.slice(0, 8).map((m) => (
-            <li key={m.userId} className="text-xs text-slate-700">
-              {m.nickname} · {m.title ?? "부족장"}
-            </li>
-          ))}
-          {subjects.length > 8 ? (
-            <li className="text-xs text-slate-500">+{subjects.length - 8}명</li>
-          ) : null}
-        </ul>
-      )}
-    </div>
+    <ul aria-label="성 사람들" className="flex flex-wrap gap-1.5 py-1">
+      {owner ? <li className="gx-pill"><Crown aria-label="성주" size={22} className="ml-1 fill-[#ffcb45] text-[#ffcb45]" />{owner.nickname}</li> : null}
+      {subjects.slice(0, 8).map((m) => (
+        <li key={m.userId} title={m.title ?? "부족장"} className="gx-pill"><DashboardIcon kind="vassal" size={26} />{m.nickname}</li>
+      ))}
+      {subjects.length > 8 ? <li className="gx-pill px-2.5">+{subjects.length - 8}</li> : null}
+    </ul>
   );
 }
 
 function ManagePanels(props: {
   castleKey: string;
+  kind: CastleDetail["kind"];
   members: CastleMember[];
   joinMode: "auto" | "manual";
   onJoinModeSaved: (mode: CastleDetail["joinMode"]) => void;
@@ -4881,6 +4457,7 @@ function ManagePanels(props: {
 }) {
   const {
     castleKey,
+    kind,
     members,
     joinMode,
     onJoinModeSaved,
@@ -4908,6 +4485,10 @@ function ManagePanels(props: {
     });
   };
   const [appointTarget, setAppointTarget] = useState("");
+  // 서버 규칙과 동일: 기사만 임명, 귀족만 해임한다.
+  const target = members.find((m) => m.userId === appointTarget);
+  const canAppoint = target?.classId === "knight";
+  const canDismiss = target?.classId === "noble";
   const [pendingList, setPendingList] = useState<{ userId: string; nickname: string; requestedAt: number }[]>([]);
 
   useEffect(() => {
@@ -4940,86 +4521,51 @@ function ManagePanels(props: {
         aria-describedby="castle-join-mode-description"
         disabled={busy || savingMode !== null}
         onClick={toggleApproval}
-        className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg border border-[#ae956f] bg-[#fff3d8] px-3 py-2 text-left disabled:cursor-wait"
+        className="gx-card flex min-h-14 w-full items-center justify-between gap-3 px-3 py-2 text-left disabled:cursor-wait"
       >
-        <span className="min-w-0">
-          <span className="block text-sm font-black text-[#382c20]">신하 자동 승인</span>
-          <span id="castle-join-mode-description" className="block text-xs text-[#64513c]">
-            {automatic ? "신청하면 바로 신하가 됩니다." : "성주가 승인하면 신하가 됩니다."}
-          </span>
-        </span>
-        <span aria-hidden="true" className={`relative h-7 w-16 shrink-0 rounded-full border border-[#886f48] shadow-inner transition-colors motion-reduce:transition-none ${automatic ? "bg-[#305947]" : "bg-[#605448]"}`}>
-          <span className={`absolute inset-y-0 flex items-center text-[10px] font-black text-[#fff4da] ${automatic ? "left-2" : "right-2"}`}>
-            {automatic ? "ON" : "OFF"}
-          </span>
-          <span className={`absolute left-0.5 top-0.5 size-[22px] rounded-full border border-[#b89554] bg-[#fce9b7] shadow-sm transition-transform motion-reduce:transition-none ${automatic ? "translate-x-9" : "translate-x-0"}`} />
+        <span className="text-base">신하 자동 승인</span>
+        <span id="castle-join-mode-description" className="sr-only">{automatic ? "신청하면 바로 신하가 됩니다." : "성주가 승인하면 신하가 됩니다."}</span>
+        <span aria-hidden="true" className={`relative h-9 w-[4.5rem] shrink-0 rounded-full border-2 border-[#35200f] shadow-inner transition-colors ${automatic ? "bg-[#56b02c]" : "bg-[#6f6455]"}`}>
+          <span className={`absolute inset-y-0 flex items-center text-sm text-white ${automatic ? "left-2.5" : "right-2"}`}>{automatic ? "ON" : "OFF"}</span>
+          <span className={`absolute left-0.5 top-0.5 size-7 rounded-full border-2 border-[#35200f] bg-[#ffd166] transition-transform motion-reduce:transition-none ${automatic ? "translate-x-9" : "translate-x-0"}`} />
         </span>
       </button>
-      <div>
-        <p className="mb-1 text-xs font-black tracking-widest text-slate-500">
-          승인 대기 ({pendingList.length})
-        </p>
-        {pendingList.length === 0 ? (
-          <p className="text-xs text-slate-500">없음</p>
-        ) : (
-          <ul className="flex flex-col gap-1.5">
-            {pendingList.map((p) => (
-              <li key={p.userId} className="flex items-center gap-2">
-                <span className="flex-1 text-xs font-bold text-slate-700">{p.nickname}</span>
-                <button
-                  type="button"
-                  disabled={busy}
+      {pendingList.length ? (
+        <ul aria-label="승인 대기" className="flex flex-col gap-1.5">
+          {pendingList.map((p) => (
+            <li key={p.userId} className="gx-card flex items-center gap-2 px-2 py-1.5">
+              <DashboardIcon kind="vassal" size={34} />
+              <span className="min-w-0 flex-1 truncate text-base">{p.nickname}</span>
+              {(["approve", "reject"] as const).map((action) => (
+                <button key={action} type="button" disabled={busy} aria-label={`${p.nickname} ${action === "approve" ? "승인" : "거절"}`} data-tone={action === "approve" ? "green" : "red"} className="gx-round"
                   onClick={() =>
                     runAction(async () => {
-                      await callApi("/api/castles/approve", {
-                        castleKey,
-                        targetUserId: p.userId,
-                        action: "approve",
-                      });
+                      await callApi("/api/castles/approve", { castleKey, targetUserId: p.userId, action });
                       setPendingList(pendingList.filter((x) => x.userId !== p.userId));
-                      await refreshDetail(castleKey);
-                      return "승인했습니다.";
+                      if (action === "approve") await refreshDetail(castleKey);
+                      return action === "approve" ? "승인했습니다." : "거절했습니다.";
                     })
-                  }
-                  className={buttonPrimary}
-                >
-                  승인
+                  }>
+                  {action === "approve" ? <Check aria-hidden="true" size={28} strokeWidth={4} /> : <X aria-hidden="true" size={28} strokeWidth={4} />}
                 </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    runAction(async () => {
-                      await callApi("/api/castles/approve", {
-                        castleKey,
-                        targetUserId: p.userId,
-                        action: "reject",
-                      });
-                      setPendingList(pendingList.filter((x) => x.userId !== p.userId));
-                      return "거절했습니다.";
-                    })
-                  }
-                  className={buttonGhost}
-                >
-                  거절
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <div>
-        <p className="mb-1 text-xs font-black tracking-widest text-slate-500">귀족 임면 (영주성)</p>
+              ))}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {kind === "lord" ? <div>
+        <p className="mb-1 text-base">귀족 임명</p>
         <div className="flex gap-1.5">
           <select
-            value={appointTarget}
+            aria-label="임명할 사람"
+            value={target ? appointTarget : ""}
             onChange={(e) => setAppointTarget(e.target.value)}
             className={inputStyle}
           >
             <option value="">대상 선택</option>
             {members.map((m) => (
               <option key={m.userId} value={m.userId}>
-                {m.nickname} · {m.title ?? "부족장"}
+                {m.nickname} · {CLASS_LABEL[m.classId ?? ""] ?? CLASS_LABEL.slave}
               </option>
             ))}
           </select>
@@ -5027,7 +4573,7 @@ function ManagePanels(props: {
         <div className="mt-1.5 grid grid-cols-2 gap-1.5">
           <button
             type="button"
-            disabled={busy || !appointTarget}
+            disabled={busy || !canAppoint}
             onClick={() =>
               runAction(async () => {
                 await callApi("/api/castles/appoint", {
@@ -5045,7 +4591,7 @@ function ManagePanels(props: {
           </button>
           <button
             type="button"
-            disabled={busy || !appointTarget}
+            disabled={busy || !canDismiss}
             onClick={() =>
               runAction(async () => {
                 await callApi("/api/castles/appoint", {
@@ -5062,7 +4608,10 @@ function ManagePanels(props: {
             해임
           </button>
         </div>
-      </div>
+        {target && !canAppoint && !canDismiss ? (
+          <p role="status" className="mt-1 text-sm text-[#7a5a34]">기사만 임명하고 귀족만 해임할 수 있습니다.</p>
+        ) : null}
+      </div> : null}
     </div>
   );
 }

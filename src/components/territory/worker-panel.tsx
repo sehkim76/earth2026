@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import { Footprints, House, MapPin } from "lucide-react";
 
 import { cityAction, fetchCity, fmtNum, fmtRemain, type CityActionBody, type CityViewData } from "@/components/city/city-client";
 import { availableGatherWorkers, type GatherWorker, gatherLoad, gatherParties, gatherPhase, RESOURCE_KINDS, RESOURCE_LABEL, workerInventory, WORKER_PHASE_LABEL, type VisibleWorker } from "@/lib/city";
+import { ResourceIcon, UnitImage } from "@/components/city/CityIcons";
+import { CloseButton, GameBar, GameButton } from "@/components/ui/game-ui";
 import { serverNow } from "@/lib/server-clock";
 
 import type { WorkerSelection } from "@/components/territory/map-dialog";
@@ -33,13 +36,12 @@ export function WorkerPanel({ selection, view, others, center, onClose }: Worker
   const phase = g ? gatherPhase(g, now).phase : null;
   const status = phase ? WORKER_PHASE_LABEL[phase] : slot === null ? "귀환 완료" : "성내 대기";
   const until = phase === "going" ? g?.arriveAt : phase === "gathering" ? g?.doneAt : phase === "returning" ? g?.returnAt : null;
-  const name = slot === null ? `${foreign?.ownerNickname || "상대"}의 일꾼` : `일꾼 ${slot + 1}부대`;
+  const name = slot === null ? `${foreign?.ownerNickname || "상대"}의 일꾼` : `일꾼 ${slot + 1}`;
   const partyLimit = view ? gatherParties(view.state.buildings.camp) : 0;
   const canMove = slot !== null && slot < partyLimit && view !== null &&
     (!!own || view.state.gathers.filter(job => job.returnAt > now).length < partyLimit);
   const cargo = own ? workerInventory(own, now) : {};
-  const carried = RESOURCE_KINDS.filter(kind => cargo[kind])
-    .map(kind => `${RESOURCE_LABEL[kind]} ${fmtNum(cargo[kind] ?? 0)}`).join(" · ");
+  const carried = RESOURCE_KINDS.reduce((sum, kind) => sum + (cargo[kind] ?? 0), 0);
   const command = async (move: boolean): Promise<void> => {
     if (pending.current || slot === null || !view?.home) return;
     let action: CityActionBody;
@@ -62,25 +64,27 @@ export function WorkerPanel({ selection, view, others, center, onClose }: Worker
   };
   return <>
     {aim && <div className="pointer-events-none fixed left-1/2 top-1/2 z-[1300] -translate-x-1/2 -translate-y-1/2" aria-hidden="true"><div className="unit-target-center-pin" /></div>}
-    <section role="dialog" aria-labelledby="worker-name" className="joseon-sheet fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[1200] mx-auto max-w-md p-3">
+    <section role="dialog" aria-labelledby="worker-name" className="gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-[1200] mx-auto max-w-md p-3">
       <header className="flex items-center gap-3">
-        <span aria-hidden="true" className="worker-portrait" />
-        <div className="min-w-0 flex-1"><h2 id="worker-name" className="font-serif text-lg font-bold">{name}</h2><p className="text-sm">{status}{until ? ` · ${fmtRemain(until - now)}` : ""}</p></div>
-        <button className="joseon-button" onClick={onClose}>닫기</button>
+        <span className="gx-slot size-[4.5rem]"><UnitImage kind={!g ? "farmer" : g.kind === "wood" ? "woodcutter" : g.kind === "stone" ? "stonemason" : "farmer"} size={66} /></span>
+        <div className="min-w-0 flex-1">
+          <h2 id="worker-name" className="truncate text-xl text-[#5a3110]">{name}</h2>
+          <p className="flex items-center gap-1 text-base">{g && !g.order ? <><ResourceIcon kind={g.kind} size={28} /><span className="sr-only">{RESOURCE_LABEL[g.kind]}</span></> : null}{status}{until ? ` · ${fmtRemain(until - now)}` : ""}</p>
+        </div>
+        <CloseButton onClick={onClose} className="self-start" />
       </header>
-      {own && view && <p className="mt-2 border-t border-[#af956e] pt-2 text-sm">운반 중 · {carried || "0"} / {fmtNum(gatherLoad(view.state.buildings.camp))}</p>}
-      {g && !g.order && <p className="text-sm">채집 자원 · {RESOURCE_LABEL[g.kind]}</p>}
+      {own && view && <GameBar className="mt-2 h-7" tone="gold" label="운반량" value={carried / gatherLoad(view.state.buildings.camp) * 100}>{fmtNum(carried)}/{fmtNum(gatherLoad(view.state.buildings.camp))}</GameBar>}
       {slot !== null && view?.home && <div className="mt-3">
-        {aim && <p className="mb-2 text-sm">지도를 움직여 길 위에 중앙 표식을 맞추세요.</p>}
+        {aim && <p className="mb-2 text-center text-base">지도를 움직여 길 위에 맞추세요</p>}
         <div className="flex gap-2">
-          <button disabled={busy || !canMove} className="joseon-command flex-1" onClick={() => {
+          <GameButton disabled={busy || !canMove} className="flex-1" onClick={() => {
             if (aim) void command(true);
             else { setAim(true); setMessage(""); }
-          }}>{busy ? "명령 처리 중…" : aim ? "여기로 이동" : "이동"}</button>
-          {aim ? <button disabled={busy} className="joseon-button" onClick={() => setAim(false)}>취소</button> : own && phase !== "returning" && <button disabled={busy} className="joseon-button" onClick={() => void command(false)}>영주성 귀환</button>}
+          }}>{aim ? <MapPin aria-hidden="true" size={24} /> : <Footprints aria-hidden="true" size={24} />}{busy ? "명령 중…" : aim ? "여기로!" : "이동"}</GameButton>
+          {aim ? <GameButton tone="paper" disabled={busy} onClick={() => setAim(false)}>취소</GameButton> : own && phase !== "returning" && <GameButton tone="paper" disabled={busy} onClick={() => void command(false)}><House aria-hidden="true" size={22} />귀환</GameButton>}
         </div>
       </div>}
-      {message && <p role="status" className="mt-2 text-sm font-bold">{message}</p>}
+      {message && <p role="status" className="mt-2 text-center text-base">{message}</p>}
     </section>
   </>;
 }
@@ -104,14 +108,13 @@ export function GatherDispatch({ view, send }: {
     setBusy(true);
     try { await send(worker); } finally { pending.current = false; setBusy(false); }
   };
-  const style = "joseon-command px-3 py-1.5 text-xs font-bold disabled:opacity-50";
-  if (!view) return <button type="button" className={style} disabled={busy} onClick={() => void dispatch()}>일꾼 보내기</button>;
-  if (!workers.length) return <span className="text-xs font-bold">채집 가능한 대기 일꾼이 없습니다.</span>;
-  return <div className="flex flex-wrap gap-1">
-    {workers.map(worker => <button key={worker.slot} type="button" disabled={busy} className={style}
-      onClick={() => void dispatch(worker)}>
-      {workers.length === 1 && !worker.gatherId ? "일꾼 보내기" :
-        `일꾼 ${worker.slot + 1}부대 보내기 · ${worker.gatherId ? "현장 대기" : "성내 대기"}`}
-    </button>)}
+  const picture = <UnitImage kind="farmer" size={40} className="-my-2" />;
+  if (!view) return <GameButton shine className="w-full" disabled={busy} onClick={() => void dispatch()}>{picture}보내기</GameButton>;
+  if (!workers.length) return <span className="flex items-center gap-1 text-base"><UnitImage kind="farmer" size={40} className="grayscale" />쉬는 일꾼이 없어요</span>;
+  return <div className="grid gap-2">
+    {workers.map(worker => <GameButton key={worker.slot} shine={worker === workers[0]} disabled={busy} onClick={() => void dispatch(worker)}
+      aria-label={`일꾼 ${worker.slot + 1}부대 보내기, ${worker.gatherId ? "현장 대기" : "성내 대기"}`}>
+      {picture}{workers.length === 1 && !worker.gatherId ? "보내기" : `일꾼 ${worker.slot + 1} 보내기`}{worker.gatherId ? <MapPin aria-hidden="true" size={20} /> : null}
+    </GameButton>)}
   </div>;
 }
