@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { unitTravelMs } from "@/lib/map-movement";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 
+import { castleOnPath } from "@/lib/castle-blocks";
+import { loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { findHomeCastle, recordSiegeOnHome } from "@/lib/city-server";
 import {
   UNIT_SPEED_MPS,
@@ -143,6 +145,11 @@ export async function POST(request: Request) {
   if ((action === "siege" || action === "defend" || action === "join") && !castleKey) {
     return NextResponse.json({ ok: false, code: "castle_required" }, { status: 400 });
   }
+
+  // 새 이동 명령만 성 막힘을 검사한다 (도착·중지 확정은 to==dest). 잠금 밖에서 읽는다.
+  const castles = action === "move" && haversineM(toLat, toLon, destLat, destLon) >= 1
+    ? await loadCastleBlocks(userId, ctx.missionKey).catch(() => null) : [];
+  if (!castles) return NextResponse.json({ ok: false, code: "act_failed" }, { status: 500 });
 
   let lastMoveDistM = -1;
   let lastMoveDtSec = -1;
@@ -312,6 +319,11 @@ export async function POST(request: Request) {
             orderPath = null;
             hasRealPath = false;
           }
+        }
+        // 다른 나라 성을 지나는 경로는 받지 않는다. 이미 승인된 같은 목적지 행군을 잇는 경우는 그대로 둔다.
+        if ((orderPath || !sameDest) &&
+            castleOnPath([{ lat: fromLat, lon: fromLon }, ...(orderPath ?? []), { lat: destLat, lon: destLon }], castles)) {
+          throw new Error("castle_blocked");
         }
         // 같은 목적지 재주문인데 새 경로가 없으면 기존 확정 경로를 계승한다 (버리지 않음).
         if (!orderPath && sameDest && activeTarget?.path && activeTarget.path.length > 0) {
@@ -572,6 +584,7 @@ export async function POST(request: Request) {
         "recall",
         "castle_not_found",
         "castle_pending",
+        "castle_blocked",
         "out_of_range",
         "own_castle",
         "cooldown",

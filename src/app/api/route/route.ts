@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { findServerRoute, setGraphBaseUrl } from "@/lib/server-graph";
 import { setRasterBaseUrl } from "@/lib/server-walkable";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
   try {
     setGraphBaseUrl(new URL(request.url).origin);
     setRasterBaseUrl(new URL(request.url).origin);
-    const result = await findServerRoute(fromLat, fromLon, toLat, toLon);
+    const result = await findServerRoute(fromLat, fromLon, toLat, toLon, await loadCastleBlocks(userId, ctx.missionKey));
     if (!result.ok) {
       return NextResponse.json({ ok: false, code: "no_path", reason: result.reason, legs: result.legs, totalMs: result.totalMs });
     }

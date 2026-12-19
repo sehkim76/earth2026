@@ -113,6 +113,7 @@ import { LORDS, lordDesign, lordImage } from "@/lib/lord-roster";
 import { cn } from "@/lib/utils";
 import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
 
+import type { CastleBlock } from "@/lib/castle-blocks";
 import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
   ensureWalkableData,
@@ -1482,6 +1483,7 @@ export default function CurrentLocationMap({
   }
   const [regions, setRegions] = useState<Array<{ dong: string; id: string; name: string; relation: TerritoryRelation }>>([]);
   const [territoryCastles, setTerritoryCastles] = useState<TerritoryOwnedCastle[]>([]);
+  const [castleBlocks, setCastleBlocks] = useState<CastleBlock[]>([]);
   // 성 종류표 (지도 마커 아이콘 구분용: 영주성/귀족성). 같은 /api/castles/list 폴링에서 파생한다.
   const [castleKindMap, setCastleKindMap] = useState<Map<string, { kind: string; tier: number }>>(new Map());
   // 내구도가 깎인 성 키 (hp < maxHp). 영주성 손상 이미지 표시용. 같은 폴링에서 파생한다.
@@ -1508,6 +1510,7 @@ export default function CurrentLocationMap({
         const data = (await res.json()) as {
           ok?: unknown;
           castles?: unknown;
+          blocks?: CastleBlock[] | null;
           regions?: typeof regions;
         };
         if (cancelled || data?.ok !== true || !Array.isArray(data.castles)) {
@@ -1515,6 +1518,8 @@ export default function CurrentLocationMap({
         }
         const approved = Array.isArray(data.regions) ? data.regions : [];
         setRegions(prev => JSON.stringify(prev) === JSON.stringify(approved) ? prev : approved);
+        const blocks = data.blocks;
+        if (Array.isArray(blocks)) setCastleBlocks(prev => JSON.stringify(prev) === JSON.stringify(blocks) ? prev : blocks);
         const next: TerritoryOwnedCastle[] = [];
         const nextKinds = new Map<string, { kind: string; tier: number }>();
         const nextDamaged = new Set<string>();
@@ -9349,6 +9354,7 @@ className="gx-round pointer-events-auto"
           openDialog={openDialog}
           closeDialog={closeDialog}
           castlePoints={castlePoints}
+          castleBlocks={castleBlocks}
           myLocation={playerLocation}
           getMapCenter={getTerritoryCenter}
           getPlayerLocation={getPlayerLocation}

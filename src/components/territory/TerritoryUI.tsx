@@ -18,6 +18,7 @@ import { startFieldBattle } from "@/components/battle/auto-battle-api";
 import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/lib/auto-battle-estimate";
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
+import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { unitTravelMs } from "@/lib/map-movement";
 import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, UNIT_SPEED_MPS, activeUnits, armyCount, movePolyline, positionAtMoveTarget } from "@/lib/units";
 import type { ArmyCount, UnitMoveTarget } from "@/lib/units";
@@ -71,6 +72,8 @@ interface TerritoryUIProps {
   openDialog: (dialog: MapDialog, onlyIfIdle?: boolean) => void;
   closeDialog: (kind: MapDialog["kind"]) => void;
   castlePoints: TerritoryCastlePoint[];
+  /** 같은 국가가 아니라서 지나갈 수 없는 성 */
+  castleBlocks: readonly CastleBlock[];
   myLocation: { lat: number; lon: number; accuracy?: number } | null;
   getMapCenter: () => { lat: number; lon: number } | null;
   panToLocation: (lat: number, lon: number) => void;
@@ -315,6 +318,7 @@ const CODE_MESSAGE: Record<string, string> = {
   unit_garrisoned: "주둔 중입니다. 해제 후 조작하세요.",
   castle_not_found: "성을 찾을 수 없습니다.",
   castle_pending: "승인 대기 중인 성입니다.",
+  castle_blocked: "다른 나라 성이 길을 막고 있습니다.",
   own_castle_membership: "내 소유의 성에는 신하로 가입할 수 없습니다.",
   own_castle: "자기 성은 공격할 수 없습니다.",
   not_owner: "성 주인만 가능합니다.",
@@ -2152,6 +2156,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     // 가까운 목적지를 루프의 일부로 잘랐다면 원래 경로로 이동한다.
     return out.length >= 2 && out.at(-1) === pts.at(-1) ? out : pts;
   };
+  /** 길찾기 실패 안내. 다른 나라 성이 있으면 막혔을 가능성도 알린다. */
+  const blockedMessage = (blocks: readonly CastleBlock[]): string =>
+    blocks.length > 0 ? "길이 없거나 다른 나라 성이 막고 있습니다." : "길이 막혔습니다. 다른 곳을 골라 주세요.";
   /** "ok" 새 이동 등록, "fail" 길찾기 실패, "skip" 다른 작업 중이라 건너뜀 */
   const moveLordToCenter = async (
     opts?: { dest?: { lat: number; lon: number }; quiet?: boolean; returnCastleKey?: string },
@@ -2214,14 +2221,22 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         });
         return "ok";
       }
+      // 같은 국가가 아닌 성은 돌아가고, 그 성이 목적지면 앞에서 멈춘다.
+      const lordFrom = { lat: startLat, lon: startLon };
+      const blocks = routeBlocks(props.castleBlocks, lordFrom, { lat: toLat, lon: toLon });
+      const gate = castleAtDestination(props.castleBlocks, lordFrom, { lat: toLat, lon: toLon });
+      const untangle = (pts: Array<{ lat: number; lon: number }>): Array<{ lat: number; lon: number }> => {
+        const out = removePathLoops(pts);
+        return out.some((p, i) => i > 0 && segmentBlocked(blocks, out[i - 1]!, p)) ? pts : out;
+      };
       // 부대와 동일한 클라이언트 길찾기 (이동가능영역 그래프).
       let path: Array<{ lat: number; lon: number }> | null = null;
       try {
         const deadlineMs = Date.now() + Math.min(ROUTE_BUDGET_MS, 8000);
-        const found = await findWalkablePathRecursive(startLat, startLon, toLat, toLon, 8000, deadlineMs);
+        const found = await findWalkablePathRecursive(startLat, startLon, toLat, toLon, 8000, deadlineMs, blocks);
         if (found && found.length >= 2) {
-          const smoothed = smoothPathLatLon(found);
-          const trimmed = removePathLoops(smoothed.length >= 2 ? smoothed : found);
+          const smoothed = smoothPathLatLon(found, blocks);
+          const trimmed = untangle(smoothed.length >= 2 ? smoothed : found);
           if (trimmed.length >= 2) {
             path = trimmed;
           }
@@ -2247,7 +2262,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
               const plon = typeof p?.lon === "number" ? p.lon : Number(p?.lon);
               return Number.isFinite(plat) && Number.isFinite(plon) ? [{ lat: plat, lon: plon }] : [];
             });
-            const trimmed = removePathLoops(pts);
+            const trimmed = untangle(pts);
             if (trimmed.length >= 2) {
               path = trimmed;
             }
@@ -2262,17 +2277,22 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         }
         showActionDialog({
           title: "영주를 이동할 수 없습니다",
-          message: "길이 막혔습니다. 다른 곳을 골라 주세요.",
+          message: blockedMessage(blocks),
         });
         return "fail";
       }
+      if (gate) {
+        path = stopAtCastle([lordFrom, ...path, { lat: toLat, lon: toLon }], gate);
+        if (!quiet) flash(`${gate.name} 앞에서 멈춥니다`);
+      }
+      const end = (gate ? path.at(-1) : null) ?? { lat: toLat, lon: toLon };
       const startedAt = Date.now();
       const order: UnitMoveTarget = {
         returnCastleKey: opts?.returnCastleKey,
         fromLat: startLat,
         fromLon: startLon,
-        lat: toLat,
-        lon: toLon,
+        lat: end.lat,
+        lon: end.lon,
         startedAt,
         endsAt: startedAt,
         via: null,
@@ -2292,7 +2312,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       const durationMs = unitTravelMs(totalLen);
       order.endsAt = startedAt + durationMs;
       props.onLordMoveOrder?.(order);
-      publishRouteLive(LORD_UNIT_ID, line, { lat: toLat, lon: toLon }, true);
+      publishRouteLive(LORD_UNIT_ID, line, end, true);
       setMoveNow(Date.now());
       return "ok";
     } catch (error) {
@@ -2331,6 +2351,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   }): Promise<{ ok: boolean; endLat: number; endLon: number; partial: boolean }> => {
     const { unitId, fromLat, fromLon, destLat, destLon, via, tripStartedAt, register, strictEnd = false, displayDest, legLabel, budgetMs, presetPath } = args;
     const routeBudgetMs = budgetMs ?? ROUTE_BUDGET_MS;
+    const tripFrom = { lat: fromLat, lon: fromLon };
+    const blocks = routeBlocks(props.castleBlocks, tripFrom, { lat: destLat, lon: destLon });
+    const gate = castleAtDestination(props.castleBlocks, tripFrom, { lat: destLat, lon: destLon });
     const fail = { ok: false, endLat: fromLat, endLon: fromLon, partial: false };
     // 서버 주문 시각 (등록 후 서버 응답으로 확정 — 애니메이션·진행률 기준).
     let orderStartedAt = tripStartedAt;
@@ -2398,7 +2421,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             return joint ? { ...joint, snapM: 0 } : null;
           }
           const snapped = await snapToNearestWalkableLocation(joint.lat, joint.lon, 300, true);
-          if (!snapped) {
+          if (!snapped || segmentBlocked(blocks, snapped, snapped)) {
             return null;
           }
           return { lat: snapped.lat, lon: snapped.lon, snapM: snapped.distanceM };
@@ -2425,7 +2448,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         if (!movingUnitIdsRef.current.has(unitId)) {
           return null;
         }
-        const seg = await findWalkablePathRecursive(a.lat, a.lon, b.lat, b.lon, 8000, deadlineMs);
+        const seg = await findWalkablePathRecursive(a.lat, a.lon, b.lat, b.lon, 8000, deadlineMs, blocks);
         if (!seg || seg.length === 0) {
           return null;
         }
@@ -2575,7 +2598,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                 }
               : {
                   title: "부대를 이동할 수 없습니다",
-                  message: "길이 막혔습니다. 다른 곳을 골라 주세요.",
+                  message: blockedMessage(blocks),
                 },
           );
         }
@@ -2600,7 +2623,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     // 서버 경로도 스무딩으로 막다른·우회를 제거한다.
     // lineOpen은 격자 true 구간만 단축하므로 미로드 구간은 원본 유지(안전)한다.
-    const smoothed = smoothPathLatLon(full);
+    const smoothed = smoothPathLatLon(full, blocks);
     if (smoothed.length === 0 || !movingUnitIdsRef.current.has(unitId)) {
       if (movingUnitIdsRef.current.has(unitId) || !stopRequestedRef.current.has(unitId)) {
         showActionDialog({
@@ -2628,6 +2651,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       return usePreset;
     };
     const chordWalkable = (a: { lat: number; lon: number }, b: { lat: number; lon: number }): boolean => {
+      if (segmentBlocked(blocks, a, b)) return false;
       const ckx = 111320 * Math.cos((a.lat * Math.PI) / 180);
       const total = Math.hypot((b.lon - a.lon) * ckx, (b.lat - a.lat) * 110540);
       const steps = Math.max(1, Math.ceil(total / 5));
@@ -2657,7 +2681,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       }
       return [...subdivideChord(a, mid, depth - 1), ...subdivideChord(mid, b, depth - 1)];
     };
-    const finalPath: Array<{ lat: number; lon: number }> = [];
+    let finalPath: Array<{ lat: number; lon: number }> = [];
     let truncated = false;
     if (usePreset && presetPath) {
       // 서버 검증 경로 + 스무딩 결과를 그대로 쓴다 (격자 재검증 스킵).
@@ -2725,6 +2749,14 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         partial = true;
       }
     }
+    // 막힌 성이 목적지면 성 앞에서 멈춘다.
+    const shownDest = gate ? undefined : displayDest;
+    if (gate) {
+      finalPath = stopAtCastle([tripFrom, ...finalPath, ...(partial ? [] : [{ lat: destLat, lon: destLon }])], gate);
+      partial = true;
+      // 이미 성 앞이면 움직일 것이 없다.
+      if (finalPath.length < 2) return fail;
+    }
     // 부분 행군이면 실제 도착점(마지막 지점)을 목적지로 삼는다.
     const marchEnd = finalPath[finalPath.length - 1] ?? smoothed[smoothed.length - 1];
     const marchDestLat = partial && marchEnd ? marchEnd.lat : destLat;
@@ -2781,7 +2813,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         destLat: marchDestLat,
         destLon: marchDestLon,
         ...(legLabel ? { legLabel } : null),
-        ...(displayDest ? { finalLat: displayDest.lat, finalLon: displayDest.lon } : null),
+        ...(shownDest ? { finalLat: shownDest.lat, finalLon: shownDest.lon } : null),
       },
     }));
     setMoveNow(Date.now());
@@ -2923,7 +2955,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       }
     }
     // 빨간 목적지 마커는 최종 목적지에 고정한다 (청크 끝이 아님).
-    publishRouteLive(unitId, finalPath, displayDest ? { ...displayDest } : { lat: marchDestLat, lon: marchDestLon }, register);
+    publishRouteLive(unitId, finalPath, shownDest ? { ...shownDest } : { lat: marchDestLat, lon: marchDestLon }, register);
     // 4단계: 다듬어진 전체 경로를 단일 애니메이션으로 행군한다.
     // (서버 권위 위치와 동일한 수식으로 렌더링만 한다 — 중간 동기화 POST 없음)
     const lastPos = await animateUnitAlongPath(
@@ -3008,6 +3040,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         else await doUnitAct(unitId, "move", toLat, toLon);
         return;
       }
+      const gate = castleAtDestination(props.castleBlocks, { lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon });
+      if (gate && !quiet) flash(`${gate.name} 앞에서 멈춥니다`);
       // 3km 초과는 다구간 체인으로 구간별 풀이한다 (구간당 2.5km).
       const via: Array<{ lat: number; lon: number }> = [];
       if (distM > 3000) {

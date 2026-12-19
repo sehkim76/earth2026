@@ -2,6 +2,8 @@
 // 상대가 접속해 있지 않아도 돌아가야 해서, 지도 대신 서버 길찾기로 행군 주문서를 쓴다.
 // 도착하면 그 플레이어의 부대 목록 갱신(/api/units)이 returnCastleKey로 성에 주둔시킨다.
 
+import type { CastleBlock } from "@/lib/castle-blocks";
+import { loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { findHomeCastle } from "@/lib/city-server";
 import { unitTravelMs } from "@/lib/map-movement";
 import prisma from "@/lib/prismadb";
@@ -15,10 +17,11 @@ type LatLon = { lat: number; lon: number };
 const herePos = (unit: Unit, now: number): LatLon =>
   unit.moveTarget && unit.moveTarget.endsAt > now ? positionAtMoveTarget(unit.moveTarget, now) : { lat: unit.lat, lon: unit.lon };
 
-/** 길찾기 (실패하면 직선). 경로는 5000점 이하로 솎는다. */
-async function routeHome(from: LatLon, to: LatLon): Promise<Array<LatLon> | null> {
+/** 길찾기 (실패하면 직선). 다른 나라 성은 돌아가되, 포위됐으면 그냥 지나 돌아온다. 경로는 5000점 이하로 솎는다. */
+async function routeHome(from: LatLon, to: LatLon, castles: readonly CastleBlock[]): Promise<Array<LatLon> | null> {
   try {
-    const found = await findServerRoute(from.lat, from.lon, to.lat, to.lon);
+    let found = await findServerRoute(from.lat, from.lon, to.lat, to.lon, castles);
+    if (!found.ok && castles.length) found = await findServerRoute(from.lat, from.lon, to.lat, to.lon);
     if (!found.ok || found.path.length < 2) return null;
     const step = Math.ceil(found.path.length / 5000);
     const path = step > 1 ? found.path.filter((_, i) => i % step === 0 || i === found.path.length - 1) : found.path;
@@ -39,11 +42,12 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
   if (!home) return;
   const now = Date.now();
   const row = await prisma.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true } });
+  const castles = await loadCastleBlocks(ownerId, missionKey);
   const routes = new Map<string, { from: LatLon; path: Array<LatLon> | null }>();
   for (const unit of loadUnits(row?.data)) {
     if (!commanderIds.includes(unit.id) || unit.state !== "field") continue;
     const from = herePos(unit, now);
-    routes.set(unit.id, { from, path: await routeHome(from, home) });
+    routes.set(unit.id, { from, path: await routeHome(from, home, castles) });
   }
   await withNamedLock(`unit:${ownerId}`, async (tx) => {
     const fresh = await tx.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true } });

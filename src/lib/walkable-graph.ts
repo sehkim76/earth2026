@@ -5,6 +5,7 @@
  * 체인 내 인접 노드 = 간선. 가중치는 실제 구간 길이, 휴리스틱은 직선거리.
  */
 
+import { segmentBlocked, type RouteBlock } from "@/lib/castle-blocks";
 import { queuedFetch, readCachedGraph, writeCachedGraph } from "@/lib/walkable-cache";
 
 type GraphPoint = { lat: number; lon: number };
@@ -915,6 +916,7 @@ export const searchGraphs = (
   snapMaxM = 500,
   cacheKey?: string,
   isWalkable?: WalkableCheck,
+  blocks: readonly RouteBlock[] = [],
 ): GraphPoint[] | null => {
   const loaded = graphs.filter((g): g is GraphData => g !== null);
   if (loaded.length === 0) {
@@ -963,6 +965,28 @@ export const searchGraphs = (
     const dy = (bLat - aLat) * sKY;
     return dx * dx + dy * dy;
   };
+  const pointOf = (v: number): GraphPoint => ({ lat: repCoords[v * 2 + 1] as number, lon: repCoords[v * 2] as number });
+  // 막힌 성을 지나는 간선 (캐시된 그래프는 그대로 두고 탐색에서만 건너뛴다).
+  const blockedEdges = new Set<number>();
+  for (const c of blocks) {
+    const dLat = c.radiusM / sKY;
+    const dLon = c.radiusM / skx;
+    for (let v = 0; v < repCount; v += 1) {
+      const p = pointOf(v);
+      for (const e of adj[v] ?? []) {
+        if (e.to < v) continue;
+        const q = pointOf(e.to);
+        if (Math.min(p.lat, q.lat) > c.lat + dLat || Math.max(p.lat, q.lat) < c.lat - dLat ||
+            Math.min(p.lon, q.lon) > c.lon + dLon || Math.max(p.lon, q.lon) < c.lon - dLon) continue;
+        if (segmentBlocked([c], p, q)) {
+          blockedEdges.add(v * repCount + e.to);
+          blockedEdges.add(e.to * repCount + v);
+        }
+      }
+    }
+  }
+  // 성에 막혀 끝까지 못 간 출발 조각: 같은 조각에서 같은 밖으로 다시 찾지 않는다.
+  const sealed: Uint8Array[] = [];
   // 출발/도착 스냅 (최근접 N개 — 고립 조각에 붙으면 다음 후보로).
   // 작은 조각에 스냅돼도 본망에 닿는 후보가 있으면 길을 찾는다.
   // 산속 직선점(최근접이 고립 조각) 대응으로 후보를 넓혔다.
@@ -971,6 +995,7 @@ export const searchGraphs = (
   const MAX_GRAPH_EXPANSIONS = 200000;
   const runAStar = (startIdx: number, goalIdx: number): GraphPoint[] | null => {
     if (startIdx === goalIdx) {
+      if (segmentBlocked(blocks, { lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon })) return null;
       return [{ lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon }];
     }
     const gScore = new Float64Array(repCount).fill(Number.POSITIVE_INFINITY);
@@ -1066,7 +1091,7 @@ export const searchGraphs = (
       }
       const cg = gScore[current] as number;
       for (const edge of adj[current] ?? []) {
-        if (closed[edge.to] === 1) {
+        if (closed[edge.to] === 1 || (blockedEdges.size > 0 && blockedEdges.has(current * repCount + edge.to))) {
           continue;
         }
         const tentative = cg + edge.w;
@@ -1078,6 +1103,7 @@ export const searchGraphs = (
       }
     }
     if (cameFrom[goalIdx] === -1) {
+      if (blocks.length > 0) sealed.push(closed);
       return null;
     }
     const path: GraphPoint[] = [];
@@ -1099,15 +1125,17 @@ export const searchGraphs = (
   const scoredTo: Array<{ idx: number; d2: number }> = [];
   {
     const limit2 = 3000 * 3000;
+    const reachable = (v: number, lat: number, lon: number): boolean =>
+      blocks.length === 0 || !segmentBlocked(blocks, { lat, lon }, pointOf(v));
     for (let i = 0; i < repCount; i += 1) {
       const lon = repCoords[i * 2] as number;
       const lat = repCoords[i * 2 + 1] as number;
       const d2f = dist2(lon, lat, fromLon, fromLat);
-      if (d2f <= limit2) {
+      if (d2f <= limit2 && reachable(i, fromLat, fromLon)) {
         scoredFrom.push({ idx: i, d2: d2f });
       }
       const d2t = dist2(lon, lat, toLon, toLat);
-      if (d2t <= limit2) {
+      if (d2t <= limit2 && reachable(i, toLat, toLon)) {
         scoredTo.push({ idx: i, d2: d2t });
       }
     }
@@ -1158,6 +1186,9 @@ export const searchGraphs = (
     }
     pairs.sort((x, y) => x.d2 - y.d2);
     for (const pair of pairs) {
+      if (sealed.some((seen) => seen[pair.s] === 1 && seen[pair.g] !== 1)) {
+        continue;
+      }
       if (runs >= MAX_ASTAR_PAIRS) {
         return null;
       }

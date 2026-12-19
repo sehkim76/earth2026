@@ -8,6 +8,7 @@
 import { gunzipSync } from "zlib";
 
 import { Prisma } from "@/generated/prisma/client";
+import { castleOnPath, pointBlocked, routeBlocks, segmentBlocked, type CastleBlock } from "@/lib/castle-blocks";
 import { createComponentSnapper, parseGraphData, searchGraphs, type ComponentSnapper, type GraphData } from "@/lib/walkable-graph";
 import { ensureDongRaster, isWalkableServer } from "@/lib/server-walkable";
 import prisma from "@/lib/prismadb";
@@ -375,7 +376,9 @@ export const findServerRoute = async (
   fromLon: number,
   toLat: number,
   toLon: number,
+  castles: readonly CastleBlock[] = [],
 ): Promise<ServerRouteResult> => {
+  const blocks = routeBlocks(castles, { lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon });
   if (!graphBaseUrl) {
     console.error("[server-route] FAIL reason=no_base_url");
     return { ok: false, reason: "no_base_url", legs: [], totalMs: 0 };
@@ -433,7 +436,8 @@ export const findServerRoute = async (
   } catch {
     // 스냅 실패해도 원본 직선점으로 계속한다.
   }
-  const joints = [{ lat: fromLat, lon: fromLon }, ...legs, { lat: toLat, lon: toLon }];
+  // 막힌 성 위의 중간점은 버린다 (경유지가 되면 그 다리가 풀리지 않는다).
+  const joints = [{ lat: fromLat, lon: fromLon }, ...legs.filter((p) => !pointBlocked(blocks, p)), { lat: toLat, lon: toLon }];
   let full: Array<{ lat: number; lon: number }> = [];
   let dongsUsed = 0;
   const startedAt = Date.now();
@@ -475,6 +479,9 @@ export const findServerRoute = async (
         b.lat,
         b.lon,
         500,
+        undefined,
+        undefined,
+        blocks,
       );
       const searchMs = Date.now() - tSearch;
       steps.push(`${bufferM}:${targets.length}d/load${loadMs}/search${searchMs}`);
@@ -603,7 +610,7 @@ export const findServerRoute = async (
         if (len > 150 && full.length + refined.length < 9000) {
           const mid = { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 };
           const s = snapper.snap(mid.lat, mid.lon, Math.min(500, len / 2));
-          if (s && distM(a.lat, a.lon, s.lat, s.lon) + distM(s.lat, s.lon, b.lat, b.lon) < len * 1.5) {
+          if (s && !segmentBlocked(blocks, a, s) && !segmentBlocked(blocks, s, b) && distM(a.lat, a.lon, s.lat, s.lon) + distM(s.lat, s.lon, b.lat, b.lon) < len * 1.5) {
             // 스냅 현(a→s, s→b)이 확정 비도로를 밟으면 기각한다.
             const segDongs = dongsInBbox(
               Math.min(a.lat, s.lat, b.lat),
@@ -647,6 +654,7 @@ export const findServerRoute = async (
       }
     }
   }
+  if (blocks.length > 0 && castleOnPath([{ lat: fromLat, lon: fromLon }, ...full], blocks)) return finishFail("castle_blocked");
   const totalMs = Date.now() - startedAt;
   console.error(
     `[server-route] OK legs=${joints.length - 1} pts=${full.length} dongsMax=${dongsUsed} totalMs=${totalMs} refine(${refineInfo} after=${full.length})`,

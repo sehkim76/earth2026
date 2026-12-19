@@ -8,6 +8,7 @@
 
 /** 도로 중심선으로부터 도보 가능 버퍼 (m). */
 import { buildWalkableContours } from "@/lib/walkable-contours";
+import { CASTLE_BLOCK_M, pointBlocked, segmentBlocked, type RouteBlock } from "@/lib/castle-blocks";
 import { loadGraphDong, searchGraphs } from "@/lib/walkable-graph";
 import {
   fetchWithTimeout,
@@ -924,6 +925,7 @@ export interface WalkableLocationCorrection {
  *  데이터 없으면 유지 (fail-open). */
 export const smoothPathLatLon = (
   points: Array<{ lat: number; lon: number }>,
+  blocks: readonly RouteBlock[] = [],
 ): Array<{ lat: number; lon: number }> => {
   const first = points[0];
   if (!first || points.length < 4) {
@@ -933,6 +935,7 @@ export const smoothPathLatLon = (
   const distM = (a: { lat: number; lon: number }, b: { lat: number; lon: number }): number =>
     Math.hypot((b.lon - a.lon) * kx, (b.lat - a.lat) * 110540);
   const lineOpen = (aLat: number, aLon: number, bLat: number, bLon: number): boolean => {
+    if (segmentBlocked(blocks, { lat: aLat, lon: aLon }, { lat: bLat, lon: bLon })) return false;
     const total = Math.hypot((bLon - aLon) * kx, (bLat - aLat) * 110540);
     // 좁은 수로(5m급)를 빗나가지 않게 2m 간격으로 샘플한다.
     const steps = Math.max(1, Math.ceil(total / 2));
@@ -1118,6 +1121,7 @@ export const findWalkablePath = async (
   maxDistanceM = 8000,
   skipGridFallback = false,
   deadlineMs = 0,
+  blocks: readonly RouteBlock[] = [],
 ): Promise<Array<{ lat: number; lon: number }> | null> => {
   if (
     !Number.isFinite(fromLat) ||
@@ -1149,7 +1153,7 @@ export const findWalkablePath = async (
         const snapped = await snapToNearestWalkableLocation(joint.lat, joint.lon, 500, true);
         return snapped ? { lat: snapped.lat, lon: snapped.lon } : joint;
       }),
-    );
+    ).then((list) => list.filter((joint) => !pointBlocked(blocks, joint)));
     // 후퇴하는 경유지 제거: 출발→목적 직선상 진행도가 증가하는 점만 유지한다.
     // 스냅이 진행 반대 방향으로 끌려가면 구간이 되돌아가므로 미리 걷어낸다.
     const dirLon = toLon - fromLon;
@@ -1172,7 +1176,7 @@ export const findWalkablePath = async (
       if (!a || !b) {
         continue;
       }
-      const leg = await findWalkablePathRecursive(a.lat, a.lon, b.lat, b.lon, LEG_MAX_M * 2, deadlineMs);
+      const leg = await findWalkablePathRecursive(a.lat, a.lon, b.lat, b.lon, LEG_MAX_M * 2, deadlineMs, blocks);
       if (!leg || leg.length === 0) {
         // 직선 폴백 없음: 다리 하나라도 막히면 체인 전체를 실패로 둔다.
         return null;
@@ -1185,7 +1189,7 @@ export const findWalkablePath = async (
         }
       }
     }
-    return full.length > 0 ? smoothPathLatLon(full) : null;
+    return full.length > 0 ? smoothPathLatLon(full, blocks) : null;
   }
   const loadedIndex = await loadIndex();
   if (!loadedIndex) {
@@ -1251,13 +1255,13 @@ export const findWalkablePath = async (
     const stitchKey = `g:${loadedIds.sort().join(",")}|r:${rasterIds.sort().join(",")}`;
     const rasterGrids = rasters.flatMap((list) => list ?? []);
     const isWalkable = createGridWalkableCheck(rasterGrids);
-    const graphFound = searchGraphs(graphs, fromLat, fromLon, toLat, toLon, 500, stitchKey, isWalkable);
-    const graphPath = graphFound && graphFound.length > 0 ? smoothPathLatLon(graphFound) : null;
+    const graphFound = searchGraphs(graphs, fromLat, fromLon, toLat, toLon, 500, stitchKey, isWalkable, blocks);
+    const graphPath = graphFound && graphFound.length > 0 ? smoothPathLatLon(graphFound, blocks) : null;
     // 가까운 이동: 보라색 격자 A*로도 찾아 비교한다. 그래프는 도로선 위로만 다녀
     // 광장 같은 넓은 보라색 영역을 가로지르지 못하고(우회), 끝점 연결선이 영역 밖을 지나기도 한다.
     if (rasterGrids.length > 0 && earlyStraightM <= GRID_COMPARE_MAX_M) {
-      const gridFound = await searchLoadedGrids(rasterGrids, fromLat, fromLon, toLat, toLon, Date.now() + GRID_COMPARE_BUDGET_MS);
-      const gridPath = gridFound && gridFound.length > 0 ? smoothPathLatLon(gridFound) : null;
+      const gridFound = await searchLoadedGrids(rasterGrids, fromLat, fromLon, toLat, toLon, Date.now() + GRID_COMPARE_BUDGET_MS, blocks);
+      const gridPath = gridFound && gridFound.length > 0 ? smoothPathLatLon(gridFound, blocks) : null;
       if (gridPath) {
         if (!graphPath) {
           wlog("[walkable] graph 실패 → 격자 경로 사용");
@@ -1297,9 +1301,9 @@ export const findWalkablePath = async (
   const round1Ids = [...fromIds, ...toIds, ...adjacentOf([...fromIds, ...toIds])];
   const round1 = await loadGrids(round1Ids);
   if (round1.length > 0) {
-    const found = await searchLoadedGrids(round1, fromLat, fromLon, toLat, toLon, deadlineMs);
+    const found = await searchLoadedGrids(round1, fromLat, fromLon, toLat, toLon, deadlineMs, blocks);
     if (found) {
-      return smoothPathLatLon(found);
+      return smoothPathLatLon(found, blocks);
     }
   }
   // 2차: 중간 복도 + 그 인접 동을 추가 로드 후 재탐색한다.
@@ -1310,8 +1314,8 @@ export const findWalkablePath = async (
   if (round2.length === 0) {
     return null;
   }
-  const round2Found = await searchLoadedGrids(round2, fromLat, fromLon, toLat, toLon, deadlineMs);
-  return round2Found ? smoothPathLatLon(round2Found) : null;
+  const round2Found = await searchLoadedGrids(round2, fromLat, fromLon, toLat, toLon, deadlineMs, blocks);
+  return round2Found ? smoothPathLatLon(round2Found, blocks) : null;
 };
 
 /** 로드된 격자들로 좌표의 보라색 셀 여부를 판정하는 함수를 만든다 (타일 해시, 동기). */
@@ -1360,6 +1364,7 @@ export const findWalkablePathRecursive = async (
   bLon: number,
   maxDistanceM = 8000,
   deadlineMs = 0,
+  blocks: readonly RouteBlock[] = [],
 ): Promise<Array<{ lat: number; lon: number }> | null> => {
   const state = { attempts: 0 };
   const expired = (): boolean => deadlineMs > 0 && Date.now() > deadlineMs;
@@ -1401,7 +1406,7 @@ export const findWalkablePathRecursive = async (
     }
     state.attempts += 1;
     // 재귀 후보는 그래프만 시도한다 (격자는 느려서 마지막에 1회만).
-    const direct = await findWalkablePath(fromLat, fromLon, toLat, toLon, maxDistanceM, true, deadlineMs);
+    const direct = await findWalkablePath(fromLat, fromLon, toLat, toLon, maxDistanceM, true, deadlineMs, blocks);
     if (direct && direct.length > 0) {
       return direct;
     }
@@ -1429,7 +1434,7 @@ export const findWalkablePathRecursive = async (
         return null;
       }
       state.attempts += 1;
-      return findWalkablePath(aLat, aLon, bLat, bLon, maxDistanceM, false, deadlineMs);
+      return findWalkablePath(aLat, aLon, bLat, bLon, maxDistanceM, false, deadlineMs, blocks);
     };
     const midOf = (frac: number): { lat: number; lon: number } => ({
       lat: (fromLat + toLat) / 2 + ny * degLen * frac,
@@ -1450,7 +1455,7 @@ export const findWalkablePathRecursive = async (
     type Partial = { mid: { lat: number; lon: number }; first: Array<{ lat: number; lon: number }> | null; second: Array<{ lat: number; lon: number }> | null };
     const partials: Partial[] = [];
     const tryMid = async (mid: { lat: number; lon: number }): Promise<Array<{ lat: number; lon: number }> | null> => {
-      if (expired() || state.attempts >= MAX_ROUTE_ATTEMPTS || isTried(mid.lat, mid.lon)) {
+      if (expired() || state.attempts >= MAX_ROUTE_ATTEMPTS || isTried(mid.lat, mid.lon) || pointBlocked(blocks, mid)) {
         return null;
       }
       tried.push(mid);
@@ -1508,7 +1513,7 @@ export const findWalkablePathRecursive = async (
         return null;
       }
       state.attempts += 1;
-      const gridFallback = await findWalkablePath(fromLat, fromLon, toLat, toLon, maxDistanceM, false, deadlineMs);
+      const gridFallback = await findWalkablePath(fromLat, fromLon, toLat, toLon, maxDistanceM, false, deadlineMs, blocks);
       return gridFallback;
     }
     return null;
@@ -1534,6 +1539,7 @@ const searchLoadedGrids = async (
   toLat: number,
   toLon: number,
   deadlineMs = 0,
+  blocks: readonly RouteBlock[] = [],
 ): Promise<Array<{ lat: number; lon: number }> | null> => {
   const kx = 111320 * Math.cos((GRID_REFERENCE_LAT * Math.PI) / 180);
   const cellLon = GRID_CELL_M / kx;
@@ -1545,7 +1551,22 @@ const searchLoadedGrids = async (
     tileGrids.push(grid);
     gridsByTile.set(key, tileGrids);
   });
+  // 막힌 성이 덮는 셀. 셀 반 칸만큼 넓혀 셀 안을 지나는 선도 원에 닿지 않게 한다.
+  const blockedCells = new Set<number>();
+  const cellId = (x: number, y: number): number => x * 16777216 + y;
+  for (const c of blocks) {
+    const r = Math.ceil((CASTLE_BLOCK_M + GRID_CELL_M) / GRID_CELL_M) + 1;
+    const cx = Math.floor(c.lon / cellLon);
+    const cy = Math.floor(c.lat / cellLat);
+    for (let x = cx - r; x <= cx + r; x += 1) {
+      for (let y = cy - r; y <= cy + r; y += 1) {
+        const center = { lat: (y + 0.5) * cellLat, lon: (x + 0.5) * cellLon };
+        if (pointBlocked([{ ...c, radiusM: c.radiusM + GRID_CELL_M * 0.8 }], center)) blockedCells.add(cellId(x, y));
+      }
+    }
+  }
   const isFilled = (globalX: number, globalY: number): boolean => {
+    if (blockedCells.size > 0 && blockedCells.has(cellId(globalX, globalY))) return false;
     const tileGrids = gridsByTile.get(
       `${Math.floor(globalX / GRID_TILE_CELLS)}:${Math.floor(globalY / GRID_TILE_CELLS)}`,
     );

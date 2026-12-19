@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { castleBlocksFor, memberCastleKey } from "@/lib/castle-blocks-server";
+import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 import {
@@ -31,7 +33,7 @@ export async function GET() {
       }),
       prisma.aRMissionGPS.findMany({
         where: { ARMissionKey: ctx.missionKey, EventKey: { startsWith: "castle-" } },
-        select: { EventKey: true, locationname: true },
+        select: { EventKey: true, locationname: true, location: true },
       }),
       prisma.territoryDeclaration.findMany({
         where: { missionKey: ctx.missionKey, seasonId, status: "approved" },
@@ -90,6 +92,8 @@ export async function GET() {
     const relationByNation = new Map<string, Relation>();
     const siegeByCastle = new Map<string, { gauge: number; mine: number }>();
     let myNationId: string | null = null;
+    // 지나갈 수 없는 성. 국가 조회가 실패하면 null로 둬 지도가 이전 값을 쓴다.
+    let blocks: CastleBlock[] | null = null;
     try {
       const seasonFilter = approvedNation(ctx.missionKey, seasonId);
       const memberRows = await prisma.territoryNationMember.findMany({
@@ -100,6 +104,14 @@ export async function GET() {
         nationByUser.set(row.userId, { id: row.nation.id, name: row.nation.name, solo: row.nation._count.members <= 1 });
       }
       myNationId = nationByUser.get(userId)?.id ?? null;
+      const myNations = new Set(memberRows.filter((row) => row.userId === userId).map((row) => row.nation.id));
+      const gpsByKey = new Map(gpsRows.map((row) => [row.EventKey ?? "", row]));
+      blocks = castleBlocksFor(
+        parsed.map(({ key, meta }) => ({ key, meta, name: gpsByKey.get(key)?.locationname?.trim() || "성", location: gpsByKey.get(key)?.location ?? null })),
+        userId,
+        new Set(memberRows.filter((row) => myNations.has(row.nation.id)).map((row) => row.userId)),
+        await memberCastleKey(userId),
+      );
       if (myNationId) {
         relationByNation.set(myNationId, "mine");
         const now = new Date();
@@ -158,7 +170,7 @@ export async function GET() {
         availableForTraining: meta.owner === userId && meta.status === "active",
       });
     }
-    return NextResponse.json({ ok: true, castles, myNationId, regions: regions.map(r => ({
+    return NextResponse.json({ ok: true, castles, blocks, myNationId, regions: regions.map(r => ({
       dong: r.dong, id: r.nationId, name: r.name, relation: relationByNation.get(r.nationId ?? "") ?? "none",
     })) });
   } catch {

@@ -7,6 +7,8 @@ import prisma from "@/lib/prismadb";
 import { availableGold, finishGoldReservation, bankNodeById, loadBankStock, lockBankMine, releaseGold, reserveGold, saveBankStock } from "@/lib/bank-mines";
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { nodeById } from "@/lib/resource-nodes";
+import { castleAtDestination, stopAtCastle } from "@/lib/castle-blocks";
+import { loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { findServerRoute } from "@/lib/server-graph";
 import { listCommanders, readCommanders, toJsonObject } from "@/lib/battle-server";
 import { levelFromXp, type CommanderListItem } from "@/lib/battle";
@@ -164,9 +166,10 @@ async function planGatherRoute(userId: string, missionKey: string, node: Resourc
     const at: [number, number] = [choice.from.lat, choice.from.lon];
     return { ...origin, path: [at, at] };
   }
-  const result = await findServerRoute(choice.from.lat, choice.from.lon, node.lat, node.lon);
+  // 다른 나라 성 바로 옆 자원지는 캐러 들어갈 수 있다 (돌아올 때도 같은 길).
+  const result = await findServerRoute(choice.from.lat, choice.from.lon, node.lat, node.lon, await loadCastleBlocks(userId, missionKey));
   if (!result.ok || result.path.length < 2) {
-    throw new CityError("no_road", 409, "자원지까지 가는 길을 찾지 못했습니다.");
+    throw new CityError("no_road", 409, "길이 없거나 다른 나라 성이 막고 있습니다.");
   }
   return { ...origin, path: thinRoute(result.path) };
 }
@@ -374,9 +377,12 @@ async function planWorkerRoute(userId: string, missionKey: string, action: Worke
   const from = job ? gatherPhase(job, now) : home;
   const to = action;
   if (distanceM(home, to) > GATHER_MAX_DISTANCE_M) throw new CityError("too_far", 400, "영주성에서 4km 안의 길을 선택하세요.");
-  const result = await findServerRoute(from.lat, from.lon, to.lat, to.lon);
-  if (!result.ok || result.path.length < 2) throw new CityError("no_road", 409, "연결된 길을 찾지 못했습니다.");
-  const path = thinRoute(result.path);
+  const castles = await loadCastleBlocks(userId, missionKey);
+  const result = await findServerRoute(from.lat, from.lon, to.lat, to.lon, castles);
+  if (!result.ok || result.path.length < 2) throw new CityError("no_road", 409, "길이 없거나 다른 나라 성이 막고 있습니다.");
+  const gate = castleAtDestination(castles, from, to);
+  const path = thinRoute(gate ? stopAtCastle(result.path, gate) : result.path);
+  if (path.length < 2) throw new CityError("no_road", 409, "다른 나라 성이 막고 있습니다.");
   if (distanceM(result.path[0]!, from) > (job ? 100 : ROUTE_END_TOLERANCE_M) ||
       distanceM(result.path[result.path.length - 1]!, to) > 100 ||
       pathLengthM(path) > GATHER_MAX_ROAD_M) throw new CityError("no_road", 409, "가까운 길 위의 목적지를 선택하세요.");
