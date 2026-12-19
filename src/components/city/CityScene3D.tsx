@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { LordId } from "@/lib/lord-roster";
 import { CommanderPortrait } from "@/components/territory/commander-portrait";
 import type { CityLotKey } from "@/components/city/city-scene-models";
-import type { CitySceneEditor } from "@/components/city/city-layout-editor";
 import { createCityWorld, type CityDistrict, type CityWorld } from "@/components/city/city-scene-engine";
 
 export interface CitySceneLot {
@@ -38,26 +37,20 @@ interface CityScene3DProps {
   siege: { active: boolean; wallLevel: number };
   selected: CityLotKey | null;
   onSelect: (key: CityLotKey) => void;
-  editor: CitySceneEditor;
 }
 
 /** 성 안 3D 마당 (three.js). 이름표는 3D 위치를 따라다니는 HTML. */
-export default function CityScene3D({ lots, patrol, district, siege: { active, wallLevel }, selected, onSelect, editor }: CityScene3DProps): ReactElement | null {
+export default function CityScene3D({ lots, patrol, district, siege: { active, wallLevel }, selected, onSelect }: CityScene3DProps): ReactElement | null {
   const [unavailable, setUnavailable] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<CityWorld | null>(null);
   const labelsRef = useRef(new Map<CityLotKey, HTMLDivElement>());
   const patrolLabels = useRef(new Map<string, HTMLDivElement>());
   const onSelectRef = useRef(onSelect);
-  const editorRef = useRef(editor);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
   }, [onSelect]);
-
-  useEffect(() => {
-    editorRef.current = editor;
-  }, [editor]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -69,9 +62,6 @@ export default function CityScene3D({ lots, patrol, district, siege: { active, w
         onPick: (k) => onSelectRef.current(k),
         patrolLabelFor: (id) => patrolLabels.current.get(id) ?? null,
         labelFor: (k) => labels.get(k) ?? null,
-        onEditSelect: (id) => editorRef.current.onSelect(id),
-        onEditChange: (layout) => editorRef.current.onChange(layout),
-        onEditBlocked: () => editorRef.current.onBlocked(),
       });
     } catch (error) {
       console.error("[city] 3D renderer unavailable", error);
@@ -84,17 +74,6 @@ export default function CityScene3D({ lots, patrol, district, siege: { active, w
       worldRef.current = null;
     };
   }, []);
-
-  const { editing, selectedId } = editor;
-  // 서버 갱신마다 새 객체가 오므로 내용이 바뀔 때만 다시 놓는다
-  const layoutSig = JSON.stringify(editor.layout);
-  useEffect(() => {
-    worldRef.current?.setLayout(JSON.parse(layoutSig) as CitySceneEditor["layout"]);
-  }, [layoutSig]);
-
-  useEffect(() => {
-    worldRef.current?.setEditing(editing, selectedId);
-  }, [editing, selectedId]);
 
   useEffect(() => {
     worldRef.current?.setPatrol(patrol, wallLevel);
@@ -150,9 +129,8 @@ export default function CityScene3D({ lots, patrol, district, siege: { active, w
           >
             <button
               type="button"
-              disabled={editing}
               onClick={() => onSelect(l.key)}
-              className={`${editing ? "pointer-events-none" : "pointer-events-auto"} flex flex-col items-center drop-shadow-[0_2px_3px_rgba(0,0,0,0.55)] transition active:scale-95 ${
+              className={`pointer-events-auto flex flex-col items-center drop-shadow-[0_2px_3px_rgba(0,0,0,0.55)] transition active:scale-95 ${
                 selected === l.key ? "scale-110" : ""
               }`}
             >

@@ -54,8 +54,6 @@ import { BuildingIcon, ResourceIcon } from "@/components/city/CityIcons";
 import { coverMap, mapPollingActive, pollActiveMap } from "@/lib/map-polling";
 import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, lastCityView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
 import type { CityPatrolMember, CitySceneLot } from "@/components/city/CityScene3D";
-import type { CityLayout } from "@/lib/city-layout";
-import { CityLayoutBar, useCityLayoutDraft } from "@/components/city/city-layout-editor";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import type { CityDistrict } from "@/components/city/city-scene-engine";
 
@@ -73,8 +71,6 @@ const CITY_TABS = [
   ["troops", "병력"],
   ["workers", "일꾼"],
 ] as const satisfies ReadonlyArray<readonly [CityDistrict, string]>;
-
-const DEFAULT_LAYOUT: CityLayout = {};
 
 const DISTRICT_NAMES = { research: "학당", troops: "병영", workers: "일꾼 막사" } as const;
 const PANEL_CLASS = "pointer-events-auto absolute inset-x-2 bottom-2 max-h-[49%] overflow-y-auto overscroll-contain px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-[#32291d] [scrollbar-width:thin] md:inset-x-auto md:top-3 md:right-3 md:bottom-3 md:w-[min(33rem,42vw)] md:max-h-none md:px-4 md:py-4";
@@ -127,10 +123,6 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2600);
   }, []);
-
-  const onLayoutBlocked = useCallback(() => show("건물·연못은 서로 겹치거나 큰길을 막을 수 없습니다."), [show]);
-  const layoutDraft = useCityLayoutDraft(view?.state.layout ?? DEFAULT_LAYOUT, onLayoutBlocked);
-  const editingLayout = layoutDraft.scene.editing;
 
   const reload = useCallback(async () => {
     const r = await fetchCity();
@@ -295,7 +287,6 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
           siege={{ active: !!activeSiege, wallLevel: s.buildings.wall }}
           selected={selected}
           onSelect={selectBuilding}
-          editor={layoutDraft.scene}
         />
       ) : null}
       <header data-city-surface="gatehouse" className="relative z-10 mx-1.5 mt-[max(0.25rem,env(safe-area-inset-top))] grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 pt-[21px] pb-3 text-[#fff0cc] sm:mx-3 md:grid-cols-[minmax(0,1fr)_minmax(19rem,32rem)_auto] md:px-5">
@@ -326,7 +317,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
         </dl>
       </header>
 
-      <nav aria-label="성 내부" hidden={editingLayout} className="relative z-10 mx-3 flex shrink-0 gap-1 overflow-x-auto sm:mx-5 md:w-fit md:gap-1.5">
+      <nav aria-label="성 내부" className="relative z-10 mx-3 flex shrink-0 gap-1 overflow-x-auto sm:mx-5 md:w-fit md:gap-1.5">
         {CITY_TABS.map(([key, label]) => (
           <button
             key={key}
@@ -349,13 +340,6 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
             data-city-surface={tab === "buildings" && selected === key ? "sealTag" : "woodTag"}
             className="city-sign-title min-h-11 shrink-0 px-3 text-sm text-[#fff0cd]">{label}</button>
         ))}
-        {s && view?.home ? (
-          <button type="button" onClick={() => {
-            setTab("buildings");
-            setSelected(null);
-            layoutDraft.start();
-          }} data-city-surface="woodTag" className="city-sign-title min-h-11 shrink-0 px-3 text-sm text-[#fff0cd]">배치 편집</button>
-        ) : null}
       </nav>
 
       <main className="pointer-events-none relative min-h-0 flex-1">
@@ -392,11 +376,6 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
                 </div>
               ) : null}
             </div>
-            {editingLayout ? (
-              <CityLayoutBar draft={layoutDraft} busy={busy} onSave={() => void act({ type: "layout", layout: layoutDraft.scene.layout }).then((ok) => {
-                if (ok) layoutDraft.stop();
-              })} />
-            ) : null}
             {tab === "buildings" && selected === "gyeongdang" && (
               <section aria-label="경당" data-city-surface="sheet" data-city-scroll className={PANEL_CLASS}>
                 <header className="flex items-center justify-between">
@@ -534,7 +513,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
         )}
       </main>
 
-      {view?.home && !editingLayout && (
+      {view?.home && (
         <aside aria-label="성내 테스트 도구" data-city-surface="sheet"
           className="relative z-10 mr-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] w-[min(20rem,calc(100%_-_1rem))] shrink-0 self-end px-3 py-2 text-[#392b1c] md:mr-3">
           <div className="flex items-center justify-between gap-2">

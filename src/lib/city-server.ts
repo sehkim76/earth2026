@@ -5,7 +5,6 @@ import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import { Prisma } from "@/generated/prisma/client";
 import prisma from "@/lib/prismadb";
 import { availableGold, finishGoldReservation, bankNodeById, loadBankStock, lockBankMine, releaseGold, reserveGold, saveBankStock } from "@/lib/bank-mines";
-import { cityItems, layoutConflicts, type CityLayout } from "@/lib/city-layout";
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { nodeById } from "@/lib/resource-nodes";
 import { findServerRoute } from "@/lib/server-graph";
@@ -399,8 +398,7 @@ export type CityAction =
   | { type: "assign"; commanderId: string; troops: TroopCounts }
   | { type: "gather"; nodeId: string; worker?: GatherWorker }
   | WorkerMove
-  | { type: "recall"; gatherId: string }
-  | { type: "layout"; layout: CityLayout };
+  | { type: "recall"; gatherId: string };
 
 type CityDebugAction = Exclude<CityTestAction, { type: "finishRecruit" }>;
 
@@ -678,14 +676,6 @@ function applyAction(
       g.returnAt = now + Math.round(pathLengthM(path) / workerSpeedMps(state) * 1000);
       g.recalled = true;
       events.push("일꾼 부대 귀환 명령");
-      return 0;
-    }
-    case "layout": {
-      if (layoutConflicts(cityItems(action.layout)).size > 0) {
-        throw new CityError("overlap", 409, "건물이나 연못이 서로 겹치거나 큰길을 막고 있습니다.");
-      }
-      state.layout = action.layout;
-      events.push("성 안 배치를 저장했습니다.");
       return 0;
     }
   }

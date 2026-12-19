@@ -27,11 +27,6 @@ const PROP_SPECS: Record<CityPropKind, PropSpec> = {
   chogaB: { url: "/models/props/choga-b.glb", height: 3.6, yaw: 0 },
 };
 
-export interface CityPropSet {
-  group: THREE.Group;
-  setSpots: (spots: readonly CityPropSpot[]) => void;
-}
-
 let loader: GLTFLoader | null = null;
 const cache = new Map<CityPropKind, Promise<THREE.Object3D | null>>();
 
@@ -52,11 +47,11 @@ function loadProp(kind: CityPropKind): Promise<THREE.Object3D | null> {
 }
 
 /**
- * 한 종류의 소품 count개를 InstancedMesh로 만든다. 자리는 setSpots로 놓고 언제든 옮긴다. 못 받으면 null.
+ * 한 종류의 소품을 모든 자리에 InstancedMesh로 세운다. 못 받으면 null.
  * geometry·material은 캐시된 원본과 공유하므로 sharedAsset으로 표시한다.
  */
-export async function buildCityProps(kind: CityPropKind, count: number): Promise<CityPropSet | null> {
-  if (!count) return null;
+export async function buildCityProps(kind: CityPropKind, spots: CityPropSpot[]): Promise<THREE.Group | null> {
+  if (!spots.length) return null;
   const source = await loadProp(kind);
   if (!source) return null;
   const spec = PROP_SPECS[kind];
@@ -73,32 +68,26 @@ export async function buildCityProps(kind: CityPropKind, count: number): Promise
   const base = new THREE.Matrix4().makeScale(unit, unit, unit).multiply(new THREE.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z));
 
   const out = new THREE.Group();
-  const parts: Array<{ inst: THREE.InstancedMesh; local: THREE.Matrix4 }> = [];
   const place = new THREE.Matrix4();
+  const local = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   model.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
-    const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, count);
-    parts.push({ inst, local: new THREE.Matrix4().multiplyMatrices(base, mesh.matrixWorld) });
+    const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, spots.length);
+    local.multiplyMatrices(base, mesh.matrixWorld);
+    spots.forEach((spot, i) => {
+      q.setFromAxisAngle(up, spot.yaw);
+      place.compose(new THREE.Vector3(spot.x, 0, spot.z), q, new THREE.Vector3(spot.s, spot.s, spot.s)).multiply(local);
+      inst.setMatrixAt(i, place);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
     inst.castShadow = true;
     inst.receiveShadow = true;
     inst.userData.sharedAsset = true;
     out.add(inst);
   });
-  return {
-    group: out,
-    setSpots(spots) {
-      for (const { inst, local } of parts) {
-        spots.forEach((spot, i) => {
-          q.setFromAxisAngle(up, spot.yaw);
-          place.compose(new THREE.Vector3(spot.x, 0, spot.z), q, new THREE.Vector3(spot.s, spot.s, spot.s)).multiply(local);
-          inst.setMatrixAt(i, place);
-        });
-        inst.instanceMatrix.needsUpdate = true;
-        inst.computeBoundingSphere();
-      }
-    },
-  };
+  return out;
 }

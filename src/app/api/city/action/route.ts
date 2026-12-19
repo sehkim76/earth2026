@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 
 import { isBuildingKey, isTechKey, TROOP_KINDS, type TroopCounts, type TroopKind } from "@/lib/city";
-import { parseCityLayout } from "@/lib/city-layout";
 import { CityError, runCity, type CityAction } from "@/lib/city-server";
 import { setGraphBaseUrl } from "@/lib/server-graph";
 import { setRasterBaseUrl } from "@/lib/server-walkable";
@@ -47,14 +46,12 @@ function parseAction(body: unknown): CityAction | null {
       return { type: "workerMove", slot: b.slot, gatherId: b.gatherId, lat: b.lat, lon: b.lon };
     case "recall":
       return typeof b.gatherId === "string" ? { type: "recall", gatherId: b.gatherId.slice(0, 64) } : null;
-    case "layout":
-      return typeof b.layout === "object" && b.layout !== null ? { type: "layout", layout: parseCityLayout(b.layout) } : null;
     default:
       return null;
   }
 }
 
-/** POST /api/city/action — 건설·연구·훈련·병력 배치·일꾼 파견·회수·성 안 배치. */
+/** POST /api/city/action — 건설·연구·훈련·병력 배치·일꾼 파견·회수. */
 export async function POST(request: Request): Promise<NextResponse> {
   const userId = await requireSessionUserId();
   if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
