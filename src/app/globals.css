@@ -573,6 +573,61 @@
   transform-origin: 50% 50%;
 }
 
+/* 성 편 표시: 내 성 금색, 우리 편 파랑, 길을 막는 그 외의 성 빨강 */
+.castle-side { --side: #d92d20; --side-ink: #fff; }
+.castle-side--mine { --side: #ffc21a; --side-ink: #3b2200; }
+.castle-side--friend { --side: #2e7bf0; }
+.castle-side__glow,
+.castle-side__flag {
+  position: absolute;
+  pointer-events: none;
+}
+.castle-side__glow {
+  z-index: -1;
+  left: -14%;
+  right: -14%;
+  top: 46%;
+  height: 62%;
+  border: 3px solid var(--side);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--side) 75%, transparent), color-mix(in srgb, var(--side) 30%, transparent));
+  box-shadow: 0 0 14px 4px color-mix(in srgb, var(--side) 70%, transparent);
+}
+.castle-side--mine .castle-side__glow { animation: castle-side-shimmer 2.4s ease-in-out infinite; }
+.castle-side--war .castle-side__glow { animation: castle-side-war .9s ease-in-out infinite; }
+.castle-side__flag {
+  right: -20px;
+  top: -2px;
+  display: grid;
+  width: 28px;
+  height: 34px;
+  justify-items: center;
+  padding-top: 5px;
+  background: var(--side);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
+}
+.castle-side__flag svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--side-ink);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.castle-side > .map-poi-caption,
+.castle-side > .map-poi-label {
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  background: var(--side) !important;
+  color: var(--side-ink) !important;
+}
+@keyframes castle-side-shimmer { 50% { opacity: .65; scale: 1.06; } }
+@keyframes castle-side-war { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) {
+  .castle-side__glow { animation: none !important; }
+}
+
 .leaflet-tooltip.map-player-label {
   border: 1px solid rgba(125, 211, 252, 0.45);
   border-radius: 0.25rem;

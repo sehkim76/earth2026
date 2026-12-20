@@ -10,15 +10,46 @@ interface PlacedCastle {
   location: string | null;
 }
 
-/** 이 사용자가 지나갈 수 없는 성: 내 성, 같은 국가 사람의 성, 내가 신하로 있는 성만 빼고 전부. */
+/** 이 사용자가 지나갈 수 있는 성인가: 내 성, 같은 국가·동맹국 사람의 성, 내가 신하로 있는 성. */
+export const isFriendlyCastle = (
+  key: string, owner: string | null, userId: string, friends: ReadonlySet<string>, homeCastleKey: string | null,
+): boolean => key === homeCastleKey || (owner !== null && (owner === userId || friends.has(owner)));
+
+/** 이 사용자가 지나갈 수 없는 성: 내 성, 같은 국가·동맹국 사람의 성, 내가 신하로 있는 성만 빼고 전부. */
 export function castleBlocksFor(
-  castles: readonly PlacedCastle[], userId: string, compatriots: ReadonlySet<string>, homeCastleKey: string | null,
+  castles: readonly PlacedCastle[], userId: string, friends: ReadonlySet<string>, homeCastleKey: string | null,
 ): CastleBlock[] {
   return castles.flatMap(({ key, meta, name, location }) => {
     const at = parseLatLon(location);
-    const friendly = key === homeCastleKey || (meta.owner !== null && (meta.owner === userId || compatriots.has(meta.owner)));
+    const friendly = isFriendlyCastle(key, meta.owner, userId, friends, homeCastleKey);
     return !at || meta.status !== "active" || friendly ? [] : [{ lat: at.lat, lon: at.lon, name }];
   });
+}
+
+/** 내 국가와 동맹국에 속한 사람들. 동맹 여부는 두 나라의 가장 최근 관계를 따른다 (canAttack과 같은 기준). */
+export async function friendlyUserIds(userId: string, missionKey: string, seasonId = currentSeasonId()): Promise<Set<string>> {
+  const nation = approvedNation(missionKey, seasonId);
+  const mine = (await prisma.territoryNationMember.findMany({ where: { userId, nation }, select: { nationId: true } }))
+    .map((row) => row.nationId);
+  if (!mine.length) return new Set();
+  const relations = await prisma.territoryDiplomacy.findMany({
+    where: {
+      missionKey,
+      status: "active",
+      OR: [{ fromNationId: { in: mine } }, { toNationId: { in: mine } }],
+      AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] }],
+    },
+    orderBy: { createdAt: "asc" },
+    select: { fromNationId: true, toNationId: true, type: true },
+  });
+  const latest = new Map<string, string>();
+  for (const rel of relations) latest.set(mine.includes(rel.fromNationId) ? rel.toNationId : rel.fromNationId, rel.type);
+  const allies = [...latest].filter(([, type]) => type === "alliance").map(([id]) => id);
+  const members = await prisma.territoryNationMember.findMany({
+    where: { nationId: { in: [...mine, ...allies] }, nation },
+    select: { userId: true },
+  });
+  return new Set(members.map((row) => row.userId));
 }
 
 /** 승인된 신하로 소속된 성 키. */
@@ -30,14 +61,10 @@ export async function memberCastleKey(userId: string): Promise<string | null> {
 export async function loadCastleBlocks(userId: string, missionKey: string): Promise<CastleBlock[]> {
   const seasonId = currentSeasonId();
   const where = { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } };
-  const nation = approvedNation(missionKey, seasonId);
-  const [events, gps, compatriots, home] = await Promise.all([
+  const [events, gps, friends, home] = await Promise.all([
     prisma.aRMissionEvent.findMany({ where, select: { EventKey: true, string_param1: true } }),
     prisma.aRMissionGPS.findMany({ where, select: { EventKey: true, location: true, locationname: true } }),
-    prisma.territoryNationMember.findMany({
-      where: { nation: { ...nation, members: { some: { userId } } } },
-      select: { userId: true },
-    }),
+    friendlyUserIds(userId, missionKey, seasonId),
     memberCastleKey(userId),
   ]);
   const placed = new Map(gps.map((g) => [g.EventKey ?? "", g]));
@@ -48,5 +75,5 @@ export async function loadCastleBlocks(userId: string, missionKey: string): Prom
     return key && meta && at && isCastleInSeason(meta, seasonId)
       ? [{ key, meta, name: at.locationname?.trim() || "성", location: at.location }] : [];
   });
-  return castleBlocksFor(castles, userId, new Set(compatriots.map((m) => m.userId)), home);
+  return castleBlocksFor(castles, userId, friends, home);
 }

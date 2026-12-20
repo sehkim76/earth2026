@@ -72,7 +72,7 @@ interface TerritoryUIProps {
   openDialog: (dialog: MapDialog, onlyIfIdle?: boolean) => void;
   closeDialog: (kind: MapDialog["kind"]) => void;
   castlePoints: TerritoryCastlePoint[];
-  /** 같은 국가가 아니라서 지나갈 수 없는 성 */
+  /** 같은 국가도 동맹도 아니라서 지나갈 수 없는 성 */
   castleBlocks: readonly CastleBlock[];
   myLocation: { lat: number; lon: number; accuracy?: number } | null;
   getMapCenter: () => { lat: number; lon: number } | null;
@@ -2221,7 +2221,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         });
         return "ok";
       }
-      // 같은 국가가 아닌 성은 돌아가고, 그 성이 목적지면 앞에서 멈춘다.
+      // 같은 국가·동맹이 아닌 성은 돌아가고, 그 성이 목적지면 앞에서 멈춘다.
       const lordFrom = { lat: startLat, lon: startLon };
       const blocks = routeBlocks(props.castleBlocks, lordFrom, { lat: toLat, lon: toLon });
       const gate = castleAtDestination(props.castleBlocks, lordFrom, { lat: toLat, lon: toLon });

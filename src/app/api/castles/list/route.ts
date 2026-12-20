@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { castleBlocksFor, memberCastleKey } from "@/lib/castle-blocks-server";
+import { castleBlocksFor, friendlyUserIds, isFriendlyCastle, memberCastleKey } from "@/lib/castle-blocks-server";
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
@@ -94,6 +94,7 @@ export async function GET() {
     let myNationId: string | null = null;
     // 지나갈 수 없는 성. 국가 조회가 실패하면 null로 둬 지도가 이전 값을 쓴다.
     let blocks: CastleBlock[] | null = null;
+    let friendlyKeys: Set<string> | null = null;
     try {
       const seasonFilter = approvedNation(ctx.missionKey, seasonId);
       const memberRows = await prisma.territoryNationMember.findMany({
@@ -104,13 +105,14 @@ export async function GET() {
         nationByUser.set(row.userId, { id: row.nation.id, name: row.nation.name, solo: row.nation._count.members <= 1 });
       }
       myNationId = nationByUser.get(userId)?.id ?? null;
-      const myNations = new Set(memberRows.filter((row) => row.userId === userId).map((row) => row.nation.id));
       const gpsByKey = new Map(gpsRows.map((row) => [row.EventKey ?? "", row]));
+      const [friends, home] = await Promise.all([friendlyUserIds(userId, ctx.missionKey, seasonId), memberCastleKey(userId)]);
+      friendlyKeys = new Set(parsed.filter(({ key, meta }) => isFriendlyCastle(key, meta.owner, userId, friends, home)).map(({ key }) => key));
       blocks = castleBlocksFor(
         parsed.map(({ key, meta }) => ({ key, meta, name: gpsByKey.get(key)?.locationname?.trim() || "성", location: gpsByKey.get(key)?.location ?? null })),
         userId,
-        new Set(memberRows.filter((row) => myNations.has(row.nation.id)).map((row) => row.userId)),
-        await memberCastleKey(userId),
+        friends,
+        home,
       );
       if (myNationId) {
         relationByNation.set(myNationId, "mine");
@@ -157,6 +159,8 @@ export async function GET() {
         hp: meta.hp,
         maxHp: meta.maxHp,
         mine: meta.owner === userId,
+        // 지나갈 수 있는 성인지. 국가 조회가 실패하면 null.
+        friendly: friendlyKeys?.has(key) ?? null,
         nationId: meta.owner ? (nationByUser.get(meta.owner)?.id ?? null) : null,
         nationName: meta.owner ? (nationByUser.get(meta.owner)?.name ?? null) : null,
         nationSolo: meta.owner ? (nationByUser.get(meta.owner)?.solo ?? true) : true,

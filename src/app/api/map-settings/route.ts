@@ -11,7 +11,6 @@ import prisma from "@/lib/prismadb";
 
 type MapSettingsRequestBody = {
   selectedCharacter?: unknown;
-  mapStyle?: unknown;
 };
 
 export async function GET() {

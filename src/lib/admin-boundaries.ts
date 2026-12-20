@@ -5,7 +5,7 @@
  *   For other countries it means the equivalent lowest admin level exposed by the
  *   boundary source (e.g. GADM level-3 / geoBoundaries lowest shape, US county
  *   subdivisions, JP oaza/koaza aggregates, etc.).
- * - Engine-agnostic: works with Leaflet / MapLibre / Cesium. Boundary files are
+ * - Engine-agnostic: works with Leaflet. Boundary files are
  *   served statically from `public/boundaries/` as GeoJSON.
  * - Sources normalized here: VWorld (CTP/SIG/EMD), GADM (NAME_0..3 / GID_0..3),
  *   Natural Earth (ADMIN / NAME / ISO_A3), geoBoundaries (shapeName / shapeISO).
@@ -298,7 +298,7 @@ export function getDisplayName(props: BoundaryFeatureProperties): string {
   return props.code;
 }
 
-/** Leaflet/MapLibre-compatible polygon style for a boundary level + state. */
+/** Leaflet polygon style for a boundary level + state. */
 export interface BoundaryStyle {
   fillColor: string;
   fillOpacity: number;

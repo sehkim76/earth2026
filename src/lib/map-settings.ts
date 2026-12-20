@@ -2,11 +2,8 @@ import { LORDS, lordDesign, type LordId } from "@/lib/lord-roster";
 
 export type PlayerCharacter = LordId;
 
-export type MapStyle = "satellite" | "globe" | "cesium";
-
 export type MapUserSettings = {
   selectedCharacter: PlayerCharacter;
-  mapStyle: MapStyle;
 };
 
 type JsonPrimitive = string | number | boolean | null;
@@ -14,11 +11,8 @@ type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
 const DEFAULT_SELECTED_CHARACTER: PlayerCharacter = LORDS[0].id;
 
-export const DEFAULT_MAP_STYLE: MapStyle = "satellite";
-
 export const DEFAULT_MAP_USER_SETTINGS: MapUserSettings = {
   selectedCharacter: DEFAULT_SELECTED_CHARACTER,
-  mapStyle: DEFAULT_MAP_STYLE,
 };
 
 const isJsonValue = (value: unknown): value is JsonValue => {
@@ -49,27 +43,12 @@ export const parsePlayerCharacter = (value: unknown): PlayerCharacter => {
   return lordDesign(value).id;
 };
 
-export const parseMapStyle = (value: unknown): MapStyle => {
-  if (value === "satellite" || value === "globe" || value === "cesium") {
-    return value;
-  }
-
-  return DEFAULT_MAP_STYLE;
-};
-
 export const sanitizeMapUserSettings = (value: unknown): MapUserSettings => {
   if (!isJsonObject(value)) {
     return DEFAULT_MAP_USER_SETTINGS;
   }
 
-  const selectedCharacter = parsePlayerCharacter(value.selectedCharacter);
-
-  const mapStyle = parseMapStyle(value.mapStyle);
-
-  return {
-    selectedCharacter,
-    mapStyle,
-  };
+  return { selectedCharacter: parsePlayerCharacter(value.selectedCharacter) };
 };
 
 export const extractMapUserSettingsFromData = (data: unknown): MapUserSettings => {
@@ -87,7 +66,6 @@ export const mergeMapUserSettingsIntoData = (params: {
 }): { [key: string]: JsonValue } => {
   const mapSettings: JsonValue = {
     selectedCharacter: params.settings.selectedCharacter,
-    mapStyle: params.settings.mapStyle,
   };
 
   if (isJsonObject(params.existingData)) {

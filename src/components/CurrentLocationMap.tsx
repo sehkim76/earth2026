@@ -1,15 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Box, Check, ChevronRight, Flag, Footprints, Globe, Hammer, LocateFixed, Map as MapIcon, MapPinOff, Minus, Plus, Settings, Swords } from "lucide-react";
+import { Check, ChevronRight, Flag, Footprints, Hammer, LocateFixed, MapPinOff, Minus, Plus, Settings, Swords } from "lucide-react";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 import type { Circle, LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileEvent } from "leaflet";
 import type * as ThreeTypes from "three";
 
-import Supercluster from "supercluster";
-import type * as CesiumTypes from "cesium";
 import { adminFeaturesInBounds, getAdminFeatureBbox } from "@/lib/admin-feature-index";
 import { bufferLeafletRenderer } from "@/lib/leaflet-buffered-renderer";
 
@@ -23,43 +21,6 @@ const loadThree = (): Promise<typeof import("three")> => {
     });
   }
   return threeModulePromise;
-};
-
-const CESIUM_CDN_BASE = "https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium";
-
-const loadCesium = async (): Promise<typeof import("cesium")> => {
-  if (typeof window === "undefined") {
-    throw new Error("Cesium is client-only");
-  }
-  const win = window as unknown as { Cesium?: typeof import("cesium") };
-  if (win.Cesium) {
-    return win.Cesium;
-  }
-  await new Promise<void>((resolve, reject) => {
-    const existing = document.querySelector(
-      `script[src="${CESIUM_CDN_BASE}/Cesium.js"]`
-    ) as HTMLScriptElement | null;
-    if (existing) {
-      if ((window as unknown as { Cesium?: unknown }).Cesium) {
-        resolve();
-        return;
-      }
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () => reject(new Error("Cesium script load failed")));
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = `${CESIUM_CDN_BASE}/Cesium.js`;
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("Cesium script load failed"));
-    document.head.appendChild(script);
-  });
-  const loaded = (window as unknown as { Cesium?: typeof import("cesium") }).Cesium;
-  if (!loaded) {
-    throw new Error("Cesium failed to load");
-  }
-  return loaded;
 };
 
 import { territoryOwnerColor } from "@/lib/territory-colors";
@@ -105,7 +66,6 @@ import {
 import {
   DEFAULT_MAP_USER_SETTINGS,
   parsePlayerCharacter,
-  type MapStyle,
   type MapUserSettings,
   type PlayerCharacter,
 } from "@/lib/map-settings";
@@ -114,6 +74,7 @@ import { cn } from "@/lib/utils";
 import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
 
 import type { CastleBlock } from "@/lib/castle-blocks";
+import { markCastleSide, type CastleSide } from "@/lib/castle-side";
 import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
   ensureWalkableData,
@@ -147,152 +108,6 @@ import TerritoryDash from "@/components/territory/TerritoryDash";
 import TerritoryStartPicker, { type TerritoryStart } from "@/components/TerritoryStartPicker";
 import type { AttackApproachRequest, CastleBuildDraft } from "@/components/territory/TerritoryUI";
 
-// MapLibre globe renderer structural types. The runtime loads
-// `maplibre-gl` via a variable dynamic import so this file still
-// typechecks when the package is not installed; globe mode then falls
-// back to satellite with a console warning.
-type GlobePoiFeatureProperties = {
-  id: number;
-  label: string;
-  eventKey: string;
-  eventType: string;
-};
-
-type GlobePoiFeature = {
-  type: "Feature";
-  geometry: { type: "Point"; coordinates: [number, number] };
-  properties: GlobePoiFeatureProperties;
-};
-
-type GlobePoiGeoJsonData = {
-  type: "FeatureCollection";
-  features: GlobePoiFeature[];
-};
-
-type GlobeClusterSourceLike = {
-  setData: (data: GlobePoiGeoJsonData) => void;
-  getClusterExpansionZoom: (
-    clusterId: number,
-    callback: (error: unknown, zoom: number | null | undefined) => void
-  ) => void;
-};
-
-type GlobeRenderedFeatureLike = {
-  geometry?: { type?: string; coordinates?: unknown };
-  properties?: Record<string, unknown> | null;
-};
-
-type GlobeMapMouseEventLike = {
-  point?: unknown;
-  lngLat?: { lng: number; lat: number };
-  features?: GlobeRenderedFeatureLike[];
-};
-
-type GlobeLayerEventHandler = (event: GlobeMapMouseEventLike) => void;
-type GlobeLoadEventHandler = () => void;
-
-type GlobeLayerSpecLike = {
-  id: string;
-  type: string;
-  source: string;
-  filter?: unknown;
-  paint?: Record<string, unknown>;
-  layout?: Record<string, unknown>;
-};
-
-type GlobeMapLike = {
-  project: (lngLat: [number, number]) => { x: number; y: number };
-  fitBounds: (bounds: [[number, number], [number, number]], options: { padding: number; maxZoom: number; duration: number }) => void;
-  remove: () => void;
-  setCenter: (center: [number, number]) => void;
-  getCenter: () => { lng: number; lat: number };
-  resize: () => void;
-  getZoom: () => number;
-  setZoom: (zoom: number) => void;
-  zoomIn: (options?: unknown) => void;
-  zoomOut: (options?: unknown) => void;
-  getBounds: () => {
-    getWest: () => number;
-    getSouth: () => number;
-    getEast: () => number;
-    getNorth: () => number;
-  };
-  easeTo: (options: { center?: [number, number]; zoom?: number }) => void;
-  getCanvas: () => HTMLCanvasElement;
-  on: {
-    (event: string, handler: GlobeLoadEventHandler): void;
-    (event: string, layer: string, handler: GlobeLayerEventHandler): void;
-  };
-  off: {
-    (event: string, handler: GlobeLoadEventHandler): void;
-    (event: string, layer: string, handler: GlobeLayerEventHandler): void;
-  };
-  addSource: (
-    id: string,
-    source:
-      | {
-          type: "geojson";
-          data: GlobePoiGeoJsonData;
-          cluster: boolean;
-          clusterRadius: number;
-          clusterMaxZoom: number;
-        }
-      | {
-          type: "geojson";
-          data: unknown;
-          tolerance?: number;
-          maxzoom?: number;
-        }
-      | {
-          type: "image";
-          url: string;
-          coordinates: number[][];
-        }
-  ) => void;
-  getSource: (id: string) => (GlobeClusterSourceLike & { setData: (data: unknown) => void }) | undefined;
-  removeSource: (id: string) => void;
-  addImage: (id: string, image: HTMLImageElement) => void;
-  hasImage: (id: string) => boolean;
-  addLayer: (layer: GlobeLayerSpecLike) => void;
-  getLayer: (id: string) => unknown;
-  removeLayer: (id: string) => void;
-  setPaintProperty: (layerId: string, name: string, value: unknown) => void;
-  queryRenderedFeatures: (
-    point?: unknown,
-    options?: { layers?: string[] }
-  ) => GlobeRenderedFeatureLike[];
-};
-
-type GlobeMarkerLike = {
-  setLngLat: (lngLat: [number, number]) => GlobeMarkerLike;
-  addTo: (map: GlobeMapLike) => GlobeMarkerLike;
-  remove: () => void;
-};
-
-type GlobeMapConstructor = new (options: {
-  container: HTMLElement;
-  style: unknown;
-  center: [number, number];
-  zoom: number;
-  minZoom?: number;
-  maxZoom?: number;
-  projection: unknown;
-}) => GlobeMapLike;
-
-type GlobeMarkerConstructor = new (options?: {
-  subpixelPositioning?: boolean;
-  element?: HTMLElement;
-  color?: string;
-  anchor?: string;
-}) => GlobeMarkerLike;
-
-const MAPLIBRE_MODULE_ID = "maplibre-gl";
-const GLOBE_SATELLITE_TILES = [
-  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-];
-const GLOBE_DEFAULT_ZOOM = 15;
-const GLOBE_STYLE_ID = "globe-satellite-style";
-const ADMIN_GLOBE_SOURCE_ID = "admin-boundaries";
 /** 메모리에 유지할 고해상도 동 타일 상한 (초과 시 오래된 타일부터 단순화본으로 복귀). */
 const DONG_HD_TILE_LIMIT = 32;
 /** 영주·부대 마커는 성·건물 마커보다 위에 둔다 (겹쳐 있을 때 성만 눌리는 문제). */
@@ -300,8 +115,6 @@ const UNIT_MARKER_Z = 1000;
 
 /** 행정경계 전용 Leaflet pane (canvas 렌더러, overlayPane(400) 위·markerPane(600) 아래). */
 const ADMIN_LEAFLET_PANE = "adminBoundaryPane";
-const ADMIN_GLOBE_FILL_LAYER_ID = "admin-fill";
-const ADMIN_GLOBE_LINE_LAYER_ID = "admin-line";
 
 type GeoResult = {
   lat: number;
@@ -450,14 +263,6 @@ const registerTerritorySoldierAnimation = (root: ParentNode | null): void => {
   });
 };
 
-const appendTerritorySoldierAnimation = (element: HTMLElement): void => {
-  const sprite = document.createElement("span");
-  sprite.className = "territory-soldier-idle";
-  sprite.setAttribute("aria-hidden", "true");
-  element.appendChild(sprite);
-  registerTerritorySoldierAnimation(sprite);
-};
-
 const territorySoldierAnimationMarkup = (): string => {
   ensureTerritorySpriteSheetsPreloaded();
   return `<span class="territory-soldier-idle" aria-hidden="true" style="animation-delay:${territorySpritePhaseDelay()}"></span>`;
@@ -573,25 +378,15 @@ const mergeOverlappingIndicators = (
 const MIN_ZOOM_LEVEL = 3;
 const MAX_ZOOM_LEVEL = 19;
 const DEFAULT_ZOOM_LEVEL = 19;
-const SATELLITE_ZOOM_RANGE = { min: 3, max: 19 } as const;
-const GLOBE_ZOOM_RANGE = { min: 1, max: 20 } as const;
-const CESIUM_ZOOM_RANGE = { min: 2, max: 22 } as const;
-const ZOOM_RANGE_BY_STYLE: Record<MapStyle, { min: number; max: number }> = {
-  satellite: SATELLITE_ZOOM_RANGE,
-  globe: GLOBE_ZOOM_RANGE,
-  cesium: CESIUM_ZOOM_RANGE,
-};
 
-const getSavedZoomForStyle = (cacheKey: string, style: MapStyle): number | null => {
+const getSavedZoom = (cacheKey: string): number | null => {
   try {
     if (typeof window === "undefined" || typeof sessionStorage === "undefined") return null;
-    const perStyleKey = `map-zoom:${cacheKey}:${style}`;
-    const raw = sessionStorage.getItem(perStyleKey) ?? sessionStorage.getItem(`map-zoom:${cacheKey}`);
+    const raw = sessionStorage.getItem(`map-zoom:${cacheKey}`);
     if (!raw) return null;
     const parsed = parseInt(raw, 10);
     if (!Number.isFinite(parsed)) return null;
-    const range = ZOOM_RANGE_BY_STYLE[style];
-    return Math.min(range.max, Math.max(range.min, parsed));
+    return Math.min(MAX_ZOOM_LEVEL, Math.max(MIN_ZOOM_LEVEL, parsed));
   } catch {
     return null;
   }
@@ -660,69 +455,6 @@ const territoryFillStyle = (
   };
 };
 const CLUSTER_DISTANCE_PX = 80;
-
-const clusterByPixelDistance = (
-  points: MapPoint[],
-  getPixel: (lat: number, lon: number) => { x: number; y: number } | null
-): { center: MapPoint; points: MapPoint[] }[] => {
-  // 전수 비교 O(n²) 대신 공간 그리드 O(n) (위성 이펙트와 동일 방식 — 결과 동일).
-  const clusters: { center: MapPoint; points: MapPoint[] }[] = [];
-  const processed = new Set<number>();
-  const pixelCoords = new Map<number, { x: number; y: number }>();
-  const cellOf = (x: number, y: number): string =>
-    `${Math.floor(x / CLUSTER_DISTANCE_PX)},${Math.floor(y / CLUSTER_DISTANCE_PX)}`;
-  const grid = new Map<string, number[]>();
-  const byId = new Map<number, MapPoint>();
-  for (const point of points) {
-    byId.set(point.id, point);
-    const px = getPixel(point.lat, point.lon);
-    if (!px) {
-      continue;
-    }
-    pixelCoords.set(point.id, { x: px.x, y: px.y });
-    const key = cellOf(px.x, px.y);
-    const bucket = grid.get(key);
-    if (bucket) {
-      bucket.push(point.id);
-    } else {
-      grid.set(key, [point.id]);
-    }
-  }
-  for (const point of points) {
-    if (processed.has(point.id)) continue;
-    const clusterPoints: MapPoint[] = [point];
-    processed.add(point.id);
-    const pointCoords = pixelCoords.get(point.id);
-    if (!pointCoords) {
-      clusters.push({ center: point, points: clusterPoints });
-      continue;
-    }
-    const cellX = Math.floor(pointCoords.x / CLUSTER_DISTANCE_PX);
-    const cellY = Math.floor(pointCoords.y / CLUSTER_DISTANCE_PX);
-    for (let gx = cellX - 1; gx <= cellX + 1; gx += 1) {
-      for (let gy = cellY - 1; gy <= cellY + 1; gy += 1) {
-        const bucket = grid.get(`${gx},${gy}`);
-        if (!bucket) continue;
-        for (const otherId of bucket) {
-          if (processed.has(otherId)) continue;
-          const other = byId.get(otherId);
-          if (!other) continue;
-          const otherCoords = pixelCoords.get(otherId);
-          if (!otherCoords) continue;
-          const dx = pointCoords.x - otherCoords.x;
-          const dy = pointCoords.y - otherCoords.y;
-          const distance = Math.sqrt(dx * dx + dy * dy);
-          if (distance < CLUSTER_DISTANCE_PX) {
-            clusterPoints.push(other);
-            processed.add(otherId);
-          }
-        }
-      }
-    }
-    clusters.push({ center: point, points: clusterPoints });
-  }
-  return clusters;
-};
 /** 이름표를 캐릭터·마커 아래 끝에서 얼마나 띄울지 (px) */
 const NAME_LABEL_BELOW_Y = 2;
 const NEARBY_PLAYERS_POLL_INTERVAL_MS = 5_000;
@@ -855,13 +587,9 @@ const buildNeutralPanel = (label?: string, eventKey?: string, lat?: number, lon?
 /** 중립성 인식 범위 반경 (m). */
 const NEUTRAL_RANGE_RADIUS_M = 15;
 
-const metersPerPixel = (lat: number, zoom: number): number =>
-  (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
-
 /** 영토전 도보 가능 영역 오버레이 (도로 버퍼 래스터, 겹쳐도 단일 알파). */
 const WALKABLE_GRID_OPACITY = 0.5;
 const WALKABLE_BORDER_OPACITY = 0.9;
-const WALKABLE_GLOBE_SOURCE_ID = "walkable-roads";
 
 /** 지도 마커와 축성 미리보기가 공유하는 외관. */
 const CASTLE_IMAGE_BY_KIND: Record<"lord" | "noble", string> = {
@@ -982,23 +710,6 @@ const findAdminCodeAt = (
     }
   }
   return null;
-};
-
-/** HTML 마커용 반투명 인식 범위 링 (alignCenter면 요소 중앙, 아니면 하단 중앙). */
-const buildNeutralRangeRing = (diameterPx: number, alignCenter = false): HTMLDivElement => {
-  const ring = document.createElement("div");
-  const size = Math.max(0, diameterPx);
-  ring.style.position = "absolute";
-  ring.style.left = "50%";
-  ring.style.top = alignCenter ? "50%" : "100%";
-  ring.style.transform = "translate(-50%, -50%)";
-  ring.style.width = `${size}px`;
-  ring.style.height = `${size}px`;
-  ring.style.borderRadius = "50%";
-  ring.style.border = "2px solid rgba(251,191,36,0.9)";
-  ring.style.background = "rgba(251,191,36,0.12)";
-  ring.style.pointerEvents = "none";
-  return ring;
 };
 
 /** 플레이어 중심 중립성 로딩 반경/갱신 간격 (m). */
@@ -1224,8 +935,6 @@ export default function CurrentLocationMap({
   const markerPanel = dialog?.kind === "marker" ? dialog.panel : null;
   const [showPanelEventKey, setShowPanelEventKey] = useState(false);
   const [zoomLevel, setZoomLevel] = useState<number>(() => {
-    if (initialSettings.mapStyle === "globe") return GLOBE_DEFAULT_ZOOM;
-    if (initialSettings.mapStyle === "cesium") return 15;
     return DEFAULT_ZOOM_LEVEL;
   });
   const showNationColors = zoomLevel >= 1 && zoomLevel < 15;
@@ -1485,7 +1194,7 @@ export default function CurrentLocationMap({
   const [territoryCastles, setTerritoryCastles] = useState<TerritoryOwnedCastle[]>([]);
   const [castleBlocks, setCastleBlocks] = useState<CastleBlock[]>([]);
   // 성 종류표 (지도 마커 아이콘 구분용: 영주성/귀족성). 같은 /api/castles/list 폴링에서 파생한다.
-  const [castleKindMap, setCastleKindMap] = useState<Map<string, { kind: string; tier: number }>>(new Map());
+  const [castleKindMap, setCastleKindMap] = useState<Map<string, { kind: string; tier: number; side: CastleSide }>>(new Map());
   // 내구도가 깎인 성 키 (hp < maxHp). 영주성 손상 이미지 표시용. 같은 폴링에서 파생한다.
   const [castleDamagedKeys, setCastleDamagedKeys] = useState<Set<string>>(() => new Set());
   const castleDamagedSigRef = useRef<string | null>(null);
@@ -1504,6 +1213,7 @@ export default function CurrentLocationMap({
       return;
     }
     let cancelled = false;
+    const sides = new Map<string, CastleSide>();
     const load = async (): Promise<void> => {
       try {
         const res = await fetch("/api/castles/list", { credentials: "include" });
@@ -1521,11 +1231,17 @@ export default function CurrentLocationMap({
         const blocks = data.blocks;
         if (Array.isArray(blocks)) setCastleBlocks(prev => JSON.stringify(prev) === JSON.stringify(blocks) ? prev : blocks);
         const next: TerritoryOwnedCastle[] = [];
-        const nextKinds = new Map<string, { kind: string; tier: number }>();
+        const nextKinds = new Map<string, { kind: string; tier: number; side: CastleSide }>();
         const nextDamaged = new Set<string>();
         for (const row of data.castles as Record<string, unknown>[]) {
           if (typeof row.castleKey === "string" && typeof row.kind === "string") {
-            nextKinds.set(row.castleKey.trim(), { kind: row.kind, tier: castleTier(Number(row.keepLevel)) });
+            const key = row.castleKey.trim();
+            // 국가 조회가 실패한 회차(friendly가 null)에는 이전 표시를 유지한다.
+            const side: CastleSide = row.mine === true ? "mine"
+              : typeof row.friendly !== "boolean" ? sides.get(key) ?? "foe"
+              : row.friendly ? "friend" : row.relation === "war" ? "war" : "foe";
+            sides.set(key, side);
+            nextKinds.set(key, { kind: row.kind, tier: castleTier(Number(row.keepLevel)), side });
           }
           if (
             typeof row.castleKey === "string" &&
@@ -1799,7 +1515,7 @@ export default function CurrentLocationMap({
         return found;
       }
     }
-    return castlePlacement.dong || null;
+    return castlePlacement.dong;
   }, [castlePlacement, adminGeoTick]);
 
   useEffect(() => {
@@ -2194,7 +1910,6 @@ interface UnitMoveAnimation {
   const [edgeIndicators, setEdgeIndicators] = useState<EdgeIndicator[]>([]);
   const showSettingsModal = dialog?.kind === "settings";
   const [selectedCharacter, setSelectedCharacter] = useState<PlayerCharacter>(initialSettings.selectedCharacter);
-  const [mapStyle, setMapStyle] = useState<MapStyle>(initialSettings.mapStyle);
   const [showAdminBoundaries, setShowAdminBoundaries] = useState(false);
   // 영토전 모드에서는 행정구역 표시를 무조건 켠다.
   useEffect(() => {
@@ -2401,15 +2116,14 @@ interface UnitMoveAnimation {
 
   useEffect(() => {
     try {
-      const perStyleKey = `map-zoom:${locationCacheKey}:${mapStyle}`;
-      const existing = sessionStorage.getItem(perStyleKey);
+      const zoomKey = `map-zoom:${locationCacheKey}`;
+      const existing = sessionStorage.getItem(zoomKey);
       if (!hasRestoredZoomRef.current && existing !== null && existing !== String(zoomLevel)) {
         return;
       }
-      sessionStorage.setItem(perStyleKey, String(zoomLevel));
-      sessionStorage.setItem(`map-zoom:${locationCacheKey}`, String(zoomLevel));
+      sessionStorage.setItem(zoomKey, String(zoomLevel));
     } catch {}
-  }, [zoomLevel, locationCacheKey, mapStyle]);
+  }, [zoomLevel, locationCacheKey]);
   useEffect(() => {
     if (!showAdminBoundaries) {
       setAdminBaseGeoJson(null);
@@ -2615,9 +2329,6 @@ interface UnitMoveAnimation {
     style.setAttribute("data-admin-focus-fix", "true");
     style.textContent = [
       ".leaflet-interactive:focus{outline:none!important;box-shadow:none!important}",
-      ".maplibregl-canvas:focus,.maplibregl-canvas-container:focus{outline:none!important;box-shadow:none!important}",
-      ".cesium-widget canvas:focus{outline:none!important;box-shadow:none!important}",
-      ".cesium-selection-wrapper,.cesium-selection-wrapper-visible{display:none!important}",
       ".leaflet-container:focus{outline:none!important}",
     ].join("\n");
     document.head.appendChild(style);
@@ -2650,6 +2361,8 @@ interface UnitMoveAnimation {
     }
     return castleKindMap.get(key)?.kind ?? null;
   };
+  const castleSideOf = (eventKey?: string | null): CastleSide | null =>
+    castleKindMap.get((eventKey ?? "").trim())?.side ?? null;
   /** 내구도가 깎인 성인지 (castle list의 hp/maxHp 기준). */
   const isCastleDamaged = (eventKey?: string | null): boolean =>
     castleDamagedKeys.has((eventKey ?? "").trim());
@@ -2854,7 +2567,6 @@ interface UnitMoveAnimation {
           credentials: "include",
           body: JSON.stringify({
             selectedCharacter,
-            mapStyle,
           }),
           signal: controller.signal,
         });
@@ -2872,7 +2584,7 @@ interface UnitMoveAnimation {
     return () => {
       controller.abort();
     };
-  }, [selectedCharacter, mapStyle]);
+  }, [selectedCharacter]);
 
   const viewHeadingDegRef = useRef(0);
   const commitMapRotation = useCallback((nextRotationDeg: number, timestamp: number) => {
@@ -2998,40 +2710,13 @@ interface UnitMoveAnimation {
   const locationRef = useRef<GeoResult | null>(null);
   const hasCachedLocationRef = useRef(false);
   const lastLocationWriteRef = useRef<GeoResult | null>(null);
-  const globeContainerRef = useRef<HTMLDivElement | null>(null);
-  const globeMapRef = useRef<GlobeMapLike | null>(null);
-  const globeMarkersRef = useRef<GlobeMarkerLike[]>([]);
-  const globeMarkerCtorRef = useRef<GlobeMarkerConstructor | null>(null);
-  const globePlayerMarkerRef = useRef<GlobeMarkerLike | null>(null);
   useEffect(() => {
     try {
       document.querySelectorAll(".three-player-marker").forEach((el) => {
         el.classList.toggle("lord-selected", lordSelected);
       });
-      (globePlayerMarkerRef.current as unknown as { getElement?: () => Element | null })?.getElement?.()?.classList?.toggle?.("lord-selected", lordSelected);
     } catch {}
   }, [lordSelected, selectedCharacter]);
-  const globePlayerDisposeRef = useRef<(() => void) | null>(null);
-  const globePlayerCharacterRef = useRef<PlayerCharacter | null>(null);
-  const globePlayerApplyFacingRef = useRef<((facingLeft: boolean) => void) | null>(null);
-  const globePlayerLastLonRef = useRef<number | null>(null);
-  const globePlayerFacingLeftRef = useRef(false);
-  const globePlayerLabelRef = useRef<HTMLDivElement | null>(null);
-  const [isGlobeReady, setIsGlobeReady] = useState(false);
-  const cesiumContainerRef = useRef<HTMLDivElement | null>(null);
-  const cesiumViewerRef = useRef<CesiumTypes.Viewer | null>(null);
-  const cesiumPoiEntitiesRef = useRef<CesiumTypes.Entity[]>([]);
-  const cesiumEntityPointMapRef = useRef<Map<string, MapPoint>>(new Map());
-  const cesiumEntityClusterMapRef = useRef<Map<string, MapPoint[]>>(new Map());
-  const cesiumPlayerEntityRef = useRef<CesiumTypes.Entity | null>(null);
-  const cesiumPlayerLastLonRef = useRef<number | null>(null);
-  const cesiumPlayerFacingLeftRef = useRef(false);
-  const cesiumFlippedImageCacheRef = useRef<Map<string, string>>(new Map());
-  const cesiumHtmlOverlayRef = useRef<HTMLDivElement | null>(null);
-  const cesiumAdminDataSourceRef = useRef<CesiumTypes.DataSource | null>(null);
-  const cesiumHtmlMarkersRef = useRef<Array<{ element: HTMLDivElement; lon: number; lat: number; anchor: "bottom" | "center" }>>([]);
-  const cesiumFieldMarkersRef = useRef(new Set<{ element: HTMLDivElement; lon: number; lat: number }>());
-  const [isCesiumReady, setIsCesiumReady] = useState(false);
 
   const createThreePoiMarkerDataUrl = useCallback((scheme: "unvisited" | "visited" = "unvisited"): string | null => {
     if (typeof document === "undefined") {
@@ -3426,78 +3111,24 @@ interface UnitMoveAnimation {
 
   const applyZoomLevel = useCallback(
     (targetZoom: number) => {
-      const range = ZOOM_RANGE_BY_STYLE[mapStyle];
-      const clampedZoom = Math.min(range.max, Math.max(range.min, Math.round(targetZoom)));
-      if (mapStyle === "satellite") {
-        const map = mapInstanceRef.current;
-        if (!map) {
-          return;
-        }
-        map.setZoom(clampedZoom);
-        setZoomLevel(clampedZoom);
+      const map = mapInstanceRef.current;
+      if (!map) {
         return;
       }
-      if (mapStyle === "globe") {
-        const map = globeMapRef.current;
-        if (!map) {
-          return;
-        }
-        try {
-          const anyMap = map as unknown as {
-            setZoom?: (zoom: number) => void;
-            easeTo?: (options: { zoom?: number }) => void;
-          };
-          if (typeof anyMap.setZoom === "function") {
-            anyMap.setZoom(clampedZoom);
-          } else if (typeof anyMap.easeTo === "function") {
-            anyMap.easeTo({ zoom: clampedZoom });
-          }
-        } catch {}
-        setZoomLevel(clampedZoom);
-        return;
-      }
-      if (mapStyle === "cesium") {
-        const viewer = cesiumViewerRef.current;
-        if (!viewer || viewer.isDestroyed()) {
-          return;
-        }
-        try {
-          const center = playerLocation;
-          if (!center) {
-            return;
-          }
-          const height = 1000 * Math.pow(2, 19 - clampedZoom);
-          const CesiumWindow = window as unknown as { Cesium?: typeof import("cesium") };
-          const Cesium = CesiumWindow.Cesium;
-          if (!Cesium) {
-            return;
-          }
-          const heading = viewer.camera.heading;
-          const pitch = viewer.camera.pitch;
-          const roll = viewer.camera.roll;
-          viewer.camera.setView({
-            destination: Cesium.Cartesian3.fromDegrees(center.lon, center.lat, height),
-            orientation: { heading, pitch, roll },
-          });
-          setZoomLevel(clampedZoom);
-        } catch {}
-      }
+      const clampedZoom = Math.min(MAX_ZOOM_LEVEL, Math.max(MIN_ZOOM_LEVEL, Math.round(targetZoom)));
+      map.setZoom(clampedZoom);
+      setZoomLevel(clampedZoom);
     },
-    [mapStyle, location, playerLocation]
+    []
   );
 
   useEffect(() => {
-    const isReady =
-      (mapStyle === "satellite" && isMapReady) ||
-      (mapStyle === "globe" && isGlobeReady) ||
-      (mapStyle === "cesium" && isCesiumReady);
-    if (!isReady) {
+    if (!isMapReady) {
       return;
     }
     let didAttempt = false;
     try {
-      const perStyleKey = `map-zoom:${locationCacheKey}:${mapStyle}`;
-      const saved = sessionStorage.getItem(perStyleKey) ?? sessionStorage.getItem(`map-zoom:${locationCacheKey}`);
+      const saved = sessionStorage.getItem(`map-zoom:${locationCacheKey}`);
       didAttempt = true;
       if (!saved) {
         return;
@@ -3506,8 +3137,7 @@ interface UnitMoveAnimation {
       if (!Number.isFinite(parsed)) {
         return;
       }
-      const range = ZOOM_RANGE_BY_STYLE[mapStyle];
-      const clamped = Math.min(range.max, Math.max(range.min, parsed));
+      const clamped = Math.min(MAX_ZOOM_LEVEL, Math.max(MIN_ZOOM_LEVEL, parsed));
       if (clamped === zoomLevel) {
         return;
       }
@@ -3519,36 +3149,17 @@ interface UnitMoveAnimation {
         hasRestoredZoomRef.current = true;
       }
     }
-  }, [mapStyle, isMapReady, isGlobeReady, isCesiumReady, locationCacheKey, zoomLevel, applyZoomLevel]);
-
-
-
-
-
+  }, [isMapReady, locationCacheKey, zoomLevel, applyZoomLevel]);
 
   const handleZoomIn = useCallback(() => {
-    if (mapStyle === "satellite") {
-      const map = mapInstanceRef.current;
-      if (!map) {
-        return;
-      }
-      applyZoomLevel(map.getZoom() + 1);
-      return;
-    }
-    applyZoomLevel(zoomLevel + 1);
-  }, [applyZoomLevel, mapStyle, zoomLevel]);
+    const map = mapInstanceRef.current;
+    if (map) applyZoomLevel(map.getZoom() + 1);
+  }, [applyZoomLevel]);
 
   const handleZoomOut = useCallback(() => {
-    if (mapStyle === "satellite") {
-      const map = mapInstanceRef.current;
-      if (!map) {
-        return;
-      }
-      applyZoomLevel(map.getZoom() - 1);
-      return;
-    }
-    applyZoomLevel(zoomLevel - 1);
-  }, [applyZoomLevel, mapStyle, zoomLevel]);
+    const map = mapInstanceRef.current;
+    if (map) applyZoomLevel(map.getZoom() - 1);
+  }, [applyZoomLevel]);
 
   const requestLocation = useCallback(() => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -3728,49 +3339,6 @@ interface UnitMoveAnimation {
   }, [locationStorageKey, requestLocation, territoryEnabled]);
 
   useEffect(() => {
-    return () => {
-      if (watchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-        watchIdRef.current = null;
-      }
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-      if (playerMarkerDisposeRef.current) {
-        playerMarkerDisposeRef.current();
-        playerMarkerDisposeRef.current = null;
-      }
-      playerMarkerCharacterRef.current = null;
-      playerMarkerApplyFacingRef.current = null;
-      playerMarkerLastLonRef.current = null;
-      playerMarkerFacingLeftRef.current = false;
-      if (circleRef.current) {
-        circleRef.current.remove();
-        circleRef.current = null;
-      }
-      if (nearbyPlayersLayerRef.current) {
-        nearbyPlayersLayerRef.current.remove();
-        nearbyPlayersLayerRef.current = null;
-      }
-      nearbyPlayerMarkerMapRef.current.forEach((entry) => {
-        entry.marker.remove();
-        entry.dispose();
-      });
-      nearbyPlayerMarkerMapRef.current.clear();
-      lastLocationWriteRef.current = null;
-      markerBuildRunRef.current++;
-      markerBuildSigRef.current = null;
-      pointsLayerRef.current = null;
-      markerRef.current = null;
-      setIsMapReady(false);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (mapStyle !== "satellite") {
-      return;
-    }
     const container = mapContainerRef.current;
     // 영토전 GPS-free: 시작 위치(플레이어 위치) 기준으로 초기화한다.
     const baseLoc = playerLocation ?? location;
@@ -3871,7 +3439,7 @@ interface UnitMoveAnimation {
       }
 
       const nextZoomLevel = (() => {
-        const saved = getSavedZoomForStyle(locationCacheKey, "satellite");
+        const saved = getSavedZoom(locationCacheKey);
         if (saved !== null) return saved;
         return markerRef.current ? map.getZoom() : DEFAULT_ZOOM_LEVEL;
       })();
@@ -4004,1233 +3572,28 @@ interface UnitMoveAnimation {
     return () => {
       isCancelled = true;
     };
-  }, [
-    selectedCharacter,
-    createPlayerMarkerElement,
-    isMapReady,
-    location,
-    mapRotationDeg,
-    isHeadingUpMode,
-    playerMapLabel,
-    lordGarrisonCastle,
-    renderablePoiPoints,
-    showMarkerPanel,
-    mapStyle,
-    territoryEnabled,
-    playerLocation,
-    playerMoveTarget,
-  ]);
-
-  useEffect(() => {
-    if (mapStyle !== "globe") {
-      globeMapRef.current?.remove();
-      globeMapRef.current = null;
-      for (const marker of globeMarkersRef.current) {
-        marker.remove();
-      }
-      globeMarkersRef.current = [];
-      globePlayerMarkerRef.current?.remove();
-      globePlayerMarkerRef.current = null;
-      globePlayerDisposeRef.current?.();
-      globePlayerDisposeRef.current = null;
-      globePlayerCharacterRef.current = null;
-      globePlayerApplyFacingRef.current = null;
-      globePlayerLastLonRef.current = null;
-      globePlayerFacingLeftRef.current = false;
-      globePlayerLabelRef.current = null;
-      setIsGlobeReady(false);
-      return;
-    }
-    const container = globeContainerRef.current;
-    const center = playerLocation;
-    if (!container || !center) {
-      return;
-    }
-
-    let isCancelled = false;
-
-    void (async () => {
-      let maplibre: unknown;
-      try {
-        maplibre = await import(MAPLIBRE_MODULE_ID);
-      } catch {
-        console.warn("[globe] maplibre-gl is not installed, falling back to satellite mode");
-        if (!isCancelled) {
-          setMapStyle("satellite");
-        }
-        return;
-      }
-      if (isCancelled) {
-        return;
-      }
-      const globeLib = maplibre as {
-        Map: GlobeMapConstructor;
-        Marker: GlobeMarkerConstructor;
-      };
-      try {
-        const maybeConfig = (maplibre as unknown as { config?: { WORKER_URL?: string } })?.config;
-        if (maybeConfig) {
-          maybeConfig.WORKER_URL = "/maplibre-gl-worker.js";
-        }
-        const maybeLibConfig = (globeLib as unknown as { config?: { WORKER_URL?: string } })?.config;
-        if (maybeLibConfig) {
-          maybeLibConfig.WORKER_URL = "/maplibre-gl-worker.js";
-        }
-      } catch {
-        // ignore
-      }
-      try {
-        if (typeof document !== "undefined" && !document.querySelector('link[href="/maplibre-gl.css"]')) {
-          const link = document.createElement("link");
-          link.rel = "stylesheet";
-          link.href = "/maplibre-gl.css";
-          document.head.appendChild(link);
-        }
-      } catch {
-        // ignore
-      }
-      if (globeMapRef.current) {
-        if (!playerMoveTarget) globeMapRef.current.setCenter([center.lon, center.lat]);
-        return;
-      }
-      const map = new globeLib.Map({
-        container,
-        style: {
-          version: 8,
-          id: GLOBE_STYLE_ID,
-          // Cluster count + POI label symbol layers need a glyphs URL; the
-          // satellite raster style would otherwise render no text.
-          glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
-          sources: {
-            "esri-satellite": {
-              type: "raster",
-              tiles: GLOBE_SATELLITE_TILES,
-              tileSize: 256,
-              maxzoom: 19,
-            },
-          },
-          layers: [{ id: "satellite", type: "raster", source: "esri-satellite" }],
-        },
-        center: [center.lon, center.lat],
-        zoom: getSavedZoomForStyle(locationCacheKey, "globe") ?? GLOBE_DEFAULT_ZOOM,
-        minZoom: GLOBE_ZOOM_RANGE.min,
-        maxZoom: GLOBE_ZOOM_RANGE.max,
-        projection: { type: "globe" },
-      });
-      map.on("load", () => {
-        if (!isCancelled) {
-          map.resize();
-        }
-      });
-      globeMapRef.current = map;
-      if (!isCancelled) {
-        setIsGlobeReady(true);
-      }
-    })();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [mapStyle, location, playerLocation]);
-
-  useEffect(() => {
-    if (mapStyle !== "globe" || !isGlobeReady || !globeMapRef.current) {
-      return;
-    }
-    const map = globeMapRef.current;
-    let isCancelled = false;
-
-    for (const marker of globeMarkersRef.current) {
-      marker.remove();
-    }
-    globeMarkersRef.current = [];
-
-    const unvisitedDataUrl = createThreePoiMarkerDataUrl("unvisited");
-
-    // Supercluster + HTML markers: globe parity with satellite's 80px pixel
-    // clustering but reusing 3D pin / label visuals and bottom-anchored II.
-    const pointById = new Map<number, MapPoint>(
-      markerPoiPoints.map((point) => [point.id, point])
-    );
-
-    const features = markerPoiPoints.map((point) => ({
-      type: "Feature" as const,
-      geometry: {
-        type: "Point" as const,
-        coordinates: [point.lon, point.lat] as [number, number],
-      },
-      properties: {
-        id: point.id,
-        label: point.label ?? "",
-        eventKey: point.eventKey ?? "",
-        eventType: point.eventType ?? "",
-      },
-    }));
-
-    const supercluster = new Supercluster({
-      radius: CLUSTER_DISTANCE_PX,
-      maxZoom: MAX_ZOOM_LEVEL,
-      minPoints: 2,
-    });
-    if (features.length > 0) {
-      supercluster.load(features as unknown as Parameters<typeof supercluster.load>[0]);
-    }
-
-    const clearGlobeMarkers = (): void => {
-      for (const marker of globeMarkersRef.current) {
-        marker.remove();
-      }
-      globeMarkersRef.current = [];
-    };
-
-    const openSinglePoiPanel = (point: MapPoint): void => {
-      if (placeCastleAt(point.lat, point.lon)) {
-        return;
-      }
-      if (isNeutralEventKey(point.eventKey)) {
-        showMarkerPanel(buildNeutralPanel(point.label, point.eventKey, point.lat, point.lon));
-        return;
-      }
-      const eventKey = point.eventKey?.trim() ?? "";
-      // 영토 미션의 성 마커는 영토 시트(W2)로 연결한다.
-      if (territoryEnabled && eventKey.startsWith("castle-")) {
-        openCastle(eventKey);
-        return;
-      }
-      showMarkerPanel({
-        title: "성",
-        lines: [`이름: ${point.label ?? "-"}`],
-        eventKey: eventKey || undefined,
-      });
-    };
-
-    let MarkerCtor: GlobeMarkerConstructor | null = null;
-    let scheduleRender: (() => void) | null = null;
-
-    const renderGlobeClusters = (): void => {
-      if (isCancelled || !MarkerCtor) {
-        return;
-      }
-      clearGlobeMarkers();
-      if (features.length === 0) {
-        return;
-      }
-      const getPixel = (lat: number, lon: number): { x: number; y: number } | null => {
-        try {
-          const anyMap = map as unknown as { project: (lngLat: [number, number]) => { x: number; y: number } };
-          const p = anyMap.project([lon, lat]);
-          if (!p || typeof p.x !== "number" || typeof p.y !== "number") return null;
-          return { x: p.x, y: p.y };
-        } catch {
-          return null;
-        }
-      };
-      const clusters = clusterByPixelDistance(markerPoiPoints, getPixel);
-
-      for (const cluster of clusters) {
-        const count = cluster.points.length;
-        const center = cluster.center;
-        const lng = center.lon;
-        const lat = center.lat;
-        if (count > 1) {
-          const pointsInCluster = cluster.points;
-
-          const element = document.createElement("div");
-          element.style.width = "56px";
-          element.style.height = "56px";
-          element.style.cursor = "pointer";
-          element.innerHTML = `<div class="cluster-marker"><span>${count}</span></div>`;
-          element.addEventListener("click", () => {
-            if (placeCastleAt(center.lat, center.lon)) {
-              return;
-            }
-            if (pointsInCluster.length > 0) {
-              const lines = pointsInCluster.flatMap((point) => [
-                `이름: ${point.label ?? "-"}`,
-                "---",
-              ]);
-              const clusterEventKeys = pointsInCluster
-                .map((point) => point.eventKey?.trim() ?? "")
-                .filter((key) => key.length > 0);
-              showMarkerPanel({
-                title: `마커 ${count}개`,
-                lines,
-                eventKey: clusterEventKeys.length > 0 ? clusterEventKeys.join("\n") : undefined,
-              });
-            }
-          });
-
-          const marker = new MarkerCtor!({ element, anchor: "center" })
-            .setLngLat([lng, lat])
-            .addTo(map as unknown as GlobeMapLike);
-          registerTerritorySoldierAnimation(element);
-          globeMarkersRef.current.push(marker);
-        } else {
-          const point = cluster.points[0];
-          // 성 종류표 도착 전에는 성 마커를 만들지 않는다 (병사 폴백 깜빡임 방지).
-          if (isCastleKindPending(point?.eventKey)) {
-            continue;
-          }
-          const isNeutralPoi = isNeutralEventKey(point.eventKey);
-          const buildingImage = buildingMarkerImage(isNeutralPoi, castleKindOf(point.eventKey), territoryEnabled && isCastleDamaged(point.eventKey), castleKindMap.get(point.eventKey?.trim() ?? "")?.tier);
-          const isCenterPoi = buildingImage !== null;
-          const poiPx = isCenterPoi ? buildingMarkerPx(castleKindOf(point.eventKey), isNeutralPoi) : 30;
-          const element = document.createElement("div");
-          element.style.width = `${poiPx}px`;
-          element.style.height = `${poiPx}px`;
-          element.style.overflow = "visible";
-          element.style.cursor = "pointer";
-          if (buildingImage) {
-            appendBuildingMarkerImage(element, buildingImage, poiPx);
-          } else if (territoryEnabled) {
-            appendTerritorySoldierAnimation(element);
-          } else if (unvisitedDataUrl) {
-            const spin = document.createElement("div");
-            spin.className = "three-poi-marker-spin";
-            const image = document.createElement("img");
-            image.src = unvisitedDataUrl;
-            image.alt = "";
-            image.className = "three-poi-marker";
-            spin.appendChild(image);
-            element.appendChild(spin);
-          } else {
-            const fallback = document.createElement("div");
-            fallback.className = "three-poi-marker-fallback";
-            fallback.setAttribute("aria-hidden", "true");
-            element.appendChild(fallback);
-          }
-          if (point.label) {
-            const label = document.createElement("div");
-            label.className = "map-poi-label";
-            label.textContent = point.label;
-            label.style.background = "rgba(2,6,23,0.72)";
-            label.style.color = "#ffffff";
-            label.style.fontSize = "11px";
-            label.style.fontWeight = "700";
-            label.style.borderRadius = "4px";
-            label.style.padding = "4px 8px";
-            label.style.whiteSpace = "nowrap";
-            label.style.pointerEvents = "none";
-            label.style.position = "absolute";
-            label.style.top = "100%";
-            label.style.marginTop = "2px";
-            label.style.left = "50%";
-            label.style.transform = "translateX(-50%)";
-            element.appendChild(label);
-          }
-          element.addEventListener("click", () => openSinglePoiPanel(point));
-          if (isNeutralEventKey(point.eventKey)) {
-            try {
-              const globeZoom =
-                (map as unknown as { getZoom?: () => number }).getZoom?.() ?? 15;
-              element.appendChild(
-                buildNeutralRangeRing(
-                  (NEUTRAL_RANGE_RADIUS_M * 2) / metersPerPixel(point.lat, globeZoom),
-                  true
-                )
-              );
-            } catch {}
-          }
-          const marker = new MarkerCtor!({ element, anchor: isCenterPoi ? "center" : "bottom" })
-            .setLngLat([point.lon, point.lat])
-            .addTo(map as unknown as GlobeMapLike);
-          registerTerritorySoldierAnimation(element);
-          globeMarkersRef.current.push(marker);
-        }
-      }
-    };
-
-    void (async () => {
-      try {
-        const lib = (await import(MAPLIBRE_MODULE_ID)) as { Marker: GlobeMarkerConstructor };
-        if (isCancelled) {
-          return;
-        }
-        MarkerCtor = lib.Marker;
-        globeMarkerCtorRef.current = lib.Marker;
-        renderGlobeClusters();
-        scheduleRender = () => renderGlobeClusters();
-        const globeMapWithEvents = map as unknown as {
-          on: (event: string, handler: () => void) => void;
-          off: (event: string, handler: () => void) => void;
-        };
-        globeMapWithEvents.on("moveend", scheduleRender);
-        globeMapWithEvents.on("zoomend", scheduleRender);
-      } catch {
-        // marker load failed; keep map without POI until retry
-      }
-    })();
-
-    return () => {
-      isCancelled = true;
-      if (scheduleRender) {
-        try {
-          const globeMapWithEvents = map as unknown as {
-            on: (event: string, handler: () => void) => void;
-            off: (event: string, handler: () => void) => void;
-          };
-          globeMapWithEvents.off("moveend", scheduleRender);
-          globeMapWithEvents.off("zoomend", scheduleRender);
-        } catch {
-          // ignore
-        }
-      }
-      clearGlobeMarkers();
-    };
-  }, [mapStyle, isGlobeReady, markerPoiPoints, showMarkerPanel, createThreePoiMarkerDataUrl, castleKindMap, castleDamagedKeys, territoryEnabled, placeCastleAt, openCastle]);
-
-  useEffect(() => {
-    if (mapStyle !== "globe" || !isGlobeReady || !globeMapRef.current) {
-      return;
-    }
-    const map = globeMapRef.current;
-    const center = playerLocation;
-    if (!center) {
-      return;
-    }
-    let isCancelled = false;
-
-    if (lordGarrisonCastle) {
-      globePlayerMarkerRef.current?.remove();
-      globePlayerMarkerRef.current = null;
-      globePlayerLabelRef.current = null;
-      globePlayerDisposeRef.current?.();
-      globePlayerDisposeRef.current = null;
-      globePlayerApplyFacingRef.current = null;
-      return;
-    }
-    const syncGlobePlayerFacingDirection = (nextLon: number) => {
-      const previousLon = globePlayerLastLonRef.current;
-
-      if (previousLon !== null) {
-        const deltaLon = nextLon - previousLon;
-        if (Math.abs(deltaLon) > SPRITE_DIRECTION_LON_THRESHOLD) {
-          globePlayerFacingLeftRef.current = deltaLon < 0;
-        }
-      }
-
-      globePlayerLastLonRef.current = nextLon;
-      globePlayerApplyFacingRef.current?.(globePlayerFacingLeftRef.current);
-    };
-
-    void (async () => {
-      let MarkerCtor: GlobeMarkerConstructor;
-      try {
-        MarkerCtor = ((await import(MAPLIBRE_MODULE_ID)) as {
-          Marker: GlobeMarkerConstructor;
-        }).Marker;
-      } catch {
-        return;
-      }
-      if (isCancelled) {
-        return;
-      }
-      if (!adminSelectedRef.current && (!playerMoveTarget || !globePlayerMarkerRef.current)) {
-        map.setCenter([center.lon, center.lat]);
-      }
-      if (
-        globePlayerCharacterRef.current !== null &&
-        globePlayerCharacterRef.current !== selectedCharacter
-      ) {
-        globePlayerDisposeRef.current?.();
-        globePlayerDisposeRef.current = null;
-        globePlayerApplyFacingRef.current = null;
-        globePlayerCharacterRef.current = null;
-        globePlayerMarkerRef.current?.remove();
-        globePlayerMarkerRef.current = null;
-        globePlayerLabelRef.current = null;
-      }
-      if (globePlayerMarkerRef.current) {
-        if (!playerMoveTarget) globePlayerMarkerRef.current.setLngLat([center.lon, center.lat]);
-        if (globePlayerLabelRef.current && globePlayerLabelRef.current.textContent !== playerMapLabel) {
-          globePlayerLabelRef.current.textContent = playerMapLabel;
-        }
-        syncGlobePlayerFacingDirection(center.lon);
-      } else {
-        const playerMarker = createPlayerMarkerElement(selectedCharacter);
-        if (isCancelled) {
-          playerMarker.dispose();
-          return;
-        }
-        globePlayerDisposeRef.current = playerMarker.dispose;
-        globePlayerCharacterRef.current = selectedCharacter;
-        globePlayerApplyFacingRef.current = playerMarker.applyFacingDirection;
-        const wrapper = document.createElement("div");
-        // Same positioning constraint as POI markers above; explicit size keeps
-        // the bottom anchor exact for the 66px sprite.
-        wrapper.style.width = `${playerMarker.iconSize[0]}px`;
-        wrapper.style.height = `${playerMarker.iconSize[1]}px`;
-        wrapper.style.overflow = "visible";
-        wrapper.appendChild(playerMarker.element);
-        const label = document.createElement("div");
-        label.className = "map-player-label";
-        label.textContent = playerMapLabel;
-        label.style.background = "rgba(8,47,73,0.72)";
-        label.style.color = "#e0f2fe";
-        label.style.fontSize = "11px";
-        label.style.fontWeight = "800";
-        label.style.border = "1px solid rgba(125,211,252,0.45)";
-        label.style.borderRadius = "4px";
-        label.style.padding = "4px 8px";
-        label.style.position = "absolute";
-        label.style.top = "100%";
-        label.style.marginTop = "2px";
-        label.style.left = "50%";
-        label.style.transform = "translateX(-50%)";
-        label.style.pointerEvents = "none";
-        label.style.whiteSpace = "nowrap";
-        wrapper.appendChild(label);
-        globePlayerLabelRef.current = label;
-        globePlayerMarkerRef.current = new MarkerCtor({ element: wrapper, anchor: "bottom", subpixelPositioning: true })
-          .setLngLat([center.lon, center.lat])
-          .addTo(map);
-        wrapper.style.cursor = "pointer";
-        wrapper.addEventListener("click", () => handleUnitMarkerClick(LORD_UNIT_ID));
-        syncGlobePlayerFacingDirection(center.lon);
-      }
-    })();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [mapStyle, isGlobeReady, location, playerLocation, selectedCharacter, createPlayerMarkerElement, playerMapLabel, lordGarrisonCastle]);
-
-  useEffect(() => {
-    return () => {
-      globeMapRef.current?.remove();
-      globeMapRef.current = null;
-      for (const marker of globeMarkersRef.current) {
-        marker.remove();
-      }
-      globeMarkersRef.current = [];
-      globePlayerMarkerRef.current?.remove();
-      globePlayerMarkerRef.current = null;
-      globePlayerDisposeRef.current?.();
-      globePlayerDisposeRef.current = null;
-      globePlayerCharacterRef.current = null;
-      globePlayerApplyFacingRef.current = null;
-      globePlayerLastLonRef.current = null;
-      globePlayerFacingLeftRef.current = false;
-      globePlayerLabelRef.current = null;
-    };
-  }, []);
-
-  const createCesiumClusterDataUrl = useCallback((count: number, allVisited: boolean): string | null => {
-    if (typeof document === "undefined") {
-      return null;
-    }
-
-    const size = 112;
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      return null;
-    }
-
-    const center = size / 2;
-    const radius = 50;
-    const gradient = ctx.createLinearGradient(0, 0, size, size);
-    if (allVisited) {
-      gradient.addColorStop(0, "rgba(0, 230, 80, 0.95)");
-      gradient.addColorStop(1, "rgba(0, 160, 55, 0.95)");
-    } else {
-      gradient.addColorStop(0, "rgba(239, 68, 68, 0.95)");
-      gradient.addColorStop(1, "rgba(185, 28, 28, 0.95)");
-    }
-    ctx.beginPath();
-    ctx.arc(center, center, radius, 0, Math.PI * 2);
-    ctx.fillStyle = gradient;
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(center, center, radius - 5, 0, Math.PI * 2);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
-    ctx.stroke();
-
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "900 44px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(String(count), center, center + 2);
-
-    return canvas.toDataURL("image/png");
-  }, []);
-
-
-  const getCesiumPlayerImageAsync = useCallback(async (facingLeft: boolean): Promise<string | null> => {
-    if (typeof document === "undefined" || typeof window === "undefined") {
-      return null;
-    }
-
-    const src = lordImage(selectedCharacter);
-    if (!facingLeft) {
-      return src;
-    }
-    const cached = cesiumFlippedImageCacheRef.current.get(src);
-    if (cached) {
-      return cached;
-    }
-    try {
-      const image = await new Promise<HTMLImageElement | null>((resolve) => {
-        const element = new Image();
-        element.onload = () => resolve(element);
-        element.onerror = () => resolve(null);
-        element.src = src;
-      });
-      if (!image) {
-        return src;
-      }
-      const flipCanvas = document.createElement("canvas");
-      flipCanvas.width = image.naturalWidth || 66;
-      flipCanvas.height = image.naturalHeight || 66;
-      const flipCtx = flipCanvas.getContext("2d");
-      if (!flipCtx) {
-        return src;
-      }
-      flipCtx.translate(flipCanvas.width, 0);
-      flipCtx.scale(-1, 1);
-      flipCtx.drawImage(image, 0, 0);
-      const flipped = flipCanvas.toDataURL("image/png");
-      cesiumFlippedImageCacheRef.current.set(src, flipped);
-      return flipped;
-    } catch {
-      return src;
-    }
-  }, [selectedCharacter]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-    if (mapStyle !== "cesium") {
-      const previousViewer = cesiumViewerRef.current;
-      cesiumViewerRef.current = null;
-      cesiumPlayerEntityRef.current = null;
-      cesiumPoiEntitiesRef.current = [];
-      cesiumEntityPointMapRef.current.clear();
-      cesiumEntityClusterMapRef.current.clear();
-      cesiumHtmlOverlayRef.current?.remove();
-      cesiumHtmlOverlayRef.current = null;
-      cesiumHtmlMarkersRef.current = [];
-      cesiumPlayerLastLonRef.current = null;
-      cesiumPlayerFacingLeftRef.current = false;
-      if (previousViewer && !previousViewer.isDestroyed()) {
-        previousViewer.destroy();
-      }
-      setIsCesiumReady((ready) => (ready ? false : ready));
-      return;
-    }
-    const container = cesiumContainerRef.current;
-    const center = playerLocation;
-    if (!container || !center) {
-      return;
-    }
-    if (cesiumViewerRef.current && !cesiumViewerRef.current.isDestroyed()) {
-      return;
-    }
-    let isCancelled = false;
-
-    void (async () => {
-      try {
-        if (
-          !document.querySelector(`link[href="${CESIUM_CDN_BASE}/Widgets/widgets.css"]`) &&
-          !document.querySelector('link[href="/cesium/Widgets/widgets.css"]')
-        ) {
-          const link = document.createElement("link");
-          link.rel = "stylesheet";
-          link.href = `${CESIUM_CDN_BASE}/Widgets/widgets.css`;
-          document.head.appendChild(link);
-        }
-      } catch {
-        // Cesium CSS link injection is optional; the globe still renders without it.
-      }
-      try {
-        (window as unknown as { CESIUM_BASE_URL?: string }).CESIUM_BASE_URL = `${CESIUM_CDN_BASE}/`;
-      } catch {
-        // CESIUM_BASE_URL assignment is optional when workers resolve by default.
-      }
-      let Cesium: typeof import("cesium");
-      try {
-        Cesium = await loadCesium();
-      } catch {
-        return;
-      }
-      if (isCancelled) {
-        return;
-      }
-      if (cesiumViewerRef.current && !cesiumViewerRef.current.isDestroyed()) {
-        return;
-      }
-      Cesium.Ion.defaultAccessToken = "";
-      let viewer: CesiumTypes.Viewer | null = null;
-      try {
-        viewer = new Cesium.Viewer(container, {
-          animation: false,
-          baseLayerPicker: false,
-          timeline: false,
-          geocoder: false,
-          homeButton: false,
-          sceneModePicker: false,
-          navigationHelpButton: false,
-          fullscreenButton: false,
-          infoBox: false,
-          selectionIndicator: false,
-          shadows: false,
-          shouldAnimate: true,
-          baseLayer: false,
-        });
-        viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
-        viewer.imageryLayers.addImageryProvider(
-          new Cesium.UrlTemplateImageryProvider({
-            url: GLOBE_SATELLITE_TILES[0],
-            maximumLevel: MAX_ZOOM_LEVEL,
-          })
-        );
-        viewer.scene.globe.baseColor = Cesium.Color.BLACK;
-        try {
-          viewer.scene.screenSpaceCameraController.minimumZoomDistance = 5;
-          viewer.scene.screenSpaceCameraController.maximumZoomDistance =
-            1000 * Math.pow(2, 19 - CESIUM_ZOOM_RANGE.min);
-        } catch {}
-        const savedZoomForCesium = getSavedZoomForStyle(locationCacheKey, "cesium");
-        const initialHeight =
-          savedZoomForCesium !== null ? 1000 * Math.pow(2, 19 - savedZoomForCesium) : 1500;
-        viewer.camera.setView({
-          destination: Cesium.Cartesian3.fromDegrees(center.lon, center.lat, initialHeight),
-        });
-      } catch {
-        if (viewer && !viewer.isDestroyed()) {
-          viewer.destroy();
-        }
-        return;
-      }
-      if (isCancelled) {
-        if (!viewer.isDestroyed()) {
-          viewer.destroy();
-        }
-        return;
-      }
-      cesiumViewerRef.current = viewer;
-      // HTML overlay for POI markers with CSS animations (Y-spin)
-      const overlay = document.createElement("div");
-      overlay.style.position = "absolute";
-      overlay.style.inset = "0";
-      overlay.style.pointerEvents = "none";
-      overlay.style.overflow = "visible";
-      overlay.style.zIndex = "5";
-      container.appendChild(overlay);
-      cesiumHtmlOverlayRef.current = overlay;
-      setIsCesiumReady(true);
-      // Fix: viewer created while container was display:none has 0 size
-      requestAnimationFrame(() => {
-        if (!viewer.isDestroyed()) {
-          try {
-            viewer.resize();
-            viewer.scene.requestRender();
-          } catch {}
-        }
-      });
-      const handleResize = () => {
-        if (!viewer.isDestroyed()) {
-          try {
-            viewer.resize();
-          } catch {}
-        }
-      };
-      window.addEventListener("resize", handleResize);
-      // store for cleanup via closure
-      (viewer as unknown as { __resizeHandler?: () => void }).__resizeHandler = handleResize;
-    })();
-
-    return () => {
-      isCancelled = true;
-      const v = cesiumViewerRef.current;
-      const h = (v as unknown as { __resizeHandler?: () => void })?.__resizeHandler;
-      if (h) {
-        window.removeEventListener("resize", h);
-      }
-    };
-  }, [mapStyle, location, playerLocation]);
-
-  useEffect(() => {
-    if (mapStyle !== "cesium" || !isCesiumReady) {
-      return;
-    }
-    const viewer = cesiumViewerRef.current;
-    if (!viewer || viewer.isDestroyed()) {
-      return;
-    }
-    if (typeof window === "undefined") {
-      return;
-    }
-    let isCancelled = false;
-    let removeMoveEnd: (() => void) | null = null;
-    let removePostRender: (() => void) | null = null;
-
-    const clearCesiumPoiEntities = (): void => {
-      const currentViewer = cesiumViewerRef.current;
-      for (const entity of cesiumPoiEntitiesRef.current) {
-        currentViewer?.entities.remove(entity);
-      }
-      cesiumPoiEntitiesRef.current = [];
-      cesiumEntityPointMapRef.current.clear();
-      cesiumEntityClusterMapRef.current.clear();
-    };
-
-    const openSinglePoiPanel = (point: MapPoint): void => {
-      if (placeCastleAt(point.lat, point.lon)) {
-        return;
-      }
-      if (isNeutralEventKey(point.eventKey)) {
-        showMarkerPanel(buildNeutralPanel(point.label, point.eventKey, point.lat, point.lon));
-        return;
-      }
-      const eventKey = point.eventKey?.trim() ?? "";
-      // 영토 미션의 성 마커는 영토 시트(W2)로 연결한다.
-      if (territoryEnabled && eventKey.startsWith("castle-")) {
-        openCastle(eventKey);
-        return;
-      }
-      showMarkerPanel({
-        title: "성",
-        lines: [`이름: ${point.label ?? "-"}`],
-        eventKey: eventKey || undefined,
-      });
-    };
-
-    const openCesiumClusterPanel = (points: MapPoint[], count: number): void => {
-      if (points.length === 0) {
-        return;
-      }
-      const centerLat = points.reduce((sum, point) => sum + point.lat, 0) / points.length;
-      const centerLon = points.reduce((sum, point) => sum + point.lon, 0) / points.length;
-      if (placeCastleAt(centerLat, centerLon)) {
-        return;
-      }
-      const lines = points.flatMap((point) => [
-        `이름: ${point.label ?? "-"}`,
-        "---",
-      ]);
-      const clusterEventKeys = points
-        .map((point) => point.eventKey?.trim() ?? "")
-        .filter((key) => key.length > 0);
-      showMarkerPanel({
-        title: `마커 ${count}개`,
-        lines,
-        eventKey: clusterEventKeys.length > 0 ? clusterEventKeys.join("\n") : undefined,
-      });
-    };
-
-    const clearCesiumHtmlMarkers = (): void => {
-      for (const entry of cesiumHtmlMarkersRef.current) {
-        entry.element.remove();
-      }
-      cesiumHtmlMarkersRef.current = [];
-    };
-
-    const updateCesiumHtmlPositions = (Cesium: typeof import("cesium")): void => {
-      const viewer = cesiumViewerRef.current;
-      const overlay = cesiumHtmlOverlayRef.current;
-      if (!viewer || viewer.isDestroyed() || !overlay) {
-        return;
-      }
-      const updatePosition = (entry: { element: HTMLDivElement; lon: number; lat: number }): void => {
-        try {
-          const cartesian = Cesium.Cartesian3.fromDegrees(entry.lon, entry.lat, 0);
-          const canvasPos = viewer.scene.cartesianToCanvasCoordinates(cartesian);
-          if (!canvasPos) {
-            entry.element.style.display = "none";
-            return;
-          }
-          // Hide if behind globe / offscreen
-          const occluded = viewer.scene.globe.ellipsoid.cartesianToCartographic(cartesian);
-          // Simple visibility check via canvas bounds
-          const x = canvasPos.x;
-          const y = canvasPos.y;
-          const rect = overlay.getBoundingClientRect();
-          // canvasPos is in canvas pixels (same as overlay size)
-          if (!Number.isFinite(x) || !Number.isFinite(y) || x < -100 || y < -100 || x > rect.width + 100 || y > rect.height + 100) {
-            entry.element.style.display = "none";
-            return;
-          }
-          entry.element.style.display = "";
-          entry.element.style.left = `${x}px`;
-          entry.element.style.top = `${y}px`;
-        } catch {
-          entry.element.style.display = "none";
-        }
-      };
-      cesiumHtmlMarkersRef.current.forEach(updatePosition);
-      cesiumFieldMarkersRef.current.forEach(updatePosition);
-    };
-
-    const renderCesiumPois = (Cesium: typeof import("cesium")): void => {
-      if (isCancelled) {
-        return;
-      }
-      const currentViewer = cesiumViewerRef.current;
-      const overlay = cesiumHtmlOverlayRef.current;
-      if (!currentViewer || currentViewer.isDestroyed() || !overlay) {
-        return;
-      }
-      clearCesiumHtmlMarkers();
-      // Also clear any leftover Entity POIs (legacy)
-      clearCesiumPoiEntities();
-      if (markerPoiPoints.length === 0) {
-        return;
-      }
-
-      const unvisitedDataUrl = createThreePoiMarkerDataUrl("unvisited");
-
-      const pointById = new Map<number, MapPoint>(
-        markerPoiPoints.map((point) => [point.id, point])
-      );
-
-      const features = markerPoiPoints.map((point) => ({
-        type: "Feature" as const,
-        geometry: {
-          type: "Point" as const,
-          coordinates: [point.lon, point.lat] as [number, number],
-        },
-        properties: {
-          id: point.id,
-          label: point.label ?? "",
-          eventKey: point.eventKey ?? "",
-          eventType: point.eventType ?? "",
-        },
-      }));
-
-      const getPixelCesium = (lat: number, lon: number): { x: number; y: number } | null => {
-        try {
-          const CesiumWindow = window as unknown as { Cesium?: typeof import("cesium") };
-          const Cesium = CesiumWindow.Cesium;
-          const viewer = currentViewer;
-          if (!Cesium || !viewer || viewer.isDestroyed()) return null;
-          const cartesian = Cesium.Cartesian3.fromDegrees(lon, lat, 0);
-          const canvasPos = viewer.scene.cartesianToCanvasCoordinates(cartesian);
-          if (!canvasPos || typeof canvasPos.x !== "number" || typeof canvasPos.y !== "number") return null;
-          return { x: canvasPos.x, y: canvasPos.y };
-        } catch {
-          return null;
-        }
-      };
-      const clusters = clusterByPixelDistance(markerPoiPoints, getPixelCesium);
-
-      for (const cluster of clusters) {
-        const count = cluster.points.length;
-        const center = cluster.center;
-        const lng = center.lon;
-        const lat = center.lat;
-        if (count > 1) {
-          const pointsInCluster = cluster.points;
-
-          const element = document.createElement("div");
-          element.style.position = "absolute";
-          element.style.width = "56px";
-          element.style.height = "56px";
-          element.style.transform = "translate(-50%, -50%)";
-          element.style.pointerEvents = "auto";
-          element.style.cursor = "pointer";
-          element.innerHTML = `<div class="cluster-marker"><span>${count}</span></div>`;
-          element.addEventListener("click", () => {
-            openCesiumClusterPanel(pointsInCluster, count);
-          });
-          overlay.appendChild(element);
-          cesiumHtmlMarkersRef.current.push({ element, lon: lng, lat, anchor: "center" });
-        } else {
-          const point = cluster.points[0];
-          // 성 종류표 도착 전에는 성 마커를 만들지 않는다 (병사 폴백 깜빡임 방지).
-          if (isCastleKindPending(point?.eventKey)) {
-            continue;
-          }
-          const isNeutralCesium = isNeutralEventKey(point.eventKey);
-          const buildingImage = buildingMarkerImage(isNeutralCesium, castleKindOf(point.eventKey), territoryEnabled && isCastleDamaged(point.eventKey), castleKindMap.get(point.eventKey?.trim() ?? "")?.tier);
-          const isCenterCesium = buildingImage !== null;
-          const cesiumPx = isCenterCesium ? buildingMarkerPx(castleKindOf(point.eventKey), isNeutralCesium) : 30;
-          const element = document.createElement("div");
-          element.style.position = "absolute";
-          element.style.width = `${cesiumPx}px`;
-          element.style.height = `${cesiumPx}px`;
-          element.style.overflow = "visible";
-          element.style.transform = isCenterCesium
-            ? "translate(-50%, -50%)"
-            : "translate(-50%, -100%)";
-          element.style.pointerEvents = "auto";
-          element.style.cursor = "pointer";
-          if (buildingImage) {
-            appendBuildingMarkerImage(element, buildingImage, cesiumPx);
-          } else if (territoryEnabled) {
-            appendTerritorySoldierAnimation(element);
-          } else {
-            const spin = document.createElement("div");
-            spin.className = "three-poi-marker-spin";
-            if (unvisitedDataUrl) {
-              const image = document.createElement("img");
-              image.src = unvisitedDataUrl;
-              image.alt = "";
-              image.className = "three-poi-marker";
-              spin.appendChild(image);
-            } else {
-              const fallback = document.createElement("div");
-              fallback.className = "three-poi-marker-fallback";
-              fallback.setAttribute("aria-hidden", "true");
-              spin.appendChild(fallback);
-            }
-            element.appendChild(spin);
-          }
-          if (point.label) {
-            const label = document.createElement("div");
-            label.className = "map-poi-label";
-            label.textContent = point.label;
-            label.style.background = "rgba(2,6,23,0.72)";
-            label.style.color = "#ffffff";
-            label.style.fontSize = "11px";
-            label.style.fontWeight = "700";
-            label.style.borderRadius = "4px";
-            label.style.padding = "4px 8px";
-            label.style.whiteSpace = "nowrap";
-            label.style.pointerEvents = "none";
-            label.style.position = "absolute";
-            label.style.top = "100%";
-            label.style.marginTop = "2px";
-            label.style.left = "50%";
-            label.style.transform = "translateX(-50%)";
-            element.appendChild(label);
-          }
-          element.addEventListener("click", () => openSinglePoiPanel(point));
-          if (isNeutralEventKey(point.eventKey)) {
-            try {
-              const rangeEntity = currentViewer.entities.add({
-                position: Cesium.Cartesian3.fromDegrees(point.lon, point.lat),
-                ellipse: {
-                  semiMinorAxis: NEUTRAL_RANGE_RADIUS_M,
-                  semiMajorAxis: NEUTRAL_RANGE_RADIUS_M,
-                  material: Cesium.Color.fromCssColorString("#fbbf24").withAlpha(0.12),
-                  outline: true,
-                  outlineColor: Cesium.Color.fromCssColorString("#fbbf24").withAlpha(0.9),
-                  outlineWidth: 2,
-                  heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-                },
-              });
-              cesiumPoiEntitiesRef.current.push(rangeEntity);
-            } catch {}
-          }
-          overlay.appendChild(element);
-          cesiumHtmlMarkersRef.current.push({ element, lon: lng, lat, anchor: "bottom" });
-        }
-      }
-      updateCesiumHtmlPositions(Cesium);
-    };
-
-    void (async () => {
-      let Cesium: typeof import("cesium");
-      try {
-        Cesium = await loadCesium();
-      } catch {
-        return;
-      }
-      if (isCancelled) {
-        return;
-      }
-      const currentViewer = cesiumViewerRef.current;
-      if (!currentViewer || currentViewer.isDestroyed()) {
-        return;
-      }
-      renderCesiumPois(Cesium);
-      removeMoveEnd = currentViewer.camera.moveEnd.addEventListener(() => {
-        renderCesiumPois(Cesium);
-      });
-      const updatePositions = () => updateCesiumHtmlPositions(Cesium);
-      currentViewer.scene.postRender.addEventListener(updatePositions);
-      removePostRender = () => {
-        try {
-          currentViewer.scene.postRender.removeEventListener(updatePositions);
-        } catch {}
-      };
-    })();
-
-    return () => {
-      isCancelled = true;
-      if (removeMoveEnd) {
-        removeMoveEnd();
-        removeMoveEnd = null;
-      }
-      if (removePostRender) {
-        removePostRender();
-        removePostRender = null;
-      }
-      clearCesiumHtmlMarkers();
-      clearCesiumPoiEntities();
-    };
-  }, [mapStyle, isCesiumReady, markerPoiPoints, showMarkerPanel, createThreePoiMarkerDataUrl, createCesiumClusterDataUrl, castleKindMap, castleDamagedKeys, territoryEnabled, placeCastleAt, openCastle]);
-
-  useEffect(() => {
-    if (mapStyle !== "cesium" || !isCesiumReady) {
-      return;
-    }
-    const viewer = cesiumViewerRef.current;
-    if (!viewer || viewer.isDestroyed()) {
-      return;
-    }
-    if (lordGarrisonCastle) {
-      if (cesiumPlayerEntityRef.current) viewer.entities.remove(cesiumPlayerEntityRef.current);
-      cesiumPlayerEntityRef.current = null;
-      viewer.scene.requestRender();
-      return;
-    }
-    const center = playerLocation;
-    if (!center) {
-      return;
-    }
-
-    if (typeof window === "undefined") {
-      return;
-    }
-    let isCancelled = false;
-
-    void (async () => {
-      let Cesium: typeof import("cesium");
-      try {
-        Cesium = await loadCesium();
-      } catch {
-        return;
-      }
-      if (isCancelled) {
-        return;
-      }
-      const currentViewer = cesiumViewerRef.current;
-      if (!currentViewer || currentViewer.isDestroyed()) {
-        return;
-      }
-
-      {
-        const previousLon = cesiumPlayerLastLonRef.current;
-        if (previousLon !== null) {
-          const deltaLon = center.lon - previousLon;
-          if (Math.abs(deltaLon) > SPRITE_DIRECTION_LON_THRESHOLD) {
-            cesiumPlayerFacingLeftRef.current = deltaLon < 0;
-          }
-        }
-        cesiumPlayerLastLonRef.current = center.lon;
-      }
-
-      const image = await getCesiumPlayerImageAsync(cesiumPlayerFacingLeftRef.current);
-      if (isCancelled) {
-        return;
-      }
-      if (!image) {
-        return;
-      }
-      const position = Cesium.Cartesian3.fromDegrees(center.lon, center.lat);
-      if (cesiumPlayerEntityRef.current && !currentViewer.entities.contains(cesiumPlayerEntityRef.current)) {
-        cesiumPlayerEntityRef.current = null;
-      }
-      const target = cesiumPlayerEntityRef.current;
-      const billboardSize = 66;
-      const labelOffsetY = -72;
-      if (target) {
-        if (!playerMoveTarget) target.position = new Cesium.ConstantPositionProperty(position);
-        if (target.billboard) {
-          target.billboard.image = new Cesium.ConstantProperty(image);
-          target.billboard.width = new Cesium.ConstantProperty(billboardSize);
-          target.billboard.height = new Cesium.ConstantProperty(billboardSize);
-        }
-        if (target.label) {
-          target.label.text = new Cesium.ConstantProperty(playerMapLabel);
-          target.label.pixelOffset = new Cesium.ConstantProperty(new Cesium.Cartesian2(0, labelOffsetY));
-        }
-      } else {
-        const entity = currentViewer.entities.add({
-          position,
-          billboard: {
-            image,
-            width: billboardSize,
-            height: billboardSize,
-            verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-          },
-          label: {
-            text: playerMapLabel,
-            font: "11px sans-serif",
-            style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-            outlineWidth: 2,
-            outlineColor: Cesium.Color.fromBytes(8, 47, 73, 230),
-            fillColor: Cesium.Color.fromBytes(224, 242, 254, 255),
-            pixelOffset: new Cesium.Cartesian2(0, labelOffsetY),
-            show: true,
-          },
-        });
-        cesiumPlayerEntityRef.current = entity;
-      }
-
-      try {
-        if (target && playerMoveTarget) return;
-        const currentHeight = currentViewer.camera.positionCartographic.height;
-        const height = Number.isFinite(currentHeight) && currentHeight > 100 && currentHeight < 100000000 ? currentHeight : 1500;
-        const heading = currentViewer.camera.heading;
-        const pitch = currentViewer.camera.pitch;
-        const roll = currentViewer.camera.roll;
-        currentViewer.camera.setView({
-          destination: Cesium.Cartesian3.fromDegrees(center.lon, center.lat, height),
-          orientation: {
-            heading,
-            pitch,
-            roll,
-          },
-        });
-      } catch {
-        // Keep the current camera when the follow-view update fails.
-      }
-    })();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [mapStyle, isCesiumReady, location, playerLocation, selectedCharacter, playerMapLabel, lordGarrisonCastle, getCesiumPlayerImageAsync]);
+  }, [selectedCharacter, createPlayerMarkerElement, isMapReady, location, mapRotationDeg, isHeadingUpMode, playerMapLabel, lordGarrisonCastle, renderablePoiPoints, showMarkerPanel, territoryEnabled, playerLocation, playerMoveTarget]);
 
   // 지도 위치만 매 프레임 보간한다. UI·서버 위치 갱신 주기는 독립적이다.
   useEffect(() => {
     if (!playerMoveTarget) return;
     let frame = 0;
     let stopped = false;
-    let cesium: typeof import("cesium") | undefined;
-    if (mapStyle === "cesium") void loadCesium().then(lib => { cesium = lib; }).catch(() => {});
     const draw = (): void => {
       if (stopped) return;
       const p = positionAtMoveTarget(playerMoveTarget, Date.now());
       const map = mapInstanceRef.current;
-      if (mapStyle === "satellite" && map && markerRef.current) moveLeafletSprite(map, markerRef.current, p.lat, p.lon);
-      if (mapStyle === "globe") globePlayerMarkerRef.current?.setLngLat([p.lon, p.lat]);
-      const property = cesiumPlayerEntityRef.current?.position;
-      if (mapStyle === "cesium" && cesium && property instanceof cesium.ConstantPositionProperty) {
-        property.setValue(cesium.Cartesian3.fromDegrees(p.lon, p.lat));
-      }
+      if (map && markerRef.current) moveLeafletSprite(map, markerRef.current, p.lat, p.lon);
       if (!p.arrived) frame = requestAnimationFrame(draw);
     };
     frame = requestAnimationFrame(draw);
     return () => { stopped = true; cancelAnimationFrame(frame); };
-  }, [playerMoveTarget, mapStyle, isMapReady, isGlobeReady, isCesiumReady]);
-
-  useEffect(() => {
-    return () => {
-      const previousViewer = cesiumViewerRef.current;
-      cesiumViewerRef.current = null;
-      if (previousViewer && !previousViewer.isDestroyed()) {
-        previousViewer.destroy();
-      }
-    };
-  }, []);
+  }, [playerMoveTarget, isMapReady]);
 
   const nearbyNeutralCastleKeysRef = useRef(new Set<string>());
 
   useEffect(() => {
-    const isStyleReady =
-      (mapStyle === "satellite" && isMapReady) ||
-      (mapStyle === "globe" && isGlobeReady) ||
-      (mapStyle === "cesium" && isCesiumReady);
-    if (!playerLocation || !isStyleReady) {
+    if (!playerLocation || !isMapReady) {
       return;
     }
 
@@ -5267,7 +3630,7 @@ interface UnitMoveAnimation {
     } else if (markerPanel?.isProximity && !nearby.has(markerPanel.eventKey ?? "")) {
       setDialog((current) => current?.kind === "marker" && current.panel === markerPanel ? null : current);
     }
-  }, [isMapReady, isGlobeReady, isCesiumReady, mapStyle, renderablePoiPoints, playerLocation, markerPanel, showMarkerPanel, territoryEnabled, territoryStart]);
+  }, [isMapReady, renderablePoiPoints, playerLocation, markerPanel, showMarkerPanel, territoryEnabled, territoryStart]);
 
   // ---- 영토전 도보 가능 영역: 현재 동 + 인접 동 + 선택 동 로드 ----
   useEffect(() => {
@@ -5372,7 +3735,7 @@ interface UnitMoveAnimation {
     setWalkableLoadingOnce(false);
     setSurfaceTiles(previous => previous.length === tiles.length &&
       previous.every((grid, i) => grid.key === tiles[i].key) ? previous : tiles);
-    if (pending.length === 0 && mapStyle === "satellite" && prefetchedWalkableIds.current !== ids) {
+    if (pending.length === 0 && prefetchedWalkableIds.current !== ids) {
       prefetchedWalkableIds.current = ids;
       const ring = new Set(ids);
       for (const id of ids) {
@@ -5381,7 +3744,7 @@ interface UnitMoveAnimation {
       prefetchWalkableRasters([...ring]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showWalkable, mapStyle, walkableTick, playerWalkableDongKey, selectedAdminCode, adminGeoJson, moveTargetCenter]);
+  }, [showWalkable, walkableTick, playerWalkableDongKey, selectedAdminCode, adminGeoJson, moveTargetCenter]);
 
   useEffect(() => {
     if (!surfaceTiles.length) {
@@ -5398,7 +3761,7 @@ interface UnitMoveAnimation {
   useEffect(() => {
     const L = leafletRef.current;
     const map = mapInstanceRef.current;
-    if (!showWalkable || !walkableSurface || mapStyle !== "satellite" || !isMapReady || !L || !map) return;
+    if (!showWalkable || !walkableSurface || !isMapReady || !L || !map) return;
     const renderer = createRoadRenderer(L, map);
     const roads = L.geoJSON(walkableSurface, {
       interactive: false,
@@ -5412,80 +3775,12 @@ interface UnitMoveAnimation {
       roads.remove();
       renderer.remove();
     };
-  }, [showWalkable, walkableSurface, mapStyle, isMapReady]);
-
-  useEffect(() => {
-    const map = globeMapRef.current;
-    if (!showWalkable || !walkableSurface || mapStyle !== "globe" || !isGlobeReady || !map) return;
-    const source = WALKABLE_GLOBE_SOURCE_ID;
-    map.addSource(source, { type: "geojson", data: walkableSurface, tolerance: 0, maxzoom: 20 });
-    map.addLayer({
-      id: source + "-fill", type: "fill", source,
-      paint: { "fill-color": WALKABLE_FILL_COLOR, "fill-opacity": WALKABLE_GRID_OPACITY, "fill-antialias": false },
-    });
-    map.addLayer({
-      id: source + "-border", type: "line", source,
-      layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": WALKABLE_BORDER_COLOR, "line-width": WALKABLE_BORDER_WIDTH_PX, "line-opacity": WALKABLE_BORDER_OPACITY },
-    });
-    return () => {
-      if (globeMapRef.current !== map) return;
-      map.removeLayer(source + "-border");
-      map.removeLayer(source + "-fill");
-      map.removeSource(source);
-    };
-  }, [showWalkable, walkableSurface, mapStyle, isGlobeReady]);
-
-  useEffect(() => {
-    const viewer = cesiumViewerRef.current;
-    if (!showWalkable || !walkableSurface || mapStyle !== "cesium" || !isCesiumReady || !viewer || viewer.isDestroyed()) return;
-    let cancelled = false;
-    let roads: CesiumTypes.PrimitiveCollection | undefined;
-    void loadCesium().then(Cesium => {
-      if (cancelled || viewer.isDestroyed() || walkableSurface.features.length === 0) return;
-      const fills: CesiumTypes.GeometryInstance[] = [];
-      const outlines: CesiumTypes.GeometryInstance[] = [];
-      const fillColor = Cesium.Color.fromCssColorString(WALKABLE_FILL_COLOR).withAlpha(WALKABLE_GRID_OPACITY);
-      const lineColor = Cesium.Color.fromCssColorString(WALKABLE_BORDER_COLOR).withAlpha(WALKABLE_BORDER_OPACITY);
-      const arc = { arcType: Cesium.ArcType.RHUMB, granularity: Cesium.Math.toRadians(0.01) };
-      for (const { geometry } of walkableSurface.features) {
-        const rings = geometry.coordinates.map(ring =>
-          ring.slice(0, -1).map(([lon, lat]) => Cesium.Cartesian3.fromDegrees(lon, lat, 1)));
-        const holes = rings.slice(1).map(ring => new Cesium.PolygonHierarchy(ring));
-        fills.push(new Cesium.GeometryInstance({
-          geometry: new Cesium.PolygonGeometry({
-            polygonHierarchy: new Cesium.PolygonHierarchy(rings[0], holes),
-            vertexFormat: Cesium.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT, height: 1, ...arc,
-          }),
-          attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(fillColor) },
-        }));
-        for (const ring of rings) {
-          outlines.push(new Cesium.GeometryInstance({
-            geometry: new Cesium.PolylineGeometry({
-              positions: [...ring, ring[0]], width: WALKABLE_BORDER_WIDTH_PX,
-              vertexFormat: Cesium.PolylineColorAppearance.VERTEX_FORMAT, ...arc,
-            }),
-            attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(lineColor) },
-          }));
-        }
-      }
-      roads = new Cesium.PrimitiveCollection();
-      roads.add(new Cesium.Primitive({ geometryInstances: fills, allowPicking: false,
-        appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: true }) }));
-      roads.add(new Cesium.Primitive({ geometryInstances: outlines, allowPicking: false,
-        appearance: new Cesium.PolylineColorAppearance({ translucent: true }) }));
-      viewer.scene.primitives.add(roads);
-    }).catch(() => wlog("overlay", "3D 도로 표시 실패"));
-    return () => {
-      cancelled = true;
-      if (roads && !viewer.isDestroyed()) viewer.scene.primitives.remove(roads);
-    };
-  }, [showWalkable, walkableSurface, mapStyle, isCesiumReady]);
+  }, [showWalkable, walkableSurface, isMapReady]);
 
   // Warm the immediately adjacent imagery only after the viewport settles.
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (mapStyle !== "satellite" || !isMapReady || !map) return;
+    if (!isMapReady || !map) return;
     const warmed = new Set<string>();
     let timer = 0;
     let idle = 0;
@@ -5551,7 +3846,7 @@ interface UnitMoveAnimation {
       map.off("movestart zoomstart", cancel);
       map.off("moveend", schedule);
     };
-  }, [mapStyle, isMapReady]);
+  }, [isMapReady]);
 
   useEffect(() => {
     if (!isMapReady || !mapInstanceRef.current) {
@@ -5583,102 +3878,6 @@ interface UnitMoveAnimation {
       map.off("moveend", syncAdminViewport);
     };
   }, [isMapReady, updateAdminViewport]);
-
-  useEffect(() => {
-    if (mapStyle !== "globe" || !isGlobeReady || !globeMapRef.current) {
-      return;
-    }
-    const map = globeMapRef.current as unknown as {
-      getZoom?: () => number;
-      on?: (event: string, handler: () => void) => void;
-      off?: (event: string, handler: () => void) => void;
-    };
-    const syncGlobeZoom = () => {
-      try {
-        const raw = map.getZoom?.();
-        if (typeof raw === "number" && Number.isFinite(raw)) {
-          const clamped = Math.min(GLOBE_ZOOM_RANGE.max, Math.max(GLOBE_ZOOM_RANGE.min, Math.round(raw)));
-          setZoomLevel((prev) => (prev === clamped ? prev : clamped));
-        }
-      } catch {}
-    };
-    const syncGlobeViewport = () => {
-      try {
-        const globeMap = globeMapRef.current;
-        const c = globeMap?.getCenter?.();
-        if (c && Number.isFinite(c.lat) && Number.isFinite(c.lng)) {
-          updateAdminViewport(c.lat, c.lng);
-        }
-      } catch {}
-    };
-    syncGlobeZoom();
-    syncGlobeViewport();
-    try {
-      map.on?.("zoomend", syncGlobeZoom);
-      map.on?.("zoom", syncGlobeZoom);
-      map.on?.("moveend", syncGlobeViewport);
-    } catch {}
-    return () => {
-      try {
-        map.off?.("zoomend", syncGlobeZoom);
-        map.off?.("zoom", syncGlobeZoom);
-        map.off?.("moveend", syncGlobeViewport);
-      } catch {}
-    };
-  }, [mapStyle, isGlobeReady, updateAdminViewport]);
-
-  useEffect(() => {
-    if (mapStyle !== "cesium" || !isCesiumReady || !cesiumViewerRef.current) {
-      return;
-    }
-    const viewer = cesiumViewerRef.current;
-    if (!viewer || viewer.isDestroyed()) {
-      return;
-    }
-    const syncCesiumZoom = () => {
-      try {
-        const height = viewer.camera.positionCartographic.height;
-        if (!Number.isFinite(height) || height <= 0) {
-          return;
-        }
-        const rawZoom = 19 - Math.log2(Math.max(1, height) / 1000);
-        const clamped = Math.min(CESIUM_ZOOM_RANGE.max, Math.max(CESIUM_ZOOM_RANGE.min, Math.round(rawZoom)));
-        setZoomLevel((prev) => (prev === clamped ? prev : clamped));
-      } catch {}
-      try {
-        const CesiumLib = (window as unknown as { Cesium?: typeof import("cesium") }).Cesium;
-        const canvas = viewer.scene.canvas as HTMLCanvasElement;
-        if (CesiumLib && canvas) {
-          const centerPixel = new CesiumLib.Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2);
-          const cartesian = viewer.camera.pickEllipsoid(centerPixel, viewer.scene.globe.ellipsoid);
-          if (cartesian) {
-            const carto = viewer.scene.globe.ellipsoid.cartesianToCartographic(cartesian);
-            const lat = CesiumLib.Math.toDegrees(carto.latitude);
-            const lon = CesiumLib.Math.toDegrees(carto.longitude);
-            updateAdminViewport(lat, lon);
-            return;
-          }
-        }
-        const fallback = viewer.camera.positionCartographic;
-        updateAdminViewport(
-          (window as unknown as { Cesium?: typeof import("cesium") }).Cesium?.Math.toDegrees(fallback.latitude) ?? 0,
-          (window as unknown as { Cesium?: typeof import("cesium") }).Cesium?.Math.toDegrees(fallback.longitude) ?? 0,
-        );
-      } catch {}
-    };
-    syncCesiumZoom();
-    let remove: (() => void) | null = null;
-    try {
-      remove = viewer.camera.moveEnd.addEventListener(syncCesiumZoom);
-    } catch {}
-    return () => {
-      if (remove) {
-        try {
-          remove();
-        } catch {}
-      }
-    };
-  }, [mapStyle, isCesiumReady, updateAdminViewport]);
 
   useEffect(() => {
     if (!isMapReady || !mapInstanceRef.current || clusterUnits.length === 0) {
@@ -5918,41 +4117,6 @@ interface UnitMoveAnimation {
 
     map.setBearing(isHeadingUpMode ? mapRotationDeg : 0);
   }, [isHeadingUpMode, isMapReady, mapRotationDeg]);
-
-  useEffect(() => {
-    const bearing = isHeadingUpMode ? -mapRotationDeg : 0;
-    const globeMap = globeMapRef.current as unknown as {
-      setBearing?: (bearing: number) => void;
-      easeTo?: (options: { bearing?: number }) => void;
-    } | null;
-    if (globeMap) {
-      try {
-        if (typeof globeMap.setBearing === "function") {
-          globeMap.setBearing(bearing);
-        } else if (typeof globeMap.easeTo === "function") {
-          globeMap.easeTo({ bearing });
-        }
-      } catch {}
-    }
-    const viewer = cesiumViewerRef.current;
-    if (viewer && !viewer.isDestroyed()) {
-      try {
-        const Cesium = (window as unknown as { Cesium?: typeof import("cesium") })?.Cesium;
-        if (Cesium) {
-          const targetHeading = Cesium.Math.toRadians(bearing);
-          const carto = viewer.camera.positionCartographic;
-          viewer.camera.setView({
-            destination: Cesium.Cartesian3.fromRadians(carto.longitude, carto.latitude, carto.height),
-            orientation: {
-              heading: targetHeading,
-              pitch: viewer.camera.pitch,
-              roll: viewer.camera.roll,
-            },
-          });
-        }
-      } catch {}
-    }
-  }, [isHeadingUpMode, mapRotationDeg, isGlobeReady, isCesiumReady]);
 
   // 영토전 GPS-free + 시작 위치 확정 시에는 위치 오버레이를 띄우지 않는다.
   const showOverlay =
@@ -6320,59 +4484,6 @@ interface UnitMoveAnimation {
         return true;
       }
       try {
-        if (mapStyle === "globe" && globeMapRef.current) {
-          const bounds = (
-            globeMapRef.current as unknown as {
-              getBounds?: () => { contains?: (p: [number, number]) => unknown } | null;
-            }
-          ).getBounds?.();
-          const contains = bounds?.contains?.([lon, lat]);
-          return typeof contains === "boolean" ? contains : true;
-        }
-        if (mapStyle === "cesium" && cesiumViewerRef.current) {
-          const viewer = cesiumViewerRef.current as unknown as {
-            isDestroyed?: () => boolean;
-            scene?: { globe?: { ellipsoid?: unknown } };
-            camera?: {
-              computeViewRectangle?: (ellipsoid?: unknown) => {
-                west?: unknown;
-                south?: unknown;
-                east?: unknown;
-                north?: unknown;
-              } | null;
-            };
-          };
-          const CesiumLib = (
-            window as unknown as {
-              Cesium?: {
-                Math?: { toDegrees?: (rad: number) => number };
-                Rectangle?: { contains?: (...args: never[]) => unknown };
-                Cartographic?: { fromDegrees?: (lon: number, lat: number) => unknown };
-              };
-            }
-          ).Cesium;
-          if (!viewer || viewer.isDestroyed?.()) {
-            return true;
-          }
-          const rect = viewer.camera?.computeViewRectangle?.(viewer.scene?.globe?.ellipsoid);
-          const toDeg = CesiumLib?.Math?.toDegrees;
-          if (
-            rect &&
-            typeof rect.west === "number" &&
-            typeof rect.east === "number" &&
-            typeof rect.south === "number" &&
-            typeof rect.north === "number" &&
-            typeof toDeg === "function"
-          ) {
-            const west = toDeg(rect.west);
-            const east = toDeg(rect.east);
-            const south = toDeg(rect.south);
-            const north = toDeg(rect.north);
-            const inLon = west <= east ? lon >= west && lon <= east : lon >= west || lon <= east;
-            return inLon && lat >= south && lat <= north;
-          }
-          return true;
-        }
         const map = mapInstanceRef.current as unknown as {
           getBounds?: () => { contains?: (p: [number, number]) => unknown } | null;
         } | null;
@@ -6383,50 +4494,12 @@ interface UnitMoveAnimation {
         return true;
       }
     },
-    [mapStyle],
+    [],
   );
 
   const panTerritoryTo = useCallback(
     (lat: number, lon: number): void => {
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-        return;
-      }
-      if (mapStyle === "cesium" && cesiumViewerRef.current) {
-        try {
-          const viewer = cesiumViewerRef.current as unknown as {
-            isDestroyed?: () => boolean;
-            camera?: {
-              positionCartographic?: { height?: unknown };
-              setView?: (options: { destination?: unknown }) => void;
-            };
-          };
-          const CesiumLib = (
-            window as unknown as {
-              Cesium?: { Cartesian3?: { fromDegrees?: (lon: number, lat: number, h: number) => unknown } };
-            }
-          ).Cesium;
-          if (viewer && !viewer.isDestroyed?.() && CesiumLib?.Cartesian3?.fromDegrees) {
-            const rawHeight = viewer.camera?.positionCartographic?.height;
-            const height = typeof rawHeight === "number" && Number.isFinite(rawHeight) ? rawHeight : 5000;
-            viewer.camera?.setView?.({
-              destination: CesiumLib.Cartesian3.fromDegrees(lon, lat, height),
-            });
-            return;
-          }
-        } catch {
-          // ignore
-        }
-      }
-      if (mapStyle === "globe" && globeMapRef.current) {
-        try {
-          globeMapRef.current.easeTo({ center: [lon, lat] });
-        } catch {
-          try {
-            globeMapRef.current.setCenter([lon, lat]);
-          } catch {
-            // ignore
-          }
-        }
         return;
       }
       const map = mapInstanceRef.current;
@@ -6442,7 +4515,7 @@ interface UnitMoveAnimation {
         }
       }
     },
-    [mapStyle],
+    [],
   );
 
   const castlePoints = useMemo(
@@ -7093,15 +5166,8 @@ const isMapPerfEnabled = (): boolean => {
     ? positionAtMoveTarget(playerMoveTarget, Date.now())
     : getPlayerLocation(), [playerMoveTarget, getPlayerLocation]);
   const projectMarch = useCallback(({ lat, lon }: LordReinforcement["origin"]) => {
-    if (mapStyle === "globe") return globeMapRef.current?.project([lon, lat]) ?? null;
-    if (mapStyle === "cesium") {
-      const viewer = cesiumViewerRef.current;
-      const lib = (window as Window & { Cesium?: typeof import("cesium") }).Cesium;
-      if (!lib || !viewer || viewer.isDestroyed()) return null;
-      return viewer.scene.cartesianToCanvasCoordinates(lib.Cartesian3.fromDegrees(lon, lat)) ?? null;
-    }
     return mapInstanceRef.current?.latLngToContainerPoint([lat, lon]) ?? null;
-  }, [mapStyle]);
+  }, []);
   const startReinforcement = (receipt: LordReinforcement): void => {
     const march = { ...receipt, id: ++marchSequence.current };
     setMarches(active => [...active, march]);
@@ -7112,21 +5178,8 @@ const isMapPerfEnabled = (): boolean => {
       panTerritoryTo(lord.lat, lord.lon);
       return;
     }
-    if (mapStyle === "satellite") {
-      const map = mapInstanceRef.current;
-      map?.fitBounds([[home.lat, home.lon], [lord.lat, lord.lon]], { padding: [55, 65], maxZoom: map.getZoom() });
-    } else if (mapStyle === "globe") {
-      const globe = globeMapRef.current;
-      globe?.fitBounds([[Math.min(home.lon, lord.lon), Math.min(home.lat, lord.lat)],
-        [Math.max(home.lon, lord.lon), Math.max(home.lat, lord.lat)]], { padding: 60, maxZoom: globe.getZoom(), duration: 400 });
-    } else {
-      const viewer = cesiumViewerRef.current;
-      const lib = (window as Window & { Cesium?: typeof import("cesium") }).Cesium;
-      if (viewer && !viewer.isDestroyed() && lib) {
-        viewer.camera.flyTo({ destination: lib.Rectangle.fromDegrees(Math.min(home.lon, lord.lon) - 0.0005,
-          Math.min(home.lat, lord.lat) - 0.0005, Math.max(home.lon, lord.lon) + 0.0005, Math.max(home.lat, lord.lat) + 0.0005), duration: 0.4 });
-      }
-    }
+    const map = mapInstanceRef.current;
+    map?.fitBounds([[home.lat, home.lon], [lord.lat, lord.lon]], { padding: [55, 65], maxZoom: map.getZoom() });
   };
   const finishReinforcement = useCallback((id: number): void => {
     setMarches(active => active.filter(march => march.id !== id));
@@ -7163,14 +5216,9 @@ const isMapPerfEnabled = (): boolean => {
   ]);
   useEffect(() => {
     if (!showResourceNodes) return;
-    const map = mapStyle === "satellite" && isMapReady ? mapInstanceRef.current : null;
-    const globe = mapStyle === "globe" && isGlobeReady ? globeMapRef.current : null;
-    const viewer = mapStyle === "cesium" && isCesiumReady ? cesiumViewerRef.current : null;
+    const map = isMapReady ? mapInstanceRef.current : null;
     const L = leafletRef.current;
-    const GlobeMarker = globeMarkerCtorRef.current;
-    const overlay = cesiumHtmlOverlayRef.current;
-    if (!(map && L) && !(globe && GlobeMarker) && !(viewer && overlay)) return;
-    const cesiumMarkers = cesiumFieldMarkersRef.current;
+    if (!map || !L) return;
     const markers = new Map<string, { signature: string; remove: () => void }>();
     let revision = 0;
     const clear = (): void => {
@@ -7208,14 +5256,11 @@ const isMapPerfEnabled = (): boolean => {
     const render = async (): Promise<void> => {
       if (!mapPollingActive()) return;
       const version = ++revision;
-      const bounds = map && isLeafletMapLoaded(map) ? map.getBounds() : globe?.getBounds();
-      const rect = viewer && !viewer.isDestroyed() ? viewer.camera.computeViewRectangle(viewer.scene.globe.ellipsoid) : null;
+      if (!isLeafletMapLoaded(map)) { clear(); return; }
+      const bounds = map.getBounds();
       let nodes: ResourceNode[];
       try {
-        const deg = 180 / Math.PI;
-        const area = bounds ? { south: bounds.getSouth(), west: bounds.getWest(), north: bounds.getNorth(), east: bounds.getEast() } :
-          rect ? { south: rect.south * deg, west: rect.west * deg, north: rect.north * deg, east: rect.east * deg } : null;
-        if (!area) { clear(); return; }
+        const area = { south: bounds.getSouth(), west: bounds.getWest(), north: bounds.getNorth(), east: bounds.getEast() };
         const params = new URLSearchParams(Object.entries(area).map(([key, value]) => [key, String(value)]));
         const [roadsides, mines] = await Promise.all([
           nodesInBounds(area.south, area.west, area.north, area.east, serverNow(), 300),
@@ -7252,7 +5297,7 @@ const isMapPerfEnabled = (): boolean => {
         if (previous?.signature === signature) continue;
         previous?.remove();
         const shell = document.createElement("div");
-        shell.className = "resource-site" + (map ? " map-rotation-upright" : "");
+        shell.className = "resource-site map-rotation-upright";
         const button = document.createElement("button");
         button.type = "button";
         button.className = `res-node res-node--${node.kind}${remain <= 0 ? " res-node--empty" : ""}${busy ? " res-node--busy" : ""}`;
@@ -7271,22 +5316,9 @@ const isMapPerfEnabled = (): boolean => {
           showMarkerPanel(resourcePanel(node, label, remain, busy));
         };
         shell.append(button);
-        if (map && L) {
-          const icon = L.divIcon({ className: "map-resource-node", html: shell, iconSize: [76, 56], iconAnchor: [38, 56] });
-          const marker = L.marker([node.lat, node.lon], { icon, keyboard: false }).addTo(map);
-          markers.set(node.id, { signature, remove: () => marker.remove() });
-        } else if (globe && GlobeMarker) {
-          const marker = new GlobeMarker({ element: shell, anchor: "bottom" }).setLngLat([node.lon, node.lat]).addTo(globe);
-          markers.set(node.id, { signature, remove: () => marker.remove() });
-        } else if (overlay) {
-          shell.style.position = "absolute";
-          shell.style.transform = "translate(-50%, -100%)";
-          shell.style.display = "none";
-          const entry = { element: shell, lon: node.lon, lat: node.lat };
-          overlay.append(shell);
-          cesiumMarkers.add(entry);
-          markers.set(node.id, { signature, remove: () => { cesiumMarkers.delete(entry); shell.remove(); } });
-        }
+        const icon = L.divIcon({ className: "map-resource-node", html: shell, iconSize: [76, 56], iconAnchor: [38, 56] });
+        const marker = L.marker([node.lat, node.lon], { icon, keyboard: false }).addTo(map);
+        markers.set(node.id, { signature, remove: () => marker.remove() });
       }
       setDialog(current => {
         const id = current?.kind === "marker" && current.panel.bankMineId;
@@ -7298,30 +5330,23 @@ const isMapPerfEnabled = (): boolean => {
     };
     const update = (): void => { void render(); };
     const stopPolling = pollActiveMap(render, 15_000);
-    map?.on("moveend", update);
-    globe?.on("moveend", update);
-    const unsubscribe = viewer?.camera.moveEnd.addEventListener(update);
+    map.on("moveend", update);
     return () => {
       revision++;
       window.clearTimeout(deadlineTimer);
-      map?.off("moveend", update);
-      globe?.off("moveend", update);
-      unsubscribe?.();
+      map.off("moveend", update);
       stopPolling();
       clear();
     };
-  }, [showResourceNodes, mapStyle, isMapReady, isGlobeReady, isCesiumReady, resourceStockKey, showMarkerPanel]);
+  }, [showResourceNodes, isMapReady, resourceStockKey, showMarkerPanel]);
   // 일꾼 부대: 영주성 ↔ 자원지 점선 + 움직이는 일꾼 표시
   const [visibleWorkers, setVisibleWorkers] = useState<VisibleWorker[]>([]);
   const selectedWorker = dialog?.kind === "worker" ? dialog.selection : null;
   useEffect(() => {
     if (!territoryEnabled) return;
-    const map = mapStyle === "satellite" && isMapReady ? mapInstanceRef.current : null;
+    const map = isMapReady ? mapInstanceRef.current : null;
     const L = leafletRef.current;
-    const globe = mapStyle === "globe" && isGlobeReady ? globeMapRef.current : null;
-    const GlobeMarker = globeMarkerCtorRef.current;
-    const overlay = mapStyle === "cesium" && isCesiumReady ? cesiumHtmlOverlayRef.current : null;
-    if (!(map && L) && !(globe && GlobeMarker) && !overlay) return;
+    if (!map || !L) return;
     const gathers = [
       ...(cityForMap?.state.gathers ?? []).map((g) => ({ g, owner: null, selection: { slot: g.slot ?? 0 } })),
       ...visibleWorkers.map((g) => ({ g, owner: g.ownerNickname || "상대", selection: { foreignId: g.id } })),
@@ -7330,7 +5355,6 @@ const isMapPerfEnabled = (): boolean => {
       return;
     }
     const color: Record<ResourceKind, string> = { gold: "#f1c40f", stone: "#cfd6dc", wood: "#8fbf6a", iron: "#9fb4cc" };
-    const cesiumMarkers = cesiumFieldMarkersRef.current;
     const workers = new Set(gathers.map(({ g, owner, selection }) => {
       const shell = document.createElement("div");
       shell.className = owner === null ? "map-gather-worker" : "map-gather-worker map-gather-worker--other";
@@ -7354,46 +5378,19 @@ const isMapPerfEnabled = (): boolean => {
       root.append(sprite, label);
       shell.append(root);
       const p = gatherPhase(g, serverNow());
-      if (map && L) {
-        shell.classList.add("map-rotation-upright");
-        const icon = L.divIcon({ className: "map-gather-worker", html: shell, iconSize: [80, 70], iconAnchor: [40, 50] });
-        const marker = L.marker([p.lat, p.lon], { icon, interactive: false, keyboard: false, zIndexOffset: 100 }).addTo(map);
-        const line = workerPath(g, true);
-        const route = owner === null
-          ? L.polyline(line, { color: color[g.kind], weight: 2.5, dashArray: "4 6", opacity: 0.85, interactive: false }).addTo(map)
-          : null;
-        return {
-          g, owner, root, label,
-          move: (lat: number, lon: number) => moveLeafletSprite(map, marker, lat, lon),
-          remove: () => {
-            marker.remove();
-            route?.remove();
-          },
-        };
-      }
-      if (globe && GlobeMarker) {
-        const marker = new GlobeMarker({ element: shell, anchor: "bottom", subpixelPositioning: true }).setLngLat([p.lon, p.lat]).addTo(globe);
-        return {
-          g, owner, root, label,
-          move: (lat: number, lon: number) => marker.setLngLat([lon, lat]),
-          remove: () => marker.remove(),
-        };
-      }
-      const entry = { element: shell, lon: p.lon, lat: p.lat };
-      shell.style.position = "absolute";
-      shell.style.transform = "translate(-50%, -100%)";
-      shell.style.display = "none";
-      overlay?.append(shell);
-      cesiumMarkers.add(entry);
+      shell.classList.add("map-rotation-upright");
+      const icon = L.divIcon({ className: "map-gather-worker", html: shell, iconSize: [80, 70], iconAnchor: [40, 50] });
+      const marker = L.marker([p.lat, p.lon], { icon, interactive: false, keyboard: false, zIndexOffset: 100 }).addTo(map);
+      const line = workerPath(g, true);
+      const route = owner === null
+        ? L.polyline(line, { color: color[g.kind], weight: 2.5, dashArray: "4 6", opacity: 0.85, interactive: false }).addTo(map)
+        : null;
       return {
         g, owner, root, label,
-        move: (lat: number, lon: number) => {
-          entry.lat = lat;
-          entry.lon = lon;
-        },
+        move: (lat: number, lon: number) => moveLeafletSprite(map, marker, lat, lon),
         remove: () => {
-          cesiumMarkers.delete(entry);
-          shell.remove();
+          marker.remove();
+          route?.remove();
         },
       };
     }));
@@ -7449,7 +5446,7 @@ const isMapPerfEnabled = (): boolean => {
       clearTimeout(timer);
       workers.forEach((worker) => worker.remove());
     };
-  }, [territoryEnabled, mapStyle, isMapReady, isGlobeReady, isCesiumReady, cityForMap, visibleWorkers, selectedWorker, openDialog]);
+  }, [territoryEnabled, isMapReady, cityForMap, visibleWorkers, selectedWorker, openDialog]);
   const sendWorkers = useCallback(async (panel: MarkerPanel, worker?: GatherWorker): Promise<void> => {
     const nodeId = panel.resourceNodeId;
     if (!nodeId) return;
@@ -7546,7 +5543,7 @@ const isMapPerfEnabled = (): boolean => {
   const [poiViewport, setPoiViewport] = useState<import("leaflet").LatLngBounds | null>(null);
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || !isMapReady || mapStyle !== "satellite") return;
+    if (!map || !isMapReady) return;
     let margin: import("leaflet").LatLngBounds | undefined;
     let previousZoom = -1;
     const sync = (): void => {
@@ -7561,7 +5558,7 @@ const isMapPerfEnabled = (): boolean => {
     sync();
     map.on("move zoomend rotate resize", sync);
     return () => { map.off("move zoomend rotate resize", sync); };
-  }, [isMapReady, mapStyle]);
+  }, [isMapReady]);
 
   useEffect(() => {
     // console.log("[CurrentLocationMap] marker effect start", {
@@ -7593,7 +5590,7 @@ const isMapPerfEnabled = (): boolean => {
     // 같은 입력으로 이펙트가 반복 실행돼도 마커 전체 재빌드는 1회로 제한한다.
     // (콜백 identity 변경 등으로 이펙트가 3연타되던 것을 스킵 — clearLayers+191개 재생성이 블로킹 주범)
     // 줌을 제외한 입력 서명. 이것이 바뀌면 전체 재빌드, 줌만 바뀌면 마커 단위로 비교한다.
-    const baseSig = `${territoryEnabled}|${markerPoiPoints.map((p) => `${p.id}:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(";")}|d:${[...castleDamagedKeys].sort().join(",")}|c:${[...castleKindMap.entries()].map(([k, v]) => `${k}=${v.kind}.${v.tier}`).join(",")}`;
+    const baseSig = `${territoryEnabled}|${markerPoiPoints.map((p) => `${p.id}:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(";")}|d:${[...castleDamagedKeys].sort().join(",")}|c:${[...castleKindMap.entries()].map(([k, v]) => `${k}=${v.kind}.${v.tier}.${v.side}`).join(",")}`;
     if (!poiViewport) return;
     const buildSig = `${zoomLevel}|${baseSig}|${poiViewport.toBBoxString()}`;
     if (
@@ -7976,16 +5973,22 @@ const isMapPerfEnabled = (): boolean => {
         }
 
         const label = point.label;
-        if (label) {
+        const castleSide = castleSideOf(point.eventKey);
+        if (label || castleSide) {
           // Keep the permanent name with the icon, including when Leaflet re-adds the layer.
           poiMarker.on("add", () => {
             const markerEl = poiMarker.getElement();
             if (!markerEl) return;
-            const caption = document.createElement("span");
-            caption.className = "map-poi-caption";
-            caption.textContent = label;
-            markerEl.setAttribute("aria-label", label);
-            markerEl.append(caption);
+            if (label) {
+              const caption = document.createElement("span");
+              caption.className = "map-poi-caption";
+              caption.textContent = label;
+              markerEl.setAttribute("aria-label", label);
+              markerEl.append(caption);
+            }
+            if (castleSide) {
+              markCastleSide(markerEl, castleSide, label ?? null, markerEl.querySelector<HTMLElement>(".map-rotation-upright") ?? markerEl);
+            }
           });
         }
         poiLayerGroup.addLayer(poiMarker);
@@ -8069,7 +6072,7 @@ const isMapPerfEnabled = (): boolean => {
 
   // 축성 위치 지정: 위성 지도 클릭으로 확정 단계 진입.
   useEffect(() => {
-    if (mapStyle !== "satellite" || !isMapReady || !mapInstanceRef.current) {
+    if (!isMapReady || !mapInstanceRef.current) {
       return;
     }
     const map = mapInstanceRef.current;
@@ -8085,12 +6088,12 @@ const isMapPerfEnabled = (): boolean => {
         map.off("click", handleMapClick);
       } catch {}
     };
-  }, [isMapReady, mapStyle, placeCastleAt]);
+  }, [isMapReady, placeCastleAt]);
 
   // 영주 캐릭터 탭 폴백: 마커 클릭이 먹지 않는 경우에도 지도 탭으로 선택되게 한다.
   // (마커 자체 클릭이 동작하면 같은 시트를 다시 여는 것이라 무해하다)
   useEffect(() => {
-    if (mapStyle !== "satellite" || !isMapReady || !mapInstanceRef.current) {
+    if (!isMapReady || !mapInstanceRef.current) {
       return;
     }
     const map = mapInstanceRef.current;
@@ -8135,7 +6138,7 @@ const isMapPerfEnabled = (): boolean => {
         map.off("click", handleLordTapFallback);
       } catch {}
     };
-  }, [isMapReady, mapStyle, castlePlacement, lordGarrisonCastle]);
+  }, [isMapReady, castlePlacement, lordGarrisonCastle]);
 
   // 확정 단계에서 고른 위치에 성 표시를 남긴다.
   useEffect(() => {
@@ -8145,7 +6148,7 @@ const isMapPerfEnabled = (): boolean => {
     const { lat, lon } = castlePlacement;
     const pinSrc = CASTLE_IMAGE_BY_KIND[castlePlacement.kind];
     const pinPx = buildingMarkerPx(castlePlacement.kind);
-    if (mapStyle === "satellite" && isMapReady && mapInstanceRef.current && leafletRef.current) {
+    if (isMapReady && mapInstanceRef.current && leafletRef.current) {
       const L = leafletRef.current;
       const pin = L.marker([lat, lon], {
         icon: L.divIcon({
@@ -8164,70 +6167,15 @@ const isMapPerfEnabled = (): boolean => {
         } catch {}
       };
     }
-    if (mapStyle === "globe" && isGlobeReady && globeMapRef.current) {
-      const Ctor = globeMarkerCtorRef.current;
-      if (!Ctor) {
-        return;
-      }
-      const element = document.createElement("div");
-      element.style.width = `${pinPx}px`;
-      element.style.height = `${pinPx}px`;
-      element.style.pointerEvents = "none";
-      const image = document.createElement("img");
-      image.src = pinSrc;
-      image.alt = "";
-      image.style.width = `${pinPx}px`;
-      image.style.height = `${pinPx}px`;
-      image.style.filter = "drop-shadow(0 2px 3px rgba(0,0,0,0.55))";
-      element.appendChild(image);
-      const pin = new Ctor({ element, anchor: "center" })
-        .setLngLat([lon, lat])
-        .addTo(globeMapRef.current);
-      return () => {
-        try {
-          pin.remove();
-        } catch {}
-      };
-    }
-    if (mapStyle === "cesium" && isCesiumReady && cesiumViewerRef.current) {
-      const viewer = cesiumViewerRef.current;
-      if (viewer.isDestroyed()) {
-        return;
-      }
-      const CesiumLib = (window as unknown as { Cesium?: typeof import("cesium") }).Cesium;
-      if (!CesiumLib) {
-        return;
-      }
-      const entity = viewer.entities.add({
-        position: CesiumLib.Cartesian3.fromDegrees(lon, lat),
-        billboard: {
-          image: pinSrc,
-          width: pinPx,
-          height: pinPx,
-          heightReference: CesiumLib.HeightReference.CLAMP_TO_GROUND,
-        },
-      });
-      cesiumPoiEntitiesRef.current.push(entity);
-      return () => {
-        try {
-          viewer.entities.remove(entity);
-        } catch {}
-        cesiumPoiEntitiesRef.current = cesiumPoiEntitiesRef.current.filter((e) => e !== entity);
-      };
-    }
     return;
-  }, [castlePlacement, mapStyle, isMapReady, isGlobeReady, isCesiumReady]);
+  }, [castlePlacement, isMapReady]);
 
-  useEffect(() => {
-    // console.log("[CurrentLocationMap] zoom level changed", { zoomLevel });
-  }, [zoomLevel]);
-
-  // ---- Admin boundary overlays (Leaflet satellite / MapLibre globe / Cesium 3D) ----
+  // ---- Admin boundary overlays ----
   // Single source of truth: adminGeoJson. Hover/selection restyle without reload.
   useEffect(() => {
     const L = leafletRef.current;
     const map = mapInstanceRef.current;
-    if (mapStyle !== "satellite" || !isMapReady || !map || !L) return;
+    if (!isMapReady || !map || !L) return;
     const readCode = (props: unknown): string | null => {
       if (typeof props !== "object" || props === null) {
         return null;
@@ -8353,7 +6301,7 @@ const isMapPerfEnabled = (): boolean => {
       layer.remove();
       renderer.remove();
     };
-  }, [adminLevel, isMapReady, mapStyle, territoryEnabled]);
+  }, [adminLevel, isMapReady, territoryEnabled]);
 
   useEffect(() => { syncAdminFeaturesRef.current?.(); }, [adminGeoJson]);
 
@@ -8380,345 +6328,6 @@ const isMapPerfEnabled = (): boolean => {
     if (changed.size) restyleAdminRef.current?.(changed);
     previousAdminStyle.current = { selectedAdminCode, hoveredAdminCode, ownedDongMap };
   }, [selectedAdminCode, hoveredAdminCode, ownedDongMap]);
-
-  useEffect(() => {
-    if (mapStyle !== "globe" || !isGlobeReady) {
-      const existing = globeMapRef.current;
-      if (existing) {
-        try {
-          if (existing.getLayer(ADMIN_GLOBE_FILL_LAYER_ID)) {
-            existing.removeLayer(ADMIN_GLOBE_FILL_LAYER_ID);
-          }
-        } catch {}
-        try {
-          if (existing.getLayer(ADMIN_GLOBE_LINE_LAYER_ID)) {
-            existing.removeLayer(ADMIN_GLOBE_LINE_LAYER_ID);
-          }
-        } catch {}
-        try {
-          if (existing.getSource(ADMIN_GLOBE_SOURCE_ID)) {
-            existing.removeSource(ADMIN_GLOBE_SOURCE_ID);
-          }
-        } catch {}
-      }
-      return;
-    }
-    const map = globeMapRef.current;
-    if (!map || !adminGeoJson) {
-      const existingMap = globeMapRef.current;
-      if (existingMap && !adminGeoJson) {
-        try {
-          if (existingMap.getLayer(ADMIN_GLOBE_FILL_LAYER_ID)) {
-            existingMap.removeLayer(ADMIN_GLOBE_FILL_LAYER_ID);
-          }
-        } catch {}
-        try {
-          if (existingMap.getLayer(ADMIN_GLOBE_LINE_LAYER_ID)) {
-            existingMap.removeLayer(ADMIN_GLOBE_LINE_LAYER_ID);
-          }
-        } catch {}
-        try {
-          if (existingMap.getSource(ADMIN_GLOBE_SOURCE_ID)) {
-            existingMap.removeSource(ADMIN_GLOBE_SOURCE_ID);
-          }
-        } catch {}
-      }
-      return;
-    }
-    const readAdminProps = (props: Record<string, unknown> | null | undefined): { code: string | null; name: string } => {
-      if (!props) {
-        return { code: null, name: "unknown" };
-      }
-      const rawCode = props["_normCode"] ?? props["code"];
-      const rawName = props["_displayName"] ?? props["_normName"];
-      return {
-        code: typeof rawCode === "string" ? rawCode : null,
-        name: typeof rawName === "string" && rawName !== "" ? rawName : "unknown",
-      };
-    };
-    if (map.getSource(ADMIN_GLOBE_SOURCE_ID)) {
-      try {
-        map.getSource(ADMIN_GLOBE_SOURCE_ID)?.setData(adminGeoJson as unknown as GlobePoiGeoJsonData as unknown as never);
-      } catch {}
-    } else {
-      try {
-        map.addSource(ADMIN_GLOBE_SOURCE_ID, {
-          type: "geojson",
-          data: adminGeoJson as unknown as GlobePoiGeoJsonData,
-        } as unknown as Parameters<typeof map.addSource>[1]);
-      } catch {
-        return;
-      }
-      try {
-        map.addLayer({
-          id: ADMIN_GLOBE_FILL_LAYER_ID,
-          type: "fill",
-          source: ADMIN_GLOBE_SOURCE_ID,
-          paint: { "fill-color": "transparent", "fill-opacity": 0 },
-        });
-        map.addLayer({
-          id: ADMIN_GLOBE_LINE_LAYER_ID,
-          type: "line",
-          source: ADMIN_GLOBE_SOURCE_ID,
-          paint: { "line-color": "#ffffff", "line-width": 1.2 },
-        });
-      } catch {}
-      map.on("click", ADMIN_GLOBE_FILL_LAYER_ID, (e: GlobeMapMouseEventLike) => {
-        if (placementRef.current) {
-          return;
-        }
-        const feat = e.features?.[0];
-        const { code, name } = readAdminProps(feat?.properties);
-        if (code !== null) {
-          setSelectedAdminCode(code);
-          setSelectedAdminName(name);
-        }
-        try {
-          (map.getCanvas() as unknown as HTMLElement)?.blur();
-          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-        } catch {}
-      });
-      (map as unknown as { on: (type: string, fn: (e: unknown) => void) => void }).on(
-        "click",
-        (e: unknown) => {
-          const lngLat = (e as { lngLat?: { lat?: unknown; lng?: unknown } } | null)?.lngLat;
-          const lat = typeof lngLat?.lat === "number" ? lngLat.lat : NaN;
-          const lon = typeof lngLat?.lng === "number" ? lngLat.lng : NaN;
-          placeCastleAt(lat, lon);
-        }
-      );
-      map.on("mousemove", ADMIN_GLOBE_FILL_LAYER_ID, (e: GlobeMapMouseEventLike) => {
-        const feat = e.features?.[0];
-        const { code } = readAdminProps(feat?.properties);
-        setHoveredAdminCode(code);
-        try {
-          map.getCanvas().style.cursor = code ? "pointer" : "";
-        } catch {}
-      });
-      map.on("mouseleave", ADMIN_GLOBE_FILL_LAYER_ID, () => {
-        setHoveredAdminCode(null);
-        try {
-          map.getCanvas().style.cursor = "";
-        } catch {}
-      });
-    }
-  }, [adminGeoJson, mapStyle, isGlobeReady]);
-
-  useEffect(() => {
-    if (mapStyle !== "globe" || !isGlobeReady) {
-      return;
-    }
-    const map = globeMapRef.current;
-    if (!map) {
-      return;
-    }
-    try {
-      if (!map.getLayer(ADMIN_GLOBE_FILL_LAYER_ID) || !map.getLayer(ADMIN_GLOBE_LINE_LAYER_ID)) {
-        return;
-      }
-      const colors = territoryEnabled && adminLevel === "dong" ? [...ownedDongMap].flatMap(([dong, r]) =>
-        [dong, territoryOwnerColor(r.colorKey)]) : [];
-      map.setPaintProperty(ADMIN_GLOBE_FILL_LAYER_ID, "fill-color", colors.length ?
-        ["match", ["get", "_normCode"], ...colors, "transparent"] : "transparent");
-      map.setPaintProperty(ADMIN_GLOBE_FILL_LAYER_ID, "fill-opacity", 0.35);
-      if (selectedAdminCode) {
-        map.setPaintProperty(ADMIN_GLOBE_LINE_LAYER_ID, "line-color", [
-          "case",
-          ["==", ["get", "_normCode"], selectedAdminCode],
-          "#ff0000",
-          "#ffffff",
-        ]);
-        map.setPaintProperty(ADMIN_GLOBE_LINE_LAYER_ID, "line-width", [
-          "case",
-          ["==", ["get", "_normCode"], selectedAdminCode],
-          2.8,
-          1.2,
-        ]);
-      } else {
-        map.setPaintProperty(ADMIN_GLOBE_LINE_LAYER_ID, "line-color", "#ffffff");
-        map.setPaintProperty(ADMIN_GLOBE_LINE_LAYER_ID, "line-width", 1.2);
-      }
-    } catch {}
-  }, [selectedAdminCode, mapStyle, isGlobeReady, adminGeoJson, adminLevel, territoryEnabled, ownedDongMap]);
-
-  useEffect(() => {
-    if (mapStyle !== "cesium" || !isCesiumReady || !adminGeoJson) {
-      const stale = cesiumAdminDataSourceRef.current;
-      if (stale) {
-        try {
-          cesiumViewerRef.current?.dataSources.remove(stale, true);
-        } catch {}
-        cesiumAdminDataSourceRef.current = null;
-      }
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      const viewer = cesiumViewerRef.current;
-      if (!viewer || viewer.isDestroyed()) {
-        return;
-      }
-      const Cesium = (window as unknown as { Cesium?: typeof import("cesium") }).Cesium;
-      if (!Cesium) {
-        return;
-      }
-      if (cesiumAdminDataSourceRef.current) {
-        try {
-          viewer.dataSources.remove(cesiumAdminDataSourceRef.current, true);
-        } catch {}
-        cesiumAdminDataSourceRef.current = null;
-      }
-      let ds: CesiumTypes.DataSource;
-      try {
-        ds = await Cesium.GeoJsonDataSource.load(adminGeoJson as unknown as object, {
-          stroke: Cesium.Color.fromCssColorString("#ffffff"),
-          fill: Cesium.Color.TRANSPARENT,
-          strokeWidth: 1.2,
-          clampToGround: false,
-        });
-      } catch {
-        return;
-      }
-      if (cancelled) {
-        try {
-          viewer.dataSources.remove(ds, true);
-        } catch {}
-        return;
-      }
-      try {
-        viewer.dataSources.add(ds);
-      } catch {
-        return;
-      }
-      cesiumAdminDataSourceRef.current = ds;
-      const selected = adminSelectedRef.current;
-      for (const ent of ds.entities.values) {
-        const bag = ent.properties as unknown as Record<string, { getValue?: () => unknown } | undefined> | undefined;
-        const rawCode = bag?.["_normCode"]?.getValue?.() ?? bag?.["code"]?.getValue?.();
-        const code = typeof rawCode === "string" ? rawCode : null;
-        const isSel = code !== null && code === selected;
-        const s = getBoundaryStyle(adminLevel, isSel, false);
-        const region = territoryEnabled && adminLevel === "dong" && code ? ownedDongMapRef.current.get(code) : null;
-        if (ent.polygon) {
-          try {
-            ent.polygon.material = (region ? Cesium.Color.fromCssColorString(territoryOwnerColor(region.colorKey)).withAlpha(0.35) : s.fillColor === "transparent"
-              ? Cesium.Color.TRANSPARENT
-              : Cesium.Color.fromCssColorString(s.fillColor).withAlpha(s.fillOpacity)) as unknown as CesiumTypes.PolygonGraphics["material"];
-            ent.polygon.outlineColor = Cesium.Color.fromCssColorString(
-              s.strokeColor
-            ) as unknown as CesiumTypes.PolygonGraphics["outlineColor"];
-            (ent.polygon as unknown as { outline?: unknown }).outline = new (
-              Cesium as unknown as { ConstantProperty: new (v: boolean) => unknown }
-            ).ConstantProperty(true) as unknown as typeof ent.polygon.outline;
-            (ent.polygon as unknown as { outlineWidth?: unknown }).outlineWidth = new (
-              Cesium as unknown as { ConstantProperty: new (v: number) => unknown }
-            ).ConstantProperty(s.strokeWeight) as unknown as typeof ent.polygon.outlineWidth;
-          } catch {}
-        }
-      }
-      const viewerWithFlag = viewer as unknown as { _adminHandler?: { destroy?: () => void } };
-      if (!viewerWithFlag._adminHandler) {
-        try {
-          const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-          handler.setInputAction((movement: { position?: unknown }) => {
-            if (placementRef.current) {
-              try {
-                const cartesian = viewer.camera.pickEllipsoid(
-                  movement.position as never,
-                  viewer.scene.globe.ellipsoid
-                ) as unknown as { x?: unknown } | undefined;
-                if (cartesian) {
-                  const cartographic = viewer.scene.globe.ellipsoid.cartesianToCartographic(
-                    cartesian as never
-                  ) as unknown as { latitude?: unknown; longitude?: unknown } | undefined;
-                  const lat =
-                    typeof cartographic?.latitude === "number"
-                      ? (cartographic.latitude as number) * (180 / Math.PI)
-                      : NaN;
-                  const lon =
-                    typeof cartographic?.longitude === "number"
-                      ? (cartographic.longitude as number) * (180 / Math.PI)
-                      : NaN;
-                  placeCastleAt(lat, lon);
-                }
-              } catch {}
-              return;
-            }
-            const picked = (viewer.scene.pick as (pos: unknown) => { id?: unknown } | undefined)(
-              movement.position
-            );
-            const ent = picked?.id as
-              | { properties?: Record<string, { getValue?: () => unknown } | undefined> }
-              | undefined;
-            const rawCode = ent?.properties?.["_normCode"]?.getValue?.();
-            if (typeof rawCode === "string") {
-              const rawName = ent?.properties?.["_displayName"]?.getValue?.();
-              setSelectedAdminCode(rawCode);
-              setSelectedAdminName(typeof rawName === "string" && rawName !== "" ? rawName : rawCode);
-              try {
-                (viewer.scene.canvas as unknown as HTMLElement)?.blur();
-                if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-              } catch {}
-            }
-          }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
-          handler.setInputAction((movement: { endPosition?: unknown }) => {
-            const picked = (viewer.scene.pick as (pos: unknown) => { id?: unknown } | undefined)(
-              movement.endPosition
-            );
-            const ent = picked?.id as
-              | { properties?: Record<string, { getValue?: () => unknown } | undefined> }
-              | undefined;
-            const rawCode = ent?.properties?.["_normCode"]?.getValue?.();
-            const code = typeof rawCode === "string" ? rawCode : null;
-            setHoveredAdminCode(code);
-            try {
-              viewer.scene.canvas.style.cursor = code ? "pointer" : "default";
-            } catch {}
-          }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
-          viewerWithFlag._adminHandler = handler as unknown as { destroy?: () => void };
-        } catch {}
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [adminGeoJson, mapStyle, isCesiumReady, adminLevel]);
-
-  useEffect(() => {
-    const ds = cesiumAdminDataSourceRef.current;
-    if (!ds || mapStyle !== "cesium" || !isCesiumReady) {
-      return;
-    }
-    const Cesium = (window as unknown as { Cesium?: typeof import("cesium") }).Cesium;
-    if (!Cesium) {
-      return;
-    }
-    for (const ent of ds.entities.values) {
-      const bag = ent.properties as unknown as Record<string, { getValue?: () => unknown } | undefined> | undefined;
-      const rawCode = bag?.["_normCode"]?.getValue?.() ?? bag?.["code"]?.getValue?.();
-      const code = typeof rawCode === "string" ? rawCode : null;
-      const isSel = code !== null && code === selectedAdminCode;
-      const isHov = code !== null && code === hoveredAdminCode;
-      const s = getBoundaryStyle(adminLevel, isSel, isHov);
-      const region = territoryEnabled && adminLevel === "dong" && code ? ownedDongMap.get(code) : null;
-      if (ent.polygon) {
-        try {
-          ent.polygon.material = (region ? Cesium.Color.fromCssColorString(territoryOwnerColor(region.colorKey)).withAlpha(0.35) : s.fillColor === "transparent"
-            ? Cesium.Color.TRANSPARENT
-            : Cesium.Color.fromCssColorString(s.fillColor).withAlpha(s.fillOpacity)) as unknown as CesiumTypes.PolygonGraphics["material"];
-          ent.polygon.outlineColor = Cesium.Color.fromCssColorString(
-            s.strokeColor
-          ) as unknown as CesiumTypes.PolygonGraphics["outlineColor"];
-          (ent.polygon as unknown as { outline?: unknown }).outline = new (
-            Cesium as unknown as { ConstantProperty: new (v: boolean) => unknown }
-          ).ConstantProperty(true) as unknown as typeof ent.polygon.outline;
-          (ent.polygon as unknown as { outlineWidth?: unknown }).outlineWidth = new (
-            Cesium as unknown as { ConstantProperty: new (v: number) => unknown }
-          ).ConstantProperty(s.strokeWeight) as unknown as typeof ent.polygon.outlineWidth;
-        } catch {}
-      }
-    }
-  }, [selectedAdminCode, hoveredAdminCode, adminLevel, mapStyle, isCesiumReady, territoryEnabled, ownedDongMap]);
 
   const handleExit = useCallback(async () => {
     await signOut({ redirect: false });
@@ -8750,29 +6359,11 @@ const isMapPerfEnabled = (): boolean => {
         className="absolute inset-0 h-full w-full overflow-hidden"
         style={{
           minHeight: "100dvh",
-          display: mapStyle === "satellite" ? undefined : "none",
         }}
       />
-      <div
-        ref={globeContainerRef}
-        className="absolute inset-0 h-full w-full overflow-hidden"
-        style={{
-          minHeight: "100dvh",
-          display: mapStyle === "globe" ? undefined : "none",
-        }}
-      />
-      <div
-        ref={cesiumContainerRef}
-        className="absolute inset-0 h-full w-full overflow-hidden"
-        style={{
-          minHeight: "100dvh",
-          display: mapStyle === "cesium" ? undefined : "none",
-        }}
-      />
-
       {marches.map(march => (
         <ReinforcementMarch key={march.id} march={march}
-          active={dialog?.kind !== "city" && Boolean(playerLocation) && (mapStyle === "satellite" ? isMapReady : mapStyle === "globe" ? isGlobeReady : isCesiumReady)}
+          active={dialog?.kind !== "city" && Boolean(playerLocation) && isMapReady}
           getLord={getMarchTarget} project={projectMarch} onArrival={finishReinforcement} />
       ))}
 
@@ -9205,17 +6796,6 @@ className="gx-round pointer-events-auto"
                       <span className="text-base leading-tight">{lord.name}</span>
                       <span className="text-[13px] leading-tight text-[#7a5a34]">{lord.kingdom}</span>
                       {selectedCharacter === lord.id && <Check aria-hidden="true" size={24} strokeWidth={4} className="absolute top-1 right-1 text-[#2f8a1c]" />}
-                    </button>
-                  ))}
-                </div>
-              </section>
-
-              <section>
-                <h3 className="mb-2 text-lg">지도 모양</h3>
-                <div className="grid grid-cols-3 gap-2">
-                  {([["satellite", "위성", MapIcon], ["globe", "지구본", Globe], ["cesium", "3D", Box]] as const).map(([style, label, Icon]) => (
-                    <button key={style} type="button" aria-pressed={mapStyle === style} onClick={() => setMapStyle(style)} className="gx-card grid justify-items-center gap-1 py-3 text-base">
-                      <Icon aria-hidden="true" size={36} className="text-[#8a5a1c]" />{label}
                     </button>
                   ))}
                 </div>
