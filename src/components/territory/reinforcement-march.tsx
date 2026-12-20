@@ -2,8 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { PixelArt } from "@/components/battle/PixelArt";
-import { distanceM, TROOP_KINDS, TROOP_LABEL, troopTotal, type LordReinforcement } from "@/lib/city";
+import { distanceM, TROOP_KINDS, TROOP_LABEL, troopTotal, type LordReinforcement, type TroopCounts, type TroopKind } from "@/lib/city";
 import { reinforcementTravelMs } from "@/lib/map-movement";
 
 type Position = LordReinforcement["origin"];
@@ -15,14 +14,36 @@ interface Props {
   onArrival: (id: number) => void;
 }
 
+/** 앞장서는 순서 (기병이 앞, 투석기가 맨 뒤) */
+const MARCH_ORDER: readonly TroopKind[] = ["cavalry", "infantry", "archer", "mage"];
+/** 그림 한 칸의 크기. 칸마다 모델 배율이 달라 사람 키가 서로 비슷해지도록 맞춘 값이다. */
+const FIGURE_PX: Readonly<Record<TroopKind, number>> = { infantry: 62, archer: 51, cavalry: 80, mage: 94 };
+/** 앞사람과의 간격 */
+const FIGURE_GAP: Readonly<Record<TroopKind, number>> = { infantry: 28, archer: 28, cavalry: 45, mage: 70 };
+
+/** 최대 다섯을 병종 비율대로 나누되, 온 병종은 적어도 하나씩 보인다. x는 대열 가운데 기준. */
+function marchFigures(troops: TroopCounts): Array<{ kind: TroopKind; x: number }> {
+  const count = Math.min(5, troopTotal(troops));
+  const shown: TroopCounts = { infantry: 0, archer: 0, cavalry: 0, mage: 0 };
+  for (let i = 0; i < count; i += 1) {
+    const next = MARCH_ORDER.reduce((a, b) => (troops[b] / (shown[b] || 1e-6) > troops[a] / (shown[a] || 1e-6) ? b : a));
+    shown[next] += 1;
+  }
+  const line = MARCH_ORDER.flatMap((kind) => Array.from({ length: shown[kind] }, () => kind));
+  let x = line.reduce((sum, kind) => sum + FIGURE_GAP[kind], 0) / 2;
+  return line.map((kind) => {
+    const at = x - FIGURE_GAP[kind] / 2;
+    x -= FIGURE_GAP[kind];
+    return { kind, x: at };
+  });
+}
+
 export function ReinforcementMarch({ march, active, project, getLord, onArrival }: Props) {
   const group = useRef<HTMLDivElement>(null);
   const formation = useRef<HTMLDivElement>(null);
   const elapsed = useRef(0);
   const duration = useRef(0);
-  const total = troopTotal(march.troops);
-  const figures = Math.min(5, total);
-  const siegeFigures = march.troops.mage > 0 ? Math.max(1, Math.round(figures * march.troops.mage / total)) : 0;
+  const figures = marchFigures(march.troops);
   const description = TROOP_KINDS.filter(k => march.troops[k] > 0)
     .map(k => `${TROOP_LABEL[k]} ${march.troops[k].toLocaleString("ko-KR")}명`).join(" · ");
 
@@ -69,14 +90,11 @@ export function ReinforcementMarch({ march, active, project, getLord, onArrival 
     <div hidden={!active} className="pointer-events-none absolute inset-0 z-[850] overflow-hidden" aria-label={`영주 지원 병력 · ${description}`}>
       <div ref={group} data-reinforcement-march="" className="absolute left-0 top-0 opacity-0">
         <div ref={formation} className="relative">
-          {Array.from({ length: figures }, (_, i) => i < siegeFigures ? (
-            <PixelArt key={i} name="cmd-siege" scale={1} className="absolute" style={{
-              left: -15 - (i % 3) * 18 - (i >= 3 ? 8 : 0), bottom: i < 3 ? 6 : -4,
+          {figures.map(({ kind, x }, i) => (
+            <span key={i} aria-hidden="true" className="march-troop" style={{
+              backgroundImage: `url("/markers/march-${kind}.webp")`, width: FIGURE_PX[kind], height: FIGURE_PX[kind],
+              left: x - FIGURE_PX[kind] / 2, bottom: i % 2 ? -4 : 4, zIndex: i % 2, animationDelay: `-${i * 170}ms`,
             }} />
-          ) : (
-            <span key={i} aria-hidden="true" data-walk="1" className="territory-soldier-idle"
-              style={{ position: "absolute", transform: "scaleX(-1)", width: 30, height: 30, left: -15 - (i % 3) * 18 - (i >= 3 ? 8 : 0),
-                bottom: i < 3 ? 6 : -4, animationDelay: `-${i * 170}ms` }} />
           ))}
         </div>
         <span className="absolute left-0 top-1 -translate-x-1/2 whitespace-nowrap rounded-full border-2 border-[#35200f] bg-[#4a2c14e6] px-2.5 py-0.5 text-sm text-[#fff4d8] shadow">
