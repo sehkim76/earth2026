@@ -12,8 +12,8 @@ import {
 } from "@/lib/territory";
 
 async function readVisibleWorkers(userId: string, missionKey: string, now: number): Promise<VisibleWorker[]> {
-  const rows = await prisma.$queryRaw<{ nickname: string; job: GatherJob }[]>`
-    SELECT u.nickname, active.job
+  const rows = await prisma.$queryRaw<{ userId: string; nickname: string; job: GatherJob }[]>`
+    SELECT c."userId", u.nickname, active.job
     FROM "TerritoryCity" c
     JOIN "MissionUser" u ON u."userId" = c."userId" AND u."ARMissionKey" = c."missionKey"
     CROSS JOIN LATERAL jsonb_array_elements(c."activeGathers") AS active(job)
@@ -21,7 +21,7 @@ async function readVisibleWorkers(userId: string, missionKey: string, now: numbe
       AND c."gathersUntil" > ${now}::bigint
       AND (active.job ->> 'returnAt')::float8 > ${now}::float8
   `;
-  return rows.flatMap(({ nickname, job }) => {
+  return rows.flatMap(({ userId: ownerId, nickname, job }) => {
     const { kind, lat, lon, fromLat, fromLon, startedAt, arriveAt, doneAt, returnAt, path } = job;
     const coordinatesAndTimes = [lat, lon, fromLat, fromLon, startedAt, arriveAt, doneAt, returnAt];
     if (!RESOURCE_KINDS.includes(kind) || !coordinatesAndTimes.every(Number.isFinite)) {
@@ -30,7 +30,7 @@ async function readVisibleWorkers(userId: string, missionKey: string, now: numbe
     const validPath = (points: unknown): points is Array<[number, number]> => Array.isArray(points) && points.every((point) =>
       Array.isArray(point) && point.length === 2 && point.every(Number.isFinite));
     return [{
-      id: job.id, order: job.order, ownerNickname: nickname, kind, lat, lon, fromLat, fromLon, startedAt, arriveAt, doneAt, returnAt,
+      id: job.id, order: job.order, ownerId, ownerNickname: nickname, kind, lat, lon, fromLat, fromLon, startedAt, arriveAt, doneAt, returnAt,
       path: validPath(path) ? path : undefined,
       homeTrail: validPath(job.homeTrail) ? job.homeTrail : undefined,
     }];

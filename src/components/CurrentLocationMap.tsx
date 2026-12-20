@@ -74,7 +74,7 @@ import { cn } from "@/lib/utils";
 import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
 
 import type { CastleBlock } from "@/lib/castle-blocks";
-import { addCastleFire, castleBurn, markCastleSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
+import { addCastleFire, castleBurn, markCastleSide, markUnitSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
 import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
   ensureWalkableData,
@@ -1193,6 +1193,12 @@ export default function CurrentLocationMap({
   const [regions, setRegions] = useState<Array<{ dong: string; id: string; name: string; relation: TerritoryRelation }>>([]);
   const [territoryCastles, setTerritoryCastles] = useState<TerritoryOwnedCastle[]>([]);
   const [castleBlocks, setCastleBlocks] = useState<CastleBlock[]>([]);
+  // 다른 사람의 편. 목록에 없으면 그 외 세력(foe)이다.
+  const [playerSides, setPlayerSides] = useState<Readonly<Record<string, CastleSide>>>({});
+  const playerSidesRef = useRef(playerSides);
+  useLayoutEffect(() => {
+    playerSidesRef.current = playerSides;
+  }, [playerSides]);
   // 성 종류표 (지도 마커 아이콘 구분용: 영주성/귀족성). 같은 /api/castles/list 폴링에서 파생한다.
   const [castleKindMap, setCastleKindMap] = useState<Map<string, { kind: string; tier: number; side: CastleSide; burn: CastleBurn }>>(new Map());
   // 내구도가 깎인 성 키 (hp < maxHp). 영주성 손상 이미지 표시용. 같은 폴링에서 파생한다.
@@ -1221,6 +1227,7 @@ export default function CurrentLocationMap({
           ok?: unknown;
           castles?: unknown;
           blocks?: CastleBlock[] | null;
+          playerSides?: Record<string, "friend" | "war"> | null;
           regions?: typeof regions;
         };
         if (cancelled || data?.ok !== true || !Array.isArray(data.castles)) {
@@ -1230,6 +1237,8 @@ export default function CurrentLocationMap({
         setRegions(prev => JSON.stringify(prev) === JSON.stringify(approved) ? prev : approved);
         const blocks = data.blocks;
         if (Array.isArray(blocks)) setCastleBlocks(prev => JSON.stringify(prev) === JSON.stringify(blocks) ? prev : blocks);
+        const people = data.playerSides;
+        if (people) setPlayerSides(prev => JSON.stringify(prev) === JSON.stringify(people) ? prev : people);
         const next: TerritoryOwnedCastle[] = [];
         const nextKinds = new Map<string, { kind: string; tier: number; side: CastleSide; burn: CastleBurn }>();
         const nextDamaged = new Set<string>();
@@ -3560,7 +3569,7 @@ interface UnitMoveAnimation {
             permanent: true,
             direction: "bottom",
             offset: [0, NAME_LABEL_BELOW_Y],
-            className: "map-player-label",
+            className: territoryEnabled ? "map-player-label map-player-label--mine" : "map-player-label",
           });
         } else {
           markerRef.current.setTooltipContent(playerMapLabel);
@@ -4269,6 +4278,13 @@ interface UnitMoveAnimation {
           marker.getElement()?.querySelector(".player-marker-root")?.classList.toggle("player-injured", injured);
           const label = `${territoryEnabledRef.current ? (player.title ?? "부족장") + " " : ""}${player.nickname || "PLAYER"}${injured ? " · 부상" : ""}`;
           marker.setTooltipContent(label);
+          if (territoryEnabledRef.current) {
+            const side = playerSidesRef.current[player.userId] ?? "foe";
+            const body = marker.getElement()?.querySelector<HTMLElement>(".map-rotation-upright");
+            if (body) markUnitSide(body, side);
+            const name = marker.getTooltip()?.getElement();
+            if (name) name.dataset.side = side;
+          }
         };
         const nextIds = new Set(players.map((player) => player.userId));
 
@@ -4562,6 +4578,7 @@ interface UnitMoveAnimation {
         continue;
       }
       seen.add(mark.id);
+      const unitSide: CastleSide = mark.mine ? "mine" : playerSides[mark.ownerId ?? ""] ?? "foe";
       const existing = unitMarkerMapRef.current.get(mark.id);
       // 플레이어 캐릭터처럼 이동 방향(경도 증감)에 따라 좌우 반전한다.
       const prevFacing = unitFacingRef.current.get(mark.id);
@@ -4612,9 +4629,9 @@ interface UnitMoveAnimation {
         if (el && el.textContent !== mark.name) {
           el.textContent = mark.name;
         }
-        const pin = existing.getElement()?.querySelector(".unit-pin");
+        const pin = existing.getElement()?.querySelector<HTMLElement>(".unit-pin");
         if (pin) {
-          pin.classList.toggle("unit-pin-enemy", !mark.mine);
+          if (!mark.id.startsWith("neutral-")) markUnitSide(pin, unitSide);
           pin.classList.toggle("unit-pin-selected", mark.selected);
           pin.classList.toggle("unit-injured", mark.injured === true);
           if (mark.id.startsWith("neutral-")) {
@@ -4632,7 +4649,7 @@ interface UnitMoveAnimation {
         : territorySoldierAnimationMarkup();
       const icon = L.divIcon({
         className: "map-unit-marker",
-        html: `<div class="unit-pin${mark.mine ? "" : " unit-pin-enemy"}${mark.selected ? " unit-pin-selected" : ""}${mark.injured ? " unit-injured" : ""}${isNeutralMark && outlawDiffClass(mark.outlawWinRate) ? ` ${outlawDiffClass(mark.outlawWinRate)}` : ""} map-rotation-upright">${sprite}<span class="unit-pin-label">${esc(mark.name)}</span></div>`,
+        html: `<div class="unit-pin${isNeutralMark ? " unit-pin-enemy" : ""}${mark.selected ? " unit-pin-selected" : ""}${mark.injured ? " unit-injured" : ""}${isNeutralMark && outlawDiffClass(mark.outlawWinRate) ? ` ${outlawDiffClass(mark.outlawWinRate)}` : ""} map-rotation-upright">${sprite}<span class="unit-pin-label">${esc(mark.name)}</span></div>`,
         iconSize: [72, 68],
         iconAnchor: [36, 26],
       });
@@ -4641,6 +4658,8 @@ interface UnitMoveAnimation {
       const marker = L.marker([mark.lat, mark.lon], {
         icon, interactive: mark.mine || isNeutralMark || isEnemyUnitMark, zIndexOffset: UNIT_MARKER_Z,
       }).addTo(unitLayerRef.current);
+      const newPin = marker.getElement()?.querySelector<HTMLElement>(".unit-pin");
+      if (newPin && !isNeutralMark) markUnitSide(newPin, unitSide);
       if (mark.mine) {
         marker.on("click", () => handleUnitMarkerClick(mark.id));
       } else if (isEnemyUnitMark) {
@@ -4746,7 +4765,7 @@ interface UnitMoveAnimation {
         `[perf] outlaw removed=${removedOutlaws.length} marks=${unitMarks.length} zoom=${zoomLevel} ids=${removedOutlaws.slice(0, 5).join(",")}`,
       );
     }
-  }, [territoryEnabled, isMapReady, unitMarks, zoomLevel, handleUnitMarkerClick, showMarkerPanel, applyHostileInstant, getPlayerLocation, getTrackTargetPosition]);
+  }, [territoryEnabled, isMapReady, unitMarks, playerSides, zoomLevel, handleUnitMarkerClick, showMarkerPanel, applyHostileInstant, getPlayerLocation, getTrackTargetPosition]);
 
   // 영토전: 타인 부대 이동을 서버 주문서 기준으로 직접 애니메이션한다.
   // 서버 권위: 주문서에 확정 경로(path)가 들어있어 보는 쪽 재계산이 필요 없다.
@@ -5350,14 +5369,14 @@ const isMapPerfEnabled = (): boolean => {
     const L = leafletRef.current;
     if (!map || !L) return;
     const gathers = [
-      ...(cityForMap?.state.gathers ?? []).map((g) => ({ g, owner: null, selection: { slot: g.slot ?? 0 } })),
-      ...visibleWorkers.map((g) => ({ g, owner: g.ownerNickname || "상대", selection: { foreignId: g.id } })),
+      ...(cityForMap?.state.gathers ?? []).map((g) => ({ g, owner: null, side: "mine" as CastleSide, selection: { slot: g.slot ?? 0 } })),
+      ...visibleWorkers.map((g) => ({ g, owner: g.ownerNickname || "상대", side: playerSides[g.ownerId] ?? "foe", selection: { foreignId: g.id } })),
     ].filter(({ g }) => g.returnAt > serverNow());
     if (gathers.length === 0) {
       return;
     }
     const color: Record<ResourceKind, string> = { gold: "#f1c40f", stone: "#cfd6dc", wood: "#8fbf6a", iron: "#9fb4cc" };
-    const workers = new Set(gathers.map(({ g, owner, selection }) => {
+    const workers = new Set(gathers.map(({ g, owner, side, selection }) => {
       const shell = document.createElement("div");
       shell.className = owner === null ? "map-gather-worker" : "map-gather-worker map-gather-worker--other";
       shell.style.pointerEvents = "none";
@@ -5379,6 +5398,7 @@ const isMapPerfEnabled = (): boolean => {
       label.className = "gather-worker__label";
       root.append(sprite, label);
       shell.append(root);
+      markUnitSide(shell, side);
       const p = gatherPhase(g, serverNow());
       shell.classList.add("map-rotation-upright");
       const icon = L.divIcon({ className: "map-gather-worker", html: shell, iconSize: [80, 70], iconAnchor: [40, 50] });
@@ -5448,7 +5468,7 @@ const isMapPerfEnabled = (): boolean => {
       clearTimeout(timer);
       workers.forEach((worker) => worker.remove());
     };
-  }, [territoryEnabled, isMapReady, cityForMap, visibleWorkers, selectedWorker, openDialog]);
+  }, [territoryEnabled, isMapReady, cityForMap, visibleWorkers, playerSides, selectedWorker, openDialog]);
   const sendWorkers = useCallback(async (panel: MarkerPanel, worker?: GatherWorker): Promise<void> => {
     const nodeId = panel.resourceNodeId;
     if (!nodeId) return;

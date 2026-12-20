@@ -1,4 +1,4 @@
-// 지도에서 성이 누구 편인지 보여 주는 표시 (바닥 빛·깃발·이름표 색)와 공성 불길. 모양은 globals.css의 .castle-side, .castle-fire.
+// 지도에서 성·부대·영주·일꾼이 누구 편인지 보여 주는 표시 (바닥 빛·깃발·이름표 색)와 공성 불길. 모양은 globals.css의 .castle-side, .castle-fire.
 
 /** mine 내 성, friend 같은 국가·동맹·내가 섬기는 성, foe 길을 막는 그 외의 성, war 전쟁 중인 나라의 성 */
 export type CastleSide = "mine" | "friend" | "foe" | "war";
@@ -21,6 +21,19 @@ export function markCastleSide(root: HTMLElement, side: CastleSide, name: string
   flag.className = "castle-side__flag";
   flag.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[side]}</svg>`;
   body.append(glow, flag);
+}
+
+/** 부대·영주·일꾼 마커의 발밑 고리와 아이콘. 다시 불러도 안전하며, 편이 바뀌면 갈아 끼운다. */
+export function markUnitSide(body: HTMLElement, side: CastleSide): void {
+  if (body.dataset.side === side) return;
+  body.dataset.side = side;
+  body.querySelectorAll(":scope > .side-mark").forEach((el) => el.remove());
+  const ring = document.createElement("span");
+  ring.className = "side-mark side-mark__ring";
+  const badge = document.createElement("span");
+  badge.className = "side-mark side-mark__badge";
+  badge.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[side]}</svg>`;
+  body.append(ring, badge);
 }
 
 /** 공성으로 불타는 정도: 0 멀쩡함, 1~3은 불길 개수. 게이지가 없어도 내구도가 깎였으면 1이다. */

@@ -322,6 +322,7 @@ export interface GatherJob extends GatherMovement {
 
 export interface VisibleWorker extends GatherMovement {
   id: string;
+  ownerId: string;
   ownerNickname: string;
 }
 

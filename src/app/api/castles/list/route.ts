@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { castleBlocksFor, friendlyUserIds, isFriendlyCastle, memberCastleKey } from "@/lib/castle-blocks-server";
+import { castleBlocksFor, friendsOf, isFriendlyCastle, loadPlayerSides, memberCastleKey } from "@/lib/castle-blocks-server";
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
@@ -95,6 +95,8 @@ export async function GET() {
     // 지나갈 수 없는 성. 국가 조회가 실패하면 null로 둬 지도가 이전 값을 쓴다.
     let blocks: CastleBlock[] | null = null;
     let friendlyKeys: Set<string> | null = null;
+    // 다른 사람이 우리 편(friend)인지 전쟁 상대(war)인지 (부대·영주·일꾼 색 구분용). 목록에 없으면 그 외 세력.
+    let playerSides: Record<string, "friend" | "war"> | null = null;
     try {
       const seasonFilter = approvedNation(ctx.missionKey, seasonId);
       const memberRows = await prisma.territoryNationMember.findMany({
@@ -106,7 +108,11 @@ export async function GET() {
       }
       myNationId = nationByUser.get(userId)?.id ?? null;
       const gpsByKey = new Map(gpsRows.map((row) => [row.EventKey ?? "", row]));
-      const [friends, home] = await Promise.all([friendlyUserIds(userId, ctx.missionKey, seasonId), memberCastleKey(userId)]);
+      const [sides, home] = await Promise.all([loadPlayerSides(userId, ctx.missionKey, seasonId), memberCastleKey(userId)]);
+      const friends = friendsOf(sides);
+      const liege = parsed.find(({ key }) => key === home)?.meta.owner;
+      if (liege) sides.set(liege, "friend");
+      playerSides = Object.fromEntries(sides);
       friendlyKeys = new Set(parsed.filter(({ key, meta }) => isFriendlyCastle(key, meta.owner, userId, friends, home)).map(({ key }) => key));
       blocks = castleBlocksFor(
         parsed.map(({ key, meta }) => ({ key, meta, name: gpsByKey.get(key)?.locationname?.trim() || "성", location: gpsByKey.get(key)?.location ?? null })),
@@ -174,7 +180,7 @@ export async function GET() {
         availableForTraining: meta.owner === userId && meta.status === "active",
       });
     }
-    return NextResponse.json({ ok: true, castles, blocks, myNationId, regions: regions.map(r => ({
+    return NextResponse.json({ ok: true, castles, blocks, playerSides, myNationId, regions: regions.map(r => ({
       dong: r.dong, id: r.nationId, name: r.name, relation: relationByNation.get(r.nationId ?? "") ?? "none",
     })) });
   } catch {

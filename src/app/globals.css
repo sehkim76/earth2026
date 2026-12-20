@@ -506,9 +506,9 @@
 }
 
 /* 성 편 표시: 내 성 금색, 우리 편 파랑, 길을 막는 그 외의 성 빨강 */
-.castle-side { --side: #d92d20; --side-ink: #fff; }
-.castle-side--mine { --side: #ffc21a; --side-ink: #3b2200; }
-.castle-side--friend { --side: #2e7bf0; }
+.castle-side, [data-side] { --side: #d92d20; --side-ink: #fff; }
+.castle-side--mine, [data-side="mine"], .map-player-label--mine { --side: #ffc21a; --side-ink: #3b2200; }
+.castle-side--friend, [data-side="friend"] { --side: #2e7bf0; }
 .castle-side__glow,
 .castle-side__flag {
   position: absolute;
@@ -558,6 +558,55 @@
 @keyframes castle-side-war { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) {
   .castle-side__glow { animation: none !important; }
+}
+
+/* 부대·영주·일꾼의 편 표시 (색은 성과 같은 기준) */
+.side-mark {
+  position: absolute;
+  pointer-events: none;
+}
+.side-mark__ring {
+  z-index: -1;
+  left: 50%;
+  top: 35px;
+  width: 50px;
+  height: 16px;
+  border: 2.5px solid var(--side);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--side) 45%, transparent);
+  box-shadow: 0 0 8px 2px color-mix(in srgb, var(--side) 65%, transparent);
+  translate: -50% 0;
+}
+[data-side="war"] > .side-mark__ring { animation: castle-side-war .9s ease-in-out infinite; }
+.side-mark__badge {
+  left: calc(50% + 14px);
+  top: 26px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  background: var(--side);
+}
+.side-mark__badge svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: var(--side-ink);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.unit-pin[data-side] > .unit-pin-label,
+.map-gather-worker[data-side] .gather-worker__label,
+.leaflet-tooltip.map-player-label[data-side],
+.leaflet-tooltip.map-player-label.map-player-label--mine {
+  background: var(--side);
+  color: var(--side-ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-mark__ring { animation: none !important; }
 }
 
 /* 공성 게이지가 쌓인 성의 불길 (b 연기, i 불꽃). 크기는 --fire로 조절한다. */
