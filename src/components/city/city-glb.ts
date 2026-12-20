@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
 import type { CityLotKey } from "@/components/city/city-scene-models";
+import { woodWallPieces } from "@/components/city/wood-wall";
 
 /**
  * Tripo로 만든 성 안 건물 모델. 레벨 단계(1~4)별 glb가 있으면 절차 모델 대신 쓴다.
@@ -48,7 +49,7 @@ const CITY_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = {
   gyeongdang: { tiers: { 1: GYEONGDANG_URL, 2: GYEONGDANG_URL, 3: GYEONGDANG_URL, 4: GYEONGDANG_URL }, yaw: TRIPO_YAW },
 };
 
-/** 성벽 조각: 직선 구간·정문·모서리 망루. 단계마다 세 조각이 다 있어야 쓴다. */
+/** 성벽 조각: 직선 구간·정문·모서리 망루. 단계마다 세 조각이 다 있어야 쓴다. 1단계(나무)는 코드로 만든다. */
 export type WallPiece = "segment" | "gate" | "corner";
 const WALL_PIECES: WallPiece[] = ["segment", "gate", "corner"];
 /** 같은 이름으로 다시 만든 조각은 버전을 올려 CDN·브라우저에 남은 예전 파일을 피한다. */
@@ -69,7 +70,7 @@ let loader: GLTFLoader | null = null;
  */
 export function ensureCityGlb(key: CityLotKey, tier: number): Promise<boolean> | null {
   if (key === "wall") {
-    if (tier < 1 || tier > 4) return null;
+    if (tier < 2 || tier > 4) return null;
     const loads = WALL_PIECES.map((piece) => loadUrl(wallUrl(piece, tier))).filter((p): p is Promise<boolean> => p !== null);
     return loads.length ? Promise.all(loads).then((r) => r.every(Boolean)) : null;
   }
@@ -133,6 +134,7 @@ export function cityGlbModel(key: CityLotKey, tier: number, width: number, depth
 
 /** 받아 둔 성벽 조각 원본(복제해서 쓸 것). 세 조각 중 하나라도 없으면 null. */
 export function cityWallPieces(tier: number): Record<WallPiece, THREE.Object3D> | null {
+  if (tier === 1) return woodWallPieces();
   const out: Partial<Record<WallPiece, THREE.Object3D>> = {};
   for (const piece of WALL_PIECES) {
     const scene = scenes.get(wallUrl(piece, tier));

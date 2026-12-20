@@ -1183,6 +1183,11 @@ export const WALL_GLB_SIZE: Record<1 | 2 | 3 | 4, { h: number; t: number; corner
   4: { h: 6.0, t: 3.4, corner: 6.2, gateW: 14 },
 };
 
+/** 모서리 망루가 보는 방향. 네모난 나무 망루는 성벽과 나란히, 나머지는 성 밖 대각선으로 세운다. */
+export function cornerYaw(tier: number, x: number, z: number): number {
+  return tier === 1 ? 0 : Math.atan2(x, z);
+}
+
 /** 원본을 복제해 바닥 중심을 원점에 두고 그림자를 켠다. */
 export function wallPieceClone(src: THREE.Object3D): { model: THREE.Object3D; size: THREE.Vector3 } {
   const model = src.clone(true);
@@ -1295,7 +1300,7 @@ function buildGlbWall(c: Ctx, tier: number, chi: number): number | null {
     [x0, z1],
     [x1, z1],
   ] as const) {
-    place("corner", x, z, (s) => new THREE.Vector3().setScalar(Math.min(size.corner / s.x, size.corner / s.z)), Math.atan2(x, z));
+    place("corner", x, z, (s) => new THREE.Vector3().setScalar(Math.min(size.corner / s.x, size.corner / s.z)), cornerYaw(tier, x, z));
   }
   const gate = place("gate", 0, z1, (s) => new THREE.Vector3().setScalar(size.gateW / s.x), 0, -Math.PI / 2);
   // 성문 모델은 통로만 있어서 닫힌 문짝을 따로 세운다

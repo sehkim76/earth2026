@@ -10,6 +10,7 @@ import { buildGateDoor } from "@/components/city/gate-door";
 import {
   buildChi,
   buildLot,
+  cornerYaw,
   createMaterials,
   LOTS,
   tierOf,
@@ -156,7 +157,7 @@ export class MassCastle {
       }
     }
     for (const [x, z] of [[WALL.x0, z0], [WALL.x1, z0], [WALL.x0, z1], [WALL.x1, z1]] as const) {
-      place("corner", x, z, (s) => new T.Vector3().setScalar(Math.min(size.corner / s.x, size.corner / s.z)), Math.atan2(x, z - this.dz));
+      place("corner", x, z, (s) => new T.Vector3().setScalar(Math.min(size.corner / s.x, size.corner / s.z)), cornerYaw(this.tier, x, z - this.dz));
     }
     this.walkY = WALK_Y[this.tier];
     this.onWallsReady();

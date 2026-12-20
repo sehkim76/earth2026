@@ -15,7 +15,7 @@ interface DoorSpec {
 }
 
 const SPEC: Record<1 | 2 | 3 | 4, DoorSpec> = {
-  1: { w: 0.27, h: 0.52, z: 0.1, arch: false },
+  1: { w: 0.325, h: 0.475, z: 0, arch: false },
   // 2단계 성문 모델은 통로가 막혀 있어 바깥 면에 문을 붙인다
   2: { w: 0.24, h: 0.36, z: 0.5, arch: true },
   3: { w: 0.3, h: 0.43, z: 0, arch: true },
