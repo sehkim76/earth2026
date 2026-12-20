@@ -17,7 +17,8 @@ const WORKERS: Partial<Record<OperationKey, { kind: CityCharacter; clip: string 
   sawmill: { kind: "woodcutter", clip: "chop" },
   forge: { kind: "blacksmith", clip: "chop" },
   mint: { kind: "blacksmith", clip: "chop" },
-  quarry: { kind: "stonemason", clip: "chop" },
+  // 석공 모델은 큰 삿갓이 몸과 손을 덮어, 위에서 보면 무엇을 하는지 보이지 않는다
+  quarry: { kind: "builder", clip: "chop" },
   storehouse: { kind: "farmer", clip: "walk" },
   camp: { kind: "farmer", clip: "walk" },
   barracks: { kind: "soldier", clip: "slash" },
@@ -114,7 +115,15 @@ export function createCityOperation(
     case "forge":
     case "quarry":
     case "mint": {
-      block(fixed, key === "quarry" ? m.rock : m.iron, 0.2, 0.43, 0.8, 0.92, 0.85, 0.65);
+      // 카메라(+X+Z)에 옆모습을 보여, 앞에 놓인 돌·모루가 일꾼을 가리지 않게 한다
+      group.rotation.y = -Math.PI / 4;
+      fixed.position.z = 0.28; // 숙인 머리가 파묻히지 않을 거리
+      if (key === "quarry") {
+        const stone = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 0), m.stone);
+        stone.position.set(0.5, 0.2, 0.72);
+        stone.scale.set(1.1, 0.75, 0.9);
+        fixed.add(stone);
+      } else block(fixed, m.iron, 0.2, 0.43, 0.8, 0.92, 0.85, 0.65);
       if (key !== "quarry") block(fixed, key === "mint" ? m.gold : m.fire, 0.25, 0.88, 0.79, 0.36, 0.08, 0.25);
       block(arm, m.wood, 0, -0.01, 0.60, 0.09, 0.10, 0.55);
       block(arm, m.iron, 0, -0.06, 0.86, key === "quarry" ? 0.68 : 0.34, 0.21, 0.21);
@@ -223,7 +232,9 @@ export function createCityOperation(
       break;
     }
   }
-  group.add(bake(fixed));
+  const still = bake(fixed);
+  still.position.copy(fixed.position);
+  group.add(still);
 
   // Tripo 일꾼을 받으면 상자 인물(몸·팔)을 숨기고 같은 자리에서 클립을 돌린다.
   const rigs: VillagerRig[] = [];
@@ -233,6 +244,28 @@ export function createCityOperation(
   /** 받는 동안 숨겨 둔 기본 모델을 다시 보인다 (Tripo 모델을 못 받았을 때) */
   const reveal = (parts: THREE.Object3D[]): void => {
     for (const part of parts) part.visible = true;
+  };
+  let pickaxe: (() => void) | null = null;
+  /** 두 손을 잇는 방향으로 곡괭이를 쥐여 준다. 돌려준 함수를 매 프레임 불러 손을 따라가게 한다. */
+  const holdPickaxe = (body: THREE.Object3D): (() => void) | null => {
+    const right = body.getObjectByName("mixamorigRightHand"), left = body.getObjectByName("mixamorigLeftHand");
+    if (!right || !left) return null;
+    const tool = new THREE.Group();
+    block(tool, m.wood, 0, 0, 0.42, 0.075, 0.075, 1.0);
+    block(tool, m.iron, 0, 0, 0.88, 0.13, 0.2, 0.14);
+    for (const side of [-1, 1]) {
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.42, 6), m.iron);
+      tip.position.set(0, side * 0.28, 0.84);
+      tip.rotation.x = side > 0 ? -0.25 : Math.PI + 0.25;
+      tool.add(tip);
+    }
+    group.add(tool);
+    const at = new THREE.Vector3();
+    return () => {
+      group.updateWorldMatrix(true, true);
+      tool.position.copy(group.worldToLocal(right.getWorldPosition(at)));
+      tool.lookAt(left.getWorldPosition(at));
+    };
   };
   const swap = (rig: VillagerRig | null, shadow: number, fallback: THREE.Object3D[], attach: (rig: VillagerRig) => void): void => {
     if (!rig) {
@@ -260,6 +293,7 @@ export function createCityOperation(
         if (key === "academy") r.object.position.set(0.1, 0, 0.15);
         // 마구간: 아이가 말 옆에서 고삐를 끌고 함께 걷는다.
         if (key === "stable") r.object.position.set(0.85, 0, 0.1);
+        if (key === "quarry") pickaxe = holdPickaxe(r.object);
         if (key === "tower") r.object.rotation.y = Math.PI / 2; // 수레 쪽(+x)을 보고 손질한다
         actor.add(r.object);
       }),
@@ -305,6 +339,7 @@ export function createCityOperation(
       const dt = lastTime < 0 ? 0 : Math.min(0.05, Math.max(0, time - lastTime));
       lastTime = time;
       for (const rig of rigs) rig.update(dt);
+      pickaxe?.();
     },
     dispose() {
       released = true;
