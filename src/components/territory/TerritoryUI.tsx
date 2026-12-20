@@ -77,6 +77,8 @@ interface TerritoryUIProps {
   myLocation: { lat: number; lon: number; accuracy?: number } | null;
   getMapCenter: () => { lat: number; lon: number } | null;
   panToLocation: (lat: number, lon: number) => void;
+  /** 위치가 창(화면 좌표)에 가려질 때만 창 위쪽으로 지도를 옮긴다. */
+  revealAbovePanel: (lat: number, lon: number, panel: DOMRect) => void;
   getPlayerLocation: () => { lat: number; lon: number } | null;
   isLocationVisible: (lat: number, lon: number) => boolean;
   workerCity: CityViewData | null;
@@ -409,6 +411,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     onMovePath,
     onMoveDestination,
     panToLocation,
+    revealAbovePanel,
     isLocationVisible,
   } = props;
   const [cityHome, setCityHome] = useState<CityHome | null>(null);
@@ -3768,6 +3771,15 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     onMoveAimOrigin?.(aimOriginLat !== null && aimOriginLon !== null ? { lat: aimOriginLat, lon: aimOriginLon } : null);
   }, [aimOriginLat, aimOriginLon, onMoveAimOrigin]);
   useEffect(() => () => onMoveAimOrigin?.(null), [onMoveAimOrigin]);
+  // 이동 중인 영주·부대가 이동 창에 가려지면 지도를 옮긴다. 목적지를 고르는 동안은 지도 중심이 목적지라 건드리지 않는다.
+  const movePanelRef = useRef<HTMLDivElement>(null);
+  const followMove = sheet === "move" && selectedUnit !== null && !aimPicking && findingPathUnitId !== selectedUnit;
+  const { getPlayerLocation } = props;
+  useEffect(() => {
+    if (!followMove || !movePanelRef.current) return;
+    const pos = selectedUnit === LORD_UNIT_ID ? getPlayerLocation() : unitsRef.current.find((item) => item.id === selectedUnit);
+    if (pos) revealAbovePanel(pos.lat, pos.lon, movePanelRef.current.getBoundingClientRect());
+  }, [followMove, selectedUnit, unitOffscreenTick, getPlayerLocation, revealAbovePanel]);
   const targetDistanceLabel = (() => {
     const aimAt = aimLock ?? targetCenter;
     if (!aimAt || !aimOrigin) {
@@ -3922,7 +3934,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               ) : null}
             </div>
           ) : null}
-          <div className={sheetStyle} role="dialog" aria-modal="false" aria-labelledby="unit-movement-title">
+          <div ref={movePanelRef} className={sheetStyle} role="dialog" aria-modal="false" aria-labelledby="unit-movement-title">
             <header className="gx-title">
               <h2 id="unit-movement-title">{isLordSelected ? "영주 이동" : "부대 이동"}</h2>
               {!returningIn(units, selectedUnit) && !isSelectedUnitMoving && !isFindingPath && !(isLordSelected && lordActive) ? (

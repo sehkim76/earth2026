@@ -4537,6 +4537,24 @@ interface UnitMoveAnimation {
     [],
   );
 
+  const revealAbovePanel = useCallback((lat: number, lon: number, panel: DOMRect): void => {
+    const map = mapInstanceRef.current;
+    // 손가락으로 끌고 있는 지도를 빼앗지 않는다.
+    if (!map || !isLeafletMapLoaded(map) || document.body.classList.contains("leaflet-dragging")) return;
+    const box = map.getContainer().getBoundingClientRect();
+    const point = map.latLngToContainerPoint([lat, lon]);
+    const x = point.x + box.left;
+    const y = point.y + box.top;
+    // 캐릭터 폭과 발밑 이름표까지 포함한 여유. 화면 밖으로 치워 둔 캐릭터는 따라가지 않는다.
+    if (x < panel.left - 40 || x > panel.right + 40 || y < panel.top - 56 || y > panel.bottom) return;
+    const size = map.getSize();
+    const center = map.containerPointToLatLng([
+      size.x / 2 + x - (panel.left + panel.right) / 2,
+      size.y / 2 + y - panel.top * 0.6,
+    ]);
+    panTerritoryTo(center.lat, center.lng);
+  }, [panTerritoryTo]);
+
   const castlePoints = useMemo(
     () =>
       (points ?? [])
@@ -6971,6 +6989,7 @@ className="gx-round pointer-events-auto"
           onReinforce={startReinforcement}
           onVisibleWorkers={setVisibleWorkers}
           panToLocation={panTerritoryTo}
+          revealAbovePanel={revealAbovePanel}
           territoryStart={territoryStart}
           ownedCastleKeys={ownedCastleKeys}
           joinableCastleKeys={joinableCastleKeys}
