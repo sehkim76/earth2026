@@ -946,6 +946,15 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   useEffect(() => {
     if (!cityOpen) return pollActiveMap(fetchCity, 30_000);
   }, [cityOpen]);
+  // 30초 조회만 기다리면 일꾼이 성에 사라진 뒤 자원이 늦게 는다. 가장 이른 귀환 시각에 맞춰 한 번 더 정산을 받는다.
+  useEffect(() => {
+    if (cityOpen) return;
+    const wait = Math.min(...(props.workerCity?.state.gathers ?? []).map((g) => g.returnAt)) - serverNow();
+    // 현장 대기 일꾼은 returnAt이 사실상 무한대라, setTimeout 한도(2^31ms)를 넘으면 곧바로 실행된다
+    if (wait >= 2 ** 31) return;
+    const timer = window.setTimeout(() => void fetchCity(), Math.max(0, wait) + 50);
+    return () => window.clearTimeout(timer);
+  }, [cityOpen, props.workerCity]);
   const openCity = (office?: CityOffice, targetCastle?: string): void => {
     if (!office && cityLoaded && !cityHome && !ownedKeys.length && !props.council.snapshot?.nation) openDialog({ kind: "homePrompt" });
     else openDialog({ kind: "city", office, castleKey: targetCastle });
