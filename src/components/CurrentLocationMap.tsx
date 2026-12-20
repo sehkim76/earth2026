@@ -74,7 +74,7 @@ import { cn } from "@/lib/utils";
 import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
 
 import type { CastleBlock } from "@/lib/castle-blocks";
-import { markCastleSide, type CastleSide } from "@/lib/castle-side";
+import { addCastleFire, castleBurn, markCastleSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
 import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
   ensureWalkableData,
@@ -1194,7 +1194,7 @@ export default function CurrentLocationMap({
   const [territoryCastles, setTerritoryCastles] = useState<TerritoryOwnedCastle[]>([]);
   const [castleBlocks, setCastleBlocks] = useState<CastleBlock[]>([]);
   // 성 종류표 (지도 마커 아이콘 구분용: 영주성/귀족성). 같은 /api/castles/list 폴링에서 파생한다.
-  const [castleKindMap, setCastleKindMap] = useState<Map<string, { kind: string; tier: number; side: CastleSide }>>(new Map());
+  const [castleKindMap, setCastleKindMap] = useState<Map<string, { kind: string; tier: number; side: CastleSide; burn: CastleBurn }>>(new Map());
   // 내구도가 깎인 성 키 (hp < maxHp). 영주성 손상 이미지 표시용. 같은 폴링에서 파생한다.
   const [castleDamagedKeys, setCastleDamagedKeys] = useState<Set<string>>(() => new Set());
   const castleDamagedSigRef = useRef<string | null>(null);
@@ -1231,7 +1231,7 @@ export default function CurrentLocationMap({
         const blocks = data.blocks;
         if (Array.isArray(blocks)) setCastleBlocks(prev => JSON.stringify(prev) === JSON.stringify(blocks) ? prev : blocks);
         const next: TerritoryOwnedCastle[] = [];
-        const nextKinds = new Map<string, { kind: string; tier: number; side: CastleSide }>();
+        const nextKinds = new Map<string, { kind: string; tier: number; side: CastleSide; burn: CastleBurn }>();
         const nextDamaged = new Set<string>();
         for (const row of data.castles as Record<string, unknown>[]) {
           if (typeof row.castleKey === "string" && typeof row.kind === "string") {
@@ -1241,7 +1241,9 @@ export default function CurrentLocationMap({
               : typeof row.friendly !== "boolean" ? sides.get(key) ?? "foe"
               : row.friendly ? "friend" : row.relation === "war" ? "war" : "foe";
             sides.set(key, side);
-            nextKinds.set(key, { kind: row.kind, tier: castleTier(Number(row.keepLevel)), side });
+            nextKinds.set(key, { kind: row.kind, tier: castleTier(Number(row.keepLevel)), side,
+              // 전투는 내구도가 아니라 공성 게이지를 올리므로 게이지로 불길을 정한다.
+              burn: castleBurn(Number(row.siegeGauge) || 0, Number(row.hp) < Number(row.maxHp)) });
           }
           if (
             typeof row.castleKey === "string" &&
@@ -5590,7 +5592,7 @@ const isMapPerfEnabled = (): boolean => {
     // 같은 입력으로 이펙트가 반복 실행돼도 마커 전체 재빌드는 1회로 제한한다.
     // (콜백 identity 변경 등으로 이펙트가 3연타되던 것을 스킵 — clearLayers+191개 재생성이 블로킹 주범)
     // 줌을 제외한 입력 서명. 이것이 바뀌면 전체 재빌드, 줌만 바뀌면 마커 단위로 비교한다.
-    const baseSig = `${territoryEnabled}|${markerPoiPoints.map((p) => `${p.id}:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(";")}|d:${[...castleDamagedKeys].sort().join(",")}|c:${[...castleKindMap.entries()].map(([k, v]) => `${k}=${v.kind}.${v.tier}.${v.side}`).join(",")}`;
+    const baseSig = `${territoryEnabled}|${markerPoiPoints.map((p) => `${p.id}:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(";")}|d:${[...castleDamagedKeys].sort().join(",")}|c:${[...castleKindMap.entries()].map(([k, v]) => `${k}=${v.kind}.${v.tier}.${v.side}.${v.burn}`).join(",")}`;
     if (!poiViewport) return;
     const buildSig = `${zoomLevel}|${baseSig}|${poiViewport.toBBoxString()}`;
     if (
@@ -5987,7 +5989,9 @@ const isMapPerfEnabled = (): boolean => {
               markerEl.append(caption);
             }
             if (castleSide) {
-              markCastleSide(markerEl, castleSide, label ?? null, markerEl.querySelector<HTMLElement>(".map-rotation-upright") ?? markerEl);
+              const body = markerEl.querySelector<HTMLElement>(".map-rotation-upright") ?? markerEl;
+              addCastleFire(body, castleKindMap.get((point.eventKey ?? "").trim())?.burn ?? 0);
+              markCastleSide(markerEl, castleSide, label ?? null, body);
             }
           });
         }

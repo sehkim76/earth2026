@@ -1,4 +1,4 @@
-// 지도에서 성이 누구 편인지 보여 주는 표시 (바닥 빛·깃발·이름표 색). 모양은 globals.css의 .castle-side.
+// 지도에서 성이 누구 편인지 보여 주는 표시 (바닥 빛·깃발·이름표 색)와 공성 불길. 모양은 globals.css의 .castle-side, .castle-fire.
 
 /** mine 내 성, friend 같은 국가·동맹·내가 섬기는 성, foe 길을 막는 그 외의 성, war 전쟁 중인 나라의 성 */
 export type CastleSide = "mine" | "friend" | "foe" | "war";
@@ -21,4 +21,20 @@ export function markCastleSide(root: HTMLElement, side: CastleSide, name: string
   flag.className = "castle-side__flag";
   flag.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[side]}</svg>`;
   body.append(glow, flag);
+}
+
+/** 공성으로 불타는 정도: 0 멀쩡함, 1~3은 불길 개수. 게이지가 없어도 내구도가 깎였으면 1이다. */
+export type CastleBurn = 0 | 1 | 2 | 3;
+export const castleBurn = (siegeGauge: number, damaged: boolean): CastleBurn =>
+  siegeGauge >= 70 ? 3 : siegeGauge >= 40 ? 2 : siegeGauge > 0 || damaged ? 1 : 0;
+
+/** 성 그림 위에 불길과 연기를 올린다. */
+export function addCastleFire(body: HTMLElement, burn: CastleBurn): void {
+  for (let i = 1; i <= burn; i += 1) {
+    const fire = document.createElement("span");
+    fire.className = `castle-fire castle-fire--${i}`;
+    fire.setAttribute("aria-hidden", "true");
+    fire.innerHTML = "<b></b><b></b><b></b><i></i><i></i>";
+    body.append(fire);
+  }
 }
