@@ -1,4 +1,5 @@
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import { STORAGE_BASE, STORAGE_PER_LEVEL } from "@/lib/city";
 
 import { getServerSession } from "next-auth";
 
@@ -39,8 +40,6 @@ const CLASS_ORDER: Record<CastleClass, number> = {
   lord: 4,
 };
 
-/** 금 상한 (옛 영향력 상한 5000 → 성 내정 도입으로 확대) */
-export const INFLUENCE_CAP = 200_000;
 export const LORD_CASTLE_COST = 500;
 export const NOBLE_HP_UNIT_COST = 200;
 export const TRANSFER_COST = 100;
@@ -191,7 +190,7 @@ export async function spendInfluence(
   return Number(affected) === 1;
 }
 
-/** 상한(INFLUENCE_CAP)까지만 적립. */
+/** 받는 사람의 창고 한도까지만 적립한다 (성 기록이 없으면 시작 창고 Lv.1). 이미 한도를 넘긴 금은 줄이지 않는다. */
 export async function grantInfluence(
   db: Tx | typeof prisma,
   userId: string,
@@ -203,7 +202,12 @@ export async function grantInfluence(
   }
   await (db as typeof prisma).$executeRaw`
     UPDATE "MissionUser"
-    SET score = LEAST(${INFLUENCE_CAP}, COALESCE(score, 0) + ${gain})
+    SET score = GREATEST(COALESCE(score, 0), LEAST(
+      ${STORAGE_BASE}::int + ${STORAGE_PER_LEVEL}::int * COALESCE((
+        SELECT (c.data #>> '{buildings,storehouse}')::int FROM "TerritoryCity" c WHERE c."userId" = ${userId}
+      ), 1),
+      COALESCE(score, 0) + ${gain}::int
+    ))
     WHERE "userId" = ${userId}
   `;
 }

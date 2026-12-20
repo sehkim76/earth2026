@@ -81,7 +81,7 @@ export const MAX_WORKER_PARTIES = 3;
 export const BUILDINGS: readonly BuildingDef[] = [
   { key: "keep", name: "본관", category: "core", desc: "영주성의 중심. 다른 건물은 본관 레벨까지만 올릴 수 있고, 일반 지휘관 병력 상한과 모든 병력의 체력이 늘어납니다.", baseCost: { wood: 300, stone: 300, gold: 100 }, baseSec: 90 },
   { key: "wall", name: "성벽", category: "core", desc: "영주성을 두른 성벽. 본거지 영주성을 지킬 때 수비 지휘관의 체력·공격력이 늘어납니다. 목책 → 토성 → 석성으로 바뀌고, 토성부터 치를 세울 수 있습니다.", baseCost: { stone: 260, wood: 160 }, baseSec: 75 },
-  { key: "storehouse", name: "창고", category: "core", desc: "석재·나무·철광석을 쌓아 둘 수 있는 양이 늘어납니다.", baseCost: { wood: 200, stone: 150 }, baseSec: 60 },
+  { key: "storehouse", name: "창고", category: "core", desc: "금·석재·나무·철광석을 쌓아 둘 수 있는 양이 늘어납니다.", baseCost: { wood: 200, stone: 150 }, baseSec: 60 },
   { key: "camp", name: "일꾼 막사", category: "core", desc: `막사 3레벨에 일꾼 2부대, 6레벨에 최대 ${MAX_WORKER_PARTIES}부대를 운용합니다. 레벨마다 한 번에 나르는 양이 늘어납니다.`, baseCost: { wood: 180, stone: 120 }, baseSec: 60 },
   { key: "sawmill", name: "벌목장", category: "production", desc: "시간마다 나무를 생산합니다.", baseCost: { wood: 100, stone: 120 }, baseSec: 45, produces: "wood" },
   { key: "quarry", name: "채석장", category: "production", desc: "시간마다 석재를 생산합니다.", baseCost: { wood: 140, stone: 80 }, baseSec: 45, produces: "stone" },
@@ -489,10 +489,10 @@ export function parseCityState(raw: unknown, now: number): CityState {
   };
 }
 
-/** 창고 상한 (석재·나무·철광석 각각) */
-export const storageCap = (storehouseLevel: number): number => 2000 + Math.max(0, storehouseLevel) * 3000;
-/** 금 상한 (금은 창고와 별개, 전역 상한) */
-export const GOLD_CAP = 200_000;
+/** 창고 상한 (금·석재·나무·철광석 각각). 금 적립 SQL(grantInfluence)도 이 값을 쓴다. */
+export const STORAGE_BASE = 2000;
+export const STORAGE_PER_LEVEL = 3000;
+export const storageCap = (storehouseLevel: number): number => STORAGE_BASE + Math.max(0, storehouseLevel) * STORAGE_PER_LEVEL;
 
 /** 시간당 생산량 */
 export function productionPerHour(state: Pick<CityState, "buildings" | "tech">): Record<ResourceKind, number> {

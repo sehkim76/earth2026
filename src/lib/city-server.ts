@@ -14,7 +14,6 @@ import { listCommanders, readCommanders, toJsonObject } from "@/lib/battle-serve
 import { levelFromXp, type CommanderListItem } from "@/lib/battle";
 import {
   BUILDING_BY_KEY,
-  GOLD_CAP,
   MAX_BUILDING_LEVEL,
   MAX_TECH_LEVEL,
   TECH_BY_KEY,
@@ -52,6 +51,7 @@ import {
   payNonGold,
   researchCost,
   researchMs,
+  storageCap,
   settleCity,
   trainBatchMax,
   armyStats,
@@ -296,12 +296,13 @@ async function saveProductionClock(tx: Tx, userId: string, state: CityState): Pr
   `;
 }
 
-async function grantGold(tx: Tx, userId: string, amount: number): Promise<void> {
+/** 창고 한도까지만 적립한다. 이미 한도를 넘긴 금은 줄이지 않는다. */
+async function grantGold(tx: Tx, userId: string, amount: number, cap: number): Promise<void> {
   const gain = Math.max(0, Math.trunc(amount));
   if (gain <= 0) return;
   await tx.$executeRaw`
     UPDATE "MissionUser"
-    SET score = GREATEST(COALESCE(score, 0), LEAST(${GOLD_CAP}, COALESCE(score, 0) + ${gain}))
+    SET score = GREATEST(COALESCE(score, 0), LEAST(${cap}::int, COALESCE(score, 0) + ${gain}::int))
     WHERE "userId" = ${userId}
   `;
 }
@@ -474,7 +475,7 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
     }
     const settled = settleCity(loaded, now);
     const state = settled.state;
-    await grantGold(tx, userId, settled.goldGain);
+    await grantGold(tx, userId, settled.goldGain, storageCap(state.buildings.storehouse));
     const home = await findHomeCastle(tx, userId, missionKey);
     const commanders = await commanderList(tx, userId, now);
     reconcileAssigned(state, new Set(commanders.filter((c) => c.state !== "dead").map((c) => c.id)));

@@ -13,7 +13,6 @@ import {
   chiLimit,
   chiMs,
   CITY_SIEGE_DURATION_MS,
-  GOLD_CAP,
   FORGE_ATK_PCT,
   KEEP_HP_PCT,
   TROOP_BUILDING_PCT,
@@ -238,7 +237,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
   const liveRes = (k: ResourceKind): number => {
     if (!s || !rates) return 0;
     const h = Math.max(0, now - s.settledAt) / 3600_000;
-    if (k === "gold") return goldNow + Math.floor(s.goldAcc + rates.gold * h);
+    if (k === "gold") return Math.min(Math.max(cap, goldNow), goldNow + Math.floor(s.goldAcc + rates.gold * h));
     return Math.min(Math.max(cap, s.res[k]), s.res[k] + (s.res[k] < cap ? rates[k] * h : 0));
   };
   const affordable = (cost: Cost): boolean => RESOURCE_KINDS.every((k) => (cost[k] ?? 0) <= liveRes(k) + 1e-6);
@@ -258,7 +257,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
   const progress = (start: number, end: number): number => Math.max(0, Math.min(100, ((now - start) / Math.max(1, end - start)) * 100));
 
   const producing = (kind: ResourceKind): boolean =>
-    (rates?.[kind] ?? 0) > 0 && liveRes(kind) < (kind === "gold" ? GOLD_CAP : cap);
+    (rates?.[kind] ?? 0) > 0 && liveRes(kind) < cap;
 
   const sceneLots: CitySceneLot[] = s
     ? BUILDINGS.map((b) => {
@@ -315,14 +314,16 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
         </div>
         <dl aria-label="성 자원" className="mt-1.5 grid grid-cols-4 gap-1">
           {RESOURCE_KINDS.map((k) => {
-            const full = k !== "gold" && liveRes(k) >= cap;
+            const full = liveRes(k) >= cap;
             return (
-              <div key={k} className="min-w-0 text-center" title={k === "gold" ? RESOURCE_LABEL[k] : `${RESOURCE_LABEL[k]} · 창고 한도 ${fmtNum(cap)}`}>
+              <div key={k} className="min-w-0 text-center" title={`${RESOURCE_LABEL[k]} · 저장 한도 ${fmtNum(cap)}`}>
                 <dt className="sr-only">{RESOURCE_LABEL[k]}</dt>
                 <dd>
-                  <strong className={`gx-pill w-full font-normal ${full ? "text-[#ff9d86]" : ""}`}>
-                    <ResourceIcon kind={k} size={32} /><span className="flex-1">{fmtNum(liveRes(k))}</span>
-                  </strong>
+                  <span className="flex items-center">
+                    <ResourceIcon kind={k} size={34} className="relative z-10 -mr-2.5 shrink-0" />
+                    <GameBar value={s ? liveRes(k) / cap * 100 : 0} tone={full ? "red" : k === "gold" ? "gold" : "green"}
+                      label={`${RESOURCE_LABEL[k]} 저장량, 한도 ${fmtNum(cap)}`} className="h-[26px] min-w-0 flex-1">{fmtNum(liveRes(k))}</GameBar>
+                  </span>
                   <span className="text-[13px] leading-none text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
                 </dd>
               </div>
