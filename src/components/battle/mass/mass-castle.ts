@@ -110,8 +110,10 @@ export class MassCastle {
     };
     // 바깥 면이 전투 성벽 면(z + 0.9)에 오게 두께 절반만큼 안으로
     const frontZ = w.z + 0.9 - size.t / 2;
-    const walkDeck = new T.MeshLambertMaterial({ color: this.tier === 1 ? 0x8a6440 : 0x9c9585 });
-    const deckDepth = Math.max(0, WALL_WALK + 0.2 - size.t);
+    const walkDeck = new T.MeshLambertMaterial({ color: { 1: 0x8a6440, 2: 0xbf7d58, 3: 0x9c9585, 4: 0x9c9585 }[this.tier] });
+    // 토성 조각은 size.t보다 얇고 위로 갈수록 좁아져, 윗면 안쪽 여장 밑에서 발판을 잇는다
+    const backZ = frontZ - (this.tier === 2 ? 0.9 : size.t / 2);
+    const deckDepth = backZ - (w.z + 0.7 - WALL_WALK);
     for (let k = 0; k < w.hp.length; k += 1) {
       const x = segmentCenter(w, k);
       const list: T.Object3D[] = [];
@@ -131,7 +133,7 @@ export class MassCastle {
         // 얇은 성벽(목책 등)은 뒤에 수비군이 설 발판을 댄다
         if (deckDepth > 0.2) {
           const deck = new T.Mesh(new T.BoxGeometry(w.segW, 0.25, deckDepth), walkDeck);
-          deck.position.set(x, WALK_Y[this.tier] - 0.13, w.z + 0.9 - size.t - deckDepth / 2);
+          deck.position.set(x, WALK_Y[this.tier] - 0.13, backZ - deckDepth / 2);
           this.group.add(deck);
           list.push(deck);
         }
