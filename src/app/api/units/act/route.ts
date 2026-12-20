@@ -7,6 +7,7 @@ import { loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { findHomeCastle, recordSiegeOnHome } from "@/lib/city-server";
 import {
   UNIT_SPEED_MPS,
+  isDefeatReturning,
   loadUnits,
   movePathLengthM,
   positionAtMoveTarget,
@@ -173,6 +174,10 @@ export async function POST(request: Request) {
       }
 
       const now = Date.now();
+      // 져서 돌아가는 부대는 성에 도착할 때까지 어떤 명령도 받지 않는다 (귀환 행군은 서버가 건다).
+      if (isDefeatReturning(row?.data, unitId, now)) {
+        throw new Error("defeat_return");
+      }
       // 만료 주문서 먼저 정산 (서버 권위 위치의 기준점 확정).
       const settled = settleExpiredMove(unit, now);
       if (settled) {
@@ -580,6 +585,7 @@ export async function POST(request: Request) {
         "unit_not_found",
         "unit_dead",
         "unit_garrisoned",
+        "defeat_return",
         "too_fast",
         "recall",
         "castle_not_found",
@@ -607,7 +613,7 @@ export async function POST(request: Request) {
           ? 429
           : code === "funds"
             ? 402
-            : ["already_member", "defend_cooldown", "cooldown", "transfer_cooldown"].includes(code)
+            : ["defeat_return", "already_member", "defend_cooldown", "cooldown", "transfer_cooldown"].includes(code)
               ? 409
               : 400;
     if (code === "act_failed") {

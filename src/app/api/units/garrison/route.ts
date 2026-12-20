@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { changeCastleGarrison, GarrisonError } from "@/lib/castle-garrison";
-import { lordGarrisonCastle, loadUnits, withUnits } from "@/lib/units";
+import { findHomeCastle } from "@/lib/city-server";
+import { isDefeatReturning, lordGarrisonCastle, loadUnits, withUnits } from "@/lib/units";
 import {
   requireSessionUserId,
   resolveTerritoryContext,
@@ -54,6 +55,10 @@ export async function POST(request: Request) {
         typeof body.lon === "number" && Number.isFinite(body.lon) && Math.abs(body.lon) <= 180
         ? { lat: body.lat, lon: body.lon }
         : row.lat !== null && row.lon !== null ? { lat: Number(row.lat), lon: Number(row.lon) } : null;
+      // 져서 돌아가는 지휘관은 영주성에만 들어갈 수 있다
+      if (isDefeatReturning(row.data, unitId, Date.now()) && (mode !== "in" || (await findHomeCastle(tx, userId, ctx.missionKey))?.castleKey !== castleKey)) {
+        throw new GarrisonError("defeat_return");
+      }
       const change = await changeCastleGarrison(tx, {
         userId, missionKey: ctx.missionKey, castleKey, unitId, mode,
         units: loadUnits(row.data), lordCastle: lordGarrisonCastle(row.data), lordPosition,
@@ -62,7 +67,7 @@ export async function POST(request: Request) {
       if (mode === "in" || mode === "out") await tx.missionUser.update({
         where: { userId },
         data: {
-          data: { ...withUnits(row.data, units), lordGarrisonCastle: lordCastle },
+          data: { ...withUnits(row.data, units), lordGarrisonCastle: lordCastle, ...(unitId === "lord" ? { lordReturnUntil: null } : {}) },
           ...(unitId === "lord" ? { lat: status.lat, lon: status.lon, location: `${status.lat},${status.lon}`, location_updated_at: new Date() } : {}),
         },
       });

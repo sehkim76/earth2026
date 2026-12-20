@@ -27,7 +27,7 @@ export async function GET(): Promise<NextResponse> {
       const count = troopTotal(troops);
       const stats = army.bonus[c.id];
       return { ...c, troops, troopCount: count, bonusHp: stats?.hp ?? 0, bonusAtk: stats?.atk ?? 0,
-        available: c.available && (c.id !== "lord" || count > 0) };
+        available: c.available && !c.returning && (c.id !== "lord" || count > 0) };
     });
     return NextResponse.json<CommandersResponse>(res);
   } catch (error) {

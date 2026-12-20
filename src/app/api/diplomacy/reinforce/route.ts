@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { approvedNation, getMyNation } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
-import { UNIT_GARRISON_CAP_PER_CASTLE, loadUnits, withUnits } from "@/lib/units";
+import { UNIT_GARRISON_CAP_PER_CASTLE, isDefeatReturning, loadUnits, withUnits } from "@/lib/units";
 import {
   countReinforced,
   ensureCastleSeason,
@@ -100,6 +100,7 @@ export async function POST(request: Request) {
       if (alliance.status !== "active") throw new Error("not_active");
       if (alliance.fromNationId !== mine.id && alliance.toNationId !== mine.id) throw new Error("forbidden");
       if (unit.state !== "field") throw new Error("unit_busy");
+      if (isDefeatReturning(me?.data, unitId, Date.now())) throw new Error("defeat_return");
       const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
       if (!castle || castle.meta.status !== "active") throw new Error("castle_not_found");
       // 상대방 국가 소속 성에만 파견 (내 성·내 국가 성은 기존 주둔 이용).
@@ -135,7 +136,7 @@ export async function POST(request: Request) {
         ? 404
         : code === "forbidden"
           ? 403
-          : code === "garrison_full" || code === "slot_filled" || code === "cap" || code === "not_active"
+          : code === "defeat_return" || code === "garrison_full" || code === "slot_filled" || code === "cap" || code === "not_active"
             ? 409
             : 400;
     return NextResponse.json({ ok: false, code }, { status });

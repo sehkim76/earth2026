@@ -10,7 +10,7 @@ import prisma from "@/lib/prismadb";
 import { findServerRoute } from "@/lib/server-graph";
 import { withNamedLock } from "@/lib/territory";
 import { settleReturnArrivals } from "@/lib/unit-returns";
-import { loadUnits, movePathLengthM, positionAtMoveTarget, withUnits, type Unit, type UnitMoveTarget } from "@/lib/units";
+import { loadUnits, lordGarrisonCastle, movePathLengthM, positionAtMoveTarget, readPendingReturns, withPendingReturns, withUnits, type Unit, type UnitMoveTarget } from "@/lib/units";
 
 type LatLon = { lat: number; lon: number };
 
@@ -33,13 +33,26 @@ async function routeHome(from: LatLon, to: LatLon, castles: readonly CastleBlock
 }
 
 /**
- * 진 수비 부대(부하 지휘관)를 영주성으로 귀환 행군시킨다. 영주는 서버가 행군을 들고 있지 않아 영주성 앞으로 바로 옮긴다.
+ * 진 수비 부대(부하 지휘관)를 영주성으로 귀환 행군시킨다. 영주는 서버가 행군을 들고 있지 않아 영주성 앞으로 옮기고, 지도에 귀환 표시를 남긴다.
  * 정산 트랜잭션이 끝난 뒤 부른다 (길찾기가 오래 걸릴 수 있어 잠금 밖에서 경로를 구한다).
  */
 export async function marchDefeatedHome(ownerId: string, missionKey: string, commanderIds: string[]): Promise<void> {
   if (!commanderIds.length) return;
   const home = await findHomeCastle(prisma, ownerId, missionKey);
-  if (!home) return;
+  if (!home) {
+    // 돌아갈 영주성이 없으면 귀환 표시를 지워 다시 명령할 수 있게 한다
+    await withNamedLock(`unit:${ownerId}`, async (tx) => {
+      const lost = await tx.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true } });
+      const pending = readPendingReturns(lost?.data);
+      if (!pending.some((id) => commanderIds.includes(id))) return;
+      await tx.missionUser.update({
+        where: { userId: ownerId },
+        data: { data: withPendingReturns(lost?.data, pending.filter((id) => !commanderIds.includes(id))) },
+        select: { userId: true },
+      });
+    });
+    return;
+  }
   const now = Date.now();
   const row = await prisma.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true } });
   const castles = await loadCastleBlocks(ownerId, missionKey);
@@ -58,6 +71,7 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
       if (!plan || unit.state !== "field") return unit;
       const target: UnitMoveTarget = {
         returnCastleKey: home.castleKey,
+        defeated: true,
         fromLat: plan.from.lat,
         fromLon: plan.from.lon,
         lat: home.lat,
@@ -73,11 +87,18 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
       changed = true;
       return { ...unit, lat: plan.from.lat, lon: plan.from.lon, lastMoveAt: at, moveTarget: target };
     });
-    if (changed) {
-      await tx.missionUser.update({ where: { userId: ownerId }, data: { data: withUnits(fresh?.data, units) }, select: { userId: true } });
+    // 접속 중인 영주는 지도가 위치를 정하므로, 지도가 성까지 귀환시키도록 표시도 남긴다
+    const lordLost = commanderIds.includes("lord") && !lordGarrisonCastle(fresh?.data);
+    // 행군을 건 부하의 귀환 표시는 지운다 (이제 행군 주문서가 귀환 중임을 알려 준다)
+    const before = readPendingReturns(fresh?.data);
+    const pending = before.filter((id) => id === "lord" || !commanderIds.includes(id));
+    if (lordLost) pending.push("lord");
+    if (changed || lordLost || pending.length !== before.length) {
+      const data = withPendingReturns(withUnits(fresh?.data, units), pending);
+      await tx.missionUser.update({ where: { userId: ownerId }, data: { data }, select: { userId: true } });
     }
-    if (commanderIds.includes("lord")) {
-      // 영주: 영주성 앞으로 돌아간다 (접속해 있으면 지도가 다시 위치를 정한다)
+    if (lordLost) {
+      // 접속하지 않은 영주도 다른 플레이어에게는 바로 영주성 앞에 보인다
       await tx.missionUser.update({
         where: { userId: ownerId },
         data: { lat: home.lat, lon: home.lon, location_updated_at: new Date(at) },

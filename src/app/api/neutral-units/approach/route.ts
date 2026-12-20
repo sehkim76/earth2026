@@ -4,6 +4,7 @@ import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M } from "@/lib/auto-battle";
 import { BattleError, OUTLAW_HOLD_MS, holdOutlawTx, makeClaim, outlawPositionAt, parseClaim, resolveCommander, toJsonObject } from "@/lib/battle-server";
 import prisma from "@/lib/prismadb";
 import { haversineM, requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse, withNamedLock } from "@/lib/territory";
+import { isDefeatReturning } from "@/lib/units";
 
 export async function POST(request: Request): Promise<NextResponse> {
   try {
@@ -48,6 +49,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         nickname: true, data: true, lat: true, lon: true, location_updated_at: true,
       } });
       if (!user || typeof leadId !== "string") throw new BattleError("commander_unavailable", 409);
+      if (isDefeatReturning(user.data, leadId, now)) throw new BattleError("defeat_return", 409);
       const lead = resolveCommander(toJsonObject(user.data), leadId, {
         nickname: user.nickname, lat: user.lat === null ? null : Number(user.lat),
         lon: user.lon === null ? null : Number(user.lon), updatedAt: user.location_updated_at?.getTime() ?? null,

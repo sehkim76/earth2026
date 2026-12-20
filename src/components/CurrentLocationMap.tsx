@@ -991,6 +991,7 @@ export default function CurrentLocationMap({
         lat: parsed.lat, lon: parsed.lon,
         startedAt: parsed.startedAt, endsAt: parsed.endsAt,
         returnCastleKey: typeof parsed.returnCastleKey === "string" ? parsed.returnCastleKey : undefined,
+        ...(parsed.defeated === true ? { defeated: true as const } : {}),
         via: null,
         path: Array.isArray(parsed.path) ? parsed.path : null,
       };

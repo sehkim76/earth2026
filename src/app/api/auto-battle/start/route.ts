@@ -275,7 +275,9 @@ export async function POST(request: Request) {
         const hasLordArmy = troopTotal(ownerTroops.troops.lord) > 0;
         if (target.type === "lord" && !hasLordArmy) throw new BattleError("target_unavailable", 409, "상대 영주에게 출전 병력이 없습니다.");
         const built = formationFromList(
-          listCommanders(snap.ownerData, snap.ownerNickname, now).filter((c) => c.id !== "lord" || hasLordArmy),
+          listCommanders(snap.ownerData, snap.ownerNickname, now)
+            // 공격받은 지휘관은 귀환 중이어도 싸우지만, 귀환 중인 다른 지휘관은 도우러 오지 않는다
+            .filter((c) => (c.id !== "lord" || hasLordArmy) && (c.id === target.targetId || !c.returning)),
           target.targetId,
         );
         if (!built.leadId) throw new BattleError("target_unavailable", 409, "상대 편성을 구성할 수 없습니다.");

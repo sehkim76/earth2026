@@ -20,7 +20,7 @@ import { NEUTRAL_PATH_SNAP_MAX_M, neutralPositionAt, projectOntoPath } from "@/l
 import prisma from "@/lib/prismadb";
 import { withNamedLock } from "@/lib/territory";
 import type { Tx } from "@/lib/territory";
-import { isUnitInjured, loadUnits, positionAtMoveTarget } from "@/lib/units";
+import { isDefeatReturning, isUnitInjured, loadUnits, positionAtMoveTarget } from "@/lib/units";
 
 // ---------------------------------------------------------------------------
 // 상수
@@ -354,6 +354,7 @@ export function listCommanders(data: JsonObject, nickname: string | null, now: n
       injuredUntil: lordInjured,
       available: lordInjured === null && typeof data.lordGarrisonCastle !== "string",
       garrisonCastle: typeof data.lordGarrisonCastle === "string" ? data.lordGarrisonCastle : null,
+      returning: isDefeatReturning(data, "lord", now),
       ...extra("lord"),
     },
   ];
@@ -369,6 +370,7 @@ export function listCommanders(data: JsonObject, nickname: string | null, now: n
       injuredUntil: injured,
       available: unit.state === "field" && injured === null,
       garrisonCastle: unit.state === "garrisoned" ? unit.castleKey : null,
+      returning: isDefeatReturning(data, unit.id, now),
       ...extra(unit.id),
     });
   }

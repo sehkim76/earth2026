@@ -34,6 +34,8 @@ export interface UnitHQ {
  *  구 주문서(path 없음)는 via 경유점 직선 보간으로 fallback한다. */
 export interface UnitMoveTarget {
   returnCastleKey?: string;
+  /** 전투에서 져서 돌아가는 행군. 도착할 때까지 다른 명령을 받지 않는다. */
+  defeated?: true;
   fromLat: number;
   fromLon: number;
   lat: number;
@@ -161,6 +163,7 @@ function normalizeMoveTarget(v: unknown): UnitMoveTarget | null {
     : null;
   return {
     ...(typeof r.returnCastleKey === "string" ? { returnCastleKey: r.returnCastleKey } : {}),
+    ...(r.defeated === true ? { defeated: true as const } : {}),
     fromLat: r.fromLat,
     fromLon: r.fromLon,
     lat: r.lat,
@@ -266,6 +269,22 @@ export function withPendingReturns(data: unknown, ids: string[]): { [key: string
   if (list.length) base.pendingReturns = list;
   else delete base.pendingReturns;
   return base;
+}
+
+/** 진 영주가 성에 도착할 시각(ms). 영주 행군은 지도가 들고 있어, 서버에는 이 시각만 남긴다. */
+export function readLordReturnUntil(data: unknown): number | null {
+  const until = data && typeof data === "object" && "lordReturnUntil" in data ? data.lordReturnUntil : null;
+  return isFiniteNumber(until) ? until : null;
+}
+
+/** 전투에서 져서 성으로 돌아가는 중인지 ("lord" 또는 부하 id). 이때는 귀환 말고 다른 명령을 받지 않는다. */
+export function isDefeatReturning(data: unknown, commanderId: string, now: number): boolean {
+  const pending = readPendingReturns(data).includes(commanderId);
+  if (commanderId === "lord") {
+    return !lordGarrisonCastle(data) && (pending || (readLordReturnUntil(data) ?? 0) > now);
+  }
+  const unit = loadUnits(data).find((item) => item.id === commanderId);
+  return unit?.state === "field" && (pending || unit.moveTarget?.defeated === true);
 }
 
 export function makeUnitId(): string {

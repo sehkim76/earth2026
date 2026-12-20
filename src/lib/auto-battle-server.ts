@@ -23,7 +23,7 @@ import {
   type AutoUnitKind,
 } from "@/lib/auto-battle";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
-import { loadUnits, withUnits } from "@/lib/units";
+import { isDefeatReturning, loadUnits, withUnits } from "@/lib/units";
 
 import type { Tx } from "@/lib/territory";
 
@@ -72,6 +72,7 @@ export function buildAttackerFormation(
   const byId = new Map<string, { pos: { lat: number; lon: number }; slot: ResolvedSlot }>();
   for (const id of ids) {
     if (byId.has(id)) continue;
+    if (isDefeatReturning(data, id, now)) throw new BattleError("defeat_return", 409, "져서 귀환 중인 부대는 출전할 수 없습니다.");
     const c = resolveCommander(data, id, lord, now);
     byId.set(id, {
       pos: { lat: c.lat, lon: c.lon },

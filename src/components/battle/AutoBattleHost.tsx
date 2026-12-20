@@ -111,7 +111,7 @@ async function loadOptions(): Promise<PickerOption[]> {
     injuredUntil: c.injuredUntil === null ? null : c.injuredUntil + skew,
     garrisonCastle: c.garrisonCastle ?? null,
     reason:
-      c.id === "lord" && c.troopCount === 0
+      c.returning ? "귀환 중" : c.id === "lord" && c.troopCount === 0
         ? "배치 병력 없음"
         : c.state === "field" || (c.state === "garrisoned" && c.garrisonCastle)
           ? null

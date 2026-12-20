@@ -159,6 +159,7 @@ interface UnitInfo {
   injuredUntil?: number | null;
   moveTarget?: {
     returnCastleKey?: string;
+    defeated?: true;
     lat: number;
     lon: number;
     startedAt: number;
@@ -315,6 +316,7 @@ const CODE_MESSAGE: Record<string, string> = {
   too_fast: "너무 빠릅니다. 천천히 이동하세요.",
   unit_full: "부하 수가 가득 찼습니다.",
   unit_dead: "사망한 부대입니다.",
+  defeat_return: "져서 성으로 돌아가는 중입니다. 도착할 때까지 명령할 수 없습니다.",
   unit_garrisoned: "주둔 중입니다. 해제 후 조작하세요.",
   castle_not_found: "성을 찾을 수 없습니다.",
   castle_pending: "승인 대기 중인 성입니다.",
@@ -645,7 +647,27 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const [busy, setBusy] = useState(false);
   /** 전투에서 져서 성으로 귀환시킬 지휘관 (서버가 정산 때 남긴다) */
   const [pendingReturns, setPendingReturns] = useState<string[]>([]);
-  const returningRef = useRef(false);
+  /** 진 영주가 성에 도착할 시각 (서버 기준 남은 시간으로 계산). 다른 기기에서 열어도 귀환을 잇는다 */
+  const [lordReturnUntil, setLordReturnUntil] = useState(0);
+  /** 마지막으로 건 영주 이동 주문 (상태 반영을 기다리지 않고 도착 시각을 서버에 알린다) */
+  const lordOrderRef = useRef<UnitMoveTarget | null>(null);
+  const orderLord = (order: UnitMoveTarget): void => {
+    lordOrderRef.current = order;
+    props.onLordMoveOrder?.(order);
+  };
+  /** 전투에서 져서 성으로 돌아가는 중인지. 이때는 귀환 말고 다른 명령을 받지 않는다. */
+  const returningIn = (list: readonly UnitInfo[], cid: string): boolean => {
+    if (cid === LORD_UNIT_ID) {
+      return !props.lordGarrisonCastle &&
+        (pendingReturns.includes("lord") || props.lordMoveTarget?.defeated === true || lordReturnUntil > Date.now());
+    }
+    const unit = list.find((item) => item.id === cid);
+    return unit?.state === "field" && (pendingReturns.includes(cid) || unit.moveTarget?.defeated === true);
+  };
+  /** 명령 처리용: 가장 최근 부대 목록으로 본다 */
+  const isReturning = (cid: string): boolean => returningIn(unitsRef.current, cid);
+  /** 지금 귀환 명령을 처리 중인 지휘관 */
+  const returningRef = useRef(new Set<string>());
   const [buildName, setBuildName] = useState("");
   const [buildKind, setBuildKind] = useState<"lord" | "noble">("noble");
   const [buildHp, setBuildHp] = useState(2);
@@ -668,7 +690,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     workerRequestRef.current = request;
     try {
       const [own, others] = await Promise.all([
-        callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null; pendingReturns?: unknown }>("/api/units"),
+        callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null; pendingReturns?: unknown; lordReturnMs?: number }>("/api/units"),
         callApi<{ units?: unknown; workers?: VisibleWorker[]; serverNow?: number }>("/api/units/visible")
           .then((snapshot) => {
             if (request === workerRequestRef.current && Array.isArray(snapshot.workers)) {
@@ -683,6 +705,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       onLordGarrisonChange(data.lordGarrisonCastle ?? null);
       const pending = Array.isArray(data.pendingReturns) ? data.pendingReturns.filter((id): id is string => typeof id === "string") : [];
       setPendingReturns((cur) => (cur.join(",") === pending.join(",") ? cur : pending));
+      const until = data.lordReturnMs ? Date.now() + data.lordReturnMs : 0;
+      setLordReturnUntil((cur) => (Math.abs(cur - until) < 3000 ? cur : until));
       const nextUnits = Array.isArray(data.units) ? (data.units as UnitInfo[]) : [];
       if (typeof data.cap === "number") onArmyChange(armyCount(activeUnits(nextUnits).length, data.cap));
       const movingIds = movingUnitIdsRef.current;
@@ -705,7 +729,14 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       }
       setTrainingNow(nextUnits.some((unit) => unit.state === "training") ? Date.now() : null);
       // 새로고침 후에도 진행 중 이동이 있으면 이어받는다 (서버 도착시각 기준).
-      if (movingUnitIdsRef.current.size === 0) {
+      if (movingUnitIdsRef.current.size > 0) {
+        // 다른 부대가 이동 중이어도, 져서 돌아가는 부대는 바로 행군을 보여 준다
+        for (const unit of nextUnits) {
+          if (unit.state === "field" && unit.moveTarget?.defeated && unit.moveTarget.endsAt > Date.now() && !movingUnitIdsRef.current.has(unit.id)) {
+            void resumeUnitMovementRef.current(unit);
+          }
+        }
+      } else {
         const activeIds = new Set<string>();
         for (const unit of nextUnits) {
           if (unit.moveTarget && unit.moveTarget.endsAt > Date.now()) {
@@ -1530,6 +1561,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (!selectedUnit) {
       return;
     }
+    if (isReturning(selectedUnit)) {
+      flash(CODE_MESSAGE.defeat_return!);
+      return;
+    }
     // 조준점이 무법자·남의 부대·영주 위에 있으면 그 대상을 추적한다 (목적지가 대상을 따라간다).
     const lock = props.findTrackTargetAtCenter?.() ?? null;
     if (selectedUnit === LORD_UNIT_ID) {
@@ -1822,17 +1857,17 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const now = Date.now();
     const candidates: Array<{ id: string; pos: { lat: number; lon: number } }> = [];
     const lordPos = props.getPlayerLocation();
-    if (lordPos && !props.lordGarrisonCastle && !(lordInjuredUntilRef.current !== null && lordInjuredUntilRef.current > now)) {
+    if (lordPos && !props.lordGarrisonCastle && !isReturning(LORD_UNIT_ID) && !(lordInjuredUntilRef.current !== null && lordInjuredUntilRef.current > now)) {
       candidates.push({ id: LORD_UNIT_ID, pos: lordPos });
     }
     for (const u of unitsRef.current) {
-      if (u.state !== "field" || (typeof u.injuredUntil === "number" && u.injuredUntil > now)) {
+      if (u.state !== "field" || isReturning(u.id) || (typeof u.injuredUntil === "number" && u.injuredUntil > now)) {
         continue;
       }
       candidates.push({ id: u.id, pos: { lat: u.lat, lon: u.lon } });
     }
     if (candidates.length === 0) {
-      flash("출전할 수 있는 지휘관이 없습니다 (모두 부상·육성·주둔 중).");
+      flash("출전할 수 있는 지휘관이 없습니다 (모두 귀환·부상·육성·주둔 중).");
       return;
     }
     // 지금 선택한 지휘관이 있으면 그 지휘관, 아니면 가장 가까운 지휘관이 간다.
@@ -2013,14 +2048,14 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const skipped: string[] = [];
     const members = chosen.filter((cid) => {
       if (cid === LORD_UNIT_ID) {
-        if (props.lordGarrisonCastle && !released.has(cid)) {
+        if ((props.lordGarrisonCastle && !released.has(cid)) || isReturning(cid)) {
           skipped.push("영주");
           return false;
         }
         return true;
       }
       const unit = unitsRef.current.find((u) => u.id === cid);
-      if (!unit || (unit.state !== "field" && !released.has(cid))) {
+      if (!unit || (unit.state !== "field" && !released.has(cid)) || isReturning(cid)) {
         skipped.push(unit?.name ?? "부대");
         return false;
       }
@@ -2116,6 +2151,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   };
 
   const stopLordMovement = (): void => {
+    if (isReturning(LORD_UNIT_ID) && props.lordMoveTarget?.defeated) {
+      flash(CODE_MESSAGE.defeat_return!);
+      return;
+    }
     clearRoute(LORD_UNIT_ID);
     props.onLordMoveStop?.();
   };
@@ -2161,9 +2200,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     blocks.length > 0 ? "길이 없거나 다른 나라 성이 막고 있습니다." : "길이 막혔습니다. 다른 곳을 골라 주세요.";
   /** "ok" 새 이동 등록, "fail" 길찾기 실패, "skip" 다른 작업 중이라 건너뜀 */
   const moveLordToCenter = async (
-    opts?: { dest?: { lat: number; lon: number }; quiet?: boolean; returnCastleKey?: string },
+    opts?: { dest?: { lat: number; lon: number }; quiet?: boolean; returnCastleKey?: string; defeated?: boolean },
   ): Promise<"ok" | "fail" | "skip"> => {
-    if (props.lordGarrisonCastle) return "skip";
+    if (props.lordGarrisonCastle || (isReturning(LORD_UNIT_ID) && !opts?.defeated)) return "skip";
     const quiet = opts?.quiet === true;
     const center = opts?.dest ?? getMapCenter();
     const from = props.getPlayerLocation() ?? getMapCenter();
@@ -2208,8 +2247,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       const kx = 111320 * Math.cos((startLat * Math.PI) / 180);
       const distM = Math.hypot((toLon - startLon) * kx, (toLat - startLat) * 110540);
       if (distM < 1) {
-        props.onLordMoveOrder?.({
+        orderLord({
           returnCastleKey: opts?.returnCastleKey,
+          ...(opts?.defeated ? { defeated: true as const } : {}),
           fromLat: startLat,
           fromLon: startLon,
           lat: toLat,
@@ -2289,6 +2329,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       const startedAt = Date.now();
       const order: UnitMoveTarget = {
         returnCastleKey: opts?.returnCastleKey,
+        ...(opts?.defeated ? { defeated: true as const } : {}),
         fromLat: startLat,
         fromLon: startLon,
         lat: end.lat,
@@ -2311,7 +2352,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       }
       const durationMs = unitTravelMs(totalLen);
       order.endsAt = startedAt + durationMs;
-      props.onLordMoveOrder?.(order);
+      orderLord(order);
       publishRouteLive(LORD_UNIT_ID, line, end, true);
       setMoveNow(Date.now());
       return "ok";
@@ -2989,7 +3030,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     quiet = false,
     returnCastleKey?: string,
   ): Promise<void> => {
-    if (moveTasks.current.has(unitId)) {
+    if (moveTasks.current.has(unitId) || isReturning(unitId)) {
       return;
     }
     const finishMovement = addMovingUnit(unitId);
@@ -3250,6 +3291,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (!movingUnitIdsRef.current.has(unitId)) {
       return true;
     }
+    if (isReturning(unitId)) {
+      flash(CODE_MESSAGE.defeat_return!);
+      return false;
+    }
     const unit = unitsRef.current.find((item) => item.id === unitId);
     if (!unit) {
       return false;
@@ -3401,74 +3446,114 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
   };
 
-  const returnToCastle = async (unitId: string): Promise<void> => {
-    if (!cityHome || busy) return;
+  /** 성으로 귀환. 지금은 명령할 수 없어 나중에 다시 해야 하면 false. defeated(영주만)면 길이 없어도 곧장 돌아온다. */
+  const returnToCastle = async (unitId: string, defeated = false): Promise<boolean> => {
+    if (!cityHome || busy) return false;
     const isLord = unitId === LORD_UNIT_ID;
-    if (!isLord && unitsRef.current.find((unit) => unit.id === unitId)?.state !== "field") return;
+    if (!isLord && unitsRef.current.find((unit) => unit.id === unitId)?.state !== "field") return true;
     const activeRoute = isLord ? props.lordMoveTarget : activeUnitRoutes.current.get(unitId);
     if (!isLord && moveTasks.current.has(unitId) && !activeRoute) {
       flash("길을 찾는 중입니다.");
-      return;
+      return false;
     }
     endChase(unitId);
     attackIntentRef.current.delete(unitId);
     const pos = commanderPos(unitId);
     if (!pos) {
       flash("현재 위치를 확인할 수 없습니다.");
-      return;
+      return false;
     }
     if (activeRoute?.returnCastleKey === cityHome.castleKey && activeRoute.endsAt > Date.now()) {
-      flash("이미 영주성으로 이동 중입니다.");
-      return;
+      if (!defeated) flash("이미 영주성으로 이동 중입니다.");
+      // 스스로 돌아가던 길에 졌으면 같은 행군을 이어 가되 다른 명령을 막는다
+      else if (isLord && props.lordMoveTarget) orderLord({ ...props.lordMoveTarget, defeated: true });
+      return true;
     }
     if (!activeRoute && meterDist(pos, cityHome) < 1) {
       await stationUnit(unitId, cityHome.castleKey);
-      return;
+      return true;
     }
     if (unitList) showMovementPanel(unitId, unitList);
     if (isLord) {
       if (activeRoute) stopLordMovement();
-      await moveLordToCenter({ dest: cityHome, returnCastleKey: cityHome.castleKey });
-      return;
+      const result = await moveLordToCenter({ dest: cityHome, returnCastleKey: cityHome.castleKey, quiet: defeated, defeated });
+      if (defeated && result === "fail") {
+        // 길이 없거나 포위됐으면 직선으로 돌아온다 (서버가 보내는 귀환과 같은 규칙)
+        const startedAt = Date.now();
+        const order: UnitMoveTarget = {
+          returnCastleKey: cityHome.castleKey, defeated: true, fromLat: pos.lat, fromLon: pos.lon, lat: cityHome.lat, lon: cityHome.lon,
+          startedAt, endsAt: startedAt + unitTravelMs(meterDist(pos, cityHome)), via: null, path: null,
+        };
+        orderLord(order);
+        publishRouteLive(LORD_UNIT_ID, movePolyline(order), cityHome, true);
+      }
+      return result !== "skip" || !!props.lordGarrisonCastle;
     }
     if (movingUnitIdsRef.current.has(unitId)) {
       setBusy(true);
       try {
-        if (!(await stopUnitMovement(unitId))) return;
+        if (!(await stopUnitMovement(unitId))) return false;
       } finally {
         setBusy(false);
       }
     }
     const from = commanderPos(unitId);
-    if (!from) return;
+    if (!from) return false;
     await moveUnitGradually(unitId, from.lat, from.lon, cityHome.lat, cityHome.lon, cityHome, false, cityHome.castleKey);
+    return true;
   };
 
-  // 전투에서 진 지휘관은 지도에 돌아오면 자동으로 영주성까지 귀환 행군한다
-  const returnToCastleRef = useRef(returnToCastle);
-  useEffect(() => {
-    returnToCastleRef.current = returnToCastle;
-  });
-  useEffect(() => {
-    if (!pendingReturns.length || !cityHome || busy || returningRef.current) return;
-    returningRef.current = true;
-    const ids = pendingReturns;
-    void (async () => {
-      try {
-        flash("전투에서 진 부대가 성으로 귀환합니다.");
-        for (const id of ids) {
-          await returnToCastleRef.current(id);
-        }
-        await callApi("/api/units/returns", { ids });
-        setPendingReturns((cur) => cur.filter((id) => !ids.includes(id)));
-      } catch {
-        // 다음 부대 목록 갱신 때 다시 시도한다
-      } finally {
-        returningRef.current = false;
+  /** 전투에서 진 지휘관을 성으로 보낸다. 부하는 서버가, 영주는 지도가 행군을 건다. 나중에 다시 해야 하면 false. (id는 서버 이름) */
+  const sendDefeatedHome = async (id: string): Promise<boolean> => {
+    if (returningRef.current.has(id)) return true;
+    returningRef.current.add(id);
+    const cid = id === "lord" ? LORD_UNIT_ID : id;
+    endChase(cid);
+    attackIntentRef.current.delete(cid);
+    try {
+      let lordMs: number | undefined;
+      if (id === "lord" && cityHome) {
+        lordOrderRef.current = null;
+        if (!(await returnToCastle(LORD_UNIT_ID, true))) return false;
+        // 도착할 때까지 서버도 영주의 다른 명령을 막는다
+        const order = lordOrderRef.current as UnitMoveTarget | null;
+        lordMs = order ? Math.max(0, order.endsAt - Date.now()) : 0;
       }
-    })();
-  }, [pendingReturns, cityHome, busy, flash]);
+      await callApi("/api/units/returns", { ids: [id], lordMs });
+      await refreshUnits();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      returningRef.current.delete(id);
+    }
+  };
+  const sendDefeatedHomeRef = useRef(sendDefeatedHome);
+  useEffect(() => {
+    sendDefeatedHomeRef.current = sendDefeatedHome;
+  });
+  // 지도에 돌아왔을 때 아직 행군을 걸지 않은 패배 부대가 있으면 바로 성으로 보낸다
+  const lordMarching = !!props.lordMoveTarget?.returnCastleKey;
+  useEffect(() => {
+    if (!cityLoaded || busy) return;
+    const ids = new Set(pendingReturns);
+    // 다른 기기에서 열었거나 저장된 주문이 사라졌으면 영주의 귀환을 다시 잇는다 (막 도착한 때는 빼고)
+    if (!props.lordGarrisonCastle && !lordMarching && lordReturnUntil > Date.now() + 5000) ids.add("lord");
+    const waiting = [...ids].filter((id) => !returningRef.current.has(id));
+    if (!waiting.length) return;
+    if (cityHome) flash("전투에서 진 부대가 성으로 귀환합니다.");
+    for (const id of waiting) {
+      void sendDefeatedHomeRef.current(id).then((done) => {
+        // 실패하면 잠시 뒤 다시 시도한다
+        if (!done) window.setTimeout(() => setPendingReturns((cur) => [...cur]), 15_000);
+      });
+    }
+  }, [pendingReturns, lordReturnUntil, lordMarching, props.lordGarrisonCastle, cityLoaded, cityHome, busy, flash]);
 
+  /** 져서 돌아가는 지휘관에게 정지·이동 대신 보여 주는 표시 */
+  const returningBadge = (
+    <span className="gx-pill shrink-0 pl-2" title={CODE_MESSAGE.defeat_return}><House aria-hidden="true" size={20} />귀환 중</span>
+  );
   const returnButton = (unitId: string, iconOnly = false): React.ReactNode => cityHome && (
     <button
       type="button"
@@ -3662,6 +3747,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const aimPicking =
     sheet === "move" &&
     selectedUnit !== null &&
+    !returningIn(units, selectedUnit) &&
     !movingUnitIds.includes(selectedUnit) &&
     findingPathUnitId !== selectedUnit &&
     !(selectedUnit === LORD_UNIT_ID && lordActive);
@@ -3816,7 +3902,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
 
       {sheet === "move" && selectedUnit ? (
         <>
-          {!isSelectedUnitMoving && !isFindingPath && !(isLordSelected && lordActive) ? (
+          {!returningIn(units, selectedUnit) && !isSelectedUnitMoving && !isFindingPath && !(isLordSelected && lordActive) ? (
             <div className="pointer-events-none fixed left-1/2 top-1/2 z-[1300] -translate-x-1/2 -translate-y-1/2" aria-hidden="true">
               <div className="unit-target-center-pin" />
               {targetDistanceLabel ? (
@@ -3829,7 +3915,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
           <div className={sheetStyle} role="dialog" aria-modal="false" aria-labelledby="unit-movement-title">
             <header className="gx-title">
               <h2 id="unit-movement-title">{isLordSelected ? "영주 이동" : "부대 이동"}</h2>
-              {!isSelectedUnitMoving && !isFindingPath && !(isLordSelected && lordActive) ? (
+              {!returningIn(units, selectedUnit) && !isSelectedUnitMoving && !isFindingPath && !(isLordSelected && lordActive) ? (
                 <HelpTip>지도를 움직여 화면 가운데에 목적지를 맞추고 「이동」을 누르세요. 동물·상대 부대·영주에 맞추면 따라갑니다.</HelpTip>
               ) : null}
               {(() => {
@@ -3863,7 +3949,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
             {isLordSelected && lordActive ? (
               <div aria-live="polite" className="flex items-center gap-2">
                 <GameBar value={lordProgressPct} label="영주 이동 진행도" busy className="h-7 flex-1">{lordCountdownLabel}</GameBar>
-                <GameButton tone="red" onClick={() => { endChase(LORD_UNIT_ID); stopLordMovement(); }}><Octagon aria-hidden="true" size={20} />정지</GameButton>
+                {returningIn(units, LORD_UNIT_ID) ? returningBadge : <GameButton tone="red" onClick={() => { endChase(LORD_UNIT_ID); stopLordMovement(); }}><Octagon aria-hidden="true" size={20} />정지</GameButton>}
               </div>
             ) : isFindingPath ? (
               <div aria-live="polite" className="flex items-center justify-center gap-2 py-2 text-lg">
@@ -3875,8 +3961,10 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 <GameBar value={moveProgressPct} label="부대 이동 진행도" busy className="h-7 flex-1">
                   {selectedMoveProgress?.legLabel ? `${selectedMoveProgress.legLabel} · ` : ""}{moveCountdownLabel}
                 </GameBar>
-                <GameButton tone="red" onClick={() => { endChase(selectedUnit); void stopUnitMovement(selectedUnit); }}><Octagon aria-hidden="true" size={20} />정지</GameButton>
+                {returningIn(units, selectedUnit) ? returningBadge : <GameButton tone="red" onClick={() => { endChase(selectedUnit); void stopUnitMovement(selectedUnit); }}><Octagon aria-hidden="true" size={20} />정지</GameButton>}
               </div>
+            ) : returningIn(units, selectedUnit) ? (
+              <p aria-live="polite" className="flex items-center justify-center gap-2 py-2 text-lg"><House aria-hidden="true" size={28} className="text-[#8a5a1c]" />성으로 귀환 중</p>
             ) : (
               <div className="flex gap-2">
                 <GameButton size="lg" shine disabled={busy} onClick={moveSelectedToCenter} className="flex-1">
@@ -3885,7 +3973,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 {returnButton(selectedUnit)}
               </div>
             )}
-            {isSelectedUnitMoving || isFindingPath || (isLordSelected && lordActive) ? <div className="mt-2 grid">{returnButton(selectedUnit)}</div> : null}
+            {!returningIn(units, selectedUnit) && (isSelectedUnitMoving || isFindingPath || (isLordSelected && lordActive)) ? <div className="mt-2 grid">{returnButton(selectedUnit)}</div> : null}
           </div>
         </>
       ) : sheet !== null || castleKey || props.placingCastle ? null : (
@@ -3956,8 +4044,8 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                   const near = unit.pos && meterDist(unit.pos, detail) <= 100;
                   return <div key={unit.id} className="gx-card flex items-center gap-2 p-2">
                     <CommanderPortrait compact seed={unit.id} lordCharacter={unit.id === LORD_UNIT_ID ? props.selectedCharacter : undefined} />
-                    <p className="min-w-0 flex-1 truncate text-base">{unit.name}<span className="block text-sm text-[#7a5a34]">{unit.moving ? "이동 중" : near ? "성 근처" : "성 밖"}</span></p>
-                    <GameButton size="sm" disabled={busy || detailLoading || !near || unit.moving || patrol.length >= UNIT_GARRISON_CAP_PER_CASTLE}
+                    <p className="min-w-0 flex-1 truncate text-base">{unit.name}<span className="block text-sm text-[#7a5a34]">{returningIn(units, unit.id) ? "귀환 중" : unit.moving ? "이동 중" : near ? "성 근처" : "성 밖"}</span></p>
+                    <GameButton size="sm" disabled={busy || detailLoading || !near || unit.moving || returningIn(units, unit.id) || patrol.length >= UNIT_GARRISON_CAP_PER_CASTLE}
                       onClick={() => void runAction(async () => { await stationUnit(unit.id, castleKey); return null; })}><House aria-hidden="true" size={20} />주둔</GameButton>
                   </div>;
                 })}
@@ -4225,12 +4313,12 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                       <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned.lord : null} />
                     </span>
                   </button>
-                  {props.lordGarrisonCastle ? sortieButton(LORD_UNIT_ID, props.lordGarrisonCastle) : lordActive ? (
+                  {props.lordGarrisonCastle ? sortieButton(LORD_UNIT_ID, props.lordGarrisonCastle) : returningIn(units, LORD_UNIT_ID) ? returningBadge : lordActive ? (
                     <GameButton tone="red" onClick={() => stopLordMovement()} disabled={busy}>정지</GameButton>
                   ) : (
                     <button type="button" aria-label="이동" data-tone="green" className="gx-round" onClick={() => openLordMovement(unitList)} disabled={busy}><Footprints aria-hidden="true" size={27} /></button>
                   )}
-                  {!props.lordGarrisonCastle && returnButton(LORD_UNIT_ID, true)}
+                  {!props.lordGarrisonCastle && !returningIn(units, LORD_UNIT_ID) && returnButton(LORD_UNIT_ID, true)}
                 </div>
                 {lordActive ? (
                   <GameBar value={lordProgressPct} label="영주 이동 진행도" busy className="mt-1.5">{lordCountdownLabel}</GameBar>
@@ -4259,7 +4347,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                         <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned[s.id] : null} />
                       </span>
                     </button>
-                    {s.state === "field" ? (
+                    {returningIn(units, s.id) ? returningBadge : s.state === "field" ? (
                       <>
                         {movingUnitIds.includes(s.id) ? (
                           <GameButton tone="red" onClick={() => void stopUnitMovement(s.id)}>정지</GameButton>
@@ -4272,7 +4360,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                   </div>
                   {s.state === "field" && movingUnitIds.includes(s.id) ? (
                     <GameBar value={moveProgressPctFor(s.id)} label="부대 이동 진행도" busy className="mt-1.5">{moveCountdownLabelFor(s.id)}</GameBar>
-                  ) : selectedUnit === s.id && s.state === "field" ? (
+                  ) : selectedUnit === s.id && s.state === "field" && !returningIn(units, s.id) ? (
                     <div className="mt-2 flex flex-wrap gap-2">
                       <button
                         type="button"

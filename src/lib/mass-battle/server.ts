@@ -12,7 +12,7 @@ import {
 } from "@/lib/auto-battle-server";
 import { BattleError, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
 import { emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
-import { applyTroopLossesInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
+import { applyTroopLossesInTx, findHomeCastle, recordSiegeOnHomeInTx } from "@/lib/city-server";
 import { defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
 import {
   FORMATION_KEYS,
@@ -197,7 +197,7 @@ export async function finishMassEncounter(
   return view;
 }
 
-/** 진 상대 부대 귀환 (상대가 접속해 있지 않아도 서버가 행군을 건다) */
+/** 진 부대 귀환 (주인이 접속해 있지 않아도 서버가 행군을 건다) */
 interface Retreat {
   ownerId: string;
   ids: string[];
@@ -231,6 +231,11 @@ async function settleAndStore(
   if (auto) reward.unshift("전투 시간이 지나 자동 전투 결과로 정산했습니다.");
   fight.result = { winner, formation, ticks: outcome.ticks, kills: outcome.kills, reward, auto };
   await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
+  // 공격하다 진 부하도 서버가 바로 돌려보낸다. 영주는 지도가 행군을 걸어야 해서 귀환 표시만 남아 있다.
+  if (winner === 1) {
+    const ids = fight.setup.resolved.map((slot) => slot.commanderId).filter((id) => id !== "lord");
+    return ids.length ? { ownerId: userId, ids } : null;
+  }
   // 들판에서 공격받아 진 상대 지휘관(부대·영주)은 영주성으로 돌아간다 (성 수비군은 성에 남는다)
   const { target, defOwner } = fight.setup;
   if (winner !== 0 || !defOwner || defOwner === userId || (target.type !== "unit" && target.type !== "lord")) return null;
@@ -321,8 +326,8 @@ async function settle(
     vsOutlaw: target.type === "outlaw",
     now,
   });
-  // 진 부대는 지도에서 성으로 귀환 행군을 건다 (길찾기는 지도에서 하므로 여기서는 표시만 남긴다)
-  const nextData = winner === 1
+  // 진 부대에 귀환 표시를 남긴다 (행군이 걸리기 전에도 다른 명령을 막는다). 돌아갈 영주성이 없으면 그 자리에 남는다.
+  const nextData = winner === 1 && (await findHomeCastle(tx, userId, missionKey))
     ? withPendingReturns(settled.data, [...readPendingReturns(settled.data), ...setup.resolved.map((slot) => slot.commanderId)])
     : settled.data;
   await tx.missionUser.update({ where: { userId }, data: { data: nextData } });

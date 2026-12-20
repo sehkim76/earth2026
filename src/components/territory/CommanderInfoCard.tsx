@@ -85,7 +85,7 @@ export function CommanderInfoCard({ commanderId, lordCharacter, lordClass, movin
   const kindLabel = item.id === "lord" ? (lordClass ?? "부족장") : COMMANDER_KIND_LABEL[item.kind];
   const status = injured
     ? `부상 ${Math.max(1, Math.ceil(((injuredUntil as number) - now) / 60_000))}분`
-    : moving
+    : item.returning ? "귀환 중" : moving
       ? "이동 중"
       : item.id === "lord" && item.troopCount === 0 ? "병력 없음" : STATE_LABEL[item.state];
 

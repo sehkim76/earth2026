@@ -8,6 +8,7 @@ import {
   loadUnits,
   lordGarrisonCastle,
   positionAtMoveTarget,
+  readLordReturnUntil,
   readPendingReturns,
   settleExpiredMoveTarget,
   withUnits,
@@ -35,9 +36,9 @@ export async function GET(request: Request) {
 
   // 락 없이 먼저 읽고, 확정(훈련 완료·만료 주문서)할 부대가 있을 때만 락을 잡는다.
   // 확정 대상이 없으면 락 안 경로도 쓰기 없이 같은 목록을 돌려주므로 응답이 동일하다.
-  const loadSettledUnits = async (): Promise<{ units: Unit[]; lordCastle: string | null; pendingReturns: string[] }> => {
-    const [snapshot] = await prisma.$queryRaw<{ units: unknown; lordGarrisonCastle: string | null; pendingReturns: unknown }[]>`
-      SELECT ${storedUnitArray} AS units, data->>'lordGarrisonCastle' AS "lordGarrisonCastle", data->'pendingReturns' AS "pendingReturns" FROM "MissionUser" WHERE "userId" = ${userId}
+  const loadSettledUnits = async (): Promise<{ units: Unit[]; lordCastle: string | null; pendingReturns: string[]; lordReturnUntil: number | null }> => {
+    const [snapshot] = await prisma.$queryRaw<{ units: unknown; lordGarrisonCastle: string | null; pendingReturns: unknown; lordReturnUntil: unknown }[]>`
+      SELECT ${storedUnitArray} AS units, data->>'lordGarrisonCastle' AS "lordGarrisonCastle", data->'pendingReturns' AS "pendingReturns", data->'lordReturnUntil' AS "lordReturnUntil" FROM "MissionUser" WHERE "userId" = ${userId}
     `;
     const pendingReturns = readPendingReturns(snapshot);
     const snapUnits = loadUnits(snapshot);
@@ -50,7 +51,7 @@ export async function GET(request: Request) {
         (!!unit.moveTarget && unit.moveTarget.endsAt <= snapNow),
     );
     if (!needsSettle) {
-      return { units: snapUnits, lordCastle: lordGarrisonCastle(snapshot), pendingReturns };
+      return { units: snapUnits, lordCastle: lordGarrisonCastle(snapshot), pendingReturns, lordReturnUntil: readLordReturnUntil(snapshot) };
     }
     return withNamedLock(`unit:${userId}`, async (tx) => {
       const row = await tx.missionUser.findUnique({
@@ -120,11 +121,11 @@ export async function GET(request: Request) {
           select: { userId: true },
         });
       }
-      return { units: updatedUnits, lordCastle, pendingReturns: readPendingReturns(row?.data) };
+      return { units: updatedUnits, lordCastle, pendingReturns: readPendingReturns(row?.data), lordReturnUntil: readLordReturnUntil(row?.data) };
     });
   };
 
-  const [klass, { units, lordCastle, pendingReturns }] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);
+  const [klass, { units, lordCastle, pendingReturns, lordReturnUntil }] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);
 
   const unitList = units.map((s) => {
     // 이동 중이면 서버 권위 보간 위치를 반환한다 (클라 재계산 불필요).
@@ -150,8 +151,10 @@ export async function GET(request: Request) {
   return NextResponse.json({
     ok: true,
     lordGarrisonCastle: lordCastle,
-    // 전투에서 져서 성으로 귀환시킬 지휘관 (지도가 귀환 행군을 걸고 /api/units/returns로 지운다)
+    // 전투에서 져서 성으로 귀환시킬 지휘관 (지도가 /api/units/returns로 귀환을 확정한다)
     pendingReturns,
+    // 진 영주가 성에 도착할 때까지 남은 시간(ms)
+    lordReturnMs: lordCastle ? 0 : Math.max(0, (lordReturnUntil ?? 0) - Date.now()),
     cap: UNIT_CAP_BY_CLASS[klass],
     units: unitList,
     servants: unitList,

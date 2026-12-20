@@ -1,13 +1,23 @@
 import { NextResponse } from "next/server";
 
+import { findHomeCastle } from "@/lib/city-server";
+import { marchDefeatedHome } from "@/lib/mass-battle/retreat";
 import prisma from "@/lib/prismadb";
-import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
+import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse, withNamedLock } from "@/lib/territory";
+import { isDefeatReturning, lordGarrisonCastle, readPendingReturns, withPendingReturns } from "@/lib/units";
+
+/** 영주 귀환 잠금의 최대 길이 (부대 행군 상한과 같은 3일) */
+const MAX_LORD_RETURN_MS = 3 * 24 * 3600 * 1000;
 
 type ReturnsBody = {
   ids?: unknown;
+  /** 지도가 건 영주 귀환 행군의 남은 시간(ms) */
+  lordMs?: unknown;
 };
 
-/** 전투 패배 귀환 표시 지우기: 지도가 귀환 행군을 건 지휘관 id를 pendingReturns에서 뺀다. */
+const pendingLord = (data: unknown): boolean => isDefeatReturning(data, "lord", Date.now()) || readPendingReturns(data).includes("lord");
+
+/** 전투 패배 귀환 확정: 부하는 서버가 귀환 행군을 걸고, 영주는 지도가 건 행군이 끝날 시각까지 다른 명령을 막는다. */
 export async function POST(request: Request) {
   const userId = await requireSessionUserId();
   if (!userId) {
@@ -29,18 +39,25 @@ export async function POST(request: Request) {
   if (!ids.length) {
     return NextResponse.json({ ok: false, code: "invalid_ids" }, { status: 400 });
   }
+  const lordMs = typeof body.lordMs === "number" && Number.isFinite(body.lordMs) ? Math.min(Math.max(body.lordMs, 0), MAX_LORD_RETURN_MS) : null;
   try {
-    // 다른 저장과 겹쳐도 다른 키를 덮어쓰지 않게 pendingReturns 키만 한 번에 고친다
-    await prisma.$executeRaw`
-      UPDATE "MissionUser"
-      SET data = (data - 'pendingReturns') || COALESCE((
-        SELECT jsonb_build_object('pendingReturns', jsonb_agg(v))
-        FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(data->'pendingReturns') = 'array' THEN data->'pendingReturns' ELSE '[]'::jsonb END) AS v
-        WHERE v <> ALL(${ids}::text[])
-        HAVING count(*) > 0
-      ), '{}'::jsonb)
-      WHERE "userId" = ${userId} AND data ? 'pendingReturns'
-    `;
+    const home = await findHomeCastle(prisma, userId, ctx.missionKey);
+    const row = await prisma.missionUser.findUnique({ where: { userId }, select: { data: true } });
+    const pending = readPendingReturns(row?.data);
+    // 부하는 서버가 행군을 건다. 영주성이 없으면 영주까지 귀환 표시만 지운다.
+    const marching = ids.filter((id) => pending.includes(id) && (id !== "lord" || !home));
+    await marchDefeatedHome(userId, ctx.missionKey, marching);
+    if (home && ids.includes("lord") && pendingLord(row?.data)) {
+      await withNamedLock(`unit:${userId}`, async (tx) => {
+        const fresh = await tx.missionUser.findUnique({ where: { userId }, select: { data: true } });
+        const inside = !!lordGarrisonCastle(fresh?.data);
+        // 행군을 걸지 않았으면 귀환 표시를 그대로 둔다
+        if (!inside && lordMs === null) return;
+        const data = withPendingReturns(fresh?.data, readPendingReturns(fresh?.data).filter((id) => id !== "lord"));
+        data.lordReturnUntil = inside ? null : Date.now() + (lordMs ?? 0);
+        await tx.missionUser.update({ where: { userId }, data: { data }, select: { userId: true } });
+      });
+    }
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("[units/returns]", error);
