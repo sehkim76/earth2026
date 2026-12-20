@@ -7,6 +7,8 @@ import type { LordId } from "@/lib/lord-roster";
 export const ATTACK_RANGE_M = 20;
 /** 서버 판정 여유 (영주 위치 기록 주기·이동 보간 오차) */
 export const ATTACK_RANGE_SLACK_M = 10;
+/** 행군 없이 바로 공성을 여는 거리 (m). 행군은 성 앞 32m(CASTLE_STOP_M)에서 멈춘다. */
+export const SIEGE_ADJACENT_M = 50;
 
 export type AutoUnitKind = "lord" | "infantry" | "archer" | "cavalry" | "mage";
 

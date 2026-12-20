@@ -1947,7 +1947,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // 아직 오는 중인 지휘관은 행군을 이어가고, 도착하는 시각에 전장에 들어온다 (서버가 행군 도착 시각으로 정한다).
   /** 행군 등록 직후 이동 상태가 반영될 때까지는 멈춤으로 보지 않는다 */
   const SIEGE_SETTLE_MS = 3_000;
-  /** 성에 도착했다고 보는 거리 (서버 공성 거리 150m보다 조금 안쪽) */
+  /** 성에 도착했다고 보는 거리 (행군 뒤 서버 공성 거리 150m보다 조금 안쪽) */
   const SIEGE_ARRIVE_M = 140;
   /** 공성 행군 한 건: 편성한 지휘관 모두가 성으로 간다. routing은 길찾기가 아직 안 끝난 지휘관 */
   interface SiegeMarch {
@@ -1994,6 +1994,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       slots,
       target: { type: "castle", castleKey: req.castleKey },
       requestId: crypto.randomUUID(),
+      marched: true,
       ...(lordArrivesAt ? { lordArrivesAt } : {}),
     });
     if (res.ok && res.battleId) {

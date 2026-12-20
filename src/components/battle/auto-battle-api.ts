@@ -35,6 +35,8 @@ export async function startFieldBattle(req: {
   requestId: string;
   /** 공성: 영주가 성으로 행군 중이면 도착 예정 시각(ms) — 늦게 전장에 들어온다 */
   lordArrivesAt?: number;
+  /** 공성: 성 앞까지 행군을 마쳤다 */
+  marched?: boolean;
 }): Promise<{ ok: boolean; battleId?: string; code?: string; message: string }> {
   let res: Response;
   try {

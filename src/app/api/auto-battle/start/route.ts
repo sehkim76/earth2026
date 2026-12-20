@@ -16,7 +16,7 @@ import {
   toJsonObject,
 } from "@/lib/battle-server";
 import { levelFromXp } from "@/lib/battle";
-import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M } from "@/lib/auto-battle";
+import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M, SIEGE_ADJACENT_M } from "@/lib/auto-battle";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
 import { troopTotal, type TroopCounts } from "@/lib/city";
@@ -145,7 +145,7 @@ export async function POST(request: Request) {
   const ctx = await resolveTerritoryContext(userId);
   if (!ctx) return territoryDisabledResponse();
 
-  let body: { requestId?: unknown; slots?: unknown; target?: unknown; lordArrivesAt?: unknown };
+  let body: { requestId?: unknown; slots?: unknown; target?: unknown; lordArrivesAt?: unknown; marched?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -301,7 +301,9 @@ export async function POST(request: Request) {
       if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 유효하지 않은 성입니다.");
       if (castle.meta.owner === userId) throw new BattleError("own_castle", 409, "내 성은 공격할 수 없습니다.");
       const dist = distM(atk.leadPos.lat, atk.leadPos.lon, castle.lat, castle.lon);
-      if (dist > BATTLE_PROXIMITY_M) throw new BattleError("too_far", 400, tooFarMessage(dist));
+      // 인접하지 않으면 too_far로 돌려보내 지도에서 먼저 행군하게 한다. 길이 성 바로 앞까지 없을 수 있어 행군을 마친 뒤에는 넉넉히 본다.
+      const reach = body.marched === true ? BATTLE_PROXIMITY_M : SIEGE_ADJACENT_M;
+      if (dist > reach) throw new BattleError("too_far", 400, tooFarMessage(dist, reach));
       // 먼저 도착한 선두가 전투를 열고, 이 성으로 행군 중인 지휘관은 도착하는 시각에 전장에 들어온다
       const myUnits = loadUnits(data);
       for (const c of [...attackers]) {
