@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import { BookOpen, GraduationCap, Hammer, Swords } from "lucide-react";
 
+import type { CastleBurn } from "@/lib/castle-side";
 import type { LordId } from "@/lib/lord-roster";
 import { CommanderPortrait } from "@/components/territory/commander-portrait";
 import { GameBar, LevelBadge } from "@/components/ui/game-ui";
@@ -39,13 +40,13 @@ interface CityScene3DProps {
   patrol: CityPatrolMember[];
   lots: CitySceneLot[];
   district: CityDistrict;
-  siege: { active: boolean; wallLevel: number };
+  siege: { fighting: boolean; burn: CastleBurn; wallLevel: number };
   selected: CityLotKey | null;
   onSelect: (key: CityLotKey) => void;
 }
 
 /** 성 안 3D 마당 (three.js). 이름표는 3D 위치를 따라다니는 HTML. */
-export default function CityScene3D({ lots, patrol, district, siege: { active, wallLevel }, selected, onSelect }: CityScene3DProps): ReactElement | null {
+export default function CityScene3D({ lots, patrol, district, siege: { fighting, burn, wallLevel }, selected, onSelect }: CityScene3DProps): ReactElement | null {
   const [unavailable, setUnavailable] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<CityWorld | null>(null);
@@ -96,8 +97,8 @@ export default function CityScene3D({ lots, patrol, district, siege: { active, w
   }, [district]);
 
   useEffect(() => {
-    worldRef.current?.setSiege(active, wallLevel);
-  }, [active, wallLevel]);
+    worldRef.current?.setSiege({ fighting, burn, wallLevel });
+  }, [fighting, burn, wallLevel]);
 
   useEffect(() => {
     worldRef.current?.setSelected(selected);

@@ -244,6 +244,19 @@ export function chiLimit(wallLevel: number): number {
 export const chiCost = (built: number): Cost => scaleCost({ stone: 800, wood: 300 }, built + 1);
 export const chiMs = (built: number): number => (built + 1) * 8 * 60_000;
 
+/** 본거지 성의 피해: 가장 높은 공성 게이지(0~100)와 내구도 */
+export interface CastleDamage {
+  gauge: number;
+  hp: number;
+  maxHp: number;
+}
+/** 성벽 피해 0~100%. 공성 게이지와 깎인 내구도 중 큰 쪽이다. */
+export const wallDamagePct = ({ gauge, hp, maxHp }: CastleDamage): number =>
+  Math.max(0, Math.min(100, Math.ceil(Math.max(gauge, (1 - hp / Math.max(1, maxHp)) * 100))));
+/** 성벽 수리 비용: 피해 비율만큼, 성벽 레벨마다 ×1.3 */
+export const repairCost = (wallLevel: number, damagePct: number): Cost =>
+  scaleCost({ stone: 400, wood: 240 }, (Math.max(10, damagePct) / 100) * Math.pow(1.3, Math.max(0, wallLevel - 1)));
+
 /**
  * 전투 뒤 병력 손실: 쓰러진 칸은 50%, 살아남은 칸은 입은 피해 비율의 30%.
  * 종류별로 같은 비율로 줄인다.
@@ -349,6 +362,8 @@ export interface CitySiege {
   by: string;
   defended: boolean | null;
   conquered: boolean;
+  /** 이 공격 뒤에 성벽을 수리했다 */
+  repaired?: boolean;
   /** 보고 기능이 생기기 전의 기록에는 없다 */
   report?: CitySiegeReport;
 }

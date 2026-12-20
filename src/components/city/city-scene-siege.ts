@@ -4,7 +4,8 @@ import { toonMaterial } from "@/lib/toon-lighting";
 import { wallStage } from "@/lib/city";
 import { KIND_INFANTRY } from "@/lib/mass-battle/sim";
 import { buildMassSoldier } from "@/components/battle/mass/mass-models";
-import { WALL } from "@/components/city/city-scene-models";
+import type { CastleBurn } from "@/lib/castle-side";
+import { LOTS, WALL, type CityLotKey } from "@/components/city/city-scene-models";
 
 interface SiegeScene {
   group: THREE.Group;
@@ -17,7 +18,20 @@ const SOLDIER_SCALE = 0.95;
 /** 세워 든 창을 앞으로 겨눈 각도 */
 const SPEAR_LEVEL = 1.3;
 
-export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gradientMap: THREE.Texture): SiegeScene {
+/** 불이 옮겨붙는 성 안 건물. 시작부터 있는 건물만 쓴다. */
+const BURNING_LOTS: readonly CityLotKey[] = ["sawmill", "quarry", "storehouse", "camp", "forge", "keep"];
+
+export interface SiegeSceneOptions {
+  /** 성벽 위에서 싸우는 병사를 보인다 */
+  fighting: boolean;
+  /** 불길의 세기. 단계마다 성벽과 건물의 불이 두 곳씩 늘어난다 */
+  burn: CastleBurn;
+  wallLevel: number;
+  /** 건물 높이. 아직 없는 건물이면 null */
+  lotTop: (key: CityLotKey) => number | null;
+}
+
+export function createSiegeScene({ fighting, burn, wallLevel: level, lotTop }: SiegeSceneOptions, smokeTexture: THREE.Texture, gradientMap: THREE.Texture): SiegeScene {
   const group = new THREE.Group();
   const stage = wallStage(level);
   const deck = { palisade: 2.45, earth: 2.8, stone: WALL.h, grand: 4.8 }[stage];
@@ -56,7 +70,7 @@ export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gra
   };
 
   const wallZ = WALL.z1;
-  const positions = [-26, -17, 16, 25];
+  const positions = fighting ? [-26, -17, 16, 25] : [];
   const fighters = positions.map((x, i) => {
     const defender = soldier(defenderMesh);
     const attacker = soldier(attackerMesh);
@@ -82,9 +96,18 @@ export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gra
   const arrows = positions.map(() => box(group, steel, 0, 0, 0, 0.07, 0.07, 1.6));
 
   const fireHeight = deck + (stage === "earth" ? 0.9 : 0.35);
-  const fires = [
-    [-29, wallZ], [-13, wallZ], [12, wallZ], [29, wallZ], [WALL.x1, 20], [WALL.x0, 27],
-  ].map(([x, z], i) => {
+  const wallFires = [
+    [-13, wallZ], [12, wallZ], [-29, wallZ], [29, wallZ], [WALL.x1, 20], [WALL.x0, 27],
+  ].slice(0, burn * 2).map(([x, z]) => ({ x, z, height: (): number | null => fireHeight }));
+  const lotFires = BURNING_LOTS.slice(0, burn * 2).map((key) => ({
+    x: LOTS[key].x + LOTS[key].w * 0.12,
+    z: LOTS[key].z + LOTS[key].d * 0.3,
+    height: (): number | null => {
+      const top = lotTop(key);
+      return top === null ? null : top * 0.55;
+    },
+  }));
+  const fires = [...wallFires, ...lotFires].map(({ x, z, height }, i) => {
     const flames = [0xff4911, 0xffa321, 0xffe59a].map((color, layer) => {
       const material = new THREE.SpriteMaterial({
         map: smokeTexture, color, blending: THREE.AdditiveBlending, opacity: 0.88,
@@ -105,8 +128,8 @@ export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gra
     });
     const light = new THREE.PointLight(0xff6524, 35, 13);
     light.position.set(x, fireHeight + 1.3, z + 1);
-    if (i < 4) group.add(light);
-    return { x, z, phase: i * 2.1, flames, smoke, light };
+    if (i < Math.min(4, wallFires.length)) group.add(light);
+    return { x, z, height, phase: i * 2.1, flames, smoke, light };
   });
 
   return {
@@ -133,18 +156,21 @@ export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gra
         arrows[i].position.set(x - 1, deck + 1.5 + 16 * flight * (1 - flight), wallZ + (direction > 0 ? flight : 1 - flight) * 14);
         arrows[i].rotation.x = -Math.atan2(16 * (1 - 2 * flight), direction * 14);
       }
-      for (const { x, z, phase, flames, smoke, light } of fires) {
+      for (const { x, z, height, phase, flames, smoke, light } of fires) {
+        const base = height();
+        for (const sprite of [...flames, ...smoke]) sprite.visible = base !== null;
+        if (base === null) continue;
         for (const [i, sprite] of flames.entries()) {
           const t = time * (7 + i) + phase;
           const flicker = Math.sin(t) * 0.5 + Math.sin(t * 2.3) * 0.25;
           sprite.position.x = x + Math.sin(t * 0.6) * 0.45;
-          sprite.position.y = fireHeight + 0.85 - i * 0.19 + flicker * 0.38;
+          sprite.position.y = base + 0.85 - i * 0.19 + flicker * 0.38;
           sprite.scale.set(3.6 - i * 0.82, (5.1 - i * 1.1) * (1 + flicker * 0.28), 1);
           sprite.material.rotation = Math.sin(t) * 0.18;
         }
         for (const [i, sprite] of smoke.entries()) {
           const p = (time * 0.23 + i / smoke.length + phase) % 1;
-          sprite.position.set(x + p * 5 + Math.sin(p * 10 + phase) * p, fireHeight + 2 + p * 13, z - p * 2);
+          sprite.position.set(x + p * 5 + Math.sin(p * 10 + phase) * p, base + 2 + p * 13, z - p * 2);
           sprite.scale.setScalar(2.7 + p * 7);
           sprite.material.opacity = Math.sin(p * Math.PI) * 0.54;
         }

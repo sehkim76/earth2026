@@ -1,7 +1,7 @@
 // 영주성 내정 API 호출 + 갱신 알림 (상황판·지도·성 화면이 같은 값을 쓰도록).
 
 import type { CityTestAction } from "@/lib/city-test-tasks";
-import type { CityState, GatherWorker, LordReinforcement, TroopCounts } from "@/lib/city";
+import type { CastleDamage, CityState, GatherWorker, LordReinforcement, TroopCounts } from "@/lib/city";
 
 export interface CityHome {
   castleKey: string;
@@ -28,6 +28,7 @@ export interface CityViewData {
   state: CityState;
   commanders: CityCommander[];
   events: string[];
+  damage: CastleDamage | null;
   /** 받은 시각(내 기기) - 서버 시각 */
   skew: number;
 }
@@ -73,6 +74,7 @@ export const fetchCity = (): ReturnType<typeof call> => call("/api/city");
 export type CityActionBody =
   | { type: "upgrade"; building: string }
   | { type: "chi" }
+  | { type: "repair" }
   | { type: "research"; tech: string }
   | { type: "train"; troop: string; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }

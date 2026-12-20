@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
-import { BookOpen, Castle, Check, ChevronRight, Clock, FastForward, Footprints, Hammer, Heart, Lock, Pickaxe, ShieldHalf, Swords, Undo2, Users, Wheat, Wrench, type LucideIcon } from "lucide-react";
+import { BookOpen, BrickWall, Castle, Check, ChevronRight, Clock, FastForward, Flame, Footprints, Hammer, Heart, Lock, Pickaxe, ShieldHalf, Swords, Undo2, Users, Wheat, Wrench, type LucideIcon } from "lucide-react";
 
 import {
   BUILDINGS,
@@ -33,6 +33,7 @@ import {
   WORKER_PHASE_LABEL,
   multiplyCost,
   productionPerHour,
+  repairCost,
   researchCost,
   researchMs,
   storageCap,
@@ -42,6 +43,7 @@ import {
   troopTrainMs,
   upgradeCost,
   upgradeMs,
+  wallDamagePct,
   wallDefense,
   type BuildingKey,
   type CitySiege,
@@ -53,6 +55,7 @@ import {
   type TroopKind,
 } from "@/lib/city";
 
+import { castleBurn, type CastleBurn } from "@/lib/castle-side";
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { UNIT_TRAINING_DURATION_MS } from "@/lib/units";
 import { BuildingIcon, ResourceIcon, TroopIcon, UnitImage } from "@/components/city/CityIcons";
@@ -223,6 +226,11 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
   const siege = s?.siege;
   const activeSiege = siege && !siege.conquered && siege.castleKey === view?.home?.castleKey &&
     now - siege.at < CITY_SIEGE_DURATION_MS ? siege : null;
+  const damage = view?.damage ?? null;
+  const damagePct = damage ? wallDamagePct(damage) : 0;
+  const fighting = !!activeSiege && !activeSiege.repaired;
+  // 지도의 불길과 같은 기준. 수리할 때까지 꺼지지 않는다.
+  const burn = Math.max(fighting ? 1 : 0, damage ? castleBurn(damage.gauge, damage.hp < damage.maxHp) : 0) as CastleBurn;
   const goldNow = view?.gold ?? 0;
   const cap = s ? storageCap(s.buildings.storehouse) : 0;
   const rates = s ? productionPerHour(s) : null;
@@ -293,7 +301,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
           lots={sceneLots}
           patrol={patrol}
           district={tab}
-          siege={{ active: !!activeSiege, wallLevel: s.buildings.wall }}
+          siege={{ fighting, burn, wallLevel: s.buildings.wall }}
           selected={selected}
           onSelect={selectBuilding}
         />
@@ -345,6 +353,14 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
                   {activeSiege.defended !== null ? <ChevronRight aria-label="전투 결과 보기" size={26} className="shrink-0" /> : null}
                 </button>
               ) : null}
+              {damagePct > 0 && !selected ? (
+                <button type="button" onClick={() => selectBuilding("wall")} aria-label={`성벽 피해 ${damagePct}%, 수리하러 가기`}
+                  className="gx-panel-dark pointer-events-auto flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left">
+                  <Flame aria-hidden="true" size={30} className="gx-bob shrink-0 text-[#ff9b3d]" />
+                  <span className="min-w-0 flex-1 text-base">성이 불타고 있습니다</span>
+                  <span className="gx-pill px-2.5"><Hammer aria-hidden="true" size={18} />수리</span>
+                </button>
+              ) : null}
               {tab === "buildings" && s.build ? (
                 <div className="gx-panel-dark flex items-center gap-2 py-1.5 pr-3 pl-1.5">
                   <UnitImage kind="builder" size={46} className="gx-bob" />
@@ -390,6 +406,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
                 progress={progress}
                 onClose={() => setSelected(null)}
                 onUpgrade={() => void act({ type: "upgrade", building: selected })}
+                onRepair={() => void act({ type: "repair" })}
                 onBuildChi={() => void act({ type: "chi" })}
                 onGoTo={(key, why) => {
                   selectBuilding(key);
@@ -553,6 +570,7 @@ function BuildingSheet({
   onClose,
   onUpgrade,
   onBuildChi,
+  onRepair,
   onGoTo,
   onTrain,
   onResearch,
@@ -569,6 +587,7 @@ function BuildingSheet({
   onClose: () => void;
   onUpgrade: () => void;
   onBuildChi: () => void;
+  onRepair: () => void;
   /** 다른 건물 업그레이드가 먼저 필요할 때 그 건물로 이동 */
   onGoTo: (key: BuildingKey, why: string) => void;
   onTrain: (troop: TroopKind, count: number) => void;
@@ -612,6 +631,8 @@ function BuildingSheet({
   const amount = Math.min(count, batchMax);
   const trainCost = def.trains ? multiplyCost(TROOP_COST[def.trains], amount) : {};
   const chiNext = chiCost(s.chi);
+  const damagePct = k === "wall" && view.damage ? wallDamagePct(view.damage) : 0;
+  const repair = repairCost(lv, damagePct);
 
   return (
     <section data-city-surface="sheet" data-city-blocker data-city-scroll className={PANEL_CLASS} aria-label={def.name}>
@@ -624,6 +645,22 @@ function BuildingSheet({
         <HelpTip>{def.desc}</HelpTip>
         <CloseButton onClick={onClose} className="self-start" />
       </header>
+
+      {damagePct > 0 ? (
+        <div className="gx-card mb-2 p-2.5">
+          <p className="mb-1.5 flex items-center gap-2 text-base">
+            <Flame aria-hidden="true" size={26} className="text-[#d9480f]" />불타는 성벽
+            <HelpTip>공격받을 때마다 성벽 피해가 쌓이고, 100%가 되면 성이 무너집니다. 수리하면 불이 꺼지고 피해가 모두 사라집니다.</HelpTip>
+          </p>
+          <GameBar value={damagePct} tone="red" label="성벽 피해">피해 {damagePct}%</GameBar>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            {costLine(repair)}
+            <GameButton className="shrink-0" shine disabled={busy || !affordable(repair)} onClick={onRepair}>
+              <BrickWall aria-hidden="true" size={22} />수리
+            </GameButton>
+          </div>
+        </div>
+      ) : null}
 
       {def.trains && lv > 0 ? (
         <div className="gx-card mb-2 p-2.5">

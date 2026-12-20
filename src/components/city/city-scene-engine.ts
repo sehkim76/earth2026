@@ -12,6 +12,7 @@ import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/
 import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, tierOf, type CityPropKind, type Mats } from "@/components/city/city-scene-models";
 import { buildCityProps } from "@/components/city/city-props";
 import { createCityInterface } from "@/components/city/city-scene-interface";
+import type { CastleBurn } from "@/lib/castle-side";
 import { createSiegeScene } from "@/components/city/city-scene-siege";
 
 import { createCityOperation, type CityOperation } from "@/components/city/city-scene-operations";
@@ -42,7 +43,7 @@ const DISTRICT_LOTS = {
 
 export interface CityWorld {
   setDistrict: (district: CityDistrict) => void;
-  setSiege: (active: boolean, wallLevel: number) => void;
+  setSiege: (state: { fighting: boolean; burn: CastleBurn; wallLevel: number }) => void;
   setPatrol: (members: CityPatrolMember[], wallLevel: number) => void;
   setLots: (lots: SceneLotState[]) => void;
   setSelected: (key: CityLotKey | null) => void;
@@ -633,6 +634,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
 
   // ── 매 프레임 ──
   let siege: ReturnType<typeof createSiegeScene> | null = null;
+  let wasFighting = false;
   let raf = 0;
   let last = performance.now();
   const clock0 = last;
@@ -875,14 +877,21 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         guards.set(member.id, guard);
       });
     },
-    setSiege(active, wallLevel) {
+    setSiege({ fighting, burn, wallLevel }) {
       renderer.shadowMap.needsUpdate = true;
-      const wasActive = siege !== null;
       siege?.dispose();
-      siege = active ? createSiegeScene(wallLevel, tex.smoke, tex.gradient) : null;
-      if (!siege) return;
-      scene.add(siege.group);
-      if (!wasActive && district === "buildings") {
+      siege = fighting || burn > 0 ? createSiegeScene({
+        fighting, burn, wallLevel,
+        lotTop: (key) => {
+          const entry = lots.get(key);
+          return entry && (lastLots.find((lot) => lot.key === key)?.level ?? 0) > 0 ? entry.top : null;
+        },
+      }, tex.smoke, tex.gradient) : null;
+      if (siege) scene.add(siege.group);
+      // 전투가 새로 벌어졌을 때만 정문을 비춘다. 불만 남았으면 보던 자리를 그대로 둔다.
+      const started = fighting && !wasFighting;
+      wasFighting = fighting;
+      if (started && district === "buildings") {
         const narrow = host.clientWidth / Math.max(1, host.clientHeight) < 0.75;
         cam.tx = narrow ? 15 : 0;
         cam.tz = WALL.z1 + (narrow ? 2 : 0);

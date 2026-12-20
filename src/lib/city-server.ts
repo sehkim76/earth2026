@@ -26,6 +26,9 @@ import {
   chiCost,
   chiLimit,
   chiMs,
+  repairCost,
+  wallDamagePct,
+  type CastleDamage,
   commanderTroopCap,
   distanceM,
   emptyTroops,
@@ -70,8 +73,11 @@ import {
   type TroopMultipliers,
 } from "@/lib/city";
 import {
+  clearSiegeGauges,
   getInfluence,
+  loadCastle,
   parseCastleMeta,
+  serializeCastleMeta,
   parseLatLon,
   spendInfluence,
   withNamedLock,
@@ -315,7 +321,32 @@ function reconcileAssigned(state: CityState, validIds: Set<string>): void {
   }
 }
 
+/** 본거지 성의 공성 게이지와 내구도 */
+async function castleDamage(tx: Tx, missionKey: string, castleKey: string): Promise<CastleDamage> {
+  const [castle, siege] = await Promise.all([
+    tx.aRMissionEvent.findFirst({ where: { EventKey: castleKey, ARMissionKey: missionKey }, select: { string_param1: true } }),
+    tx.territorySiege.aggregate({ where: { missionKey, castleKey }, _max: { gauge: true } }),
+  ]);
+  const meta = parseCastleMeta(castle?.string_param1);
+  return { gauge: siege._max.gauge ?? 0, hp: meta?.hp ?? 1, maxHp: meta?.maxHp ?? 1 };
+}
+
+/** 성벽 수리: 모든 공격자의 공성 게이지를 지우고 내구도를 채운다. castle 잠금을 잡은 상태에서 호출. */
+async function repairCastle(tx: Tx, missionKey: string, castleKey: string): Promise<void> {
+  const castle = await loadCastle(tx, castleKey, missionKey);
+  if (!castle) throw new CityError("no_home", 409, "영주성을 찾을 수 없습니다.");
+  await clearSiegeGauges(tx, missionKey, castleKey);
+  if (castle.meta.hp < castle.meta.maxHp) {
+    await tx.aRMissionEvent.updateMany({
+      where: { EventKey: castleKey, ARMissionKey: missionKey },
+      data: { int_param1: castle.meta.maxHp, string_param1: serializeCastleMeta({ ...castle.meta, hp: castle.meta.maxHp }) },
+    });
+  }
+}
+
 export interface CityView {
+  /** 본거지 성의 피해. 본거지가 없으면 null */
+  damage: CastleDamage | null;
   reinforcement?: LordReinforcement;
   now: number;
   home: HomeCastle | null;
@@ -332,8 +363,10 @@ function view(
   state: CityState,
   commanders: CommanderListItem[],
   events: string[],
+  damage: CastleDamage | null,
 ): CityView {
   return {
+    damage,
     now,
     home,
     gold,
@@ -403,6 +436,7 @@ function travelledTrail(g: GatherJob, now: number): Array<[number, number]> {
 export type CityAction =
   | { type: "upgrade"; building: BuildingKey }
   | { type: "chi" }
+  | { type: "repair" }
   | { type: "research"; tech: TechKey }
   | { type: "train"; troop: TroopKind; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }
@@ -418,7 +452,10 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
   const gatherNode = action?.type === "gather" ? (bankNodeById(action.nodeId) ?? await nodeById(action.nodeId, Date.now())) : null;
   if (action?.type === "gather" && !gatherNode) throw new CityError("gone", 404, "자원지가 사라졌습니다.");
   const gatherRoute = action?.type === "gather" && gatherNode ? await planGatherRoute(userId, missionKey, gatherNode, action.worker) : null;
-  return withNamedLock(`city:${userId}`, async (tx) => {
+  // 공성 정산은 castle → city 순서로 잠근다. 수리도 같은 순서를 지켜야 서로 막히지 않는다.
+  const repairKey = action?.type === "repair" ? (await findHomeCastle(prisma, userId, missionKey))?.castleKey : undefined;
+  return withNamedLock(repairKey ? `castle:${repairKey}` : `city:${userId}`, async (tx) => {
+    if (repairKey) await acquirePgLock(tx, `city:${userId}`);
     const loaded = await loadCityRow(tx, userId, missionKey, Date.now());
     const debug = action?.type === "grantResources" || action?.type === "finishTask";
     const task = action?.type === "finishTask" ? cityTestTasks(loaded, Date.now()).find((job) => job.id === action.id) : undefined;
@@ -443,6 +480,7 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
     reconcileAssigned(state, new Set(commanders.filter((c) => c.state !== "dead").map((c) => c.id)));
     const events = [...settled.events];
     const previousLordTroops = state.assigned.lord;
+    let damage = home ? await castleDamage(tx, missionKey, home.castleKey) : null;
 
     if (debug && !home) throw new CityError("no_home", 409, "먼저 영주성을 세우세요.");
     if (action?.type === "grantResources") {
@@ -460,7 +498,12 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
         if (stock.respawnAt !== null) throw new CityError("cooldown", 409, "금광이 고갈됐습니다. 재생성된 뒤 파견하세요.");
         if (!gatherNode.mine.available) throw new CityError("reserved", 409, "남은 금은 다른 일꾼이 채굴 중입니다.");
       }
-      const goldCost = applyAction(state, action, now, home, commanders, events, gatherNode, workerRoute, gatherRoute);
+      const goldCost = applyAction(state, action, now, home, commanders, events, gatherNode, workerRoute, gatherRoute, damage);
+      if (action.type === "repair" && home) {
+        if (home.castleKey !== repairKey) throw new CityError("changed", 409, "본거지가 바뀌었습니다. 다시 시도하세요.");
+        await repairCastle(tx, missionKey, home.castleKey);
+        damage = await castleDamage(tx, missionKey, home.castleKey);
+      }
       if (stock && mineId) {
         if (action.type === "gather") reserveGold(stock, state.gathers[state.gathers.length - 1]!);
         else if (priorJob) releaseGold(stock, priorJob.id, now);
@@ -480,7 +523,7 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
       await saveProductionClock(tx, userId, state);
     }
     const gold = await getInfluence(tx, userId);
-    const result = view(now, home, gold, state, commanders, events);
+    const result = view(now, home, gold, state, commanders, events, damage);
     if (home && action?.type === "assign" && action.commanderId === "lord") {
       const added = emptyTroops();
       for (const kind of TROOP_KINDS) {
@@ -517,6 +560,7 @@ function applyAction(
   gatherNode: ResourceNode | null,
   workerRoute: WorkerRoute | null,
   gatherRoute: GatherRoute | null,
+  damage: CastleDamage | null,
 ): number {
   switch (action.type) {
     case "upgrade": {
@@ -540,6 +584,14 @@ function applyAction(
       const gold = charge(state, chiCost(state.chi));
       state.build = { key: "wall", toLevel: state.buildings.wall, chi: state.chi + 1, startedAt: now, endsAt: now + chiMs(state.chi) };
       events.push("치 공사 시작");
+      return gold;
+    }
+    case "repair": {
+      const pct = damage ? wallDamagePct(damage) : 0;
+      if (pct <= 0) throw new CityError("intact", 409, "성벽이 멀쩡합니다.");
+      const gold = charge(state, repairCost(state.buildings.wall, pct));
+      if (state.siege) state.siege.repaired = true;
+      events.push("성벽 수리 완료");
       return gold;
     }
     case "research": {
