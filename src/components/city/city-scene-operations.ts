@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 import { makeSiegeCart } from "@/lib/siege-cart-model";
 import type { CityLotKey } from "@/components/city/city-scene-models";
-import { bake, type Mats } from "@/components/city/city-scene-models";
+import { bake, LOTS, type Mats } from "@/components/city/city-scene-models";
 import { loadCityCharacter, type CityCharacter, type VillagerRig } from "@/components/city/villager-glb";
 
 export interface CityOperation {
@@ -32,6 +32,8 @@ export type OperationKey = Exclude<CityLotKey, "wall" | "keep">;
 
 /** 일꾼 키 (작업 공간 배율 1.35 안쪽 단위) */
 const WORKER_HEIGHT = 1.7;
+/** 카메라(+X+Z)에 옆모습을 보이는 방향. 앞에 놓인 책상·돌·모루가 일꾼을 가리지 않는다. */
+const SIDE_ON = -Math.PI / 4;
 
 /** 각 마당 앞 작업 공간. 좌표는 해당 건물의 원점 기준이다. */
 export function createCityOperation(
@@ -72,7 +74,9 @@ export function createCityOperation(
   actor.add(figure, arm);
   group.add(actor);
   group.scale.setScalar(1.35);
-  group.position.set(0, 0.12, 4.7);
+  // 건물 모델은 단계마다 모양이 달라도 자리 깊이의 90% 안에 들어온다. 그 바깥에 서야 어느 단계에서도 묻히지 않는다.
+  const yard = LOTS[key].d * 0.45 + 0.9;
+  group.position.set(0, 0.05, yard);
   const bench = (): void => {
     block(fixed, m.plank, 0, 0.8, 0.9, 1.65, 0.13, 0.86);
     for (const side of [-1, 1]) block(fixed, m.woodDark, side * 0.62, 0.4, 0.9, 0.14, 0.8, 0.64);
@@ -83,7 +87,7 @@ export function createCityOperation(
   };
   switch (key) {
     case "academy": {
-      group.position.set(-0.75, 0.12, 4.2);
+      group.rotation.y = SIDE_ON;
       bench();
       block(fixed, m.plaster, 0.15, 0.90, 0.86, 0.92, 0.05, 0.65);
       for (let i = 0; i < 4; i++) block(fixed, m.iron, -0.12 + i * 0.105, 0.932, 0.84, 0.026, 0.01, 0.34);
@@ -105,6 +109,8 @@ export function createCityOperation(
       break;
     }
     case "sawmill": {
+      group.rotation.y = SIDE_ON;
+      fixed.position.z = 0.6; // 내려칠 때 숙인 몸이 작업대에 묻히지 않을 거리
       bench();
       block(fixed, m.trunk, 0, 1.0, 0.86, 1.8, 0.29, 0.31);
       block(arm, m.iron, 0, -0.02, 0.83, 0.08, 0.21, 1.0);
@@ -115,8 +121,7 @@ export function createCityOperation(
     case "forge":
     case "quarry":
     case "mint": {
-      // 카메라(+X+Z)에 옆모습을 보여, 앞에 놓인 돌·모루가 일꾼을 가리지 않게 한다
-      group.rotation.y = -Math.PI / 4;
+      group.rotation.y = SIDE_ON;
       fixed.position.z = 0.28; // 숙인 머리가 파묻히지 않을 거리
       if (key === "quarry") {
         const stone = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 0), m.stone);
@@ -174,8 +179,9 @@ export function createCityOperation(
         target.position.set(-0.26, 0, 4.0);
         fixed.add(target);
       } else {
-        group.position.set(2.5, 0.05, 2.7);
-        group.rotation.y = Math.PI;
+        // 선비(오른쪽)를 등지고 왼쪽(-X) 빈 땅으로 쏜다
+        group.position.set(-2.4, 0.05, yard);
+        group.rotation.y = -Math.PI / 2;
       }
       const bow = new THREE.CatmullRomCurve3([new THREE.Vector3(-0.28, 0.39, 0.43), new THREE.Vector3(-0.28, 0.99, 0.66), new THREE.Vector3(-0.28, 1.64, 0.43)]);
       const bowMesh = new THREE.Mesh(new THREE.TubeGeometry(bow, 8, 0.045, 5, false), m.woodDark);
@@ -212,9 +218,9 @@ export function createCityOperation(
       break;
     }
     case "tower": {
-      group.position.set(0.4, 0.12, 5.0); // 건물(앞 가장자리 약 4.5) 바로 앞마당
+      group.rotation.y = Math.PI / 4; // 수레가 일꾼 앞을 가리지 않고 옆에 놓이게
       const { cart, lever } = makeSiegeCart({ timber: m.plank, iron: m.iron, bronze: m.copper });
-      cart.position.set(0.8, 0, 0.35);
+      cart.position.set(-1.5, 0, 0.35);
       group.add(cart);
       const shot = new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 0), m.stoneDark);
       group.add(shot);
@@ -225,7 +231,7 @@ export function createCityOperation(
         lever.rotation.x = -0.75 + 1.1 * windup - 1.1 * release;
         arm.rotation.x = -0.8 * (windup - release);
         const flight = THREE.MathUtils.clamp((cycle - 0.55) / 0.35, 0, 1);
-        shot.position.set(0.8, 1.02 - 0.75 * Math.sin(lever.rotation.x) + 1.35 * Math.sin(Math.PI * flight) - flight,
+        shot.position.set(-1.5, 1.02 - 0.75 * Math.sin(lever.rotation.x) + 1.35 * Math.sin(Math.PI * flight) - flight,
           0.35 + 0.75 * Math.cos(lever.rotation.x) + 1.35 * flight);
         shot.visible = cycle < 0.9;
       };
@@ -294,7 +300,7 @@ export function createCityOperation(
         // 마구간: 아이가 말 옆에서 고삐를 끌고 함께 걷는다.
         if (key === "stable") r.object.position.set(0.85, 0, 0.1);
         if (key === "quarry") pickaxe = holdPickaxe(r.object);
-        if (key === "tower") r.object.rotation.y = Math.PI / 2; // 수레 쪽(+x)을 보고 손질한다
+        if (key === "tower") r.object.rotation.y = -Math.PI / 2; // 수레 쪽(-X)을 보고 손질한다
         actor.add(r.object);
       }),
     );
@@ -314,7 +320,8 @@ export function createCityOperation(
   root.add(group);
   if (key === "gyeongdang") {
     const study = new THREE.Group();
-    study.position.set(-2.1, 0.05, 2.4);
+    study.position.set(0.9, 0.05, yard);
+    study.rotation.y = SIDE_ON;
     study.scale.setScalar(1.35);
     const desk = new THREE.Group();
     block(desk, m.plank, 0, 0.8, 0.9, 1.65, 0.13, 0.86);
