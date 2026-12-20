@@ -5,6 +5,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import prisma from "@/lib/prismadb";
 import { isValidNickname } from "@/lib/auth-claim";
 import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
+import { mergeMapUserSettingsIntoData, sanitizeMapUserSettings } from "@/lib/map-settings";
 
 declare module "next-auth" {
   interface Session {
@@ -94,6 +95,7 @@ export const authOptions: NextAuthOptions = {
         nickname: { label: "Nickname", type: "text" },
         deviceId: { label: "Device ID", type: "text" },
         ARMissionKey: { label: "ARMissionKey", type: "text" },
+        selectedCharacter: { label: "Character", type: "text" },
       },
       async authorize(credentials) {
         const rawNickname = credentials?.nickname;
@@ -163,6 +165,11 @@ export const authOptions: NextAuthOptions = {
             isCMSAdmin: 0,
             is_system_admin: 0,
             SubscriberCode: "",
+            // 처음 만들 때만 고른 영주 모델을 저장한다. 이미 있는 계정의 모델은 설정에서 바꾼다.
+            data: mergeMapUserSettingsIntoData({
+              existingData: null,
+              settings: sanitizeMapUserSettings({ selectedCharacter: credentials?.selectedCharacter ?? null }),
+            }),
           },
         });
 

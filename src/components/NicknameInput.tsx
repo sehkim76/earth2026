@@ -7,6 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import { Dices, Swords } from "lucide-react";
 import { GameButton } from "@/components/ui/game-ui";
 import { signIn } from 'next-auth/react';
+import { LORDS, lordDesign, lordImage, type LordId } from "@/lib/lord-roster";
 import {
   AUTH_DEVICE_STORAGE_KEY,
   AUTH_MAX_NICKNAME_LENGTH,
@@ -100,9 +101,10 @@ export default function NicknameInput({
     }, [ARMissionKey, trackTerritoryVisit, storageKey]);
     const [value, setValue] = useState(defaultValue);
     const [touched, setTouched] = useState(false);
-    const [nicknameCheck, setNicknameCheck] = useState<{ nickname: string; available: boolean } | null>(null);
+    const [nicknameCheck, setNicknameCheck] = useState<{ nickname: string; available: boolean; owned: boolean } | null>(null);
 
     // ✅ LocalStorage에 저장된 닉네임
+    const [character, setCharacter] = useState<LordId>(LORDS[0].id);
     const [savedNickname, setSavedNickname] = useState<string>('');
     const [authError, setAuthError] = useState<string>('');
     const deviceIdRef = useRef<string>('');
@@ -147,6 +149,7 @@ export default function NicknameInput({
             nickname,
             deviceId: resolvedDeviceId,
             ARMissionKey,
+            selectedCharacter: character,
             callbackUrl: safeCallbackUrl,
         });
 
@@ -169,7 +172,7 @@ export default function NicknameInput({
 
         console.log("[NicknameInput] /map으로 이동");
         window.location.href = safeCallbackUrl;
-    }, [ensureDeviceId, storageKey, ARMissionKey, safeCallbackUrl]);
+    }, [ensureDeviceId, storageKey, ARMissionKey, safeCallbackUrl, character]);
 
 
 
@@ -226,7 +229,7 @@ export default function NicknameInput({
         
         console.log("[checkNickname] 결과:", data);
 
-        setNicknameCheck({ nickname, available: data.result === "unique" || data.result === "owned" });
+        setNicknameCheck({ nickname, available: data.result === "unique" || data.result === "owned", owned: data.result === "owned" });
     } catch (e) {
         console.log("[checkNickname] 에러:", e);
         setNicknameCheck(null);
@@ -282,7 +285,7 @@ export default function NicknameInput({
         
         setValue(rn);
         setTouched(true);
-        setNicknameCheck({ nickname: rn, available: data.result === 'unique' || data.result === 'owned' });
+        setNicknameCheck({ nickname: rn, available: data.result === 'unique' || data.result === 'owned', owned: data.result === 'owned' });
     };
 
     const changeNickname = () => {
@@ -312,9 +315,32 @@ export default function NicknameInput({
         );
     }
 
+    const lord = lordDesign(character);
+    // 이미 있는 이름이면 그 계정으로 이어지고 저장된 모델을 그대로 쓰므로, 고르기를 잠근다.
+    const isExisting = nicknameCheck?.nickname === trimmed && nicknameCheck.owned;
+
     return (
         <form onSubmit={event => { event.preventDefault(); void handleSubmit(); }} className="gx-panel grid grid-cols-1 gap-3 p-4">
             <label htmlFor="home-nickname" className="sr-only">{title}</label>
+            <fieldset disabled={isExisting} className="grid min-w-0 gap-2 disabled:opacity-45">
+                <legend className="sr-only">영주 모델 고르기</legend>
+                <div className="flex items-center justify-center gap-3">
+                    <div aria-hidden="true" className="size-28 shrink-0">
+                        <div className="player-walk-sprite" style={{ backgroundImage: `url("${lordImage(lord.id, true)}")` }} />
+                    </div>
+                    <p aria-live="polite" className="text-xl leading-tight text-[#5a3110]">
+                        {lord.name}<span className="block text-base text-[#7a5a34]">{lord.kingdom}</span>
+                    </p>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                    {LORDS.map(item => (
+                        <button key={item.id} type="button" aria-label={`${item.kingdom} ${item.name}`} aria-pressed={item.id === character}
+                            onClick={() => setCharacter(item.id)} className="gx-card grid place-items-center p-0.5">
+                            <img src={lordImage(item.id)} alt="" width={56} height={56} className="size-14 object-contain" />
+                        </button>
+                    ))}
+                </div>
+            </fieldset>
             <div className="flex items-center gap-2">
                 <input
                     id="home-nickname"
@@ -340,7 +366,7 @@ export default function NicknameInput({
             <p id="nickname-help" aria-live="polite" className="min-h-6 text-center text-base">
                 {authError ? <span className="gx-lack">{authError}</span> :
                     touched && canSubmit && nicknameCheck?.nickname === trimmed
-                        ? nicknameCheck.available ? <span className="gx-up">좋은 이름이에요!</span> : <span className="gx-lack">이미 있는 이름이에요</span>
+                        ? isExisting ? <span className="gx-up">이미 있는 영주로 이어서 해요</span> : nicknameCheck.available ? <span className="gx-up">좋은 이름이에요!</span> : <span className="gx-lack">이미 있는 이름이에요</span>
                         : `${minLen}~${maxLen}자 · 특수문자 제외`}
             </p>
             <GameButton type="submit" size="lg" shine disabled={!canSubmit} className="w-full"><Swords size={28} aria-hidden="true" />시작하기</GameButton>
