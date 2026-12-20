@@ -100,13 +100,15 @@ export const STATS: Readonly<Record<MassKind, KindStats>> = {
   [KIND_SIEGE]: { hp: 320, dmg: 3, cooldown: 1.5, speed: 1.3, reach: 1.8, radius: 1.4 },
 };
 /** 대열 자리가 이보다 가까우면 되돌아가도 앞을 본다 (m) */
-const KEEP_FACING_M = 4;
+const KEEP_FACING_M = 8;
 /** 걷는 병사가 몸을 돌리는 빠르기 (rad/s) */
 const TURN_RATE = 6;
+/** 투석기 수레가 도는 빠르기 (rad/s) */
+const SIEGE_TURN_RATE = 0.9;
 /** 투석기 사거리(최소·최대)·장전 시간·피해·폭발 반경·돌 속도·성벽 피해 */
 export const SIEGE_MIN = 10;
 export const SIEGE_RANGE = 58;
-const SIEGE_COOLDOWN = 5.5;
+const SIEGE_COOLDOWN = 6;
 const STONE_DMG = 34;
 const STONE_SPLASH = 2.8;
 const STONE_SPEED = 22;
@@ -1327,6 +1329,12 @@ export function stepMassBattle(b: MassBattle): void {
       if (kind === KIND_SIEGE && (i & 3) === lane) {
         // 투석기: 너무 가까운 적은 버리고 목표 부대에서 사거리 안의 병사를 고른다
         if (tgt >= 0 && dlen(b.x[tgt]! - x, b.z[tgt]! - z) < SIEGE_MIN) tgt = -1;
+        // 노리던 병사가 아직 사거리 안이면 계속 노린다 (표적을 자꾸 바꾸면 수레가 이리저리 돈다)
+        const held = b.target[i]!;
+        if (tgt < 0 && mode !== MODE_MOVE && held >= 0 && b.state[held]! < STATE_DYING) {
+          const d = dlen(b.x[held]! - x, b.z[held]! - z);
+          if (d <= SIEGE_RANGE && d >= SIEGE_MIN && (s.forced < 0 || b.squad[held] === s.forced)) tgt = held;
+        }
         if (tgt < 0 && mode !== MODE_MOVE && enemy && enemy.alive > 0) {
           for (let tries = 0; tries < 4; tries += 1) {
             const j = enemy.members[Math.floor(b.rng() * enemy.members.length)]!;
@@ -1361,7 +1369,7 @@ export function stepMassBattle(b: MassBattle): void {
       const ex = segmentCenter(w, wallTarget) - x, ez = w.z - z;
       b.state[i] = STATE_FIGHT;
       const turn = wrapAngle(datan2(ex, ez) - b.yaw[i]!);
-      b.yaw[i] = wrapAngle(b.yaw[i]! + Math.max(-dt * 0.9, Math.min(dt * 0.9, turn)));
+      b.yaw[i] = wrapAngle(b.yaw[i]! + Math.max(-dt * SIEGE_TURN_RATE, Math.min(dt * SIEGE_TURN_RATE, turn)));
       if (b.cooldown[i]! <= 0 && Math.abs(turn) < 0.2) {
         hurl(b, i, segmentCenter(w, wallTarget), w.z);
         b.cooldown[i] = SIEGE_COOLDOWN * (0.9 + b.rng() * 0.2);
@@ -1375,7 +1383,7 @@ export function stepMassBattle(b: MassBattle): void {
       if (kind === KIND_SIEGE && d >= SIEGE_MIN) {
         b.state[i] = STATE_FIGHT;
         const turn = wrapAngle(datan2(ex, ez) - b.yaw[i]!);
-        b.yaw[i] = wrapAngle(b.yaw[i]! + Math.max(-dt * 0.9, Math.min(dt * 0.9, turn)));
+        b.yaw[i] = wrapAngle(b.yaw[i]! + Math.max(-dt * SIEGE_TURN_RATE, Math.min(dt * SIEGE_TURN_RATE, turn)));
         if (b.cooldown[i]! <= 0 && Math.abs(turn) < 0.2) {
           hurl(b, i, b.x[tgt]!, b.z[tgt]!);
           b.cooldown[i] = SIEGE_COOLDOWN * (0.9 + b.rng() * 0.2);
@@ -1383,7 +1391,7 @@ export function stepMassBattle(b: MassBattle): void {
         }
       } else if (kind === KIND_ARCHER && d > reach + 1.5) {
         if (d <= bowRange) {
-          b.yaw[i] = datan2(ex, ez);
+          face = datan2(ex, ez);
           b.state[i] = STATE_FIGHT;
           if (b.cooldown[i]! <= 0) {
             fire(b, i, tgt);
@@ -1394,7 +1402,7 @@ export function stepMassBattle(b: MassBattle): void {
           b.target[i] = -1;
         }
       } else if (d <= reach) {
-        b.yaw[i] = datan2(ex, ez);
+        face = datan2(ex, ez);
         b.state[i] = STATE_FIGHT;
         if (b.cooldown[i]! <= 0) {
           let dmg = stats.dmg * s.atkMul * counterMult(kind, b.kind[tgt]! as MassKind) * (0.8 + b.rng() * 0.4);
@@ -1422,7 +1430,7 @@ export function stepMassBattle(b: MassBattle): void {
         mx = fx / d; mz = fz / d;
         speed = Math.min(stats.speed * mods.speed * (mode === MODE_RETREAT ? 1.25 : 1.15), d * 3);
         // 자리를 맞추느라 조금 물러설 때는 뒤돌지 않고 부대가 보는 쪽을 본다
-        if (kind !== KIND_SIEGE && mode !== MODE_RETREAT && d < KEEP_FACING_M) face = s.yaw;
+        if (mode !== MODE_RETREAT && d < KEEP_FACING_M) face = s.yaw;
       } else {
         face = s.yaw;
       }
@@ -1459,9 +1467,10 @@ export function stepMassBattle(b: MassBattle): void {
       b.phase[i] = b.phase[i]! + dt * speed * (kind === KIND_CAVALRY || b.look[i] !== 0 ? 2.2 : kind === KIND_SIEGE ? 1.6 : 4.2);
     }
     if (face !== null) {
-      // 병사 방향은 보이기만 한다. 투석기는 방향이 발사 조건이라 바로 돌린다
+      // 병사 방향은 보이기만 하지만, 투석기는 방향이 발사 조건이다
       const turn = wrapAngle(face - b.yaw[i]!);
-      b.yaw[i] = kind === KIND_SIEGE ? face : wrapAngle(b.yaw[i]! + Math.max(-dt * TURN_RATE, Math.min(dt * TURN_RATE, turn)));
+      const rate = dt * (kind === KIND_SIEGE ? SIEGE_TURN_RATE : TURN_RATE);
+      b.yaw[i] = wrapAngle(b.yaw[i]! + Math.max(-rate, Math.min(rate, turn)));
     }
     nx += px * 0.5;
     nz += pz * 0.5;
