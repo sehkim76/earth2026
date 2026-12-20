@@ -3,7 +3,7 @@ import { toonMaterial } from "@/lib/toon-lighting";
 
 import { wallStage } from "@/lib/city";
 import { KIND_INFANTRY } from "@/lib/mass-battle/sim";
-import { buildMassSoldier } from "@/components/battle/mass/mass-models";
+import { buildFineSoldier, fineSoldierMaterial } from "@/components/battle/mass/mass-fine-models";
 import type { CastleBurn } from "@/lib/castle-side";
 import { LOTS, WALL, type CityLotKey } from "@/components/city/city-scene-models";
 
@@ -55,10 +55,10 @@ export function createSiegeScene({ fighting, burn, wallLevel: level, lotTop }: S
     return mesh;
   };
   // 대규모 전투와 같은 보병 모델 (색은 정점 색). 지키는 쪽은 파랑, 쳐들어온 쪽은 빨강.
-  const soldierMaterial = toonMaterial({ vertexColors: true, gradientMap });
+  const soldierMaterial = fineSoldierMaterial(gradientMap);
   materials.push(soldierMaterial);
-  const defenderMesh = buildMassSoldier(KIND_INFANTRY, false);
-  const attackerMesh = buildMassSoldier(KIND_INFANTRY, true);
+  const defenderMesh = buildFineSoldier(KIND_INFANTRY, false);
+  const attackerMesh = buildFineSoldier(KIND_INFANTRY, true);
   const soldier = (mesh: typeof defenderMesh): { body: THREE.Group; arm: THREE.Mesh } => {
     const body = new THREE.Group();
     body.scale.setScalar(SOLDIER_SCALE);

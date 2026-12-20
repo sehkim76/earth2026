@@ -16,6 +16,7 @@ import {
   buildRubble,
   buildStone,
 } from "@/components/battle/mass/mass-models";
+import { buildFineGeneral, buildFineSoldier, fineSoldierMaterial } from "@/components/battle/mass/mass-fine-models";
 import {
   CHI_DEPTH,
   CHI_HALF_W,
@@ -40,6 +41,11 @@ import { lordDesign } from "@/lib/lord-roster";
 import { defaultCastleLook, type CastleLook } from "@/lib/mass-battle/armies";
 import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 
+const SLOW_FRAME_MS = 40;
+const PACE_FRAMES = 90;
+/** 이 기기가 느리다고 한 번 판단하면 다음 전투도 가벼운 병사로 시작한다 */
+let slowDevice = false;
+
 const SCALE: Readonly<Record<MassKind, number>> = { 0: 0.62, 1: 0.62, 2: 0.62, 3: 0.95 };
 
 /** 부대와 함께 다니는 장수 (영주는 영주 모델, 그 밖은 개마 탄 장수) */
@@ -51,6 +57,7 @@ interface GeneralFigure {
   root: T.Group;
   lord: LordModel | null;
   mesh: T.Mesh | null;
+  gait: T.InstancedBufferAttribute | null;
   x: number;
   z: number;
   yaw: number;
@@ -58,6 +65,10 @@ interface GeneralFigure {
   stride: number;
 }
 
+/** 걸을 때 다리를 흔드는 최대 각도 */
+const GAIT_SWING = 0.62;
+/** 투석기 걸음 위상 → 바퀴 각도 (반지름 0.4m 바퀴가 미끄러지지 않게) */
+const WHEEL_TURN = 1.56;
 /** 장수 키 = 병사 키(약 1.3)의 1.3배 */
 const GENERAL_HEIGHT = 2.1 * 0.62 * 1.3;
 
@@ -66,6 +77,8 @@ interface Group {
   arm: T.InstancedMesh;
   pivot: T.Vector3;
   beast: boolean;
+  /** 병사별 다리·바퀴 각도 (가벼운 모델에는 없다) */
+  gait: T.InstancedBufferAttribute | null;
 }
 
 export interface StageOptions {
@@ -77,6 +90,8 @@ export interface StageOptions {
   castleLook?: CastleLook | null;
   /** 성벽 레벨 (성 모델 단계) */
   wallLevel?: number;
+  /** false면 가벼운 예전 병사로 그린다 (모의전 비교용) */
+  fine?: boolean;
 }
 
 const lerpAngle = (a: number, b: number, t: number): number => {
@@ -92,6 +107,10 @@ export class MassStage {
   private camera: T.PerspectiveCamera;
   private gradient: T.Texture;
   private material: T.Material;
+  private fineMaterial: T.Material | null = null;
+  private fine: boolean;
+  /** 프레임이 느린지 재는 중인 횟수 [잰 프레임, 느린 프레임] */
+  private pace: [number, number] = [0, 0];
   private groups: Group[] = [];
   private groupOf = new Uint8Array(0);
   private slotOf = new Uint32Array(0);
@@ -147,6 +166,7 @@ export class MassStage {
     this.host = host;
     this.opts = opts;
     this.battle = battle;
+    this.fine = (opts.fine ?? true) && !slowDevice;
     const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, opts.dpr));
     renderer.setSize(host.clientWidth, host.clientHeight);
@@ -225,6 +245,25 @@ export class MassStage {
     this.climbY = new Float32Array(b.count);
   }
 
+  private fineLook(): T.Material {
+    return (this.fineMaterial ??= fineSoldierMaterial(this.gradient));
+  }
+
+  /** 느린 기기: 초당 25장도 못 그리는 때가 대부분이면 가벼운 병사로 바꾼다 (페이지를 새로 열 때까지 유지). */
+  private watchPace(ms: number): void {
+    // 탭을 떠났다 온 긴 멈춤은 세지 않는다
+    if (!this.fine || ms > 400) return;
+    this.pace[0] += 1;
+    if (ms > SLOW_FRAME_MS) this.pace[1] += 1;
+    if (this.pace[0] < PACE_FRAMES) return;
+    if (this.pace[1] > PACE_FRAMES * 0.7) {
+      slowDevice = true;
+      this.fine = false;
+      this.buildSoldiers();
+    }
+    this.pace = [0, 0];
+  }
+
   private buildSoldiers(): void {
     const b = this.battle;
     for (const g of this.groups) {
@@ -252,9 +291,18 @@ export class MassStage {
     }
     for (const [key, members] of keys) {
       const [side, kind, look] = key.split(":").map(Number) as [number, MassKind, number];
-      const mesh = look ? buildMassBeast(look as 1 | 2 | 3) : buildMassSoldier(kind, side === 1);
-      const body = new T.InstancedMesh(mesh.body, this.material, members.length);
-      const arm = new T.InstancedMesh(mesh.arm, this.material, members.length);
+      const fine = this.fine && !look;
+      const mesh = fine ? buildFineSoldier(kind, side === 1) : look ? buildMassBeast(look as 1 | 2 | 3) : buildMassSoldier(kind, side === 1);
+      const material = fine ? this.fineLook() : this.material;
+      const body = new T.InstancedMesh(mesh.body, material, members.length);
+      const arm = new T.InstancedMesh(mesh.arm, material, members.length);
+      let gait: T.InstancedBufferAttribute | null = null;
+      if (fine) {
+        gait = new T.InstancedBufferAttribute(new Float32Array(members.length), 1);
+        gait.setUsage(T.DynamicDrawUsage);
+        body.geometry.setAttribute("gait", gait);
+        arm.geometry.setAttribute("gait", gait);
+      }
       for (const m of [body, arm]) {
         m.instanceMatrix.setUsage(T.DynamicDrawUsage);
         m.frustumCulled = false;
@@ -264,7 +312,7 @@ export class MassStage {
         this.groupOf[i] = this.groups.length;
         this.slotOf[i] = k;
       });
-      this.groups.push({ body, arm, pivot: mesh.armPivot, beast: look !== 0 });
+      this.groups.push({ body, arm, pivot: mesh.armPivot, beast: look !== 0, gait });
     }
     const shadowGeo = new T.CircleGeometry(0.55, 8);
     shadowGeo.rotateX(-Math.PI / 2);
@@ -314,13 +362,22 @@ export class MassStage {
       if (!s.general || s.look !== 0) return;
       const root = new T.Group();
       let lord: LordModel | null = null, mesh: T.Mesh | null = null;
+      let gait: T.InstancedBufferAttribute | null = null;
       if (s.general.lordId) {
         lord = makeLord(lordDesign(s.general.lordId).id, this.gradient);
         const h = new T.Box3().setFromObject(lord.root).getSize(new T.Vector3()).y || 1;
         lord.root.scale.setScalar(GENERAL_HEIGHT / h);
         root.add(lord.root);
       } else {
-        mesh = new T.Mesh(buildMassGeneral(s.side === 1), this.material);
+        if (this.fine) {
+          const horse = new T.InstancedMesh(buildFineGeneral(s.side === 1), this.fineLook(), 1);
+          horse.setMatrixAt(0, new T.Matrix4());
+          gait = new T.InstancedBufferAttribute(new Float32Array(1), 1);
+          gait.setUsage(T.DynamicDrawUsage);
+          horse.geometry.setAttribute("gait", gait);
+          horse.frustumCulled = false;
+          mesh = horse;
+        } else mesh = new T.Mesh(buildMassGeneral(s.side === 1), this.material);
         mesh.scale.setScalar(0.62 * 1.2);
         root.add(mesh);
       }
@@ -331,7 +388,7 @@ export class MassStage {
       root.add(shadow);
       root.visible = false;
       this.scene.add(root);
-      this.generals.push({ side: s.side, cmd: s.cmd, home: si, root, lord, mesh, x: 0, z: 0, yaw: s.yaw, placed: false, stride: 0 });
+      this.generals.push({ side: s.side, cmd: s.cmd, home: si, root, lord, mesh, gait, x: 0, z: 0, yaw: s.yaw, placed: false, stride: 0 });
     });
   }
 
@@ -394,6 +451,11 @@ export class MassStage {
         g.lord.animate(ms);
       } else if (g.mesh) {
         g.mesh.position.y = speed > 0.25 ? Math.abs(Math.sin(g.stride)) * 0.12 : 0;
+        if (g.gait) {
+          const was = g.gait.getX(0);
+          g.gait.setX(0, was + ((speed > 0.25 ? Math.sin(g.stride) * GAIT_SWING : 0) - was) * Math.min(1, dt * 14));
+          g.gait.needsUpdate = true;
+        }
       }
     }
   }
@@ -652,6 +714,7 @@ export class MassStage {
   render(alpha: number): void {
     if (this.disposed) return;
     const now = performance.now();
+    if (this.lastFrame) this.watchPace(now - this.lastFrame);
     const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0.016;
     this.lastFrame = now;
     const b = this.battle;
@@ -812,6 +875,18 @@ export class MassStage {
         }
       }
       writeMatrix(bodyArr, o, x, y, z, yawA, pitchA, scale);
+      if (g.gait) {
+        const slot = this.slotOf[i]!;
+        if (kind === KIND_SIEGE) {
+          g.gait.setX(slot, ph * WHEEL_TURN);
+        } else {
+          // 걸을 때만 다리를 흔들고, 멈추면 천천히 모은다
+          const moving = st !== STATE_DYING && Math.abs(b.phase[i]! - this.prevPhase[i]!) > 0.02;
+          const rest = st === STATE_FIGHT && kind !== KIND_CAVALRY ? 0.2 : 0;
+          const was = g.gait.getX(slot);
+          g.gait.setX(slot, was + ((moving ? Math.sin(ph) * GAIT_SWING : rest) - was) * Math.min(1, dt * 14));
+        }
+      }
       // 팔: 몸통 회전을 거친 회전축 위치 + 몸통 기울기에 휘두르기를 더한 회전
       const p = g.pivot;
       const cy = Math.cos(yawA), sy = Math.sin(yawA), cx = Math.cos(pitchA), sx = Math.sin(pitchA);
@@ -848,6 +923,7 @@ export class MassStage {
     for (const g of this.groups) {
       g.body.instanceMatrix.needsUpdate = true;
       g.arm.instanceMatrix.needsUpdate = true;
+      if (g.gait) g.gait.needsUpdate = true;
     }
     this.shadows!.instanceMatrix.needsUpdate = true;
   }
@@ -1051,6 +1127,7 @@ export class MassStage {
         (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => mats.add(m));
       }
     });
+    if (this.fineMaterial) mats.add(this.fineMaterial);
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
     this.gradient.dispose();

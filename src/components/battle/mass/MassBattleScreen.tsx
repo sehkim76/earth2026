@@ -40,6 +40,8 @@ interface MassBattleScreenProps {
   drill?: boolean;
   /** 렌더 해상도 배율 상한 */
   dpr?: number;
+  /** false면 가벼운 예전 병사로 그린다 (모의전 비교용) */
+  fine?: boolean;
 }
 
 type Phase = "loading" | "deploy" | "fight" | "ending" | "result" | "error";
@@ -72,7 +74,7 @@ function formatTime(s: number): string {
   return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`;
 }
 
-export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBattleScreenProps) {
+export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = true }: MassBattleScreenProps) {
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<MassStage | null>(null);
   const battle = useRef<MassBattle | null>(null);
@@ -155,13 +157,14 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2 }: MassBat
     }
     stage.current = new MassStage(el, b, {
       dpr,
+      fine,
       onGroundTap: (x, z) => groundTap.current(x, z),
       onPovChange: (i) => setPov(i),
       castleLook,
       wallLevel: spec.walls?.level ?? 1,
     });
     stage.current.setLabels(labels.current);
-  }, [hasView, spec, formation, dpr, castleLook]);
+  }, [hasView, spec, formation, dpr, castleLook, fine]);
 
   useEffect(
     () => () => {

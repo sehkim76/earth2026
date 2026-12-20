@@ -16,6 +16,8 @@ interface MassPracticeProps {
   /** 성벽 전장의 치 수 */
   chi?: number;
   dpr?: number;
+  /** false면 가벼운 예전 병사로 본다 */
+  fine?: boolean;
 }
 
 function sandboxSquads(n: number, enemy: boolean): MassSquadSpec[] {
@@ -111,5 +113,5 @@ export function MassPractice(props: MassPracticeProps) {
     return () => window.clearTimeout(timer);
   }, [drill]);
   if (!view) return <div className="fixed inset-0 bg-[#bfd8e6]" />;
-  return <MassBattleScreen battleId="practice" practice={view} drill={props.drill} dpr={props.dpr} />;
+  return <MassBattleScreen battleId="practice" practice={view} drill={props.drill} dpr={props.dpr} fine={props.fine} />;
 }
