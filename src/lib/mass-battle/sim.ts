@@ -99,6 +99,10 @@ export const STATS: Readonly<Record<MassKind, KindStats>> = {
   // 투석기 (수레 + 사수). 근접은 거의 못 하고 멀리서 돌을 던진다.
   [KIND_SIEGE]: { hp: 320, dmg: 3, cooldown: 1.5, speed: 1.3, reach: 1.8, radius: 1.4 },
 };
+/** 대열 자리가 이보다 가까우면 되돌아가도 앞을 본다 (m) */
+const KEEP_FACING_M = 4;
+/** 걷는 병사가 몸을 돌리는 빠르기 (rad/s) */
+const TURN_RATE = 6;
 /** 투석기 사거리(최소·최대)·장전 시간·피해·폭발 반경·돌 속도·성벽 피해 */
 export const SIEGE_MIN = 10;
 export const SIEGE_RANGE = 58;
@@ -1350,6 +1354,7 @@ export function stepMassBattle(b: MassBattle): void {
     b.target[i] = tgt;
 
     let mx = 0, mz = 0;
+    let face: number | null = null;
     let speed = stats.speed * mods.speed;
     b.state[i] = STATE_MARCH;
     if (wallTarget >= 0 && w) {
@@ -1416,8 +1421,10 @@ export function stepMassBattle(b: MassBattle): void {
       if (d > 0.15) {
         mx = fx / d; mz = fz / d;
         speed = Math.min(stats.speed * mods.speed * (mode === MODE_RETREAT ? 1.25 : 1.15), d * 3);
+        // 자리를 맞추느라 조금 물러설 때는 뒤돌지 않고 부대가 보는 쪽을 본다
+        if (kind !== KIND_SIEGE && mode !== MODE_RETREAT && d < KEEP_FACING_M) face = s.yaw;
       } else {
-        b.yaw[i] = s.yaw;
+        face = s.yaw;
       }
     }
 
@@ -1448,8 +1455,13 @@ export function stepMassBattle(b: MassBattle): void {
     if (mx !== 0 || mz !== 0) {
       nx = x + mx * speed * dt;
       nz = z + mz * speed * dt;
-      b.yaw[i] = datan2(mx, mz);
+      face ??= datan2(mx, mz);
       b.phase[i] = b.phase[i]! + dt * speed * (kind === KIND_CAVALRY || b.look[i] !== 0 ? 2.2 : kind === KIND_SIEGE ? 1.6 : 4.2);
+    }
+    if (face !== null) {
+      // 병사 방향은 보이기만 한다. 투석기는 방향이 발사 조건이라 바로 돌린다
+      const turn = wrapAngle(face - b.yaw[i]!);
+      b.yaw[i] = kind === KIND_SIEGE ? face : wrapAngle(b.yaw[i]! + Math.max(-dt * TURN_RATE, Math.min(dt * TURN_RATE, turn)));
     }
     nx += px * 0.5;
     nz += pz * 0.5;
