@@ -328,12 +328,29 @@ export interface VisibleWorker extends GatherMovement {
 
 export const CITY_SIEGE_DURATION_MS = 20 * 60_000;
 
+/** 병종별 [출전한 병력, 쓰러진 병력] */
+export type SiegeTroops = Partial<Record<TroopKind, [number, number]>>;
+
+/** 성주에게 보여 줄 전투 결과 보고 */
+export interface CitySiegeReport {
+  seconds: number;
+  attacker: SiegeTroops;
+  defender: SiegeTroops;
+  /** 성주가 완전히 잃은 병력 */
+  lost: number;
+  wallBroken: boolean;
+  /** 전투 뒤 이 공격자 쪽의 공성 게이지 */
+  gauge: number;
+}
+
 export interface CitySiege {
   castleKey: string;
   at: number;
   by: string;
   defended: boolean | null;
   conquered: boolean;
+  /** 보고 기능이 생기기 전의 기록에는 없다 */
+  report?: CitySiegeReport;
 }
 
 export interface CityState {

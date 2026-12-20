@@ -11,7 +11,7 @@ import {
   settleReinforcement,
 } from "@/lib/auto-battle-server";
 import { BattleError, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
-import { emptyTroops, troopTotal, type TroopCounts } from "@/lib/city";
+import { emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
 import { applyTroopLossesInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
 import { defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
 import {
@@ -252,6 +252,22 @@ function lossesOf(spec: MassBattleSpec, side: 0 | 1, sources: SquadSource[], sur
   return out;
 }
 
+/** 병종별 출전·쓰러진 병력 (성주에게 보여 줄 보고용). 병력 기록이 없는 수비대 등은 화면의 병사 수로 센다. */
+function siegeTroops(spec: MassBattleSpec, side: 0 | 1, sources: SquadSource[], survivors: number[]): SiegeTroops {
+  const out: SiegeTroops = {};
+  spec.armies[side].squads.forEach((q, i) => {
+    if (q.n <= 0) return;
+    // MassKind는 TROOP_KINDS와 같은 순서다 (보병·궁병·기병·공성병)
+    const kind = sources[i]?.troopKind ?? TROOP_KINDS[q.kind]!;
+    const troops = sources[i]?.troops || q.n;
+    const dead = Math.max(0, q.n - (survivors[i] ?? q.n));
+    const row = (out[kind] ??= [0, 0]);
+    row[0] += troops;
+    row[1] += Math.round((troops * dead) / q.n);
+  });
+  return out;
+}
+
 /** 정산 (한 트랜잭션). 외교·소유권이 바뀌었으면 무승부로 끝낸다. 실제 승패를 돌려준다. */
 async function settle(
   tx: Tx,
@@ -320,8 +336,9 @@ async function settle(
   const lost = Object.values(losses).reduce((n, troops) => n + troopTotal(troops), 0);
   if (lost) reward.push(`병력 손실 ${lost}명 (쓰러진 병사의 절반은 부상병으로 돌아옵니다)`);
   await applyTroopLossesInTx(tx, userId, missionKey, losses);
+  const defLosses = lossesOf(spec, 1, setup.sources[1], outcome.survivors[1]);
   if (defOwner && defOwner !== userId) {
-    await applyTroopLossesInTx(tx, defOwner, missionKey, lossesOf(spec, 1, setup.sources[1], outcome.survivors[1]));
+    await applyTroopLossesInTx(tx, defOwner, missionKey, defLosses);
   }
   if (target.type === "outlaw") {
     if (won) await tx.territoryNeutralUnit.delete({ where: { id: target.wildId } });
@@ -357,6 +374,14 @@ async function settle(
         by: me.nickname ?? "영주",
         defended: !won,
         conquered,
+        report: {
+          seconds: Math.round(outcome.ticks / TICKS_PER_SECOND),
+          attacker: siegeTroops(spec, 0, setup.sources[0], outcome.survivors[0]),
+          defender: siegeTroops(spec, 1, setup.sources[1], outcome.survivors[1]),
+          lost: Object.values(defLosses).reduce((n, troops) => n + troopTotal(troops), 0),
+          wallBroken: outcome.wallBroken,
+          gauge: Math.min(100, siege.gauge),
+        },
       });
   } else if (won) {
     const gold = target.type === "outlaw" ? 20 : 10;

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
-import { BookOpen, Castle, Check, Clock, FastForward, Footprints, Hammer, Heart, Lock, Pickaxe, ShieldHalf, Swords, Undo2, Users, Wheat, Wrench, type LucideIcon } from "lucide-react";
+import { BookOpen, Castle, Check, ChevronRight, Clock, FastForward, Footprints, Hammer, Heart, Lock, Pickaxe, ShieldHalf, Swords, Undo2, Users, Wheat, Wrench, type LucideIcon } from "lucide-react";
 
 import {
   BUILDINGS,
@@ -44,6 +44,7 @@ import {
   upgradeMs,
   wallDefense,
   type BuildingKey,
+  type CitySiege,
   type Cost,
   type ResourceKind,
   type TechKey,
@@ -55,6 +56,7 @@ import {
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { UNIT_TRAINING_DURATION_MS } from "@/lib/units";
 import { BuildingIcon, ResourceIcon, TroopIcon, UnitImage } from "@/components/city/CityIcons";
+import { SiegeReport } from "@/components/city/siege-report";
 import { CloseButton, GameBar, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
 import { coverMap, mapPollingActive, pollActiveMap } from "@/lib/map-polling";
 import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, lastCityView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
@@ -112,6 +114,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
   const [tab, setTab] = useState<CityDistrict>("buildings");
   const [selected, setSelected] = useState<CityLotKey | null>(initialOffice ?? null);
   const [busy, setBusy] = useState(false);
+  const [siegeReport, setSiegeReport] = useState<CitySiege | null>(null);
   const [testPanelOpen, setTestPanelOpen] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -320,6 +323,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
         </dl>
       </header>
 
+      {siegeReport ? <SiegeReport siege={siegeReport} onClose={() => setSiegeReport(null)} /> : null}
       <main className="pointer-events-none relative min-h-0 flex-1">
         {!view || !s ? (
           <div className="grid h-full place-content-center justify-items-center gap-3 text-lg text-[#fff1d0]">
@@ -331,13 +335,15 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
           <>
             <div aria-live="polite" className="absolute top-2 left-2 flex w-[min(21rem,calc(100%_-_1rem))] flex-col gap-2">
               {activeSiege ? (
-                <div className="gx-panel-dark gx-alert flex items-center gap-2 px-3 py-2">
+                <button type="button" disabled={activeSiege.defended === null} onClick={() => setSiegeReport(activeSiege)}
+                  className="gx-panel-dark gx-alert pointer-events-auto flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left">
                   <Swords aria-hidden="true" size={30} className="shrink-0 text-[#ff8f73]" />
-                  <p className="min-w-0 text-base">
+                  <span className="min-w-0 flex-1 text-base">
                     {activeSiege.by}님의 공격!
                     {activeSiege.defended !== null ? <span className={`block text-sm ${activeSiege.defended ? "text-[#c8ee93]" : "text-[#ff9d86]"}`}>{activeSiege.defended ? "막아냈습니다" : "전투에서 졌습니다"}</span> : null}
-                  </p>
-                </div>
+                  </span>
+                  {activeSiege.defended !== null ? <ChevronRight aria-label="전투 결과 보기" size={26} className="shrink-0" /> : null}
+                </button>
               ) : null}
               {tab === "buildings" && s.build ? (
                 <div className="gx-panel-dark flex items-center gap-2 py-1.5 pr-3 pl-1.5">

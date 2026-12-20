@@ -11,6 +11,8 @@ interface CityDemoProps {
   building?: boolean;
   /** 성벽에 세울 치의 수 */
   chi?: number;
+  /** 공성 중인 장면 (성벽 위 병사 확인용) */
+  siege?: boolean;
 }
 
 /** 순찰 확인용: 성벽 위 병사 둘, 마당의 병사 하나와 영주 하나 */
@@ -22,7 +24,7 @@ const DEMO_PATROL: CityPatrolMember[] = [
 ];
 
 /** 개발용: 모든 건물을 같은 레벨로 세운 성 안 장면. */
-export function CityDemo({ level, building = false, chi = 0 }: CityDemoProps): ReactElement {
+export function CityDemo({ level, building = false, chi = 0, siege = false }: CityDemoProps): ReactElement {
   const [selected, setSelected] = useState<CityLotKey | null>(null);
   const lots: CitySceneLot[] = (Object.keys(LOTS) as CityLotKey[]).map((key) => ({
     key,
@@ -42,7 +44,7 @@ export function CityDemo({ level, building = false, chi = 0 }: CityDemoProps): R
         lots={lots}
         patrol={DEMO_PATROL}
         district="buildings"
-        siege={{ active: false, wallLevel: level }}
+        siege={{ active: siege, wallLevel: level }}
         selected={selected}
         onSelect={setSelected}
       />

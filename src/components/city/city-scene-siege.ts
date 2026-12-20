@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { toonMaterial } from "@/lib/toon-lighting";
 
 import { wallStage } from "@/lib/city";
+import { KIND_INFANTRY } from "@/lib/mass-battle/sim";
+import { buildMassSoldier } from "@/components/battle/mass/mass-models";
 import { WALL } from "@/components/city/city-scene-models";
 
 interface SiegeScene {
@@ -10,12 +12,16 @@ interface SiegeScene {
   dispose: () => void;
 }
 
+/** 성 안 사람 키에 맞춘 병사 크기 */
+const SOLDIER_SCALE = 0.95;
+/** 세워 든 창을 앞으로 겨눈 각도 */
+const SPEAR_LEVEL = 1.3;
+
 export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gradientMap: THREE.Texture): SiegeScene {
   const group = new THREE.Group();
   const stage = wallStage(level);
   const deck = { palisade: 2.45, earth: 2.8, stone: WALL.h, grand: 4.8 }[stage];
   const boxGeometry = new THREE.BoxGeometry();
-  const hatGeometry = new THREE.CylinderGeometry(0.32, 0.48, 0.23, 8);
   const materials: THREE.Material[] = [];
   const paint = (color: number): THREE.MeshToonMaterial => {
     const material = toonMaterial({ color, gradientMap });
@@ -23,10 +29,6 @@ export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gra
     return material;
   };
   const wood = paint(0x66402c);
-  const skin = paint(0xdca87c);
-  const dark = paint(0x25232a);
-  const blue = paint(0x285984);
-  const red = paint(0x9d3022);
   const steel = paint(0xf3e2c3);
   const box = (
     parent: THREE.Object3D, material: THREE.Material,
@@ -38,31 +40,27 @@ export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gra
     parent.add(mesh);
     return mesh;
   };
-  const soldier = (uniform: THREE.Material): { body: THREE.Group; arm: THREE.Group; legs: THREE.Mesh[] } => {
+  // 대규모 전투와 같은 보병 모델 (색은 정점 색). 지키는 쪽은 파랑, 쳐들어온 쪽은 빨강.
+  const soldierMaterial = toonMaterial({ vertexColors: true, gradientMap });
+  materials.push(soldierMaterial);
+  const defenderMesh = buildMassSoldier(KIND_INFANTRY, false);
+  const attackerMesh = buildMassSoldier(KIND_INFANTRY, true);
+  const soldier = (mesh: typeof defenderMesh): { body: THREE.Group; arm: THREE.Mesh } => {
     const body = new THREE.Group();
+    body.scale.setScalar(SOLDIER_SCALE);
+    const arm = new THREE.Mesh(mesh.arm, soldierMaterial);
+    arm.position.copy(mesh.armPivot);
+    body.add(new THREE.Mesh(mesh.body, soldierMaterial), arm);
     group.add(body);
-    box(body, uniform, 0, 1.02, 0, 0.66, 0.86, 0.4);
-    box(body, skin, 0, 1.63, 0.02, 0.39, 0.42, 0.35);
-    const hat = new THREE.Mesh(hatGeometry, dark);
-    hat.position.y = 1.92;
-    body.add(hat);
-    box(body, dark, 0, 0.83, 0, 0.68, 0.12, 0.44);
-    const legs = [-0.19, 0.19].map((x) => box(body, dark, x, 0.31, 0, 0.22, 0.64, 0.25));
-    const arm = new THREE.Group();
-    arm.position.set(0.43, 1.27, 0);
-    body.add(arm);
-    box(arm, uniform, 0, 0, 0.22, 0.21, 0.21, 0.57);
-    box(arm, wood, 0, 0.03, 0.78, 0.09, 0.09, 2.05);
-    box(arm, steel, 0, 0.03, 1.89, 0.16, 0.12, 0.28);
-    return { body, arm, legs };
+    return { body, arm };
   };
 
   const wallZ = WALL.z1;
   const positions = [-26, -17, 16, 25];
   const fighters = positions.map((x, i) => {
-    const defender = soldier(blue);
-    const attacker = soldier(red);
-    const climber = soldier(red);
+    const defender = soldier(defenderMesh);
+    const attacker = soldier(attackerMesh);
+    const climber = soldier(attackerMesh);
     if (stage === "palisade") {
       box(group, wood, x, deck - 0.15, wallZ - 0.9, 5, 0.24, 1.7);
       for (const offset of [-2, 2]) box(group, wood, x + offset, deck / 2, wallZ - 1.35, 0.22, deck, 0.22);
@@ -119,15 +117,16 @@ export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gra
         const thrust = Math.pow(Math.max(0, Math.sin(t * 4)), 3);
         defender.body.position.set(x + Math.sin(t * 2) * 0.65, deck, wallZ - 0.75 + thrust * 0.55);
         defender.body.rotation.y = Math.sin(t * 2) * 0.22;
-        defender.arm.position.z = thrust * 0.65;
-        defender.arm.rotation.x = -0.42 + thrust * 0.55;
+        defender.arm.position.z = defenderMesh.armPivot.z + thrust * 0.6;
+        defender.arm.rotation.x = SPEAR_LEVEL + thrust * 0.25;
 
         const climb = 0.1 + (0.5 - 0.5 * Math.cos(t * 1.4)) * 0.9;
         attacker.body.position.set(x + 0.8 + Math.sin(t * 2.6) * 0.5, deck, topZ - 0.2);
-        attacker.arm.position.z = (1 - thrust) * 0.5;
+        attacker.arm.position.z = attackerMesh.armPivot.z + (1 - thrust) * 0.5;
+        attacker.arm.rotation.x = SPEAR_LEVEL;
         climber.body.position.set(x + 0.8, deck * climb, topZ + reach * (1 - climb) + 0.27);
-        climber.arm.rotation.x = -0.8 + Math.sin(t * 8) * 0.32;
-        for (const [side, leg] of climber.legs.entries()) leg.rotation.x = Math.sin(t * 8 + side * Math.PI) * 0.4;
+        climber.body.rotation.z = Math.sin(t * 8) * 0.09;
+        climber.arm.rotation.x = 0.3 + Math.sin(t * 8) * 0.2;
 
         const flight = (t * 0.7) % 1;
         const direction = i % 2 === 0 ? 1 : -1;
@@ -155,7 +154,10 @@ export function createSiegeScene(level: number, smokeTexture: THREE.Texture, gra
     dispose() {
       group.removeFromParent();
       boxGeometry.dispose();
-      hatGeometry.dispose();
+      for (const mesh of [defenderMesh, attackerMesh]) {
+        mesh.body.dispose();
+        mesh.arm.dispose();
+      }
       for (const material of materials) material.dispose();
     },
   };
