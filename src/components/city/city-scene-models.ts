@@ -1205,27 +1205,178 @@ export function wallPieceClone(src: THREE.Object3D): { model: THREE.Object3D; si
   return { model, size };
 }
 
+/** 삼각형들을 평면(법선 쪽이 남는 쪽)들로 잘라, 위치·법선·UV만 가진 새 도형을 만든다. */
+function clipGeometry(source: THREE.BufferGeometry, matrix: THREE.Matrix4, planes: readonly THREE.Plane[], warp: (p: THREE.Vector3) => void): THREE.BufferGeometry {
+  interface Corner { p: THREE.Vector3; n: THREE.Vector3; uv: THREE.Vector2 }
+  const pos = source.getAttribute("position"), nor = source.getAttribute("normal"), tex = source.getAttribute("uv");
+  const normalMatrix = new THREE.Matrix3().getNormalMatrix(matrix);
+  const corners: Corner[] = [];
+  for (let i = 0; i < pos.count; i += 1) {
+    corners.push({
+      p: new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(matrix),
+      n: new THREE.Vector3(nor.getX(i), nor.getY(i), nor.getZ(i)).applyMatrix3(normalMatrix).normalize(),
+      uv: tex ? new THREE.Vector2(tex.getX(i), tex.getY(i)) : new THREE.Vector2(),
+    });
+  }
+  corners.forEach((c) => warp(c.p));
+  const p: number[] = [], n: number[] = [], uv: number[] = [];
+  const count = source.index ? source.index.count : pos.count;
+  const at = (i: number): Corner => corners[source.index ? source.index.getX(i) : i]!;
+  for (let i = 0; i < count; i += 3) {
+    let poly = [at(i), at(i + 1), at(i + 2)];
+    for (const plane of planes) {
+      const next: Corner[] = [];
+      poly.forEach((a, k) => {
+        const b = poly[(k + 1) % poly.length]!;
+        const da = plane.distanceToPoint(a.p), db = plane.distanceToPoint(b.p);
+        if (da >= 0) next.push(a);
+        if (da >= 0 !== db >= 0) {
+          const t = da / (da - db);
+          next.push({ p: a.p.clone().lerp(b.p, t), n: a.n.clone().lerp(b.n, t).normalize(), uv: a.uv.clone().lerp(b.uv, t) });
+        }
+      });
+      poly = next;
+      if (poly.length < 3) break;
+    }
+    for (let k = 2; k < poly.length; k += 1) {
+      for (const v of [poly[0]!, poly[k - 1]!, poly[k]!]) {
+        p.push(v.p.x, v.p.y, v.p.z);
+        n.push(v.n.x, v.n.y, v.n.z);
+        uv.push(v.uv.x, v.uv.y);
+      }
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+  out.setAttribute("normal", new THREE.Float32BufferAttribute(n, 3));
+  out.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  return out;
+}
+
+/** 대각선 평면에 비친 모양으로 뒤집는다: 앞면을 옆면으로 (side 1 오른쪽, -1 왼쪽) */
+function mirrorToSide(geo: THREE.BufferGeometry, side: 1 | -1): void {
+  for (const name of ["position", "normal"] as const) {
+    const a = geo.getAttribute(name);
+    for (let i = 0; i < a.count; i += 1) a.setXYZ(i, side * a.getZ(i), a.getY(i), side * a.getX(i));
+  }
+  // 거울에 비치면 삼각형 앞뒤가 바뀌므로 꼭짓점 순서를 되돌린다
+  for (const a of Object.values(geo.attributes)) {
+    for (let i = 0; i < a.count; i += 3) {
+      for (let c = 0; c < a.itemSize; c += 1) {
+        const keep = a.getComponent(i + 1, c);
+        a.setComponent(i + 1, c, a.getComponent(i + 2, c));
+        a.setComponent(i + 2, c, keep);
+      }
+    }
+  }
+}
+
+/** 치와 성벽의 이음: 성벽 조각의 실제 두께, 바닥 바로 아래 높이, 치 바닥을 늘리는 배율 */
+const CHI_JOINT = {
+  2: { thick: 2.78, floor: 2.35, stretch: 1.8 },
+  3: { thick: 3, floor: 3.65, stretch: 1.8 },
+  4: { thick: 3.4, floor: 4.3, stretch: 1 },
+} as const;
+/** 목책(1단계)에는 치를 세울 수 없다 */
+const chiJoint = (tier: 1 | 2 | 3 | 4): (typeof CHI_JOINT)[2 | 3 | 4] => CHI_JOINT[tier === 1 ? 2 : tier];
+
+/** 성벽 조각별 치 몸체 (한 번 만들어 성 화면과 전장이 공유) */
+const chiBodies = new WeakMap<THREE.Object3D, THREE.Group>();
+
 /**
- * 치: 성벽 조각 하나를 성벽과 직각으로 돌려 바깥으로 내밀고 깃발을 단다.
+ * 치 몸체: 성벽 바깥 면으로 앞과 양옆을 두른 네모 (중심 원점, +Z가 바깥).
+ * 옆면은 앞면을 모서리 대각선에 비춘 모양이라 이음매가 정확히 맞물린다.
+ */
+function chiBody(segment: THREE.Object3D, tier: 1 | 2 | 3 | 4): THREE.Group {
+  const cached = chiBodies.get(segment);
+  if (cached) return cached;
+  const { model, size: raw } = wallPieceClone(segment);
+  const half = CHI_HALF_W;
+  const longX = raw.x >= raw.z;
+  const { thick, stretch } = chiJoint(tier);
+  const height = WALL_GLB_SIZE[tier].h / raw.y;
+  // 대성 조각은 여장이 한쪽(-Z)에만 있어, 여장이 바깥을 보도록 뒤집는다.
+  const turn = new THREE.Group();
+  turn.rotation.y = (longX ? 0 : Math.PI / 2) + (tier === 4 ? Math.PI : 0);
+  turn.add(model);
+  const root = new THREE.Group();
+  root.scale.set(Math.max(height, (half * 2.3) / Math.max(raw.x, raw.z)), height, thick / Math.min(raw.x, raw.z));
+  // 석성은 난간돌이 모서리에서 자투리로 잘리지 않게 옆으로 민다
+  root.position.set(tier === 3 ? 0.45 : 0, 0, half - thick / 2);
+  root.add(turn);
+  root.updateMatrixWorld(true);
+  // 바깥 난간은 성벽과 같은 두께로 두고, 그 안쪽 바닥만 늘려 치 가운데까지 채운다
+  const bend = half - 1.3;
+  const warp = (p: THREE.Vector3): void => {
+    if (p.z < bend) p.z = bend + (p.z - bend) * stretch;
+  };
+  const plane = (x: number, z: number, d = 0): THREE.Plane => new THREE.Plane(new THREE.Vector3(x, 0, z).normalize(), d);
+  const right = plane(-1, 1), left = plane(1, 1), front = plane(0, 1);
+  const body = new THREE.Group();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const add = (geo: THREE.BufferGeometry): void => {
+      const m = new THREE.Mesh(geo, mesh.material);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.userData.sharedAsset = true;
+      body.add(m);
+    };
+    add(clipGeometry(mesh.geometry, mesh.matrixWorld, [right, left], warp));
+    for (const side of [1, -1] as const) {
+      const geo = clipGeometry(mesh.geometry, mesh.matrixWorld, [
+        front,
+        side > 0 ? right : left,
+        plane(side, 0, half + 0.15),
+        // 성벽 난간과 만나는 안쪽 모서리: 두 난간이 대각선에서 꺾여 이어진다 (틈이 비치지 않게 조금 겹친다)
+        plane(side, -1, (CHI_DEPTH + 0.2) / Math.SQRT2),
+      ], warp);
+      mirrorToSide(geo, side);
+      add(geo);
+    }
+  });
+  chiBodies.set(segment, body);
+  return body;
+}
+
+/** 성벽 조각에서 치 입구를 막는 여장을 그리지 않는다. x는 치 가운데, face는 성벽 바깥 면 (월드 좌표). */
+export function openWallToChi(wall: THREE.Object3D, tier: 1 | 2 | 3 | 4, x: number, face: number): void {
+  const { thick, floor } = chiJoint(tier);
+  const z = face - (WALL_GLB_SIZE[tier].t - thick) / 2;
+  const corner = (side: 1 | -1): THREE.Plane =>
+    new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(side, 0, -1).normalize(), new THREE.Vector3(x + side * CHI_HALF_W, 0, z));
+  const clippingPlanes = [
+    corner(1),
+    corner(-1),
+    new THREE.Plane(new THREE.Vector3(0, -1, 0), floor),
+    new THREE.Plane(new THREE.Vector3(0, 0, -1), z - 1.12),
+  ];
+  wall.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const material = (o.material as THREE.Material).clone();
+    o.material = Object.assign(material, { clippingPlanes, clipIntersection: true });
+  });
+}
+
+/**
+ * 치: 성벽에서 바깥으로 내민 네모 돌출부에 깃발을 단다.
  * 원점은 앞 성벽 바깥 면, +Z가 바깥. 성 화면과 공성 전장이 같이 쓴다.
  */
 export function buildChi(segment: THREE.Object3D, tier: 1 | 2 | 3 | 4, m: Mats): THREE.Object3D {
-  const { model, size: raw } = wallPieceClone(segment);
-  const height = WALL_GLB_SIZE[tier].h + 0.25;
-  // 성벽 속으로 조금 묻어 이음매를 가린다
-  const depth = CHI_DEPTH + 1;
-  const inner = new THREE.Group();
-  inner.add(model);
-  const longX = raw.x >= raw.z;
-  inner.rotation.y = longX ? Math.PI / 2 : 0;
-  const scaler = new THREE.Group();
-  scaler.add(inner);
-  scaler.scale.set((CHI_HALF_W * 2) / (longX ? raw.z : raw.x), height / raw.y, depth / (longX ? raw.x : raw.z));
-  scaler.position.z = CHI_DEPTH - depth / 2;
+  const { thick, floor } = chiJoint(tier);
+  // 성벽 조각이 size.t보다 얇으면 실제 바깥 면까지 물린다
+  const set = (thick - WALL_GLB_SIZE[tier].t) / 2;
+  const scaler = chiBody(segment, tier).clone(true);
+  // 바닥이 성벽 바닥과 겹쳐 깜빡이지 않게 살짝 띄운다
+  scaler.position.set(0, 0.04, CHI_DEPTH - CHI_HALF_W + set);
   const out = new THREE.Group();
   out.add(scaler);
   const c = newCtx(m);
-  flag(c, 0, CHI_DEPTH - 0.8, 2.6, m.flagRed, 0.4, height - 0.5, 1.1);
+  // 바닥돌 사이 틈으로 아래가 비치지 않게 받친다
+  box(c, 3.2, 0.1, 4, tier <= 2 ? m.mud : m.wallStone, 0, floor - 0.04, 1 + set);
+  // 여장에 걸리지 않게 치 한가운데 바닥에 세운다
+  flag(c, 0, CHI_DEPTH - CHI_HALF_W + set, 3.4, m.flagRed, 0.4, floor, 1.1);
   out.add(bake(c.s), c.d);
   return out;
 }
@@ -1243,6 +1394,9 @@ function buildGlbWall(c: Ctx, tier: number, chi: number): number | null {
   /** 조각을 세우고, 크기를 맞춘 조각의 폭·높이·두께를 돌려준다 */
   const place = (piece: WallPiece, x: number, z: number, fit: (s: THREE.Vector3) => THREE.Vector3, yaw: number, preYaw = 0): THREE.Vector3 => {
     const { model, size: raw } = wallPieceClone(pieces[piece]);
+    if (piece === "segment" && z === z1) {
+      for (const cx of CHI_X.slice(0, chi)) if (cx * x > 0) openWallToChi(model, tier as 1 | 2 | 3 | 4, cx, z1 + size.t / 2);
+    }
     const inner = new THREE.Group();
     inner.add(model);
     inner.rotation.y = preYaw;

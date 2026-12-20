@@ -168,6 +168,7 @@ export class MassStage {
     this.battle = battle;
     this.fine = (opts.fine ?? true) && !slowDevice;
     const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.localClippingEnabled = true; // 치 입구의 여장을 걷어 낼 때 쓴다
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, opts.dpr));
     renderer.setSize(host.clientWidth, host.clientHeight);
     renderer.outputColorSpace = T.SRGBColorSpace;

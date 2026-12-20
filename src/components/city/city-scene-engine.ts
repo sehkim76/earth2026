@@ -160,6 +160,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
   const nativeRatio = Math.min(window.devicePixelRatio || 1, 2);
   renderer.setPixelRatio(nativeRatio);
+  renderer.localClippingEnabled = true; // 치 입구의 여장을 걷어 낼 때 쓴다
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;

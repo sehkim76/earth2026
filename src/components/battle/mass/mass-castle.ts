@@ -9,6 +9,7 @@ import { cityWallPieces, ensureCityGlb, type WallPiece } from "@/components/city
 import { buildGateDoor } from "@/components/city/gate-door";
 import {
   buildChi,
+  openWallToChi,
   buildLot,
   cornerYaw,
   createMaterials,
@@ -123,7 +124,10 @@ export class MassCastle {
         this.group.add(door);
         list.push(gate, door);
       } else {
-        list.push(place("segment", x, frontZ, segmentFit(w.segW), segFlip, segPreYaw));
+        const segment = place("segment", x, frontZ, segmentFit(w.segW), segFlip, segPreYaw);
+        // 조각끼리 조금 겹치므로 이웃 조각도 함께 연다
+        for (const c of w.chi) if (Math.abs(c - k) <= 1) openWallToChi(segment, this.tier, segmentCenter(w, c), w.z + 0.9);
+        list.push(segment);
         // 얇은 성벽(목책 등)은 뒤에 수비군이 설 발판을 댄다
         if (deckDepth > 0.2) {
           const deck = new T.Mesh(new T.BoxGeometry(w.segW, 0.25, deckDepth), walkDeck);
