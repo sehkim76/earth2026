@@ -246,6 +246,16 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
     setPicked((prev) => [id, ...prev.filter((x) => x !== id)]);
   };
 
+  const recommend = (): void => {
+    const ready = (options ?? []).filter(usable);
+    const field = ready.filter((o) => !o.garrisonCastle);
+    // 성 수비를 비우지 않게 야전 지휘관부터. 공성은 없을 때만 병력 있는 주둔 지휘관을 쓴다 (다른 전투는 주둔 지휘관이 선두가 못 된다)
+    const avail = field.length || target.type !== "castle" ? field : ready.filter((o) => o.troopCount > 0);
+    const order = recommendList(picked[0] ?? null, avail);
+    setPicked(order);
+    setError(order.length ? null : "추천할 지휘관이 없습니다. " + (target.type === "castle" ? "지휘관에게 병력을 배치해 주세요." : "성 밖에 지휘관이 있어야 합니다."));
+  };
+
   const start = async (): Promise<void> => {
     if (starting || picked.length === 0) return;
     milestone("sortie");
@@ -348,7 +358,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
           <span className="gx-pill pl-2"><Flag aria-label="출전 지휘관" size={18} />{picked.length}/{MAX_COMMANDERS}</span>
           <span className="gx-pill"><UnitImage kind="soldier" size={32} /><span className="sr-only">병력</span>{troopSum}</span>
           <GameButton size="sm" tone="paper" className="ml-auto" disabled={starting || !options}
-            onClick={() => setPicked((prev) => recommendList(prev[0] ?? null, (options ?? []).filter((o) => usable(o) && !o.garrisonCastle)))}>
+            onClick={recommend}>
             <WandSparkles aria-hidden="true" size={20} />추천
           </GameButton>
         </div>
