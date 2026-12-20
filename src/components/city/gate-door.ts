@@ -16,8 +16,8 @@ interface DoorSpec {
 
 const SPEC: Record<1 | 2 | 3 | 4, DoorSpec> = {
   1: { w: 0.325, h: 0.475, z: 0, arch: false },
-  // 2단계 성문 모델은 통로가 막혀 있어 바깥 면에 문을 붙인다
-  2: { w: 0.24, h: 0.36, z: 0.5, arch: true },
+  // 2단계 성문 모델은 아치 안쪽 1m쯤에서 막혀 있어, 그 바로 앞(아치 안)에 문을 세운다
+  2: { w: 0.31, h: 0.335, z: 0.362, arch: true },
   3: { w: 0.3, h: 0.43, z: 0, arch: true },
   4: { w: 0.2, h: 0.4, z: 0, arch: true },
 };
@@ -108,7 +108,7 @@ function makeDoor(spec: DoorSpec, gate: THREE.Vector3): THREE.Group {
       add(new THREE.CylinderGeometry(w * 0.025, w * 0.025, 0.06, 10).rotateX(Math.PI / 2), BRASS, sx * w * 0.09, spring * 0.42 + w * 0.035, z + side * 0.03);
     }
   }
-  door.position.z = gate.z * spec.z + (spec.z >= 0.5 ? thick / 2 : 0);
+  door.position.z = gate.z * spec.z;
   const holder = new THREE.Group();
   holder.add(door);
   return holder;
