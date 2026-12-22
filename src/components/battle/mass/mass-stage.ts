@@ -2,7 +2,7 @@
 // - 진영·병종·겉모습별 몸통·팔 인스턴스 메시 (그리기 호출 수십 번으로 병사 수천 명)
 // - 고정 간격 계산 사이를 보간해서 그린다 (snapshot → render(alpha))
 // - 카메라: 끌어서 이동·핀치/휠 확대, 싸움 따라가기, 병사 시점(어깨 너머 3인칭)
-// - 부대 이름표(HTML)는 깃발 위에 띄운다. 땅을 누르면 onGroundTap.
+// - 부대 이름표(HTML)는 깃발 위에 띄운다. 우리 병사를 누르면 onSquadTap, 땅을 누르면 onGroundTap.
 
 import * as T from "three";
 import {
@@ -84,6 +84,7 @@ interface Group {
 export interface StageOptions {
   dpr: number;
   onGroundTap?: (x: number, z: number) => void;
+  onSquadTap?: (squad: number) => void;
   /** 부대 시점으로 보던 부대가 무너져 다른 부대로 바뀌었을 때 */
   onPovChange?: (squad: number) => void;
   /** 공성전: 성 화면 모델로 세울 성 모습 */
@@ -648,6 +649,11 @@ export class MassStage {
     if (!p || !single || e.type === "pointercancel") return;
     const moved = Math.hypot(e.clientX - p.sx, e.clientY - p.sy);
     if (moved > 8 || performance.now() - p.at > 450 || this.pov >= 0) return;
+    const squad = this.ownSquadAt(e.clientX, e.clientY);
+    if (squad >= 0) {
+      this.opts.onSquadTap?.(squad);
+      return;
+    }
     const hit = this.groundAt(e.clientX, e.clientY);
     if (hit) this.opts.onGroundTap?.(hit.x, hit.z);
   };
@@ -665,6 +671,34 @@ export class MassStage {
     this.camera.aspect = el.clientWidth / Math.max(1, el.clientHeight);
     this.camera.updateProjectionMatrix();
   };
+
+  /** 누른 자리에 그려진 우리 병사의 부대 (없으면 -1). 사다리·성벽 위 병사도 맞도록 그린 위치에서 찾는다. */
+  private ownSquadAt(clientX: number, clientY: number): number {
+    const b = this.battle;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const foot = new T.Vector3(), head = new T.Vector3();
+    const toScreen = (v: T.Vector3): void => {
+      v.project(this.camera);
+      v.set(rect.left + ((v.x + 1) / 2) * rect.width, rect.top + ((1 - v.y) / 2) * rect.height, v.z);
+    };
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < b.count; i += 1) {
+      if (b.side[i] !== 0 || b.state[i]! >= STATE_DYING) continue;
+      foot.fromArray(this.groups[this.groupOf[i]!]!.body.instanceMatrix.array, this.slotOf[i]! * 16 + 12);
+      head.copy(foot).setY(foot.y + 1.8);
+      toScreen(foot);
+      toScreen(head);
+      if (foot.z > 1) continue;
+      // 손가락으로도 누르기 쉽게 최소 16px, 확대하면 병사 키만큼까지 (대열 사이 틈을 눌러도 잡힌다)
+      const reach = Math.max(16, Math.hypot(head.x - foot.x, head.y - foot.y));
+      const d = Math.hypot((foot.x + head.x) / 2 - clientX, (foot.y + head.y) / 2 - clientY);
+      if (d <= reach && d < bestD) {
+        bestD = d;
+        best = b.squad[i]!;
+      }
+    }
+    return best;
+  }
 
   private groundAt(clientX: number, clientY: number): { x: number; z: number } | null {
     const rect = this.renderer.domElement.getBoundingClientRect();

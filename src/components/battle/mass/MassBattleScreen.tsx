@@ -159,6 +159,9 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
       dpr,
       fine,
       onGroundTap: (x, z) => groundTap.current(x, z),
+      onSquadTap: (si) => {
+        if (phaseRef.current === "fight") setSelected(si);
+      },
       onPovChange: (i) => setPov(i),
       castleLook,
       wallLevel: spec.walls?.level ?? 1,
