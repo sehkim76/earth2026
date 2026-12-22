@@ -19,7 +19,7 @@ import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/lib/auto-battle-estimate";
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
-import { unitTravelMs } from "@/lib/map-movement";
+import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
 import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, UNIT_SPEED_MPS, activeUnits, armyCount, movePolyline, positionAtMoveTarget } from "@/lib/units";
 import type { ArmyCount, UnitMoveTarget } from "@/lib/units";
 import {
@@ -2363,7 +2363,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         const segKx = 111320 * Math.cos((a.lat * Math.PI) / 180);
         totalLen += Math.hypot((b.lon - a.lon) * segKx, (b.lat - a.lat) * 110540);
       }
-      const durationMs = unitTravelMs(totalLen);
+      const durationMs = unitTravelMs(totalLen, opts?.defeated);
       order.endsAt = startedAt + durationMs;
       orderLord(order);
       publishRouteLive(LORD_UNIT_ID, line, end, true);
@@ -3478,8 +3478,13 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     if (activeRoute?.returnCastleKey === cityHome.castleKey && activeRoute.endsAt > Date.now()) {
       if (!defeated) flash("이미 영주성으로 이동 중입니다.");
-      // 스스로 돌아가던 길에 졌으면 같은 행군을 이어 가되 다른 명령을 막는다
-      else if (isLord && props.lordMoveTarget) orderLord({ ...props.lordMoveTarget, defeated: true });
+      // 스스로 돌아가던 길에 졌으면 같은 행군을 지금 위치부터 패배 귀환 속도로 이어 가고, 다른 명령을 막는다
+      else if (isLord && props.lordMoveTarget) {
+        const { startedAt, endsAt, defeated: already } = props.lordMoveTarget;
+        const now = Date.now();
+        const rate = already ? 1 : DEFEAT_RETURN_SPEED_MULTIPLIER;
+        orderLord({ ...props.lordMoveTarget, defeated: true, startedAt: now - (now - startedAt) / rate, endsAt: now + (endsAt - now) / rate });
+      }
       return true;
     }
     if (!activeRoute && meterDist(pos, cityHome) < 1) {
@@ -3495,7 +3500,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         const startedAt = Date.now();
         const order: UnitMoveTarget = {
           returnCastleKey: cityHome.castleKey, defeated: true, fromLat: pos.lat, fromLon: pos.lon, lat: cityHome.lat, lon: cityHome.lon,
-          startedAt, endsAt: startedAt + unitTravelMs(meterDist(pos, cityHome)), via: null, path: null,
+          startedAt, endsAt: startedAt + unitTravelMs(meterDist(pos, cityHome), true), via: null, path: null,
         };
         orderLord(order);
         publishRouteLive(LORD_UNIT_ID, movePolyline(order), cityHome, true);
@@ -3624,7 +3629,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       (Math.hypot(
         (progress.destLon - unit.lon) * kx,
         (progress.destLat - unit.lat) * 110540,
-      ) / UNIT_SPEED_MPS) * 1000;
+      ) / (UNIT_SPEED_MPS * (unit.moveTarget?.defeated ? DEFEAT_RETURN_SPEED_MULTIPLIER : 1))) * 1000;
     return Math.max(progress.durationMs, elapsed + straightRemainMs);
   };
   const moveElapsedMs =

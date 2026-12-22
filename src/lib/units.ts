@@ -355,7 +355,8 @@ export function settleExpiredMoveTarget(
   if (!target || now < target.endsAt) {
     return null;
   }
-  if (target.path && target.path.length > 0) {
+  // 길이 없어 직선으로 돌아온 패배 부대도 제시간에 도착한다 (연장하면 끝없이 되풀이된다)
+  if (target.defeated || (target.path && target.path.length > 0)) {
     return { lat: target.lat, lon: target.lon, lastMoveAt: now, moveTarget: null };
   }
   const remaining = distM(storedLat, storedLon, target.lat, target.lon);

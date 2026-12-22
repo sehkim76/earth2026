@@ -83,7 +83,7 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
       };
       // 성 바로 앞(30m 안)이면 행군 없이 바로 주둔한다
       const length = movePathLengthM(target);
-      target.endsAt = length < 30 ? at : at + unitTravelMs(length);
+      target.endsAt = length < 30 ? at : at + unitTravelMs(length, true);
       changed = true;
       return { ...unit, lat: plan.from.lat, lon: plan.from.lon, lastMoveAt: at, moveTarget: target };
     });
