@@ -60,7 +60,7 @@ export class LadderQueues {
     const b = this.b, w = b.wall!;
     const l = this.ladders[this.at[i]!]!;
     return b.state[i]! < STATE_DYING && w.hp[l.seg]! > 0 && b.squads[b.squad[i]!]!.mode !== SQUAD_MODE_RETREAT
-      && b.z[i]! >= w.z && b.z[i]! < w.z + LEAVE_Z && (this.y[i]! > 0 || Math.abs(b.x[i]! - l.x) < LADDER_GAP * 3);
+      && b.z[i]! >= w.z && b.z[i]! < w.z + LEAVE_Z && Math.abs(b.x[i]! - l.x) < LADDER_GAP * 3;
   }
 
   private join(i: number): void {
@@ -102,7 +102,11 @@ export class LadderQueues {
       // 줄에서 빠진 병사: 떨어지거나 내려온 뒤 제자리로 돌아간다 (쓰러진 병사는 그 자리에 떨어진다)
       this.y[i] = Math.max(0, this.y[i]! - dt * 7);
       if (b.state[i] === STATE_GONE) this.on[i] = 0;
-      else if (b.state[i]! < STATE_DYING && this.walk(i, b.x[i]!, b.z[i]!, dt * 1.8)) this.on[i] = 0;
+      else if (b.state[i]! < STATE_DYING && this.y[i] === 0) {
+        // 땅에 내려선 뒤 걷고, 멀리 떨어졌을수록 빨리 따라잡는다
+        const gap = Math.hypot(b.x[i]! - this.x[i]!, b.z[i]! - this.z[i]!);
+        if (this.walk(i, b.x[i]!, b.z[i]!, dt * Math.max(1.8, gap / 2))) this.on[i] = 0;
+      }
     }
     for (const l of this.ladders) {
       if (w.hp[l.seg]! <= 0) l.placed = false;

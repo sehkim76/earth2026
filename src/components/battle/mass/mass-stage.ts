@@ -54,6 +54,8 @@ interface GeneralFigure {
   cmd: number;
   /** 장수가 처음 붙은 부대 */
   home: number;
+  /** 지금 이끄는 부대 */
+  squad: number;
   root: T.Group;
   lord: LordModel | null;
   mesh: T.Mesh | null;
@@ -158,6 +160,8 @@ export class MassStage {
   private pointers = new Map<number, { x: number; y: number; sx: number; sy: number; at: number }>();
   private pinch = 0;
   private lastFrame = 0;
+  /** 지난 프레임의 전투 시각 (초) */
+  private lastBattleTime = 0;
   private disposed = false;
   private readonly host: HTMLElement;
   private readonly opts: StageOptions;
@@ -237,6 +241,7 @@ export class MassStage {
     const sameShape =
       this.battle.count === b.count && this.groups.length > 0 && this.battle.kind.every((k, i) => k === b.kind[i] && this.battle.side[i] === b.side[i] && this.battle.look[i] === b.look[i]);
     this.battle = b;
+    this.lastBattleTime = b.time;
     if (!sameShape) this.buildSoldiers();
     else for (const g of this.generals) g.placed = false;
     if (b.wall && !this.wallParts.length) this.buildWalls();
@@ -390,7 +395,7 @@ export class MassStage {
       root.add(shadow);
       root.visible = false;
       this.scene.add(root);
-      this.generals.push({ side: s.side, cmd: s.cmd, home: si, root, lord, mesh, gait, x: 0, z: 0, yaw: s.yaw, placed: false, stride: 0 });
+      this.generals.push({ side: s.side, cmd: s.cmd, home: si, squad: si, root, lord, mesh, gait, x: 0, z: 0, yaw: s.yaw, placed: false, stride: 0 });
     });
   }
 
@@ -412,6 +417,7 @@ export class MassStage {
         g.root.visible = false;
         continue;
       }
+      g.squad = si;
       const s = b.squads[si]!;
       let cx = 0, cz = 0, n = 0, wallUp = false;
       for (const m of s.members) {
@@ -672,7 +678,7 @@ export class MassStage {
     this.camera.updateProjectionMatrix();
   };
 
-  /** 누른 자리에 그려진 우리 병사의 부대 (없으면 -1). 사다리·성벽 위 병사도 맞도록 그린 위치에서 찾는다. */
+  /** 누른 자리에 그려진 우리 병사나 장수의 부대 (없으면 -1). 사다리·성벽 위 병사도 맞도록 그린 위치에서 찾는다. */
   private ownSquadAt(clientX: number, clientY: number): number {
     const b = this.battle;
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -682,20 +688,29 @@ export class MassStage {
       v.set(rect.left + ((v.x + 1) / 2) * rect.width, rect.top + ((1 - v.y) / 2) * rect.height, v.z);
     };
     let best = -1, bestD = Infinity;
-    for (let i = 0; i < b.count; i += 1) {
-      if (b.side[i] !== 0 || b.state[i]! >= STATE_DYING) continue;
-      foot.fromArray(this.groups[this.groupOf[i]!]!.body.instanceMatrix.array, this.slotOf[i]! * 16 + 12);
+    // foot에 넣어 둔 발 위치가 누른 자리에서 가장 가까우면 그 부대로 정한다
+    const consider = (squad: number): void => {
       head.copy(foot).setY(foot.y + 1.8);
       toScreen(foot);
       toScreen(head);
-      if (foot.z > 1) continue;
+      if (foot.z > 1) return;
       // 손가락으로도 누르기 쉽게 최소 16px, 확대하면 병사 키만큼까지 (대열 사이 틈을 눌러도 잡힌다)
       const reach = Math.max(16, Math.hypot(head.x - foot.x, head.y - foot.y));
       const d = Math.hypot((foot.x + head.x) / 2 - clientX, (foot.y + head.y) / 2 - clientY);
       if (d <= reach && d < bestD) {
         bestD = d;
-        best = b.squad[i]!;
+        best = squad;
       }
+    };
+    for (let i = 0; i < b.count; i += 1) {
+      if (b.side[i] !== 0 || b.state[i]! >= STATE_DYING) continue;
+      foot.fromArray(this.groups[this.groupOf[i]!]!.body.instanceMatrix.array, this.slotOf[i]! * 16 + 12);
+      consider(b.squad[i]!);
+    }
+    for (const g of this.generals) {
+      if (g.side !== 0 || !g.root.visible) continue;
+      foot.copy(g.root.position);
+      consider(g.squad);
     }
     return best;
   }
@@ -837,7 +852,10 @@ export class MassStage {
     const faceZ = w ? w.z + 0.9 : 0;
     const ladderTop = this.walkY + 0.9;
     const queues = this.queues;
-    queues?.update(dt, this.walkY - 0.75, ladderTop);
+    // 배속으로 볼 때도 전투와 같은 빠르기로 오르게 전투 시간으로 움직인다
+    const battleTime = b.time + a * DT;
+    queues?.update(Math.max(0, battleTime - this.lastBattleTime), this.walkY - 0.75, ladderTop);
+    this.lastBattleTime = battleTime;
     for (let i = 0; i < b.count; i += 1) {
       const g = this.groups[this.groupOf[i]!]!;
       const o = this.slotOf[i]! * 16;
