@@ -485,9 +485,11 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
 
     if (debug && !home) throw new CityError("no_home", 409, "먼저 영주성을 세우세요.");
     if (action?.type === "grantResources") {
-      for (const kind of ["stone", "wood", "iron"] as const) state.res[kind] += 1000;
-      await tx.$executeRaw`UPDATE "MissionUser" SET score = COALESCE(score, 0) + 1000 WHERE "userId" = ${userId}`;
-      events.push("모든 자원이 1,000씩 증가했습니다.");
+      // 이미 한도를 넘게 가진 자원은 깎지 않는다
+      const cap = storageCap(state.buildings.storehouse);
+      for (const kind of ["stone", "wood", "iron"] as const) state.res[kind] = Math.max(cap, state.res[kind]);
+      await grantGold(tx, userId, cap, cap);
+      events.push("모든 자원을 창고 한도까지 채웠습니다.");
     } else if (action?.type === "finishTask") {
       if (events.length === 0) events.push(task ? `${task.label} 완료` : "이미 종료되었거나 변경된 작업입니다.");
     } else if (action) {

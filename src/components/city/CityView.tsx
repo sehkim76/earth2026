@@ -527,7 +527,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
           {testPanelOpen ? (
             <div id="city-test-jobs" data-city-blocker className="gx-panel w-[min(21rem,calc(100vw_-_1rem))] p-3">
               <div className="gx-title"><h3>테스트 작업</h3><CloseButton onClick={() => setTestPanelOpen(false)} /></div>
-              <GameButton tone="gold" size="sm" className="w-full" disabled={busy} onClick={() => void testAction({ type: "grantResources" })}>모든 자원 +1,000</GameButton>
+              <GameButton tone="gold" size="sm" className="w-full" disabled={busy} onClick={() => void testAction({ type: "grantResources" })}>모든 자원 최대로</GameButton>
               {testRows.length ? <ul className="mt-2 grid max-h-[30dvh] gap-1.5 overflow-y-auto overscroll-contain">
                 {testRows.map((row) => (
                   <li key={row.id} className="gx-card flex items-center justify-between gap-2 px-2.5 py-1">
