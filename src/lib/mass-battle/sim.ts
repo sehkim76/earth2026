@@ -835,7 +835,7 @@ function rebuildGrid(b: MassBattle): void {
   }
 }
 
-function segmentAt(w: MassWall, x: number): number {
+export function segmentAt(w: MassWall, x: number): number {
   return Math.min(w.hp.length - 1, Math.max(0, Math.floor((x + w.half) / w.segW)));
 }
 
