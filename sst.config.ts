@@ -80,6 +80,8 @@ export default $config({
             memory: "2048 MB",
         },
         runtime: "nodejs20.x",
+        // SST 기본값(3.9.14)은 Next 16.5를 묶지 못한다.
+        openNextVersion: "4.3.1",
         // 서버 함수는 Neon DB와 같은 리전(싱가포르)에 둔다. 서울에 두면 쿼리마다 서울↔싱가포르 왕복이 붙는다.
         // CloudFront·S3·도메인은 그대로이고 서버 함수만 이 리전에 배포된다.
         // (SST 3.19.x부터 함수 URL에 lambda:InvokeFunction 권한도 만들어 새 리전 함수의 403을 막는다.)
