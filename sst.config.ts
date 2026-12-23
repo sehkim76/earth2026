@@ -14,6 +14,11 @@ export default $config({
     },
 
     async run() {
+        // SST가 이미지·캐시용 보조 함수의 버전을 20으로 고정해 두어서, 모든 서버 함수를 여기서 한 번에 바꾼다.
+        $transform(sst.aws.Function, (args) => {
+            args.runtime = "nodejs22.x";
+        });
+
         // 배포마다 에셋 전체를 다시 올리는 SST 버그를 피해 바뀐 파일만 올린다. new Nextjs보다 먼저 불러야 한다.
         const { skipUnchangedAssets } = await import("./scripts/sst-skip-unchanged-assets.mjs");
         skipUnchangedAssets($util, $cli.paths.work);
@@ -35,7 +40,6 @@ export default $config({
             ];
             const fn = new sst.aws.Function("NationVoteSettle", {
                 handler: "src/lib/nation-ratification.handler",
-                runtime: "nodejs20.x",
                 architecture: "x86_64",
                 timeout: "60 seconds",
                 nodejs: {
@@ -79,7 +83,6 @@ export default $config({
             timeout: "110 seconds",
             memory: "2048 MB",
         },
-        runtime: "nodejs20.x",
         // SST 기본값(3.9.14)은 Next 16.5를 묶지 못한다.
         openNextVersion: "4.3.1",
         // 서버 함수는 Neon DB와 같은 리전(싱가포르)에 둔다. 서울에 두면 쿼리마다 서울↔싱가포르 왕복이 붙는다.
