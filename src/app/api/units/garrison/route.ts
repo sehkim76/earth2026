@@ -77,7 +77,7 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof GarrisonError) {
       const code = error.message;
-      const status = code.endsWith("_not_found") ? 404 : (code === "not_owner" || code === "class_ineligible") ? 403 : 409;
+      const status = code.endsWith("_not_found") ? 404 : code === "not_owner" ? 403 : 409;
       return NextResponse.json({ ok: false, code }, { status });
     }
     console.error("[units/garrison] failed", error);

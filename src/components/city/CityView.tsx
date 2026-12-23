@@ -29,6 +29,7 @@ import {
   gatherLoad,
   gatherParties,
   gatherPhase,
+  isBuildingFortress,
   WORKER_PHASE_LABEL,
   multiplyCost,
   productionPerHour,
@@ -479,20 +480,20 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
                     {s.gathers.map((g) => {
                       const ph = gatherPhase(g, now);
                       const label = WORKER_PHASE_LABEL[ph.phase];
-                      const until = ph.phase === "going" ? g.arriveAt : ph.phase === "gathering" ? g.doneAt : g.returnAt;
+                      const until = ph.phase === "going" ? g.arriveAt : ph.phase === "gathering" || ph.phase === "building" ? g.doneAt : g.returnAt;
                       return (
                         <div key={g.id} className="gx-card flex items-center gap-3 p-2">
-                          <span className="gx-slot size-14"><UnitImage kind={g.kind === "wood" ? "woodcutter" : g.kind === "stone" ? "stonemason" : "farmer"} size={52} /></span>
+                          <span className="gx-slot size-14"><UnitImage kind={g.order === "build" ? "builder" : g.kind === "wood" ? "woodcutter" : g.kind === "stone" ? "stonemason" : "farmer"} size={52} /></span>
                           <div className="min-w-0 flex-1">
                             <p className="flex items-center gap-1 text-base">
                               {g.order && !g.amount ? "일꾼 부대" : <><ResourceIcon kind={g.kind} size={30} /><span className="sr-only">{RESOURCE_LABEL[g.kind]}</span>{fmtNum(g.amount)}</>}
                               <span className="ml-auto text-sm text-[#7a5a34]">{label}</span>
                             </p>
                             {ph.phase !== "waiting" && (
-                              <GameBar value={progress(g.startedAt, g.order && ph.phase === "going" ? g.arriveAt : g.returnAt)} label="일꾼 일정 진행률" busy>{fmtRemain(until - now)}</GameBar>
+                              <GameBar value={progress(g.startedAt, g.order === "move" && ph.phase === "going" ? g.arriveAt : g.returnAt)} label="일꾼 일정 진행률" busy>{fmtRemain(until - now)}</GameBar>
                             )}
                           </div>
-                          {ph.phase !== "returning" ? (
+                          {ph.phase !== "returning" && !isBuildingFortress(g, now) ? (
                             <GameButton size="sm" tone="paper" disabled={busy} onClick={() => void act({ type: "recall", gatherId: g.id })}>
                               <Undo2 aria-hidden="true" size={20} />귀환
                             </GameButton>

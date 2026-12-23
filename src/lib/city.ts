@@ -244,6 +244,36 @@ export function chiLimit(wallLevel: number): number {
 export const chiCost = (built: number): Cost => scaleCost({ stone: 800, wood: 300 }, built + 1);
 export const chiMs = (built: number): number => (built + 1) * 8 * 60_000;
 
+// ── 축성 (본거지 영주성·요새) ─────────────────────────────────────────────
+
+/** 성끼리 떨어져야 하는 거리. 한 성의 주둔 범위(100m)에 다른 성이 들어오지 않는다. */
+export const CASTLE_SPACING_M = 100;
+
+/** 요새(일꾼이 영주성 밖에 짓는 성)는 본관 3레벨마다 하나씩 늘어난다. */
+const FORTRESS_KEEP_STEP = 3;
+export const fortressLimit = (keepLevel: number): number => Math.floor(keepLevel / FORTRESS_KEEP_STEP);
+/** 요새가 이미 owned곳 있을 때 다음 하나의 비용·공사 시간. 점령해서 얻은 요새도 센다. */
+export const fortressCost = (owned: number): Cost => scaleCost({ stone: 1500, wood: 1000, iron: 300, gold: 400 }, 2 ** owned);
+export const fortressMs = (owned: number): number => 2 ** owned * 15 * 60_000;
+
+/** 요새를 더 지을 수 없는 까닭. 지을 수 있으면 null. */
+export function fortressLimitProblem(owned: number, keepLevel: number): string | null {
+  if (owned < fortressLimit(keepLevel)) return null;
+  const need = (owned + 1) * FORTRESS_KEEP_STEP;
+  return need > MAX_BUILDING_LEVEL ? `요새는 ${fortressLimit(MAX_BUILDING_LEVEL)}곳까지` : `본관 Lv.${need} 필요`;
+}
+
+/** 이 자리에 성을 세울 수 없는 까닭. 세울 수 있으면 null. home은 요새를 지을 때만 준다. (서버·지도 공용) */
+export function castleSiteProblem(
+  site: { lat: number; lon: number },
+  castles: ReadonlyArray<{ lat: number; lon: number }>,
+  home?: { lat: number; lon: number },
+): string | null {
+  if (home && distanceM(home, site) > GATHER_MAX_DISTANCE_M) return `영주성에서 ${GATHER_MAX_DISTANCE_M / 1000}km 안에만 지을 수 있습니다.`;
+  if (castles.some((c) => distanceM(c, site) < CASTLE_SPACING_M)) return `다른 성에서 ${CASTLE_SPACING_M}m 넘게 떨어져야 합니다.`;
+  return null;
+}
+
 /** 본거지 성의 피해: 가장 높은 공성 게이지(0~100)와 내구도 */
 export interface CastleDamage {
   gauge: number;
@@ -304,8 +334,8 @@ export interface TrainJob {
   endsAt: number;
 }
 export interface GatherMovement {
-  /** 자유 이동은 목적지에서 다음 명령을 기다린다. 기존 채집 기록은 이 값이 없다. */
-  order?: "move";
+  /** move: 목적지에서 다음 명령을 기다린다. build: 그 자리에 요새를 짓고 돌아온다. 채집은 이 값이 없다. */
+  order?: "move" | "build";
   kind: ResourceKind;
   lat: number;
   lon: number;
@@ -331,6 +361,8 @@ export interface GatherJob extends GatherMovement {
   /** 실어 오는 양 (회수하면 채집한 만큼으로 줄어든다) */
   amount: number;
   recalled?: boolean;
+  /** order가 build일 때 짓고 있는 요새 */
+  castleKey?: string;
 }
 
 export interface VisibleWorker extends GatherMovement {
@@ -506,6 +538,8 @@ export function productionPerHour(state: Pick<CityState, "buildings" | "tech">):
   };
 }
 
+/** 일꾼을 보낼 수 있는 최대 거리 (영주성 기준 직선). 채집·이동·요새 짓기가 같이 쓴다. */
+export const GATHER_MAX_DISTANCE_M = 4000;
 /** 일꾼 부대 수 / 1회 운반량 / 채집 속도(초당) / 이동 속도(m/s) */
 export const gatherParties = (campLevel: number): number => Math.min(MAX_WORKER_PARTIES, 1 + Math.floor(Math.max(0, campLevel) / 3));
 export const gatherLoad = (campLevel: number): number => 300 + Math.max(0, campLevel) * 250;
@@ -562,6 +596,8 @@ export function settleCity(state: CityState, now: number): { state: CityState; g
   const cap = storageCap(s.buildings.storehouse);
   const keep: GatherJob[] = [];
   for (const g of s.gathers) {
+    // 일꾼이 돌아오기 전에 완공을 알린다. 마지막 정산 뒤에 끝난 공사만 한 번 알린다.
+    if (g.order === "build" && g.doneAt > state.settledAt && g.doneAt <= now) events.push("요새 완공");
     if (g.returnAt <= now) {
       const cargo = workerInventory(g, now);
       const labels: string[] = [];
@@ -665,10 +701,12 @@ export function truncatePath(path: ReadonlyArray<readonly [number, number]>, d: 
 
 const workerSamplers = new WeakMap<object, ReturnType<typeof createRouteSampler>>();
 
-export type GatherPhaseKind = "going" | "gathering" | "waiting" | "returning";
+export type GatherPhaseKind = "going" | "gathering" | "building" | "waiting" | "returning";
 export const WORKER_PHASE_LABEL: Record<GatherPhaseKind, string> = {
-  going: "이동 중", gathering: "채집 중", waiting: "현장 대기", returning: "귀환 중",
+  going: "이동 중", gathering: "채집 중", building: "요새 짓는 중", waiting: "현장 대기", returning: "귀환 중",
 };
+/** 요새를 지으러 갔거나 짓는 중인 일꾼. 완공할 때까지 다른 명령을 받지 않는다. */
+export const isBuildingFortress = (g: Pick<GatherMovement, "order" | "doneAt">, now: number): boolean => g.order === "build" && now < g.doneAt;
 
 export function workerCargo(g: Pick<GatherJob, "order" | "doneAt" | "recalled" | "amount" | "arriveAt">, now: number): number {
   if (g.order === "move" || now >= g.doneAt || g.recalled) return g.amount;
@@ -726,7 +764,7 @@ export function gatherPhase(g: GatherMovement, now: number): { phase: GatherPhas
   }
   if (now < g.doneAt) {
     const face = sample(1);
-    return { phase: g.order === "move" ? "waiting" : "gathering", lat: g.lat, lon: g.lon, dir: face.dir };
+    return { phase: g.order === "move" ? "waiting" : g.order === "build" ? "building" : "gathering", lat: g.lat, lon: g.lon, dir: face.dir };
   }
   const t = (now - g.doneAt) / Math.max(1, g.returnAt - g.doneAt);
   const pos = sample(1 - t);

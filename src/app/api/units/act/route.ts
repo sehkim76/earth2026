@@ -3,7 +3,7 @@ import { unitTravelMs } from "@/lib/map-movement";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 
 import { castleOnPath } from "@/lib/castle-blocks";
-import { loadCastleBlocks } from "@/lib/castle-blocks-server";
+import { liegeCastleKey, loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { findHomeCastle, recordSiegeOnHome } from "@/lib/city-server";
 import {
   UNIT_SPEED_MPS,
@@ -458,6 +458,9 @@ export async function POST(request: Request) {
         if (castle.meta.owner === userId) {
           throw new Error("own_castle");
         }
+        if ((await liegeCastleKey(tx, userId, ctx.missionKey)) === castleKey) {
+          throw new Error("liege_castle");
+        }
         const [cooldownSec, attempts] = await Promise.all([
           getSiegeCooldownRemainingSecTx(tx, userId, castleKey, ctx.missionKey),
           getSiegeAttemptsLast24h(tx, userId, castleKey),
@@ -496,7 +499,7 @@ export async function POST(request: Request) {
       }
 
       if (action === "defend") {
-        const membership = await tx.missionTeam.findFirst({
+        const membership = castle.meta.owner === userId || await tx.missionTeam.findFirst({
           where: { userId, teamId: castleKey },
           select: { id: true },
         });
@@ -541,17 +544,10 @@ export async function POST(request: Request) {
       if (klass === "slave") {
         throw new Error("class_ineligible");
       }
-      const membership = await tx.missionTeam.findFirst({
-        where: { userId },
-        select: { teamId: true },
-      });
-      if (membership?.teamId) {
+      if (await liegeCastleKey(tx, userId, ctx.missionKey)) {
         throw new Error("already_member");
       }
-      const joined = await performJoin(tx, ctx.missionKey, userId, klass, castle, {
-        transfer: false,
-        fromCastle: null,
-      });
+      const joined = await performJoin(tx, ctx.missionKey, userId, klass, castle, null);
       await persist();
       return {
         action,
@@ -593,6 +589,7 @@ export async function POST(request: Request) {
         "castle_blocked",
         "out_of_range",
         "own_castle",
+        "liege_castle",
         "cooldown",
         "daily_cap",
         "not_member",
@@ -600,6 +597,7 @@ export async function POST(request: Request) {
         "class_ineligible",
         "already_member",
         "own_castle_membership",
+        "no_owner",
         "transfer_cooldown",
         "funds",
         "capacity",

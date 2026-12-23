@@ -1,5 +1,5 @@
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
-import { classAtLeast, countReinforced, ensureCastleSeason, getUserClass, haversineM, JOIN_RADIUS_M, serializeCastleMeta, type Tx } from "@/lib/territory";
+import { countReinforced, ensureCastleSeason, haversineM, JOIN_RADIUS_M, serializeCastleMeta, type Tx } from "@/lib/territory";
 import { castleDefenderIds, stationedCommanderIds, CASTLE_DEFENDER_CAP, positionAtMoveTarget, UNIT_GARRISON_CAP_PER_CASTLE, type Unit } from "@/lib/units";
 
 interface GarrisonChange {
@@ -25,9 +25,7 @@ export async function changeCastleGarrison(tx: Tx, input: GarrisonChange) {
   const isLord = unitId === "lord";
   const unit = units.find((item) => item.id === unitId);
   if (!isLord && !unit) throw new GarrisonError("unit_not_found");
-  if (mode === "in" && castle.meta.kind !== "lord" && !classAtLeast(await getUserClass(tx, input.userId), "noble")) {
-    throw new GarrisonError("class_ineligible");
-  }
+  if (castle.meta.status !== "active") throw new GarrisonError("castle_pending");
   const current = isLord ? lordCastle : unit?.state === "garrisoned" ? unit.castleKey : null;
   const stationed = stationedCommanderIds(units, lordCastle, castleKey);
   let defenderIds = castleDefenderIds(stationed, castle.meta.defenderIds);

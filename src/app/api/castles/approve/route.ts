@@ -129,12 +129,12 @@ export async function POST(request: Request) {
       if (!pending || !Number.isFinite(stamp)) {
         throw new Error("no_pending");
       }
-      if (Date.now() - stamp > JOIN_APPROVAL_EXPIRE_HOURS * 3600 * 1000) {
-        await tx.missionTeam.deleteMany({ where: { userId: targetUserId, teamId: castleKey } });
-        throw new Error("approval_expired");
-      }
-      if (action === "reject") {
-        await tx.missionTeam.deleteMany({ where: { userId: targetUserId, teamId: castleKey } });
+      if (action === "reject" || Date.now() - stamp > JOIN_APPROVAL_EXPIRE_HOURS * 3600 * 1000) {
+        // 줄을 지우면 신청자의 계급까지 사라지므로 소속만 비운다
+        await tx.missionTeam.updateMany({
+          where: { userId: targetUserId, teamId: castleKey },
+          data: { teamId: null, Features: "" },
+        });
         return { approved: false as const };
       }
       const members = await tx.missionTeam.findMany({
@@ -155,7 +155,7 @@ export async function POST(request: Request) {
   } catch (error) {
     const code =
       error instanceof Error &&
-      ["castle_not_found", "not_owner", "no_pending", "approval_expired", "capacity"].includes(
+      ["castle_not_found", "not_owner", "no_pending", "capacity"].includes(
         error.message,
       )
         ? error.message

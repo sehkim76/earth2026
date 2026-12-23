@@ -617,6 +617,15 @@
   .side-mark__ring { animation: none !important; }
 }
 
+/* 짓고 있는 요새와 축성 자리 표시 */
+.castle-marker--building img { opacity: .5; }
+.castle-placing { cursor: crosshair; }
+.castle-placing .leaflet-marker-pane * { pointer-events: none !important; }
+/* 금광·짐승 표시가 길과 고른 자리를 가리지 않게 한다 */
+.castle-placing .leaflet-marker-pane > :not(.castle-marker, .castle-site-pin) { opacity: .3; }
+.castle-site-pin img { filter: drop-shadow(0 4px 4px rgba(0, 0, 0, .55)); }
+.castle-site-pin [data-ok="false"] img { opacity: .55; filter: grayscale(1); }
+
 /* 공성 게이지가 쌓인 성의 불길 (b 연기, i 불꽃). 크기는 --fire로 조절한다. */
 .castle-fire {
   --fire: 24px;

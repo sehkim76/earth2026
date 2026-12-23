@@ -98,6 +98,10 @@ function loadUrl(url: string): Promise<boolean> | null {
   return p;
 }
 
+/** 요새 한가운데 서는 큰 망루: 대성 모서리 망루를 쓴다. */
+export const ensureFortTower = (): Promise<boolean> | null => loadUrl(wallUrl("corner", 4));
+export const fortTower = (): THREE.Object3D | null => scenes.get(wallUrl("corner", 4)) ?? null;
+
 export interface CityGlbModel {
   object: THREE.Object3D;
   /** 이름표를 띄울 높이 */

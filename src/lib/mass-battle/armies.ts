@@ -192,19 +192,22 @@ export function castleWallLevel(castleKind: "lord" | "noble", homeWallLevel: num
 /** 공성 화면에 그릴 성 안 건물 레벨 (전투 계산에는 쓰지 않는다) */
 export interface CastleLook {
   buildings: Partial<Record<BuildingKey, number>>;
+  /** 요새: 지도 그림처럼 석성으로 두르고 본관 자리에 큰 망루를 세운다 */
+  fort?: true;
 }
 
-/** 주인 없는 성·본거지가 아닌 성의 기본 모습: 영주성은 단청(Lv.7), 귀족성은 기와(Lv.4) 단계 */
+/** 주인 없는 성·본거지가 아닌 성의 기본 모습: 영주성은 단청(Lv.7) 단계, 요새는 큰 망루와 군사 건물만 */
 export function defaultCastleLook(castleKind: "lord" | "noble"): CastleLook {
-  const lv = castleKind === "lord" ? 7 : 4;
-  const small = castleKind === "lord" ? 5 : 2;
+  if (castleKind === "noble") return { fort: true, buildings: { storehouse: 4, camp: 4, tower: 4, barracks: 4, range: 4 } };
+  const lv = 7;
+  const small = 5;
   return {
     buildings: {
       keep: lv,
       academy: small,
       storehouse: lv,
       camp: small,
-      mint: castleKind === "lord" ? small : 0,
+      mint: small,
       forge: small,
       tower: lv,
       sawmill: small,

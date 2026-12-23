@@ -5,7 +5,7 @@
 // 정문 바로 뒤 경당·마구간 자리는 수비군이 서는 곳이라 비워 둔다.
 
 import * as T from "three";
-import { cityWallPieces, ensureCityGlb, type WallPiece } from "@/components/city/city-glb";
+import { cityWallPieces, ensureCityGlb, ensureFortTower, fortTower, type WallPiece } from "@/components/city/city-glb";
 import { buildGateDoor } from "@/components/city/gate-door";
 import {
   buildChi,
@@ -30,6 +30,9 @@ const WALK_Y: Record<1 | 2 | 3 | 4, number> = { 1: 2.45, 2: 2.6, 3: 3.7, 4: 4.6 
 /** 성 안에 세울 건물 (정문 바로 뒤 경당·마구간 자리는 수비군 자리라 뺀다) */
 const LOT_KEYS: CityLotKey[] = ["keep", "academy", "storehouse", "camp", "mint", "forge", "tower", "sawmill", "quarry", "barracks", "range"];
 
+/** 요새 망루의 폭(m) */
+const FORT_TOWER_W = 18;
+
 export class MassCastle {
   readonly group = new T.Group();
   /** 앞 성벽 구간별 Tripo 조각 (받기 전에는 비어 있다) */
@@ -52,12 +55,29 @@ export class MassCastle {
     const made = createMaterials();
     this.mats = made.mats;
     this.tex = made.tex;
-    this.tier = Math.min(4, Math.max(1, tierOf(wallLevel))) as 1 | 2 | 3 | 4;
+    this.tier = look.fort ? 3 : (Math.min(4, Math.max(1, tierOf(wallLevel))) as 1 | 2 | 3 | 4);
     // 성 화면의 정문 쪽 성벽(z1)을 전투 성벽 선에 맞춘다
     this.dz = wall.z - WALL.z1;
     for (const key of LOT_KEYS) this.placeLot(key);
+    if (look.fort) {
+      const pending = ensureFortTower();
+      if (pending) void pending.then((ok) => ok && !this.disposed && this.placeFortTower());
+      else this.placeFortTower();
+    }
     if (cityWallPieces(this.tier)) this.buildWalls();
     else void ensureCityGlb("wall", this.tier)?.then((ok) => ok && !this.disposed && this.buildWalls());
+  }
+
+  /** 본관 자리에 요새의 큰 망루를 세운다 */
+  private placeFortTower(): void {
+    const source = fortTower();
+    if (!source) return;
+    const { model, size } = wallPieceClone(source);
+    const tower = new T.Group();
+    tower.add(model);
+    tower.scale.setScalar(FORT_TOWER_W / Math.max(size.x, size.z));
+    tower.position.set(LOTS.keep.x, 0, LOTS.keep.z + this.dz);
+    this.group.add(tower);
   }
 
   private placeLot(key: CityLotKey): void {

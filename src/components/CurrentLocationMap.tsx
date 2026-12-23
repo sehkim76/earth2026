@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, Flag, Footprints, Hammer, LocateFixed, MapPinOff, Minus, Plus, Settings, Swords } from "lucide-react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixed, MapPinOff, Minus, Plus, Settings, Swords } from "lucide-react";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -25,7 +25,11 @@ const loadThree = (): Promise<typeof import("three")> => {
 
 import { territoryOwnerColor } from "@/lib/territory-colors";
 import {
+  CASTLE_SPACING_M,
+  GATHER_MAX_DISTANCE_M,
   RESOURCE_LABEL,
+  castleSiteProblem,
+  fortressMs,
   distanceM as cityDistanceM,
   gatherLoad,
   gatherPhase,
@@ -33,6 +37,8 @@ import {
   type ResourceNode,
   workerSpeedMps,
   workerPath,
+  type GatherMovement,
+  type GatherPhaseKind,
   type GatherWorker,
   type ResourceKind,
   type LordReinforcement,
@@ -72,6 +78,7 @@ import {
 import { LORDS, lordDesign, lordImage } from "@/lib/lord-roster";
 import { cn } from "@/lib/utils";
 import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
+import { FORTRESS_IMAGE } from "@/components/territory/fortress-sheet";
 
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { addCastleFire, castleBurn, markCastleSide, markUnitSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
@@ -407,10 +414,10 @@ function moveLeafletSprite(map: LeafletMap, marker: Marker, lat: number, lon: nu
 }
 
 type FarmerMode = "walk_pick" | "walk_axe" | "mine" | "chop" | "carry_ore" | "carry_wood";
-const farmerMode = (kind: ResourceKind, phase: "going" | "gathering" | "returning" | "waiting"): FarmerMode => {
+const farmerMode = ({ kind, order }: Pick<GatherMovement, "kind" | "order">, phase: GatherPhaseKind): FarmerMode => {
   const wood = kind === "wood";
-  if (phase === "gathering") return wood ? "chop" : "mine";
-  if (phase === "returning") return wood ? "carry_wood" : "carry_ore";
+  if (phase === "gathering" || phase === "building") return wood ? "chop" : "mine";
+  if (phase === "returning" && order !== "build") return wood ? "carry_wood" : "carry_ore";
   return wood ? "walk_axe" : "walk_pick";
 };
 
@@ -594,25 +601,23 @@ const WALKABLE_BORDER_OPACITY = 0.9;
 /** 지도 마커와 축성 미리보기가 공유하는 외관. */
 const CASTLE_IMAGE_BY_KIND: Record<"lord" | "noble", string> = {
   lord: "/markers/castle-t1.webp",
-  noble: "/markers/neutral-castle-v2.png",
+  noble: FORTRESS_IMAGE,
 };
 
 const BANDIT_STOCKADE_IMAGE = "/markers/bandit-stockade.webp?v=2";
-// 영주성 마커는 성 안 장면의 본관·성벽 모델을 그대로 렌더한 그림이다.
+// 영주성·요새 마커는 성 안 장면의 본관·성벽·망루 모델을 그대로 렌더한 그림이다.
 // 단계는 본관 레벨 기준으로 성 안과 같게 나눈다: 1~3 목책, 4~6 토성, 7~9 석성, 10 대성.
 const castleTier = (level: number): number => (level >= 10 ? 4 : level >= 7 ? 3 : level >= 4 ? 2 : 1);
 function buildingMarkerImage(neutral: boolean, kind: string | null, damaged: boolean, tier = 1): string | null {
   if (neutral) return BANDIT_STOCKADE_IMAGE;
   if (kind === "lord") return `/markers/castle-t${Math.min(4, Math.max(1, tier))}${damaged ? "-damaged" : ""}.webp`;
-  if (kind === "noble") return CASTLE_IMAGE_BY_KIND.noble;
+  if (kind === "noble") return damaged ? FORTRESS_IMAGE.replace(".webp", "-damaged.webp") : FORTRESS_IMAGE;
   return null;
 }
 
 /** 지도 건물 마커 크기 (px). 영주성은 성곽 전체를 담은 그림이라 더 크게 그린다. */
 const BUILDING_MARKER_PX = 54;
-const LORD_CASTLE_MARKER_PX = 80;
-const buildingMarkerPx = (kind: string | null, neutral = false): number =>
-  !neutral && kind === "lord" ? LORD_CASTLE_MARKER_PX : BUILDING_MARKER_PX;
+const buildingMarkerPx = (kind: string | null): number => (kind === "lord" ? 80 : kind === "noble" ? 72 : BUILDING_MARKER_PX);
 
 const appendBuildingMarkerImage = (element: HTMLElement, src: string, size = BUILDING_MARKER_PX): void => {
   const image = document.createElement("img");
@@ -624,11 +629,13 @@ const appendBuildingMarkerImage = (element: HTMLElement, src: string, size = BUI
   element.appendChild(image);
 };
 
+/** 축성 자리 고르기. site는 누른 곳에서 가장 가까운 길가, problem은 거기에 세울 수 없는 까닭이다 (빈 글이면 살피는 중). */
 type CastlePlacement = CastleBuildDraft & {
-  lat: number | null;
-  lon: number | null;
-  confirming: boolean;
+  site: { lat: number; lon: number; dong: string } | null;
+  problem: string | null;
 };
+/** 누른 곳에서 이만큼 안에 길이 있어야 성을 세운다 (m). */
+const CASTLE_ROAD_SNAP_M = 200;
 
 /** 마우스 커서를 따라다니는 축성 고스트 (자체 리렌더로 격리). */
 function CastlePlacementGhost({ src, size = BUILDING_MARKER_PX }: { src: string; size?: number }) {
@@ -903,7 +910,7 @@ export const writeTerritoryStart = (cacheKey: string, start: TerritoryStart): vo
 export default function CurrentLocationMap({
   locationCacheKey,
   className,
-  points = EMPTY_POINTS,
+  points: initialPoints = EMPTY_POINTS,
   playerNickname,
   initialSettings = DEFAULT_MAP_USER_SETTINGS,
   territoryEnabled = false,
@@ -937,7 +944,9 @@ export default function CurrentLocationMap({
   const [zoomLevel, setZoomLevel] = useState<number>(() => {
     return DEFAULT_ZOOM_LEVEL;
   });
-  const showNationColors = zoomLevel >= 1 && zoomLevel < 15;
+  const [castlePlacement, setCastlePlacement] = useState<CastlePlacement | null>(null);
+  // 성 자리를 고를 때는 확대해도 다른 나라 땅이 보여야 한다
+  const showNationColors = zoomLevel >= 1 && (zoomLevel < 15 || castlePlacement !== null);
 
   const [isHeadingUpMode, setIsHeadingUpMode] = useState(false);
   const [mapRotationDeg, setMapRotationDeg] = useState(0);
@@ -1181,6 +1190,8 @@ export default function CurrentLocationMap({
     ownerNickname: string;
     dong: string;
     mine: boolean;
+    /** 짓고 있는 요새 */
+    building: boolean;
     /** 성 주인의 국가 (없으면 null) */
     nationId: string | null;
     nationName: string | null;
@@ -1191,8 +1202,13 @@ export default function CurrentLocationMap({
     siegeGauge: number;
     mySiegeGauge: number;
   }
-  const [regions, setRegions] = useState<Array<{ dong: string; id: string; name: string; relation: TerritoryRelation }>>([]);
+  const [regions, setRegions] = useState<Array<{ dong: string; id: string; name: string; relation: TerritoryRelation; foreign: boolean }>>([]);
+  const [seasonEndsAt, setSeasonEndsAt] = useState<number | null>(null);
+  const [joinRequestCastle, setJoinRequestCastle] = useState<string | null>(null);
   const [territoryCastles, setTerritoryCastles] = useState<TerritoryOwnedCastle[]>([]);
+  // 성은 접속한 뒤에도 생기고 무너지므로, 첫 화면의 지점 대신 성 목록의 자리를 그린다.
+  const [listedPoints, setListedPoints] = useState<MapPoint[] | null>(null);
+  const points = listedPoints ?? initialPoints;
   const [castleBlocks, setCastleBlocks] = useState<CastleBlock[]>([]);
   // 다른 사람의 편. 목록에 없으면 그 외 세력(foe)이다.
   const [playerSides, setPlayerSides] = useState<Readonly<Record<string, CastleSide>>>({});
@@ -1200,8 +1216,8 @@ export default function CurrentLocationMap({
   useLayoutEffect(() => {
     playerSidesRef.current = playerSides;
   }, [playerSides]);
-  // 성 종류표 (지도 마커 아이콘 구분용: 영주성/귀족성). 같은 /api/castles/list 폴링에서 파생한다.
-  const [castleKindMap, setCastleKindMap] = useState<Map<string, { kind: string; tier: number; side: CastleSide; burn: CastleBurn }>>(new Map());
+  // 성 종류표 (지도 마커 아이콘 구분용: 영주성/요새). 같은 /api/castles/list 폴링에서 파생한다.
+  const [castleKindMap, setCastleKindMap] = useState<Map<string, { kind: string; tier: number; side: CastleSide; burn: CastleBurn; building: boolean }>>(new Map());
   // 내구도가 깎인 성 키 (hp < maxHp). 영주성 손상 이미지 표시용. 같은 폴링에서 파생한다.
   const [castleDamagedKeys, setCastleDamagedKeys] = useState<Set<string>>(() => new Set());
   const castleDamagedSigRef = useRef<string | null>(null);
@@ -1220,13 +1236,17 @@ export default function CurrentLocationMap({
       return;
     }
     let cancelled = false;
+    let completion = 0;
     const sides = new Map<string, CastleSide>();
     const load = async (): Promise<void> => {
       try {
         const res = await fetch("/api/castles/list", { credentials: "include" });
         const data = (await res.json()) as {
           ok?: unknown;
+          now?: number;
           castles?: unknown;
+          seasonEndsAt?: number;
+          joinRequestCastle?: string | null;
           blocks?: CastleBlock[] | null;
           playerSides?: Record<string, "friend" | "war"> | null;
           regions?: typeof regions;
@@ -1240,9 +1260,16 @@ export default function CurrentLocationMap({
         if (Array.isArray(blocks)) setCastleBlocks(prev => JSON.stringify(prev) === JSON.stringify(blocks) ? prev : blocks);
         const people = data.playerSides;
         if (people) setPlayerSides(prev => JSON.stringify(prev) === JSON.stringify(people) ? prev : people);
+        setSeasonEndsAt(data.seasonEndsAt ?? null);
+        setJoinRequestCastle(data.joinRequestCastle ?? null);
         const next: TerritoryOwnedCastle[] = [];
-        const nextKinds = new Map<string, { kind: string; tier: number; side: CastleSide; burn: CastleBurn }>();
+        const nextPoints: MapPoint[] = [];
+        const nextKinds: typeof castleKindMap = new Map();
         const nextDamaged = new Set<string>();
+        // 공사가 끝나는 순간 완성된 모습으로 바꾼다.
+        window.clearTimeout(completion);
+        const wait = Math.min(...(data.castles as { readyAt?: number | null }[]).map((c) => c.readyAt ?? Infinity)) - Number(data.now);
+        if (wait < 2 ** 31) completion = window.setTimeout(onChange, Math.max(0, wait) + 300);
         for (const row of data.castles as Record<string, unknown>[]) {
           if (typeof row.castleKey === "string" && typeof row.kind === "string") {
             const key = row.castleKey.trim();
@@ -1251,7 +1278,10 @@ export default function CurrentLocationMap({
               : typeof row.friendly !== "boolean" ? sides.get(key) ?? "foe"
               : row.friendly ? "friend" : row.relation === "war" ? "war" : "foe";
             sides.set(key, side);
-            nextKinds.set(key, { kind: row.kind, tier: castleTier(Number(row.keepLevel)), side,
+            if (typeof row.id === "number" && typeof row.lat === "number" && typeof row.lon === "number") {
+              nextPoints.push({ id: row.id, lat: row.lat, lon: row.lon, label: typeof row.name === "string" ? row.name : undefined, eventType: "castle", eventKey: key });
+            }
+            nextKinds.set(key, { kind: row.kind, tier: castleTier(Number(row.keepLevel)), side, building: typeof row.readyAt === "number",
               // 전투는 내구도가 아니라 공성 게이지를 올리므로 게이지로 불길을 정한다.
               burn: castleBurn(Number(row.siegeGauge) || 0, Number(row.hp) < Number(row.maxHp)) });
           }
@@ -1278,6 +1308,7 @@ export default function CurrentLocationMap({
             ownerNickname: typeof row.ownerNickname === "string" ? row.ownerNickname : "",
             dong: row.dong,
             mine: row.mine === true,
+            building: typeof row.readyAt === "number",
             nationId: typeof row.nationId === "string" ? row.nationId : null,
             nationName: typeof row.nationName === "string" ? row.nationName : null,
             nationSolo: row.nationSolo !== false,
@@ -1290,9 +1321,10 @@ export default function CurrentLocationMap({
           return;
         }
         castleKindsLoadedRef.current = true;
+        setListedPoints((prev) => JSON.stringify(prev) === JSON.stringify(nextPoints) ? prev : nextPoints);
         const sig = JSON.stringify(
           next.map((c) => [
-            c.castleKey, c.kind, c.name, c.owner, c.ownerNickname, c.dong, c.mine,
+            c.castleKey, c.kind, c.name, c.owner, c.ownerNickname, c.dong, c.mine, c.building,
             c.nationId, c.nationName, c.relation, c.siegeGauge, c.mySiegeGauge,
           ]),
         );
@@ -1314,11 +1346,13 @@ export default function CurrentLocationMap({
         // 조회 실패 시 기존 색 유지
       }
     };
+    // 성 화면이 지도를 가린 동안 바뀐 것도 닫자마자 보이도록 가려져 있어도 불러온다
+    const onChange = (): void => void load();
     const stopPolling = pollActiveMap(load, 30_000);
-    const onNationChange = (): void => { if (mapPollingActive()) void load(); };
-    window.addEventListener("nation-territory-changed", onNationChange);
+    window.addEventListener("nation-territory-changed", onChange);
     return () => {
-      window.removeEventListener("nation-territory-changed", onNationChange);
+      window.removeEventListener("nation-territory-changed", onChange);
+      window.clearTimeout(completion);
       cancelled = true;
       stopPolling();
     };
@@ -1333,8 +1367,11 @@ export default function CurrentLocationMap({
     ownedDongMapRef.current = ownedDongMap;
   }, [ownedDongMap]);
   const joinableCastleKeys = useMemo(() => new Set(territoryCastles
-    .filter(c => showsCastleMembership(c.kind, c.owner, c.mine))
+    .filter(c => !c.building && showsCastleMembership(c.kind, c.owner, c.mine))
     .map(c => c.castleKey)), [territoryCastles]);
+  // 내 요새 수 (다음 요새의 비용·시간·한도 기준). 짓고 있는 곳과 빼앗은 곳도 센다.
+  const fortressCount = territoryCastles.filter((c) => c.mine && c.kind === "noble").length;
+  const finishedCastleKeys = territoryCastles.filter((c) => c.mine && !c.building).map((c) => c.castleKey);
   // 내가 주인인 성 키 (성 메뉴 "나의 성" 목록용).
   const ownedCastleKeys = useMemo(
     () => territoryCastles.filter((c) => c.mine).map((c) => c.castleKey),
@@ -1372,14 +1409,11 @@ export default function CurrentLocationMap({
         .map((c) => ({ castleKey: c.castleKey.trim(), gauge: c.siegeGauge, mine: c.mySiegeGauge })),
     [territoryCastles],
   );
-  const [castlePlacement, setCastlePlacement] = useState<CastlePlacement | null>(null);
-  const [builtCastle, setBuiltCastle] = useState<{ name: string; kind: CastlePlacement["kind"]; pending: boolean } | null>(null);
+  const [foundedHome, setFoundedHome] = useState<string | null>(null);
   const [placementBusy, setPlacementBusy] = useState(false);
   const [placementNotice, setPlacementNotice] = useState<{ id: number; message: string } | null>(null);
-  const [placementReason, setPlacementReason] = useState<string | null>(null);
-  const [myTerritory, setMyTerritory] = useState<{ klass: string; contribution: number; hasLordCastle: boolean } | null>(null);
+  const [battleWins, setBattleWins] = useState<number | null>(null);
   const [lordInjuredUntil, setLordInjuredUntil] = useState<number | null>(null);
-  const [dongCastleCounts, setDongCastleCounts] = useState<{ lord: number; noble: number } | null>(null);
   const [walkableTick, setWalkableTick] = useState(0);
   const prefetchedWalkableIds = useRef<string[] | null>(null);
   const [surfaceTiles, setSurfaceTiles] = useState<GridFull[]>([]);
@@ -1442,32 +1476,11 @@ export default function CurrentLocationMap({
   };
   const placementRef = useRef<CastlePlacement | null>(null);
   const adminGeoJsonRef = useRef<GeoJSON.FeatureCollection | null>(null);
-  const adminLevelRef = useRef<AdminLevel>("dong");
-  const [adminGeoTick, setAdminGeoTick] = useState(0);
   useEffect(() => {
     placementRef.current = castlePlacement;
   }, [castlePlacement]);
 
-  /** 위치 지정 모드에서 지도 클릭 좌표로 확정 단계 진입. */
-  const placeCastleAt = useCallback((lat: number, lon: number): boolean => {
-    const current = placementRef.current;
-    if (!current || current.confirming) {
-      return false;
-    }
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-      return false;
-    }
-    setCastlePlacement({ ...current, lat, lon, confirming: true });
-    return true;
-  }, []);
-
-  const cancelCastlePlacement = useCallback((): void => {
-    setPlacementBusy(false);
-    setPlacementReason(null);
-    setCastlePlacement(null);
-  }, []);
-
-  // 내 계급/전투 승리 수 (축성 사전 검증용).
+  // 내 전투 승리 수 (첫 명령 안내용)와 영주 부상.
   useEffect(() => {
     if (!territoryEnabled) {
       return;
@@ -1479,15 +1492,8 @@ export default function CurrentLocationMap({
         if (cancelled || !data || typeof data !== "object") {
           return;
         }
-        const payload = data as { class?: unknown; contribution?: unknown; hasLordCastle?: unknown; lordInjuredUntil?: unknown; serverNow?: unknown };
-        if (typeof payload.class === "string") {
-          setMyTerritory({
-            klass: payload.class,
-            contribution:
-              typeof payload.contribution === "number" ? payload.contribution : 0,
-            hasLordCastle: payload.hasLordCastle === true,
-          });
-        }
+        const payload = data as { wins?: unknown; lordInjuredUntil?: unknown; serverNow?: unknown };
+        if (typeof payload.wins === "number") setBattleWins(payload.wins);
         // 영주 부상 해제 시각 (서버 시각 → 내 기기 시각으로 보정).
         const skew = typeof payload.serverNow === "number" ? Date.now() - payload.serverNow : 0;
         setLordInjuredUntil(
@@ -1516,194 +1522,6 @@ export default function CurrentLocationMap({
     };
   }, [lordInjuredUntil]);
 
-  // 확정 좌표의 동 + 이번 시즌 성 현황.
-  const placementDong = useMemo((): string | null => {
-    if (!castlePlacement || castlePlacement.lat === null || castlePlacement.lon === null) {
-      return null;
-    }
-    if (adminLevelRef.current === "dong" && adminGeoJsonRef.current) {
-      const found = findAdminCodeAt(adminGeoJsonRef.current, castlePlacement.lon, castlePlacement.lat);
-      if (found) {
-        return found;
-      }
-    }
-    return castlePlacement.dong;
-  }, [castlePlacement, adminGeoTick]);
-
-  useEffect(() => {
-    setDongCastleCounts(null);
-    if (!territoryEnabled || !placementDong || !castlePlacement?.confirming) {
-      return;
-    }
-    let cancelled = false;
-    void fetch(`/api/castles/dong-info?dongCode=${encodeURIComponent(placementDong)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: unknown) => {
-        if (cancelled || !data || typeof data !== "object") {
-          return;
-        }
-        const payload = data as { lordCount?: unknown; nobleCount?: unknown };
-        if (typeof payload.lordCount === "number" && typeof payload.nobleCount === "number") {
-          setDongCastleCounts({ lord: payload.lordCount, noble: payload.nobleCount });
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [territoryEnabled, placementDong, castlePlacement?.confirming]);
-
-  const CLASS_ORDER_LOCAL: Record<string, number> = {
-    slave: 0,
-    commoner: 1,
-    knight: 2,
-    noble: 3,
-    lord: 4,
-  };
-
-  // 계급/승리 수 실패 요소 사전 판정. null이면 통과(서버 최종 검증).
-  const placementBlockReason = useMemo((): string | null => {
-    if (!castlePlacement || !myTerritory) {
-      return null;
-    }
-    const order = CLASS_ORDER_LOCAL[myTerritory.klass] ?? -1;
-    if (castlePlacement.home) return null;
-    if (castlePlacement.kind === "lord" && myTerritory.hasLordCastle) {
-      return "영주성은 한 사람당 1개만 지을 수 있습니다.";
-    }
-    if (castlePlacement.kind === "noble") {
-      if (myTerritory.klass !== "noble" && myTerritory.klass !== "lord") {
-        return "귀족 이상만 귀족성을 축성할 수 있습니다.";
-      }
-      return null;
-    }
-    if (order < 1) {
-      return "평민 이상만 영주성을 창시할 수 있습니다.";
-    }
-    if (
-      dongCastleCounts &&
-      dongCastleCounts.lord === 0 &&
-      myTerritory.contribution < 5
-    ) {
-      // contribution 필드에는 서버가 전투 승리 수를 넣는다 (PROMOTION_RULES.foundLordCastle).
-      return `전투 승리 ${myTerritory.contribution}/5회가 필요합니다.`;
-    }
-    return null;
-  }, [castlePlacement, myTerritory, dongCastleCounts]);
-
-  const confirmCastlePlacement = useCallback(async (): Promise<void> => {
-    const current = placementRef.current;
-    if (
-      !current ||
-      !current.confirming ||
-      current.lat === null ||
-      current.lon === null ||
-      placementBusy
-    ) {
-      return;
-    }
-    // 실패 시 위치 재지정 모드로 복귀한다.
-    const backToPlacement = (message: string): void => {
-      setPlacementBusy(false);
-      setPlacementNotice({ id: Date.now(), message });
-      setCastlePlacement({ ...current, lat: null, lon: null, confirming: false });
-    };
-    // 확정 좌표와 현재 게임 위치가 같은 동 영역에 있어야 한다 (동 수준 경계 기준).
-    // 게임 위치 = 조이스틱 기점 > 영토전 시작 위치 > GPS 순 (GPS-free 모드에서는 GPS 미사용).
-    const baseLat = playerLocation?.lat;
-    const baseLon = playerLocation?.lon;
-    if (typeof baseLat !== "number" || typeof baseLon !== "number") {
-      backToPlacement("위치를 켜 주세요.");
-      return;
-    }
-    setPlacementBusy(true);
-    const snappedLocation = await snapToNearestWalkableLocation(current.lat, current.lon).catch(() => null);
-    if (!snappedLocation) {
-      backToPlacement("여기는 지을 수 없습니다. 다른 곳을 골라 주세요.");
-      return;
-    }
-    const base = { lat: baseLat, lon: baseLon };
-    let dong = current.dong;
-    if (adminLevelRef.current === "dong" && adminGeoJsonRef.current) {
-      const baseDong = findAdminCodeAt(adminGeoJsonRef.current, base.lon, base.lat);
-      const pickedDong = findAdminCodeAt(
-        adminGeoJsonRef.current,
-        snappedLocation.lon,
-        snappedLocation.lat,
-      );
-      if (!baseDong) {
-        backToPlacement("현재 위치의 동을 확인할 수 없습니다.");
-        return;
-      }
-      if (!pickedDong) {
-        backToPlacement("동 영역 안에서 위치를 정하세요.");
-        return;
-      }
-      if (baseDong !== pickedDong) {
-        backToPlacement("지금 있는 동네에만 세울 수 있습니다.");
-        return;
-      }
-      dong = baseDong;
-    }
-    if (!dong) {
-      backToPlacement("지도에서 동네를 골라 주세요.");
-      return;
-    }
-    setPlacementBusy(true);
-    const codeMessage: Record<string, string> = {
-      class_ineligible: "계급 조건을 만족하지 않습니다.",
-      founder_ineligible: "평민 이상 + 전투 승리 5회가 필요합니다.",
-      funds: "금이 부족합니다.",
-      limit: "축성 상한을 초과했습니다.",
-      already_home: "이미 본거지 영주성이 있습니다.",
-      lord_exists: "영주성은 한 사람당 1개만 지을 수 있습니다.",
-      distance: "성과의 간격 조건을 만족하지 않습니다.",
-      no_lord: "영주성이 없어 귀족성을 지을 수 없습니다.",
-      accuracy: "GPS 정확도가 낮습니다. 실외로 이동하세요.",
-      stale_location: "위치를 켜고 잠시 걸어 주세요.",
-      invalid: "입력값이 올바르지 않습니다.",
-      invalid_coordinates: "좌표가 올바르지 않습니다.",
-      login: "로그인이 필요합니다.",
-      territory_disabled: "지원하지 않는 미션입니다.",
-      build_failed: "축성에 실패했습니다. 다시 시도하세요.",
-      failed: "축성에 실패했습니다. 다시 시도하세요.",
-    };
-    void fetch("/api/castles", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        dongCode: dong,
-        kind: current.kind,
-        name: current.name,
-        lat: snappedLocation.lat,
-        lon: snappedLocation.lon,
-        accuracy: location?.accuracy ?? 100,
-        hp: current.hp,
-        home: current.home,
-      }),
-    })
-      .then((res) => res.json().catch(() => null))
-      .then((data: unknown) => {
-        const payload =
-          typeof data === "object" && data !== null
-            ? (data as { ok?: unknown; pending?: unknown; code?: unknown })
-            : null;
-        if (payload?.ok === true) {
-          if (current.home) milestone("castle");
-          setCastlePlacement(null);
-          setBuiltCastle({ name: current.name.trim(), kind: current.kind, pending: payload.pending === true });
-        } else {
-          const code = typeof payload?.code === "string" ? payload.code : "";
-          backToPlacement(codeMessage[code] ?? "축성에 실패했습니다. 다시 시도하세요.");
-        }
-      })
-      .catch(() => {
-        backToPlacement("축성에 실패했습니다. 다시 시도하세요.");
-      })
-      .finally(() => {
-        setPlacementBusy(false);
-      });
-  }, [location?.lat, location?.lon, location?.accuracy, playerLocation?.lat, playerLocation?.lon, placementBusy]);
   const [lordSelected, setLordSelected] = useState(false);
   const [army, setArmy] = useState<ArmyCount | null>(null);
   const [unitMarks, setUnitMarks] = useState<
@@ -2122,9 +1940,7 @@ interface UnitMoveAnimation {
 
   useEffect(() => {
     adminGeoJsonRef.current = adminGeoJson;
-    adminLevelRef.current = adminLevel;
-    setAdminGeoTick((tick) => tick + 1);
-  }, [adminGeoJson, adminLevel]);
+  }, [adminGeoJson]);
 
   useEffect(() => {
     try {
@@ -2687,9 +2503,8 @@ interface UnitMoveAnimation {
   const playerMarkerLastLonRef = useRef<number | null>(null);
   const playerMarkerFacingLeftRef = useRef(false);
   const poiIconRef = useRef<Marker["options"]["icon"] | undefined>(undefined);
-  const lordIcons = useRef(new Map<string, import("leaflet").DivIcon>());
+  const castleIcons = useRef(new Map<string, import("leaflet").DivIcon>());
   const poiNeutralIconRef = useRef<Marker["options"]["icon"] | undefined>(undefined);
-  const poiNobleIconRef = useRef<Marker["options"]["icon"] | undefined>(undefined);
   // 패널 선택 개체 적색 테두리용: eventKey → 단일 마커.
   const poiMarkerByKeyRef = useRef<Map<string, Marker>>(new Map());
   const hostileSelectedElsRef = useRef<Set<Element>>(new Set());
@@ -5461,9 +5276,9 @@ const isMapPerfEnabled = (): boolean => {
         const group = groups.get(key);
         if (group) group.push(root);
         else groups.set(key, [root]);
-        const cls = `gather-worker ${p.phase === "waiting" ? "farmer--idle " : ""}farmer--${farmerMode(g.kind, p.phase)}${p.dir < 0 ? " gather-worker--west" : ""}`;
+        const cls = `gather-worker ${p.phase === "waiting" ? "farmer--idle " : ""}farmer--${farmerMode(g, p.phase)}${p.dir < 0 ? " gather-worker--west" : ""}`;
         if (root.className !== cls) root.className = cls;
-        const action = p.phase === "going" ? "일꾼 이동" : p.phase === "waiting" ? "현장 대기" : p.phase === "gathering" ? `${RESOURCE_LABEL[g.kind]} ${g.kind === "wood" ? "벌목" : "채굴"}` : "귀환 중";
+        const action = p.phase === "going" ? "일꾼 이동" : p.phase === "waiting" ? "현장 대기" : p.phase === "building" ? "요새 짓는 중" : p.phase === "gathering" ? `${RESOURCE_LABEL[g.kind]} ${g.kind === "wood" ? "벌목" : "채굴"}` : "귀환 중";
         const text = owner === null ? action : `${owner} · ${action}`;
         if (label.textContent !== text) label.textContent = text;
       }
@@ -5500,6 +5315,71 @@ const isMapPerfEnabled = (): boolean => {
       void fetchCity();
     }
   }, []);
+
+  // 축성 자리 고르기: 누른 곳 곁의 길가를 자리로 잡고 세울 수 있는지 바로 알려 준다. 다시 누르면 자리를 옮긴다.
+  const home = cityForMap?.home ?? null;
+  const placing = castlePlacement !== null;
+  const placementImage = CASTLE_IMAGE_BY_KIND[castlePlacement?.home ? "lord" : "noble"];
+  const siteRequestRef = useRef(0);
+  const placeCastleAt = useEffectEvent(async (lat: number, lon: number): Promise<void> => {
+    if (placementBusy) return;
+    const founding = castlePlacement?.home === true;
+    const request = ++siteRequestRef.current;
+    setCastlePlacement((current) => current && { ...current, site: { lat, lon, dong: "" }, problem: "" });
+    const road = await snapToNearestWalkableLocation(lat, lon, CASTLE_ROAD_SNAP_M).catch(() => null);
+    if (request !== siteRequestRef.current) return;
+    const at = road ?? { lat, lon };
+    const dong = findAdminCodeAt(adminGeoJsonRef.current, at.lon, at.lat) ?? "";
+    const problem = !road ? "길가에만 지을 수 있습니다."
+      : !dong ? "동네를 확인할 수 없는 곳입니다."
+        : castleSiteProblem(at, castlePoints, founding ? undefined : home ?? undefined)
+          ?? (founding && dong !== playerDongCode ? "지금 있는 동네에만 세울 수 있습니다." : null)
+          ?? (!founding && regions.some((r) => r.dong === dong && r.foreign) ? "다른 나라 땅에는 지을 수 없습니다." : null);
+    setCastlePlacement((current) => current && { ...current, site: { lat: at.lat, lon: at.lon, dong }, problem });
+  });
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!placing || !isMapReady || !map) return;
+    const onClick = (e: import("leaflet").LeafletMouseEvent): void => void placeCastleAt(e.latlng.lat, e.latlng.lng);
+    // 마커 위를 눌러도 지도가 받게 한다
+    map.getContainer().classList.add("castle-placing");
+    map.on("click", onClick);
+    return () => {
+      map.getContainer().classList.remove("castle-placing");
+      map.off("click", onClick);
+    };
+  }, [placing, isMapReady]);
+  const confirmCastlePlacement = async (): Promise<void> => {
+    if (!castlePlacement?.site || castlePlacement.problem !== null || placementBusy) return;
+    const { name, home: founding, site } = castlePlacement;
+    setPlacementBusy(true);
+    const result = founding
+      ? await fetch("/api/castles", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dongCode: site.dong, name, lat: site.lat, lon: site.lon }),
+        }).then((res) => res.json() as Promise<{ ok: boolean; code: string; message: string }>)
+          .catch(() => ({ ok: false, code: "network", message: "네트워크 오류입니다." }))
+      : await cityAction({ type: "fortress", name, ...site });
+    setPlacementBusy(false);
+    if (!result.ok && (result.code === "site" || result.code === "dong")) {
+      setCastlePlacement((current) => current && { ...current, problem: result.message });
+      return;
+    }
+    if (!result.ok) {
+      setPlacementNotice({ id: Date.now(), message: result.message });
+      return;
+    }
+    setCastlePlacement(null);
+    window.dispatchEvent(new Event("nation-territory-changed"));
+    if (founding) {
+      milestone("castle");
+      setFoundedHome(name);
+      void fetchCity();
+    } else {
+      setPlacementNotice({ id: Date.now(), message: "일꾼이 요새를 지으러 떠났습니다." });
+    }
+  };
 
   // 영토전: 공성 게이지가 쌓인 성 위에 게이지 막대 (성 마커가 보이는 확대 15 이상)
   const siegeGaugeLayerRef = useRef<LayerGroup | null>(null);
@@ -5631,7 +5511,7 @@ const isMapPerfEnabled = (): boolean => {
     // 같은 입력으로 이펙트가 반복 실행돼도 마커 전체 재빌드는 1회로 제한한다.
     // (콜백 identity 변경 등으로 이펙트가 3연타되던 것을 스킵 — clearLayers+191개 재생성이 블로킹 주범)
     // 줌을 제외한 입력 서명. 이것이 바뀌면 전체 재빌드, 줌만 바뀌면 마커 단위로 비교한다.
-    const baseSig = `${territoryEnabled}|${markerPoiPoints.map((p) => `${p.id}:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(";")}|d:${[...castleDamagedKeys].sort().join(",")}|c:${[...castleKindMap.entries()].map(([k, v]) => `${k}=${v.kind}.${v.tier}.${v.side}.${v.burn}`).join(",")}`;
+    const baseSig = `${territoryEnabled}|${markerPoiPoints.map((p) => `${p.id}:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(";")}|d:${[...castleDamagedKeys].sort().join(",")}|c:${[...castleKindMap.entries()].map(([k, v]) => `${k}=${v.kind}.${v.tier}.${v.side}.${v.burn}.${v.building}`).join(",")}`;
     if (!poiViewport) return;
     const buildSig = `${zoomLevel}|${baseSig}|${poiViewport.toBBoxString()}`;
     if (
@@ -5727,32 +5607,27 @@ const isMapPerfEnabled = (): boolean => {
     }
     const poiNeutralIcon = poiNeutralIconRef.current ?? poiIcon;
 
-    const lordIcon = (key: string | undefined, damaged: boolean): import("leaflet").DivIcon => {
-      const src = buildingMarkerImage(false, "lord", damaged, castleKindMap.get(key?.trim() ?? "")?.tier)!;
-      let icon = lordIcons.current.get(src);
+    const castleIcon = (key: string, damaged: boolean): import("leaflet").DivIcon | null => {
+      const castle = castleKindMap.get(key.trim());
+      const src = castle ? buildingMarkerImage(false, castle.kind, damaged, castle.tier) : null;
+      if (!castle || !src) return null;
+      const cacheKey = `${src}|${castle.building}`;
+      let icon = castleIcons.current.get(cacheKey);
       if (!icon) {
+        const px = buildingMarkerPx(castle.kind);
         const shell = document.createElement("div");
         shell.className = "map-rotation-upright";
-        appendBuildingMarkerImage(shell, src, LORD_CASTLE_MARKER_PX);
+        appendBuildingMarkerImage(shell, src, px);
         icon = L.divIcon({
-          className: "castle-lord-marker-shell",
+          className: castle.building ? "castle-marker castle-marker--building" : "castle-marker",
           html: shell.outerHTML,
-          iconSize: [LORD_CASTLE_MARKER_PX, LORD_CASTLE_MARKER_PX],
-          iconAnchor: [LORD_CASTLE_MARKER_PX / 2, LORD_CASTLE_MARKER_PX / 2],
+          iconSize: [px, px],
+          iconAnchor: [px / 2, px / 2],
         });
-        lordIcons.current.set(src, icon);
+        castleIcons.current.set(cacheKey, icon);
       }
       return icon;
     };
-    if (!poiNobleIconRef.current) {
-      poiNobleIconRef.current = L.divIcon({
-        className: "castle-noble-marker-shell",
-        html: `<div class="map-rotation-upright"><img src="${CASTLE_IMAGE_BY_KIND.noble}" alt="" style="width:54px;height:54px;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))" /></div>`,
-        iconSize: [54, 54],
-        iconAnchor: [27, 27],
-      });
-    }
-    const poiNobleIcon = poiNobleIconRef.current ?? poiIcon;
 
     // console.log("[CurrentLocationMap] starting clustering calculation", {
     //   totalPoints: points.length,
@@ -5814,6 +5689,11 @@ const isMapPerfEnabled = (): boolean => {
 
       const clusterPoints: MapPoint[] = [point];
       processed.add(point.id);
+      // 성은 묶지 않는다: 지은 요새가 이웃 산적 진지와 함께 숫자 원으로 바뀌어 사라진다
+      if (castleKindOf(point.eventKey)) {
+        clusters.push({ center: point, points: clusterPoints });
+        continue;
+      }
       const pointCoords = pixelCoords.get(point.id) ?? { x: 0, y: 0 };
       const cellX = Math.floor(pointCoords.x / CLUSTER_DISTANCE_PX);
       const cellY = Math.floor(pointCoords.y / CLUSTER_DISTANCE_PX);
@@ -5824,7 +5704,7 @@ const isMapPerfEnabled = (): boolean => {
           for (const otherId of bucket) {
             if (processed.has(otherId)) continue;
             const other = byId.get(otherId);
-            if (!other) continue;
+            if (!other || castleKindOf(other.eventKey)) continue;
             const otherCoords = pixelCoords.get(otherId) ?? { x: 0, y: 0 };
             const dx = pointCoords.x - otherCoords.x;
             const dy = pointCoords.y - otherCoords.y;
@@ -5973,23 +5853,15 @@ const isMapPerfEnabled = (): boolean => {
               iconAnchor: [26, 51],
             })
           : null;
-        // 내구도가 깎인 영주성은 손상 이미지로 표시한다 (castle list hp/maxHp 기준).
-        const poiMarkerIcon = castleKind === "lord"
-          ? lordIcon(point.eventKey ?? undefined, territoryEnabled && castleDamaged)
-          : territorySoldierIcon
-            ? territorySoldierIcon
-            : isNeutralEventKey(point.eventKey)
-              ? poiNeutralIcon
-              : castleKind === "noble"
-                  ? poiNobleIcon
-                  : poiIcon;
-        const poiMarker = L.marker([point.lat, point.lon], { icon: poiMarkerIcon });
+        // 내구도가 깎인 성은 손상 이미지로 표시한다 (castle list hp/maxHp 기준).
+        const poiMarkerIcon = castleIcon(point.eventKey ?? "", castleDamaged)
+          ?? territorySoldierIcon
+          ?? (isNeutralEventKey(point.eventKey) ? poiNeutralIcon : poiIcon);
+        // 자원지보다 위, 일꾼(100)보다 아래
+        const poiMarker = L.marker([point.lat, point.lon], { icon: poiMarkerIcon, zIndexOffset: castleKind ? 80 : 0 });
 
         if (point.eventKey) {
           poiMarker.on("click", () => {
-            if (placeCastleAt(point.lat, point.lon)) {
-              return;
-            }
             const eventKey = point.eventKey ?? "";
             // 코드 생성 중립성 마커는 전용 패널로 연결한다.
             if (isNeutralEventKey(eventKey)) {
@@ -6013,7 +5885,8 @@ const isMapPerfEnabled = (): boolean => {
           });
         }
 
-        const label = point.label;
+        const castle = castleKindMap.get((point.eventKey ?? "").trim());
+        const label = castle?.building ? `${point.label ?? "요새"} · 축성 중` : point.label;
         const castleSide = castleSideOf(point.eventKey);
         if (label || castleSide) {
           // Keep the permanent name with the icon, including when Leaflet re-adds the layer.
@@ -6029,7 +5902,7 @@ const isMapPerfEnabled = (): boolean => {
             }
             if (castleSide) {
               const body = markerEl.querySelector<HTMLElement>(".map-rotation-upright") ?? markerEl;
-              addCastleFire(body, castleKindMap.get((point.eventKey ?? "").trim())?.burn ?? 0);
+              addCastleFire(body, castle?.burn ?? 0);
               markCastleSide(markerEl, castleSide, label ?? null, body);
             }
           });
@@ -6081,9 +5954,6 @@ const isMapPerfEnabled = (): boolean => {
         });
 
         clusterMarker.on("click", () => {
-          if (placeCastleAt(cluster.center.lat, cluster.center.lon)) {
-            return;
-          }
           const lines = cluster.points.flatMap((p) => [
             `이름: ${p.label ?? "-"}`,
             "---",
@@ -6111,27 +5981,7 @@ const isMapPerfEnabled = (): boolean => {
     //   addedCount,
     //   layerCount: pointsLayerRef.current?.getLayers().length ?? 0,
     // });
-  }, [createThreePoiMarkerDataUrl, isMapReady, markerPoiPoints, showMarkerPanel, zoomLevel, territoryEnabled, placeCastleAt, castleKindMap, castleDamagedKeys, poiLoadRetry, openCastle, poiViewport]);
-
-  // 축성 위치 지정: 위성 지도 클릭으로 확정 단계 진입.
-  useEffect(() => {
-    if (!isMapReady || !mapInstanceRef.current) {
-      return;
-    }
-    const map = mapInstanceRef.current;
-    const handleMapClick = (e: unknown): void => {
-      const latlng = (e as { latlng?: { lat?: unknown; lng?: unknown } } | null)?.latlng;
-      const lat = typeof latlng?.lat === "number" ? latlng.lat : NaN;
-      const lon = typeof latlng?.lng === "number" ? latlng.lng : NaN;
-      placeCastleAt(lat, lon);
-    };
-    map.on("click", handleMapClick);
-    return () => {
-      try {
-        map.off("click", handleMapClick);
-      } catch {}
-    };
-  }, [isMapReady, placeCastleAt]);
+  }, [createThreePoiMarkerDataUrl, isMapReady, markerPoiPoints, showMarkerPanel, zoomLevel, territoryEnabled, castleKindMap, castleDamagedKeys, poiLoadRetry, openCastle, poiViewport]);
 
   // 영주 캐릭터 탭 폴백: 마커 클릭이 먹지 않는 경우에도 지도 탭으로 선택되게 한다.
   // (마커 자체 클릭이 동작하면 같은 시트를 다시 여는 것이라 무해하다)
@@ -6183,35 +6033,37 @@ const isMapPerfEnabled = (): boolean => {
     };
   }, [isMapReady, castlePlacement, lordGarrisonCastle]);
 
-  // 확정 단계에서 고른 위치에 성 표시를 남긴다.
+  // 축성 중에는 지을 수 있는 범위와 다른 성의 둘레, 고른 자리를 지도에 보여 준다.
   useEffect(() => {
-    if (!castlePlacement?.confirming || castlePlacement.lat === null || castlePlacement.lon === null) {
-      return;
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    if (!castlePlacement || !isMapReady || !map || !L) return;
+    const layer = L.layerGroup().addTo(map);
+    if (!castlePlacement.home && home) {
+      L.circle([home.lat, home.lon], { radius: GATHER_MAX_DISTANCE_M, color: "#ffd166", weight: 4, dashArray: "10 10", fill: false, interactive: false }).addTo(layer);
     }
-    const { lat, lon } = castlePlacement;
-    const pinSrc = CASTLE_IMAGE_BY_KIND[castlePlacement.kind];
-    const pinPx = buildingMarkerPx(castlePlacement.kind);
-    if (isMapReady && mapInstanceRef.current && leafletRef.current) {
-      const L = leafletRef.current;
-      const pin = L.marker([lat, lon], {
+    for (const c of castlePoints) {
+      if (!poiViewport?.contains([c.lat, c.lon])) continue;
+      L.circle([c.lat, c.lon], { radius: CASTLE_SPACING_M, color: "#e2503c", weight: 2, fillColor: "#e2503c", fillOpacity: 0.2, interactive: false }).addTo(layer);
+    }
+    const { site, problem } = castlePlacement;
+    if (site) {
+      const kind = castlePlacement.home ? "lord" : "noble";
+      const px = buildingMarkerPx(kind);
+      L.marker([site.lat, site.lon], {
         icon: L.divIcon({
-          className: "castle-pin-marker-shell",
-          html: `<div class="map-rotation-upright"><img src="${pinSrc}" alt="" style="width:${pinPx}px;height:${pinPx}px;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))" /></div>`,
-          iconSize: [pinPx, pinPx],
-          iconAnchor: [pinPx / 2, pinPx / 2],
+          className: "castle-site-pin",
+          html: `<div class="map-rotation-upright" data-ok="${problem === null}"><img src="${CASTLE_IMAGE_BY_KIND[kind]}" alt="" style="width:${px}px;height:${px}px" /></div>`,
+          iconSize: [px, px],
+          iconAnchor: [px / 2, px / 2],
         }),
         interactive: false,
         keyboard: false,
-      });
-      pin.addTo(mapInstanceRef.current);
-      return () => {
-        try {
-          mapInstanceRef.current?.removeLayer(pin);
-        } catch {}
-      };
+        zIndexOffset: 1000,
+      }).addTo(layer);
     }
-    return;
-  }, [castlePlacement, isMapReady]);
+    return () => { layer.remove(); };
+  }, [castlePlacement, isMapReady, home, castlePoints, poiViewport]);
 
   // ---- Admin boundary overlays ----
   // Single source of truth: adminGeoJson. Hover/selection restyle without reload.
@@ -6654,7 +6506,7 @@ const isMapPerfEnabled = (): boolean => {
       <div className={`pointer-events-none absolute top-3 z-1200 ${territoryEnabled ? "left-3 right-12 flex flex-col items-start gap-2" : "left-3 flex w-auto max-w-[calc(100%-6rem)] items-center gap-1.5"}`}>
         {territoryEnabled ? (
           <>
-            <TerritoryDash title={council.title} army={army} lord={selectedCharacter} />
+            <TerritoryDash title={council.title} castles={listedPoints && finishedCastleKeys.length} army={army} lord={selectedCharacter} />
             {showAdminBoundaries && selectedAdminCode ? (
               <div
                 className={cn(
@@ -6967,7 +6819,7 @@ className="gx-round pointer-events-auto"
       />
       {territoryEnabled ? (
         <TerritoryUI
-          firstLord={myTerritory ? myTerritory.contribution === 0 : null}
+          firstLord={battleWins === null ? null : battleWins === 0}
           guideKey={JSON.stringify([missionKey, locationCacheKey])}
           council={council}
           selectedCharacter={selectedCharacter}
@@ -6991,7 +6843,8 @@ className="gx-round pointer-events-auto"
           panToLocation={panTerritoryTo}
           revealAbovePanel={revealAbovePanel}
           territoryStart={territoryStart}
-          ownedCastleKeys={ownedCastleKeys}
+          ownedCastleKeys={finishedCastleKeys}
+          joinRequestCastle={joinRequestCastle}
           joinableCastleKeys={joinableCastleKeys}
           castleNames={castleNameMap}
           unitMarkerSelection={unitMarkerSelection}
@@ -7009,7 +6862,7 @@ className="gx-round pointer-events-auto"
           onSiegeMarchHandled={clearSiegeMarch}
           onLordSelectedChange={setLordSelected}
           onCastleBattle={(castleKey, name) =>
-            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name }, nonce: Date.now() } })
+            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, fort: castleKindMap.get(castleKey)?.kind === "noble" }, nonce: Date.now() } })
           }
           choosingStart={!territoryStart}
           dongCode={selectedAdminCode}
@@ -7058,68 +6911,59 @@ className="gx-round pointer-events-auto"
             setPlayerManualBase({ lat: pos.lat, lon: pos.lon });
           }}
           placingCastle={castlePlacement !== null}
+          fortressCount={fortressCount}
+          seasonEndsAt={seasonEndsAt}
           onStartPlacement={(draft) => {
             closeMarkerPanel();
-            setCastlePlacement({ ...draft, lat: null, lon: null, confirming: false });
+            // 자리마다 어느 동인지 확인해야 한다
+            setShowAdminBoundaries(true);
+            setAdminLevel("dong");
+            const map = mapInstanceRef.current;
+            const center = getTerritoryCenter();
+            if (map && center) {
+              const at = !draft.home && home && cityDistanceM(home, center) > GATHER_MAX_DISTANCE_M ? home : center;
+              // 확대한 채로는 둘레의 길과 다른 성이 보이지 않는다
+              map.setView([at.lat, at.lon], Math.min(map.getZoom(), draft.home ? 17 : 15));
+            }
+            setCastlePlacement({ ...draft, site: null, problem: null });
           }}
           placementNotice={placementNotice}
         />
       ) : null}
-      {castlePlacement && !castlePlacement.confirming ? (
-        <CastlePlacementGhost src={CASTLE_IMAGE_BY_KIND[castlePlacement.kind]} size={buildingMarkerPx(castlePlacement.kind)} />
+      {castlePlacement && !castlePlacement.site ? (
+        <CastlePlacementGhost src={placementImage} size={buildingMarkerPx(castlePlacement.home ? "lord" : "noble")} />
       ) : null}
-      {castlePlacement && !castlePlacement.confirming ? (
-        <div className="gx-panel-dark pointer-events-auto fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+1rem)] z-[1150] mx-auto flex max-w-md items-center gap-3 p-2.5">
-          <UiImage src={CASTLE_IMAGE_BY_KIND[castlePlacement.kind]} size={60} className="gx-bob" />
-          <p className="min-w-0 flex-1 text-base"><span className="block truncate text-lg text-[#ffd166]">{castlePlacement.name}</span>세울 자리를 누르세요</p>
-          <CloseButton label="취소" onClick={cancelCastlePlacement} />
-        </div>
-      ) : null}
-      {castlePlacement?.confirming &&
-      castlePlacement.lat !== null &&
-      castlePlacement.lon !== null ? (
-        <div role="dialog" aria-label="성 세우기" className="gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[1250] mx-auto max-w-md p-3">
+      {castlePlacement ? (
+        <section aria-label={castlePlacement.home ? "성 자리 고르기" : "요새 자리 고르기"} className="gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[1250] mx-auto max-w-md p-3">
           <div className="flex items-center gap-3">
-            <UiImage src={CASTLE_IMAGE_BY_KIND[castlePlacement.kind]} size={76} />
-            <p className="min-w-0 flex-1 text-xl text-[#5a3110]"><span className="block truncate">{castlePlacement.name}</span><span className="text-base">여기에 세울까요?</span></p>
+            <UiImage src={placementImage} size={68} className={castlePlacement.site ? "" : "gx-bob"} />
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-xl text-[#5a3110]">{castlePlacement.name}</h2>
+              {/* 판정이 바뀌어도 창 높이가 그대로여야 누른 자리를 가리지 않는다 */}
+              <p role="status" className={cn("flex min-h-12 items-center gap-1 break-keep text-base leading-6", castlePlacement.problem && "text-[#b3401f]")}>
+                {!castlePlacement.site ? "길가에 세울 자리를 누르세요"
+                  : castlePlacement.problem === "" ? "자리를 살피는 중…"
+                  : castlePlacement.problem ?? (castlePlacement.home || !cityForMap?.home ? "이 자리에 세울 수 있습니다" : <>
+                    <House aria-label="영주성에서" size={20} />{formatEdgeIndicatorDistance(cityDistanceM(cityForMap.home, castlePlacement.site))}
+                    <Clock aria-label="완공까지" size={20} className="ml-2" />약 {Math.ceil(cityDistanceM(cityForMap.home, castlePlacement.site) / workerSpeedMps(cityForMap.state) / 60 * 1.3 + fortressMs(fortressCount) / 60_000)}분
+                  </>)}
+              </p>
+            </div>
+            <CloseButton label="취소" onClick={() => setCastlePlacement(null)} disabled={placementBusy} className="self-start" />
           </div>
-          <div className="mt-3 flex gap-2">
-            <GameButton tone="paper" onClick={cancelCastlePlacement} disabled={placementBusy}>취소</GameButton>
-            <GameButton size="lg" shine={!placementBlockReason} title={placementBlockReason ?? ""} className="flex-1"
-              tone={placementBlockReason ? "paper" : "green"}
-              onClick={() => {
-                if (placementBlockReason) {
-                  setPlacementReason(placementBlockReason);
-                  return;
-                }
-                confirmCastlePlacement();
-              }}
-              disabled={placementBusy}
-              aria-disabled={placementBlockReason !== null}>
-              <Hammer aria-hidden="true" size={26} />{placementBusy ? "세우는 중…" : "세우기"}
-            </GameButton>
-          </div>
-        </div>
+          <GameButton size="lg" shine className="mt-3 w-full" disabled={!castlePlacement.site || castlePlacement.problem !== null || placementBusy} onClick={() => void confirmCastlePlacement()}>
+            {castlePlacement.home ? <Hammer aria-hidden="true" size={26} /> : <Footprints aria-hidden="true" size={26} />}
+            {placementBusy ? "명령 중…" : castlePlacement.home ? "여기에 세우기" : "일꾼 보내기"}
+          </GameButton>
+        </section>
       ) : null}
-      {builtCastle && (
-        <GameResultPanel outcome={builtCastle.pending ? "pending" : "castle"}
-          title={builtCastle.pending ? "승인 대기" : "성 완성!"}
-          subject={builtCastle.name} image={CASTLE_IMAGE_BY_KIND[builtCastle.kind]}
-          onDismiss={() => window.location.reload()}
-          actions={<button type="button" onClick={() => window.location.reload()}>지도로</button>}>
-          <p>{builtCastle.pending ? "영주의 승인을 기다립니다." : "성문이 열렸습니다!"}</p>
+      {foundedHome !== null && (
+        <GameResultPanel outcome="castle" title="성 완성!" subject={foundedHome} image={CASTLE_IMAGE_BY_KIND.lord}
+          onDismiss={() => setFoundedHome(null)}
+          actions={<button type="button" onClick={() => setFoundedHome(null)}>지도로</button>}>
+          <p>성문이 열렸습니다!</p>
         </GameResultPanel>
       )}
-      {placementReason ? (
-        <div className="fixed inset-0 z-[1350] flex items-end justify-center bg-black/40 p-4">
-          <div role="alertdialog" aria-label="축성할 수 없습니다" className="gx-panel grid w-full max-w-sm justify-items-center gap-2 p-4 text-center">
-            <UnitImage kind="builder" size={104} className="-mt-16" />
-            <p className="text-xl text-[#5a3110]">여기엔 못 세워요</p>
-            <p className="text-base">{placementReason}</p>
-            <GameButton size="lg" className="w-full" onClick={() => setPlacementReason(null)}>확인</GameButton>
-          </div>
-        </div>
-      ) : null}
     </section>
   );
 }

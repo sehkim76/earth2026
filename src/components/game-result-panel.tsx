@@ -6,7 +6,7 @@ import Image from "next/image";
 import "@/app/game-result.css";
 
 interface GameResultPanelProps {
-  outcome: "castle" | "pending" | "victory" | "defeat" | "draw";
+  outcome: "castle" | "victory" | "defeat" | "draw";
   title: string;
   subject: string;
   image?: string;

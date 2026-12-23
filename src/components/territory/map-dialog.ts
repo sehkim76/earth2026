@@ -57,6 +57,7 @@ type MapDialogView =
 /** 목록에서 연 상세 화면만 닫을 때 돌아갈 화면을 가진다. */
 export type MapDialog = MapDialogView & { parent?: MapDialog };
 
+/** 신하는 주인이 있는 남의 요새에만 들어간다 (영주성은 그 영주 한 사람의 본거지다). */
 export function showsCastleMembership(kind: string, owner: string | null, isOwner: boolean): boolean {
-  return !isOwner && (kind !== "lord" || owner === null);
+  return !isOwner && owner !== null && kind !== "lord";
 }

@@ -1,19 +1,25 @@
 import { NextResponse } from "next/server";
 
-import { castleBlocksFor, friendsOf, isFriendlyCastle, loadPlayerSides, memberCastleKey } from "@/lib/castle-blocks-server";
+import { castleBlocksFor, friendsOf, isForeignLeader, isFriendlyCastle, loadPlayerSides, memberCastleKey } from "@/lib/castle-blocks-server";
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 import {
   currentSeasonId,
+  ensureCastleSeason,
   isCastleInSeason,
   parseCastleMeta,
+  parseCastleThisSeason,
+  parseLatLon,
   requireSessionUserId,
   resolveTerritoryContext,
+  seasonEndsAt,
   territoryDisabledResponse,
+  withCastleLock,
+  type CastleMeta,
 } from "@/lib/territory";
 
-/** 미션의 이번 시즌 성 목록 (지도 마커 종류·손상 표시 구분용). */
+/** 미션의 성 목록 (지도 마커의 위치·종류·공사·손상 표시용). */
 export async function GET() {
   const userId = await requireSessionUserId();
   if (!userId) {
@@ -33,33 +39,38 @@ export async function GET() {
       }),
       prisma.aRMissionGPS.findMany({
         where: { ARMissionKey: ctx.missionKey, EventKey: { startsWith: "castle-" } },
-        select: { EventKey: true, locationname: true, location: true },
+        select: { id: true, EventKey: true, locationname: true, location: true },
       }),
       prisma.territoryDeclaration.findMany({
         where: { missionKey: ctx.missionKey, seasonId, status: "approved" },
-        select: { dong: true, nationId: true, name: true },
+        select: { dong: true, nationId: true, name: true, nation: { select: { leaderUserId: true } } },
       }),
     ]);
-    const nameByKey = new Map(
-      gpsRows.map((row) => [row.EventKey ?? "", row.locationname ?? ""])
-    );
+    const gpsByKey = new Map(gpsRows.map((row) => [row.EventKey ?? "", row]));
     const castles = [];
     const ownerIds = new Set<string>();
-    const parsed: Array<{ key: string; meta: NonNullable<ReturnType<typeof parseCastleMeta>> }> = [];
+    const parsed: Array<{ key: string; meta: CastleMeta }> = [];
     for (const event of events) {
       const key = event.EventKey ?? "";
-      if (!key) {
+      const stored = parseCastleMeta(event.string_param1);
+      if (!key || !stored) {
         continue;
       }
-      const meta = parseCastleMeta(event.string_param1);
-      if (!meta || !isCastleInSeason(meta, seasonId)) {
-        continue;
+      // 시즌이 끝난 내 요새를 비운다. 이때 주둔 부대가 영주성으로 돌아온다.
+      if (stored.owner === userId && !isCastleInSeason(stored, seasonId)) {
+        await withCastleLock(key, (tx) => ensureCastleSeason(tx, key, ctx.missionKey));
       }
+      const meta = parseCastleThisSeason(event.string_param1)!;
       parsed.push({ key, meta });
       if (meta.owner) {
         ownerIds.add(meta.owner);
       }
     }
+    const myFortresses = parsed.filter(({ meta }) => meta.owner === userId && meta.kind === "noble").map(({ key }) => key);
+    const joinRequest = myFortresses.length ? await prisma.missionTeam.findFirst({
+      where: { teamId: { in: myFortresses }, Features: { startsWith: "join-pending:" } },
+      select: { teamId: true },
+    }) : null;
     // 성 내정은 영주당 하나이며, 가장 먼저 세운 영주성이 본성이다.
     const homes = new Map<string, string>();
     for (const { key, meta } of [...parsed].sort((a, b) =>
@@ -97,6 +108,8 @@ export async function GET() {
     let friendlyKeys: Set<string> | null = null;
     // 다른 사람이 우리 편(friend)인지 전쟁 상대(war)인지 (부대·영주·일꾼 색 구분용). 목록에 없으면 그 외 세력.
     let playerSides: Record<string, "friend" | "war"> | null = null;
+    // 우리 편이 아닌 나라가 선포한 동 (요새를 지을 수 없다)
+    let foreignDongs: string[] = [];
     try {
       const seasonFilter = approvedNation(ctx.missionKey, seasonId);
       const memberRows = await prisma.territoryNationMember.findMany({
@@ -107,9 +120,9 @@ export async function GET() {
         nationByUser.set(row.userId, { id: row.nation.id, name: row.nation.name, solo: row.nation._count.members <= 1 });
       }
       myNationId = nationByUser.get(userId)?.id ?? null;
-      const gpsByKey = new Map(gpsRows.map((row) => [row.EventKey ?? "", row]));
       const [sides, home] = await Promise.all([loadPlayerSides(userId, ctx.missionKey, seasonId), memberCastleKey(userId)]);
       const friends = friendsOf(sides);
+      foreignDongs = regions.filter((r) => isForeignLeader(r.nation?.leaderUserId, userId, sides)).map((r) => r.dong);
       const liege = parsed.find(({ key }) => key === home)?.meta.owner;
       if (liege) sides.set(liege, "friend");
       playerSides = Object.fromEntries(sides);
@@ -154,11 +167,18 @@ export async function GET() {
       // 국가 정보 없이 진행
     }
     for (const { key, meta } of parsed) {
+      const gps = gpsByKey.get(key);
+      const at = parseLatLon(gps?.location);
       castles.push({
         castleKey: key,
+        id: gps?.id ?? null,
+        lat: at?.lat ?? null,
+        lon: at?.lon ?? null,
+        // 짓고 있는 요새의 완공 시각
+        readyAt: meta.status === "pending" ? meta.readyAt : null,
         kind: meta.kind,
         keepLevel: keepByCastle.get(key) ?? 1,
-        name: nameByKey.get(key) ?? key,
+        name: gps?.locationname ?? key,
         owner: meta.owner,
         ownerNickname: meta.owner ? (nickById.get(meta.owner) ?? "") : "",
         dong: meta.dong,
@@ -177,11 +197,10 @@ export async function GET() {
         })(),
         siegeGauge: siegeByCastle.get(key)?.gauge ?? 0,
         mySiegeGauge: siegeByCastle.get(key)?.mine ?? 0,
-        availableForTraining: meta.owner === userId && meta.status === "active",
       });
     }
-    return NextResponse.json({ ok: true, castles, blocks, playerSides, myNationId, regions: regions.map(r => ({
-      dong: r.dong, id: r.nationId, name: r.name, relation: relationByNation.get(r.nationId ?? "") ?? "none",
+    return NextResponse.json({ ok: true, now, castles, blocks, playerSides, myNationId, seasonEndsAt: seasonEndsAt(), joinRequestCastle: joinRequest?.teamId ?? null, regions: regions.map(r => ({
+      dong: r.dong, id: r.nationId, name: r.name, relation: relationByNation.get(r.nationId ?? "") ?? "none", foreign: foreignDongs.includes(r.dong),
     })) });
   } catch {
     return NextResponse.json({ ok: false, code: "failed" }, { status: 500 });

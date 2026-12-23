@@ -40,32 +40,18 @@ const CLASS_ORDER: Record<CastleClass, number> = {
   lord: 4,
 };
 
-export const LORD_CASTLE_COST = 500;
-export const NOBLE_HP_UNIT_COST = 200;
 export const TRANSFER_COST = 100;
 export const UNIT_TRAINING_COST = 50;
 
-export const LORD_CASTLE_HP = 5;
-export const NOBLE_CASTLE_MIN_HP = 2;
-export const NOBLE_CASTLE_MAX_HP = 3;
+const CASTLE_HP: Record<"lord" | "noble", number> = { lord: 5, noble: 3 };
 
-export const NOBLE_CASTLE_PER_USER = 1;
-
+/** 신하는 요새에만 둔다: 영주성은 그 영주 한 사람의 본거지다. */
 export const CASTLE_MEMBER_CAP: Record<"lord" | "noble", number> = {
-  lord: 30,
+  lord: 0,
   noble: 15,
 };
 
-export const OWN_CASTLE_CAP: Record<CastleClass, number> = {
-  slave: 0,
-  commoner: 0,
-  knight: 3,
-  noble: 5,
-  lord: 7,
-};
-
 export const JOIN_RADIUS_M = 100;
-export const NOBLE_DIST_MAX_M = 2000;
 export const TRANSFER_COOLDOWN_DAYS = 30;
 export const JOIN_APPROVAL_EXPIRE_HOURS = 48;
 export const INACTIVITY_DEMOTE_DAYS = 7;
@@ -81,6 +67,9 @@ export function currentSeasonId(now = Date.now()): number {
   }
   return Math.max(1, Math.floor((now - SEASON_START_MS) / SEASON_MS) + 1);
 }
+
+/** 이번 시즌이 끝나는 시각. 그때 요새는 주인 없는 성이 된다. */
+export const seasonEndsAt = (): number => SEASON_START_MS + currentSeasonId() * SEASON_MS;
 
 // ---------------------------------------------------------------------------
 // 트랜잭션/락
@@ -322,8 +311,6 @@ export const PROMOTION_RULES = {
   commoner: { wins: 3, level: 2 },
   knight: { wins: 10, castles: 1 },
   noble: { wins: 30, level: 5, castles: 3 },
-  /** 동 최초 영주성 창시: 평민 이상 + 승리 */
-  foundLordCastle: { wins: 5 },
 } as const;
 
 export async function countOwnedCastles(
@@ -335,26 +322,7 @@ export async function countOwnedCastles(
     where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } },
     select: { string_param1: true },
   });
-  let count = 0;
-  for (const row of rows) {
-    if (parseCastleMeta(row.string_param1)?.owner === userId) {
-      count += 1;
-    }
-  }
-  return count;
-}
-
-/** 이번 시즌에 내가 가진 영주성이 있는지 (영주성은 한 사람당 1개만 짓는다). */
-export async function ownsLordCastle(db: Tx | typeof prisma, userId: string, missionKey: string): Promise<boolean> {
-  const rows = await (db as typeof prisma).aRMissionEvent.findMany({
-    where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } },
-    select: { string_param1: true },
-  });
-  const seasonId = currentSeasonId();
-  return rows.some((row) => {
-    const meta = parseCastleMeta(row.string_param1);
-    return meta !== null && meta.owner === userId && meta.kind === "lord" && isCastleInSeason(meta, seasonId);
-  });
+  return rows.filter((row) => parseCastleThisSeason(row.string_param1)?.owner === userId).length;
 }
 
 /**
@@ -457,6 +425,9 @@ export interface CastleMeta {
   defenderIds?: string[];
   siegeWins: number;
   seasonId: number;
+  /** 공사가 끝나는 시각(ms). 공사 없이 세운 성에는 없다. */
+  readyAt?: number;
+  /** readyAt에서 정해진다: 공사 중이면 pending */
   status: "active" | "pending";
   createdAt: string;
 }
@@ -480,6 +451,7 @@ export function parseCastleMeta(raw: string | null | undefined): CastleMeta | nu
     }
     const hp = Math.max(0, Math.trunc(Number(v.hp)));
     const maxHp = Math.max(1, Math.trunc(Number(v.maxHp)));
+    const readyAt = typeof v.readyAt === "number" && Number.isFinite(v.readyAt) ? v.readyAt : undefined;
     return {
       owner: typeof v.owner === "string" && v.owner.trim() ? v.owner : null,
       kind: v.kind,
@@ -490,7 +462,8 @@ export function parseCastleMeta(raw: string | null | undefined): CastleMeta | nu
       defenderIds: Array.isArray(v.defenderIds) ? v.defenderIds.filter((id): id is string => typeof id === "string").slice(0, CASTLE_DEFENDER_CAP) : undefined,
       siegeWins: Math.max(0, Math.trunc(Number(v.siegeWins ?? 0))),
       seasonId: Math.max(1, Math.trunc(Number(v.seasonId ?? currentSeasonId()))),
-      status: v.status === "pending" ? "pending" : "active",
+      readyAt,
+      status: readyAt !== undefined && readyAt > Date.now() ? "pending" : "active",
       createdAt: typeof v.createdAt === "string" ? v.createdAt : new Date().toISOString(),
     };
   } catch {
@@ -501,6 +474,18 @@ export function parseCastleMeta(raw: string | null | undefined): CastleMeta | nu
 /** 영주성은 다음 시즌에도 같은 소유권과 주둔 상태로 존속한다. */
 export function isCastleInSeason(meta: CastleMeta, seasonId: number): boolean {
   return meta.kind === "lord" || meta.seasonId === seasonId;
+}
+
+/** 지난 시즌의 요새는 주인 없는 성이 된다. */
+const abandonedCastle = (meta: CastleMeta, seasonId: number): CastleMeta => ({
+  ...meta, owner: null, hp: meta.maxHp, garrison: 0, defenderIds: [], siegeWins: 0, seasonId, readyAt: undefined, status: "active",
+});
+
+/** 지난 시즌의 요새를 주인 없는 성으로 읽는다 (저장은 ensureCastleSeason이 한다). */
+export function parseCastleThisSeason(raw: string | null | undefined): CastleMeta | null {
+  const meta = parseCastleMeta(raw);
+  const seasonId = currentSeasonId();
+  return !meta || isCastleInSeason(meta, seasonId) ? meta : abandonedCastle(meta, seasonId);
 }
 
 export function serializeCastleMeta(meta: CastleMeta): string {
@@ -574,7 +559,11 @@ export async function loadCastle(
   };
 }
 
-/** 이전 시즌의 귀족성은 처음 조회할 때 중립화한다. */
+/** 성의 주인이 바뀌거나 사라지면 신하와 신청자의 소속을 푼다: 새 주인의 신하로 저절로 넘어가지 않는다. */
+const releaseVassals = (tx: Tx, castleKey: string): Promise<unknown> =>
+  tx.missionTeam.updateMany({ where: { teamId: castleKey }, data: { teamId: null, Features: "" } });
+
+/** 이전 시즌의 요새는 처음 조회할 때 중립화한다. */
 export async function ensureCastleSeason(
   tx: Tx,
   castleKey: string,
@@ -588,22 +577,98 @@ export async function ensureCastleSeason(
   if (isCastleInSeason(castle.meta, seasonId)) {
     return castle;
   }
-  const reset: CastleMeta = {
-    ...castle.meta,
-    owner: null,
-    hp: castle.meta.maxHp,
-    garrison: 0,
-    defenderIds: [],
-    siegeWins: 0,
-    seasonId,
-    status: "active",
-  };
+  const reset = abandonedCastle(castle.meta, seasonId);
   await tx.aRMissionEvent.updateMany({
     where: { EventKey: castleKey, ARMissionKey: missionKey },
     data: { int_param1: reset.maxHp, string_param1: serializeCastleMeta(reset) },
   });
   if (castle.meta.owner && castle.meta.garrison > 0) await returnGarrisonedUnitsHome(tx, castle.meta.owner, castleKey);
+  await releaseVassals(tx, castleKey);
   return { ...castle, meta: reset, hpMirrored: reset.maxHp };
+}
+
+// ---------------------------------------------------------------------------
+// 축성 (본거지 영주성·요새 공통)
+// ---------------------------------------------------------------------------
+
+export interface CastleSite {
+  key: string;
+  meta: CastleMeta;
+  lat: number;
+  lon: number;
+}
+
+/** 이미 있는 모든 성의 자리. 두 사람이 동시에 가까운 자리를 잡지 않게 미션 단위로 잠근다 (city 잠금 뒤에 잡는다). */
+export async function lockCastleSites(tx: Tx, missionKey: string): Promise<CastleSite[]> {
+  await acquirePgLock(tx, `castle-create:${missionKey}`);
+  const where = { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } };
+  const [events, gps] = await Promise.all([
+    tx.aRMissionEvent.findMany({ where, select: { EventKey: true, string_param1: true } }),
+    tx.aRMissionGPS.findMany({ where, select: { EventKey: true, location: true } }),
+  ]);
+  const placed = new Map(gps.map((row) => [row.EventKey, parseLatLon(row.location)]));
+  return events.flatMap((row) => {
+    const meta = parseCastleThisSeason(row.string_param1);
+    const at = placed.get(row.EventKey);
+    return row.EventKey && meta && at ? [{ key: row.EventKey, meta, ...at }] : [];
+  });
+}
+
+/** 성 하나를 지도에 올린다. lockCastleSites로 잠근 트랜잭션 안에서 부른다. */
+export async function createCastle(
+  tx: Tx,
+  missionKey: string,
+  sites: readonly CastleSite[],
+  castle: { owner: string; kind: CastleKind; dong: string; name: string; lat: number; lon: number; readyAt?: number },
+): Promise<string> {
+  const prefix = `castle-${castle.dong}-`;
+  const last = Math.max(0, ...sites.flatMap(({ key }) => key.startsWith(prefix) ? [Number(key.slice(prefix.length)) || 0] : []));
+  const castleKey = `${prefix}${last + 1}`;
+  const hp = CASTLE_HP[castle.kind];
+  const meta: CastleMeta = {
+    owner: castle.owner,
+    kind: castle.kind,
+    dong: castle.dong,
+    hp,
+    maxHp: hp,
+    garrison: 0,
+    siegeWins: 0,
+    seasonId: currentSeasonId(),
+    readyAt: castle.readyAt,
+    status: castle.readyAt ? "pending" : "active",
+    createdAt: new Date().toISOString(),
+  };
+  // 요새는 길목을 막는 성이라, 지나가던 사람이 바로 신하가 되어 통과하지 못하게 승인제로 시작한다
+  const settings: CastleSettings = { joinMode: castle.kind === "noble" ? "manual" : "auto" };
+  await tx.aRMissionGPS.create({
+    data: {
+      EventKey: castleKey,
+      ARMissionKey: missionKey,
+      location: `${castle.lat.toFixed(6)},${castle.lon.toFixed(6)}`,
+      locationname: castle.name,
+      SpotPrefab: "castle",
+      SpotVisitedPrefab: "castle-visited",
+      MinimapMarkerPrefab: "castle-mini",
+    },
+  });
+  await tx.aRMissionEvent.create({
+    data: {
+      EventKey: castleKey,
+      ARMissionKey: missionKey,
+      // 성은 EventKey의 castle- prefix로 식별한다 (EventType은 표시용 "castle").
+      EventType: "castle",
+      EventURI: "",
+      QuizCount: 0,
+      int_param1: hp,
+      string_param1: serializeCastleMeta(meta),
+      string_param2: JSON.stringify(settings),
+      string_param3: castle.dong,
+      string_param4: "",
+      string_param5: "",
+      string_param6: "",
+    },
+  });
+  return castleKey;
 }
 
 // ---------------------------------------------------------------------------
@@ -694,16 +759,18 @@ export function activeCastleMembers<T extends { userId: string | null; Features:
   });
 }
 
+/** 남의 성에 신하로 들어간다. fromCastle은 지금 섬기는 성(이적). 승인제 성이면 성주가 받아 줄 때까지 기다린다. */
 export async function performJoin(
   tx: Tx,
   missionKey: string,
   userId: string,
   klass: CastleClass,
   castle: LoadedCastle,
-  opts: { transfer: boolean; fromCastle: string | null },
+  fromCastle: string | null,
 ): Promise<{ pending: boolean }> {
+  if (!castle.meta.owner) throw new Error("no_owner");
   if (castle.meta.owner === userId) throw new Error("own_castle_membership");
-  if (opts.fromCastle) {
+  if (fromCastle) {
     const lastMove = await tx.aRMissionUserScore.findFirst({
       where: {
         UserId: userId,
@@ -723,6 +790,17 @@ export async function performJoin(
     if (!paid) {
       throw new Error("funds");
     }
+    await tx.aRMissionUserScore.create({
+      data: {
+        UserId: userId,
+        EventKey: castle.castleKey,
+        ARMissionKey: missionKey,
+        answer: `moved:${fromCastle}->${castle.castleKey}`.slice(0, 255),
+        score: 0,
+        scoredate: new Date(),
+        islastscore: 0,
+      },
+    });
   }
 
   const members = await tx.missionTeam.findMany({
@@ -734,61 +812,11 @@ export async function performJoin(
     throw new Error("capacity");
   }
 
-  const existing = await tx.missionTeam.findFirst({
-    where: { userId },
-    select: { id: true },
-  });
-
-  if (castle.settings.joinMode === "manual" && castle.meta.owner !== userId && !opts.fromCastle) {
-    const stamp = `join-pending:${Date.now()}`;
-    if (existing) {
-      await tx.missionTeam.updateMany({ where: { userId }, data: { Features: stamp } });
-    } else {
-      await tx.missionTeam.create({
-        data: {
-          ARMissionKey: missionKey,
-          userId,
-          teamId: castle.castleKey,
-          classId: klass,
-          Features: stamp,
-        },
-      });
-    }
-    return { pending: true };
-  }
-
-  if (existing) {
-    await tx.missionTeam.updateMany({
-      where: { userId },
-      data: { teamId: castle.castleKey, classId: klass, Features: "" },
-    });
-  } else {
-    await tx.missionTeam.create({
-      data: {
-        ARMissionKey: missionKey,
-        userId,
-        teamId: castle.castleKey,
-        classId: klass,
-        Features: "",
-      },
-    });
-  }
-
-  if (opts.fromCastle) {
-    await tx.aRMissionUserScore.create({
-      data: {
-        UserId: userId,
-        EventKey: castle.castleKey,
-        ARMissionKey: missionKey,
-        answer: `moved:${opts.fromCastle}->${castle.castleKey}`.slice(0, 255),
-        score: 0,
-        scoredate: new Date(),
-        islastscore: 0,
-      },
-    });
-  }
-
-  return { pending: false };
+  const pending = castle.settings.joinMode === "manual";
+  const membership = { teamId: castle.castleKey, classId: klass, Features: pending ? `join-pending:${Date.now()}` : "" };
+  const { count } = await tx.missionTeam.updateMany({ where: { userId }, data: membership });
+  if (count === 0) await tx.missionTeam.create({ data: { ARMissionKey: missionKey, userId, ...membership } });
+  return { pending };
 }
 
 // ---------------------------------------------------------------------------
@@ -1023,7 +1051,7 @@ async function razeLordCastle(
       });
     }
   }
-  await tx.missionTeam.updateMany({ where: { teamId: key }, data: { teamId: null } });
+  await releaseVassals(tx, key);
 
   // 시즌 전적: 정복 1회. 영주성을 함락한 공격자는 영주 계급을 얻는다 (소속 성은 그대로).
   await recordConquest(tx, missionKey, currentSeasonId(), attackerId);
@@ -1096,31 +1124,24 @@ export async function conquerCastle(
       data: { classId: "knight" },
     });
   }
+  await releaseVassals(tx, castle.castleKey);
   await returnReinforcedUnitsHome(tx, missionKey, castle.castleKey);
   // 시즌 전적: 정복 1회 (HP 공성·게이지·조공 공통).
   await recordConquest(tx, missionKey, currentSeasonId(), attackerId);
 
   const attackerClass = await getUserClass(tx, attackerId);
-  // 여기까지 오는 성은 귀족성뿐이다 (영주성은 razeLordCastle에서 무너뜨린다).
+  // 여기까지 오는 성은 요새뿐이다 (영주성은 razeLordCastle에서 무너뜨린다).
   const granted: CastleClass = classAtLeast(attackerClass, "noble") ? attackerClass : "noble";
   const attackerRow = await tx.missionTeam.findFirst({
     where: { userId: attackerId },
     select: { id: true },
   });
+  // 성을 얻어도 섬기던 성과의 관계는 그대로다
   if (attackerRow) {
-    await tx.missionTeam.updateMany({
-      where: { userId: attackerId },
-      data: { teamId: castle.castleKey, classId: granted, Features: "" },
-    });
+    await tx.missionTeam.updateMany({ where: { userId: attackerId }, data: { classId: granted } });
   } else {
     await tx.missionTeam.create({
-      data: {
-        ARMissionKey: missionKey,
-        userId: attackerId,
-        teamId: castle.castleKey,
-        classId: granted,
-        Features: "",
-      },
+      data: { ARMissionKey: missionKey, userId: attackerId, teamId: null, classId: granted, Features: "" },
     });
   }
 

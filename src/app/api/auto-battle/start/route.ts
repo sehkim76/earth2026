@@ -17,6 +17,7 @@ import {
 } from "@/lib/battle-server";
 import { levelFromXp } from "@/lib/battle";
 import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M, SIEGE_ADJACENT_M } from "@/lib/auto-battle";
+import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
 import { troopTotal, type TroopCounts } from "@/lib/city";
@@ -298,8 +299,9 @@ export async function POST(request: Request) {
       await acquirePgLock(tx, `castle:${target.castleKey}`);
       const castle = await ensureCastleSeason(tx, target.castleKey, ctx.missionKey);
       if (!castle) throw new BattleError("not_found", 404, "성을 찾을 수 없습니다.");
-      if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 유효하지 않은 성입니다.");
+      if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 짓고 있는 성입니다.");
       if (castle.meta.owner === userId) throw new BattleError("own_castle", 409, "내 성은 공격할 수 없습니다.");
+      if ((await liegeCastleKey(tx, userId, ctx.missionKey)) === target.castleKey) throw new BattleError("liege_castle", 409, "섬기는 성은 공격할 수 없습니다.");
       const dist = distM(atk.leadPos.lat, atk.leadPos.lon, castle.lat, castle.lon);
       // 인접하지 않으면 too_far로 돌려보내 지도에서 먼저 행군하게 한다. 길이 성 바로 앞까지 없을 수 있어 행군을 마친 뒤에는 넉넉히 본다.
       const reach = body.marched === true ? BATTLE_PROXIMITY_M : SIEGE_ADJACENT_M;

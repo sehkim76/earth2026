@@ -80,6 +80,7 @@ export type CityActionBody =
   | { type: "assign"; commanderId: string; troops: TroopCounts }
   | { type: "gather"; nodeId: string; worker?: GatherWorker }
   | { type: "workerMove"; slot: number; gatherId: string | null; lat: number; lon: number }
+  | { type: "fortress"; name: string; dong: string; lat: number; lon: number }
   | { type: "recall"; gatherId: string };
 
 export const cityAction = (action: CityActionBody): ReturnType<typeof call> =>

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import prisma from "@/lib/prismadb";
 import {
   JOIN_RADIUS_M,
@@ -80,21 +81,15 @@ export async function POST(request: Request) {
         where: { userId },
         select: { teamId: true, Features: true },
       });
-      if (existing?.teamId === castleKey) {
-        throw new Error(
-          typeof existing.Features === "string" && existing.Features.startsWith("join-pending:")
-            ? "join_pending"
-            : "already_member",
-        );
+      if (existing?.teamId === castleKey && existing.Features?.startsWith("join-pending:")) {
+        throw new Error("join_pending");
       }
-      if (existing?.teamId && !transfer) {
+      const liege = await liegeCastleKey(tx, userId, ctx.missionKey);
+      if (liege === castleKey || (liege && !transfer)) {
         throw new Error("already_member");
       }
 
-      return performJoin(tx, ctx.missionKey, userId, klass, castle, {
-        transfer,
-        fromCastle: existing?.teamId ?? null,
-      });
+      return performJoin(tx, ctx.missionKey, userId, klass, castle, liege);
     });
 
     if (result.pending) {
@@ -110,6 +105,7 @@ export async function POST(request: Request) {
         "out_of_range",
         "already_member",
         "own_castle_membership",
+        "no_owner",
         "join_pending",
         "transfer_cooldown",
         "funds",

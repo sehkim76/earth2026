@@ -381,6 +381,10 @@ export const isInDongServer = (dong: string, lat: number, lon: number): boolean 
 /** 동 경계 데이터 확보 (메모리 캐시, 없으면 HTTP 1회). */
 export const ensureDongBoundary = async (): Promise<boolean> => ensureTopo();
 
+/** 화면이 보낸 동이 정말 그 자리의 동인지. 경계 데이터를 읽지 못한 때는 막지 않는다. */
+export const confirmDong = async (dong: string, lat: number, lon: number): Promise<boolean> =>
+  !(await ensureTopo()) || isInDongServer(dong, lat, lon) === true;
+
 /** 해당 동의 그리드가 메모리에 적재돼 있는지 (판정 가능 여부). */
 export const hasDongGrids = (dong: string): boolean => gridCache.has(dong) || fetchCache.has(dong);
 

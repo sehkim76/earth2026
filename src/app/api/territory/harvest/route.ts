@@ -9,7 +9,7 @@ import {
   getUserClass,
   grantInfluence,
   loadCastle,
-  parseCastleMeta,
+  parseCastleThisSeason,
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
@@ -97,7 +97,7 @@ export async function POST(request: Request) {
     select: { EventKey: true, string_param1: true },
   });
   const targets = events.filter((e) => {
-    const meta = parseCastleMeta(e.string_param1);
+    const meta = parseCastleThisSeason(e.string_param1);
     return (
       meta &&
       meta.owner === userId &&

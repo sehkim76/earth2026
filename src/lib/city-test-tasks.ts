@@ -15,6 +15,8 @@ interface TimedTask extends CityTestTask {
   finish: (now: number) => void;
   mineId?: string;
   gatherId?: string;
+  /** 짓고 있는 요새 */
+  castleKey?: string;
 }
 
 // IDs identify an individual order so a stale click cannot complete its replacement.
@@ -33,10 +35,10 @@ export function cityTestTasks(state: CityState, now: number): TimedTask[] {
     const moveOnly = job.order === "move" && !job.recalled;
     if (moveOnly && job.arriveAt <= now) continue;
     const endsAt = moveOnly ? job.arriveAt : job.returnAt;
-    const order = moveOnly ? "이동" : job.recalled || job.doneAt <= now ? "귀환" : `${RESOURCE_LABEL[job.kind]} 채집·귀환`;
+    const order = moveOnly ? "이동" : job.recalled || job.doneAt <= now ? "귀환" : job.order === "build" ? "요새 짓기·귀환" : `${RESOURCE_LABEL[job.kind]} 채집·귀환`;
     tasks.push({
       id: `worker:${job.id}:${job.startedAt}:${endsAt}`, label: `일꾼 ${(job.slot ?? index) + 1}부대 · ${order}`, endsAt,
-      mineId: job.nodeId.startsWith("bank:") ? job.nodeId : undefined, gatherId: job.id,
+      mineId: job.nodeId.startsWith("bank:") ? job.nodeId : undefined, gatherId: job.id, castleKey: job.castleKey,
       finish: (at) => {
         job.arriveAt = Math.min(at, job.arriveAt);
         if (!moveOnly) {

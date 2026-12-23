@@ -8,8 +8,9 @@ import { availableGold, finishGoldReservation, bankNodeById, loadBankStock, lock
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { nodeById } from "@/lib/resource-nodes";
 import { castleAtDestination, stopAtCastle } from "@/lib/castle-blocks";
-import { loadCastleBlocks } from "@/lib/castle-blocks-server";
+import { isForeignLand, loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { findServerRoute } from "@/lib/server-graph";
+import { confirmDong } from "@/lib/server-walkable";
 import { listCommanders, readCommanders, toJsonObject } from "@/lib/battle-server";
 import { levelFromXp, type CommanderListItem } from "@/lib/battle";
 import {
@@ -22,6 +23,12 @@ import {
   TROOP_LABEL,
   BUILDINGS,
   canPayNonGold,
+  castleSiteProblem,
+  fortressCost,
+  fortressLimitProblem,
+  fortressMs,
+  GATHER_MAX_DISTANCE_M,
+  isBuildingFortress,
   chiCost,
   chiLimit,
   chiMs,
@@ -74,9 +81,12 @@ import {
 } from "@/lib/city";
 import {
   clearSiegeGauges,
+  createCastle,
   getInfluence,
   loadCastle,
+  lockCastleSites,
   parseCastleMeta,
+  seasonEndsAt,
   serializeCastleMeta,
   parseLatLon,
   spendInfluence,
@@ -84,10 +94,8 @@ import {
   type Tx,
 } from "@/lib/territory";
 
-/** 일꾼을 보낼 수 있는 최대 거리 (영주성 기준 직선) */
-export const GATHER_MAX_DISTANCE_M = 4000;
 /** 도로로 잰 최대 편도 거리 */
-export const GATHER_MAX_ROAD_M = 7000;
+const GATHER_MAX_ROAD_M = 7000;
 /** 도로 경로 양끝이 영주성·자원지에서 벗어나도 되는 거리 (도로 스냅 반경) */
 const ROUTE_END_TOLERANCE_M = 500;
 
@@ -345,6 +353,16 @@ async function repairCastle(tx: Tx, missionKey: string, castleKey: string): Prom
   }
 }
 
+/** 짓고 있는 요새를 바로 완공한다 (테스트 작업용) */
+async function finishCastle(tx: Tx, missionKey: string, castleKey: string, now: number): Promise<void> {
+  const castle = await loadCastle(tx, castleKey, missionKey);
+  if (castle?.meta.status !== "pending") return;
+  await tx.aRMissionEvent.updateMany({
+    where: { EventKey: castleKey, ARMissionKey: missionKey },
+    data: { string_param1: serializeCastleMeta({ ...castle.meta, readyAt: now }) },
+  });
+}
+
 export interface CityView {
   /** 본거지 성의 피해. 본거지가 없으면 null */
   damage: CastleDamage | null;
@@ -401,7 +419,7 @@ interface WorkerRoute {
   homeKey: string;
 }
 
-async function planWorkerRoute(userId: string, missionKey: string, action: WorkerMove): Promise<WorkerRoute> {
+async function planWorkerRoute(userId: string, missionKey: string, action: Pick<WorkerMove, "gatherId" | "lat" | "lon">): Promise<WorkerRoute> {
   const row = await prisma.territoryCity.findUnique({ where: { userId }, select: { data: true } });
   const now = Date.now();
   const job = parseCityState(row?.data, now).gathers.find(g => g.id === action.gatherId && g.returnAt > now);
@@ -421,6 +439,55 @@ async function planWorkerRoute(userId: string, missionKey: string, action: Worke
       distanceM(result.path[result.path.length - 1]!, to) > 100 ||
       pathLengthM(path) > GATHER_MAX_ROAD_M) throw new CityError("no_road", 409, "가까운 길 위의 목적지를 선택하세요.");
   return { path, startedAt: job?.startedAt ?? null, recalled: !!job?.recalled, homeKey: home.castleKey };
+}
+
+interface FortressOrder {
+  type: "fortress";
+  name: string;
+  dong: string;
+  lat: number;
+  lon: number;
+}
+
+/** 요새 자리까지 가는 길. 동·국가 영토도 잠금 밖에서 미리 확인한다. */
+async function planFortress(userId: string, missionKey: string, order: FortressOrder): Promise<WorkerRoute> {
+  if (!(await confirmDong(order.dong, order.lat, order.lon))) {
+    throw new CityError("dong", 400, "이 자리의 동네를 확인하지 못했습니다. 다시 골라 주세요.");
+  }
+  const [route, foreign] = await Promise.all([
+    planWorkerRoute(userId, missionKey, { gatherId: null, lat: order.lat, lon: order.lon }),
+    isForeignLand(userId, missionKey, order.dong),
+  ]);
+  if (foreign) throw new CityError("site", 409, "다른 나라 땅에는 지을 수 없습니다.");
+  return route;
+}
+
+/** 성에서 쉬는 일꾼 한 부대를 보내 요새를 짓는다. 낼 금을 돌려준다. */
+async function buildFortress(
+  tx: Tx, userId: string, missionKey: string, state: CityState, order: FortressOrder, route: WorkerRoute, home: HomeCastle, now: number,
+): Promise<number> {
+  if (route.homeKey !== home.castleKey) throw new CityError("changed", 409, "본거지가 바뀌었습니다. 다시 시도하세요.");
+  const worker = availableGatherWorkers(state, now).find((w) => w.gatherId === null);
+  if (!worker) throw new CityError("parties", 409, "성에서 쉬는 일꾼이 없습니다. 일꾼이 돌아오면 다시 보내세요.");
+  const sites = await lockCastleSites(tx, missionKey);
+  const owned = sites.filter(({ meta }) => meta.kind === "noble" && meta.owner === userId).length;
+  const problem = fortressLimitProblem(owned, state.buildings.keep) ?? castleSiteProblem(order, sites, home);
+  if (problem) throw new CityError("site", 409, problem);
+  const path: Array<[number, number]> = [...route.path, [order.lat, order.lon]];
+  const travelMs = Math.round((pathLengthM(path) / workerSpeedMps(state)) * 1000);
+  const arriveAt = now + travelMs;
+  const doneAt = arriveAt + fortressMs(owned);
+  if (doneAt >= seasonEndsAt()) throw new CityError("season", 409, "시즌이 곧 끝나 완공할 수 없습니다. 새 시즌에 지으세요.");
+  const gold = charge(state, fortressCost(owned));
+  const castleKey = await createCastle(tx, missionKey, sites, {
+    owner: userId, kind: "noble", dong: order.dong, name: order.name, lat: order.lat, lon: order.lon, readyAt: doneAt,
+  });
+  state.gathers.push({
+    slot: worker.slot, id: crypto.randomUUID(), nodeId: "", order: "build", castleKey, kind: "stone", amount: 0,
+    fromLat: path[0]![0], fromLon: path[0]![1], lat: order.lat, lon: order.lon, path,
+    startedAt: now, arriveAt, doneAt, returnAt: doneAt + travelMs,
+  });
+  return gold;
 }
 
 /** 영주성부터 현재 위치까지 실제로 지나온 길. 새 이동·귀환은 이 지점에서 이어진다. */
@@ -443,6 +510,7 @@ export type CityAction =
   | { type: "assign"; commanderId: string; troops: TroopCounts }
   | { type: "gather"; nodeId: string; worker?: GatherWorker }
   | WorkerMove
+  | FortressOrder
   | { type: "recall"; gatherId: string };
 
 type CityDebugAction = Exclude<CityTestAction, { type: "finishRecruit" }>;
@@ -450,6 +518,7 @@ type CityDebugAction = Exclude<CityTestAction, { type: "finishRecruit" }>;
 /** 잠금 안에서 정산 → (행동) → 저장. 행동이 없으면 조회. */
 export async function runCity(userId: string, missionKey: string, action: CityAction | CityDebugAction | null): Promise<CityView> {
   const workerRoute = action?.type === "workerMove" ? await planWorkerRoute(userId, missionKey, action) : null;
+  const fortressRoute = action?.type === "fortress" ? await planFortress(userId, missionKey, action) : null;
   const gatherNode = action?.type === "gather" ? (bankNodeById(action.nodeId) ?? await nodeById(action.nodeId, Date.now())) : null;
   if (action?.type === "gather" && !gatherNode) throw new CityError("gone", 404, "자원지가 사라졌습니다.");
   const gatherRoute = action?.type === "gather" && gatherNode ? await planGatherRoute(userId, missionKey, gatherNode, action.worker) : null;
@@ -468,6 +537,7 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
     const stock = mineId ? await loadBankStock(tx, missionKey, mineId, now) : null;
     if (action?.type === "finishTask" && task && task.endsAt > now) {
       task.finish(now);
+      if (task.castleKey) await finishCastle(tx, missionKey, task.castleKey, now);
       if (stock && mineId && task.gatherId) {
         finishGoldReservation(stock, task.gatherId, now);
         await saveBankStock(tx, missionKey, mineId, stock);
@@ -501,7 +571,9 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
         if (stock.respawnAt !== null) throw new CityError("cooldown", 409, "금광이 고갈됐습니다. 재생성된 뒤 파견하세요.");
         if (!gatherNode.mine.available) throw new CityError("reserved", 409, "남은 금은 다른 일꾼이 채굴 중입니다.");
       }
-      const goldCost = applyAction(state, action, now, home, commanders, events, gatherNode, workerRoute, gatherRoute, damage);
+      const goldCost = action.type === "fortress"
+        ? await buildFortress(tx, userId, missionKey, state, action, fortressRoute!, home!, now)
+        : applyAction(state, action, now, home, commanders, events, gatherNode, workerRoute, gatherRoute, damage);
       if (action.type === "repair" && home) {
         if (home.castleKey !== repairKey) throw new CityError("changed", 409, "본거지가 바뀌었습니다. 다시 시도하세요.");
         await repairCastle(tx, missionKey, home.castleKey);
@@ -552,10 +624,15 @@ function requireFreeWorkerParty(state: CityState): void {
   }
 }
 
+/** 다른 건설처럼 요새 공사도 중간에 그만둘 수 없다. */
+function requireNotBuilding(g: GatherJob, now: number): void {
+  if (isBuildingFortress(g, now)) throw new CityError("building", 409, "요새를 짓는 일꾼입니다. 완공하면 돌아옵니다.");
+}
+
 /** 상태 변경 + 검증. 낼 금을 돌려준다. */
 function applyAction(
   state: CityState,
-  action: CityAction,
+  action: Exclude<CityAction, FortressOrder>,
   now: number,
   home: HomeCastle | null,
   commanders: CommanderListItem[],
@@ -709,6 +786,7 @@ function applyAction(
       if (action.slot >= gatherParties(state.buildings.camp) || (g?.id ?? null) !== action.gatherId ||
           !workerRoute || workerRoute.homeKey !== home?.castleKey || (g?.startedAt ?? null) !== workerRoute.startedAt ||
           !!g?.recalled !== workerRoute.recalled) throw new CityError("changed", 409, "일꾼 상태가 바뀌었습니다. 다시 선택하세요.");
+      if (g) requireNotBuilding(g, now);
       if (!g) requireFreeWorkerParty(state);
       const path = workerRoute.path;
       const head = path[0]!;
@@ -735,6 +813,7 @@ function applyAction(
       const g = state.gathers.find((x) => x.id === action.gatherId);
       if (!g) throw new CityError("invalid", 404, "일꾼 부대를 찾을 수 없습니다.");
       if (now >= g.doneAt) return 0; // 이미 돌아오는 중
+      requireNotBuilding(g, now);
       const path = travelledTrail(g, now);
       const current = path[path.length - 1]!;
       const carried = workerCargo(g, now);

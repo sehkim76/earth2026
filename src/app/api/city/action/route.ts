@@ -48,6 +48,13 @@ function parseAction(body: unknown): CityAction | null {
           typeof b.lat !== "number" || !Number.isFinite(b.lat) || Math.abs(b.lat) > 90 ||
           typeof b.lon !== "number" || !Number.isFinite(b.lon) || Math.abs(b.lon) > 180) return null;
       return { type: "workerMove", slot: b.slot, gatherId: b.gatherId, lat: b.lat, lon: b.lon };
+    case "fortress": {
+      const name = typeof b.name === "string" ? b.name.trim().slice(0, 30) : "";
+      const dong = typeof b.dong === "string" ? b.dong.trim().slice(0, 64) : "";
+      if (!name || !dong || typeof b.lat !== "number" || !Number.isFinite(b.lat) || Math.abs(b.lat) > 90 ||
+          typeof b.lon !== "number" || !Number.isFinite(b.lon) || Math.abs(b.lon) > 180) return null;
+      return { type: "fortress", name, dong, lat: b.lat, lon: b.lon };
+    }
     case "recall":
       return typeof b.gatherId === "string" ? { type: "recall", gatherId: b.gatherId.slice(0, 64) } : null;
     default:
@@ -55,7 +62,7 @@ function parseAction(body: unknown): CityAction | null {
   }
 }
 
-/** POST /api/city/action — 건설·치 세우기·성벽 수리·연구·훈련·병력 배치·일꾼 파견·회수. */
+/** POST /api/city/action — 건설·치 세우기·성벽 수리·연구·훈련·병력 배치·일꾼 파견·회수·요새 짓기. */
 export async function POST(request: Request): Promise<NextResponse> {
   const userId = await requireSessionUserId();
   if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
@@ -70,7 +77,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   const action = parseAction(body);
   if (!action) return NextResponse.json({ ok: false, code: "invalid", message: "잘못된 요청입니다." }, { status: 400 });
   try {
-    if (action.type === "gather" || action.type === "workerMove") {
+    if (action.type === "gather" || action.type === "workerMove" || action.type === "fortress") {
       // 일꾼은 도로로만 다닌다 — 잠금 밖에서 경로를 먼저 찾는다 (클라이언트가 보낸 경로는 받지 않는다)
       const origin = new URL(request.url).origin;
       setGraphBaseUrl(origin);

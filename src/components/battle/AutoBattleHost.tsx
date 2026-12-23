@@ -22,6 +22,7 @@ import { CloseButton, GameButton, HelpTip, LevelBadge } from "@/components/ui/ga
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
 import type { LordId } from "@/lib/lord-roster";
 import { CommanderPortrait } from "@/components/territory/commander-portrait";
+import { FORTRESS_IMAGE } from "@/components/territory/fortress-sheet";
 import type { BattleTargetRequest, OutlawBattleRequest } from "@/components/territory/map-dialog";
 
 /** 성 공성 요청 (성 패널에서 진입). */
@@ -29,6 +30,8 @@ export interface CastleBattleTarget {
   type: "castle";
   castleKey: string;
   name: string;
+  /** 요새면 요새 그림을 보인다 */
+  fort?: boolean;
 }
 
 export type AutoBattleTarget = BattleTargetRequest | CastleBattleTarget;
@@ -335,7 +338,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
       >
         <header className="gx-title">
           <span className="gx-slot size-[4.5rem]">
-            {target.type === "castle" ? <UiImage src="/markers/castle-t4.webp" size={68} /> :
+            {target.type === "castle" ? <UiImage src={target.fort ? FORTRESS_IMAGE : "/markers/castle-t4.webp"} size={68} /> :
               target.type === "outlaw" ? <span aria-hidden="true" className="outlaw-animal-sprite" data-outlaw-tier={tier ?? baseTier} style={{ width: 66, height: 66 }} /> :
               <UnitImage kind="soldier" size={66} />}
           </span>

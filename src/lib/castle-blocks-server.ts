@@ -1,7 +1,7 @@
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
-import { activeCastleMembers, currentSeasonId, isCastleInSeason, parseCastleMeta, parseLatLon, type CastleMeta } from "@/lib/territory";
+import { activeCastleMembers, currentSeasonId, isCastleInSeason, loadCastle, parseCastleThisSeason, parseLatLon, type CastleMeta, type Tx } from "@/lib/territory";
 
 interface PlacedCastle {
   key: string;
@@ -13,7 +13,7 @@ interface PlacedCastle {
 /** 이 사용자가 지나갈 수 있는 성인가: 내 성, 같은 국가·동맹국 사람의 성, 내가 신하로 있는 성. */
 export const isFriendlyCastle = (
   key: string, owner: string | null, userId: string, friends: ReadonlySet<string>, homeCastleKey: string | null,
-): boolean => key === homeCastleKey || (owner !== null && (owner === userId || friends.has(owner)));
+): boolean => owner !== null && (key === homeCastleKey || owner === userId || friends.has(owner));
 
 /** 이 사용자가 지나갈 수 없는 성: 내 성, 같은 국가·동맹국 사람의 성, 내가 신하로 있는 성만 빼고 전부. */
 export function castleBlocksFor(
@@ -63,10 +63,33 @@ export async function loadPlayerSides(userId: string, missionKey: string, season
 export const friendsOf = (sides: ReadonlyMap<string, "friend" | "war">): Set<string> =>
   new Set([...sides].filter(([, side]) => side === "friend").map(([id]) => id));
 
+/** 이 나라 왕의 땅이 우리 편(내 나라·우리 국가·동맹국)이 아닌지. 선포한 나라가 없는 땅은 누구에게나 열려 있다. */
+export const isForeignLeader = (leader: string | undefined, userId: string, sides: ReadonlyMap<string, "friend" | "war">): boolean =>
+  leader !== undefined && leader !== userId && sides.get(leader) !== "friend";
+
+/** 우리 국가도 동맹국도 아닌 나라가 선포한 동인지 (요새를 지을 수 없다). */
+export async function isForeignLand(userId: string, missionKey: string, dong: string): Promise<boolean> {
+  const [land, sides] = await Promise.all([
+    prisma.territoryDeclaration.findFirst({
+      where: { missionKey, seasonId: currentSeasonId(), dong, status: "approved" },
+      select: { nation: { select: { leaderUserId: true } } },
+    }),
+    loadPlayerSides(userId, missionKey),
+  ]);
+  return isForeignLeader(land?.nation?.leaderUserId, userId, sides);
+}
+
 /** 승인된 신하로 소속된 성 키. */
-export async function memberCastleKey(userId: string): Promise<string | null> {
-  const rows = await prisma.missionTeam.findMany({ where: { userId }, select: { userId: true, teamId: true, Features: true } });
+export async function memberCastleKey(userId: string, db: Tx | typeof prisma = prisma): Promise<string | null> {
+  const rows = await db.missionTeam.findMany({ where: { userId }, select: { userId: true, teamId: true, Features: true } });
   return activeCastleMembers(rows)[0]?.teamId ?? null;
+}
+
+/** 신하로 섬기는 남의 성 키. 시즌이 끝나 주인이 사라진 성과, 예전에 성을 세우며 소속으로 남은 자기 성은 뺀다. */
+export async function liegeCastleKey(tx: Tx, userId: string, missionKey: string): Promise<string | null> {
+  const key = await memberCastleKey(userId, tx);
+  const castle = key ? await loadCastle(tx, key, missionKey) : null;
+  return castle?.meta.owner && castle.meta.owner !== userId && isCastleInSeason(castle.meta, currentSeasonId()) ? key : null;
 }
 
 export async function loadCastleBlocks(userId: string, missionKey: string): Promise<CastleBlock[]> {
@@ -81,10 +104,9 @@ export async function loadCastleBlocks(userId: string, missionKey: string): Prom
   const placed = new Map(gps.map((g) => [g.EventKey ?? "", g]));
   const castles = events.flatMap((e): PlacedCastle[] => {
     const key = e.EventKey ?? "";
-    const meta = parseCastleMeta(e.string_param1);
+    const meta = parseCastleThisSeason(e.string_param1);
     const at = placed.get(key);
-    return key && meta && at && isCastleInSeason(meta, seasonId)
-      ? [{ key, meta, name: at.locationname?.trim() || "성", location: at.location }] : [];
+    return key && meta && at ? [{ key, meta, name: at.locationname?.trim() || "성", location: at.location }] : [];
   });
   return castleBlocksFor(castles, userId, friendsOf(sides), home);
 }

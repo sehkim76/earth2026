@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Footprints, House, MapPin } from "lucide-react";
 
 import { cityAction, fetchCity, fmtNum, fmtRemain, type CityActionBody, type CityViewData } from "@/components/city/city-client";
-import { availableGatherWorkers, type GatherWorker, gatherLoad, gatherParties, gatherPhase, RESOURCE_KINDS, RESOURCE_LABEL, workerInventory, WORKER_PHASE_LABEL, type VisibleWorker } from "@/lib/city";
+import { availableGatherWorkers, type GatherWorker, gatherLoad, gatherParties, gatherPhase, isBuildingFortress, RESOURCE_KINDS, RESOURCE_LABEL, workerInventory, WORKER_PHASE_LABEL, type VisibleWorker } from "@/lib/city";
 import { ResourceIcon, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameBar, GameButton } from "@/components/ui/game-ui";
 import { serverNow } from "@/lib/server-clock";
@@ -35,9 +35,10 @@ export function WorkerPanel({ selection, view, others, center, onClose }: Worker
   const g = own ?? foreign;
   const phase = g ? gatherPhase(g, now).phase : null;
   const status = phase ? WORKER_PHASE_LABEL[phase] : slot === null ? "귀환 완료" : "성내 대기";
-  const until = phase === "going" ? g?.arriveAt : phase === "gathering" ? g?.doneAt : phase === "returning" ? g?.returnAt : null;
+  const until = phase === "going" ? g?.arriveAt : phase === "gathering" || phase === "building" ? g?.doneAt : phase === "returning" ? g?.returnAt : null;
   const name = slot === null ? `${foreign?.ownerNickname || "상대"}의 일꾼` : `일꾼 ${slot + 1}`;
   const partyLimit = view ? gatherParties(view.state.buildings.camp) : 0;
+  const building = !!own && isBuildingFortress(own, now);
   const canMove = slot !== null && slot < partyLimit && view !== null &&
     (!!own || view.state.gathers.filter(job => job.returnAt > now).length < partyLimit);
   const cargo = own ? workerInventory(own, now) : {};
@@ -66,15 +67,17 @@ export function WorkerPanel({ selection, view, others, center, onClose }: Worker
     {aim && <div className="pointer-events-none fixed left-1/2 top-1/2 z-[1300] -translate-x-1/2 -translate-y-1/2" aria-hidden="true"><div className="unit-target-center-pin" /></div>}
     <section role="dialog" aria-labelledby="worker-name" className="gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-[1200] mx-auto max-w-md p-3">
       <header className="flex items-center gap-3">
-        <span className="gx-slot size-[4.5rem]"><UnitImage kind={!g ? "farmer" : g.kind === "wood" ? "woodcutter" : g.kind === "stone" ? "stonemason" : "farmer"} size={66} /></span>
+        <span className="gx-slot size-[4.5rem]"><UnitImage kind={!g ? "farmer" : g.order === "build" ? "builder" : g.kind === "wood" ? "woodcutter" : g.kind === "stone" ? "stonemason" : "farmer"} size={66} /></span>
         <div className="min-w-0 flex-1">
           <h2 id="worker-name" className="truncate text-xl text-[#5a3110]">{name}</h2>
           <p className="flex items-center gap-1 text-base">{g && !g.order ? <><ResourceIcon kind={g.kind} size={28} /><span className="sr-only">{RESOURCE_LABEL[g.kind]}</span></> : null}{status}{until ? ` · ${fmtRemain(until - now)}` : ""}</p>
         </div>
         <CloseButton onClick={onClose} className="self-start" />
       </header>
-      {own && view && <GameBar className="mt-2 h-7" tone="gold" label="운반량" value={carried / gatherLoad(view.state.buildings.camp) * 100}>{fmtNum(carried)}/{fmtNum(gatherLoad(view.state.buildings.camp))}</GameBar>}
-      {slot !== null && view?.home && <div className="mt-3">
+      {phase === "building" && g && <GameBar className="mt-2 h-7" tone="gold" label="축성 진행도" value={(now - g.arriveAt) / Math.max(1, g.doneAt - g.arriveAt) * 100} busy />}
+      {building && <p className="mt-2 text-center text-base text-[#7a5a34]">요새를 다 지으면 돌아옵니다</p>}
+      {own && own.order !== "build" && view && <GameBar className="mt-2 h-7" tone="gold" label="운반량" value={carried / gatherLoad(view.state.buildings.camp) * 100}>{fmtNum(carried)}/{fmtNum(gatherLoad(view.state.buildings.camp))}</GameBar>}
+      {slot !== null && view?.home && !building && <div className="mt-3">
         {aim && <p className="mb-2 text-center text-base">지도를 움직여 길 위에 맞추세요</p>}
         <div className="flex gap-2">
           <GameButton disabled={busy || !canMove} className="flex-1" onClick={() => {

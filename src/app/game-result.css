@@ -19,7 +19,7 @@
 .game-result[open] { animation: result-unfold .42s cubic-bezier(.18,.78,.32,1.35) both; }
 .game-result::backdrop { background: rgb(15 24 24 / 72%); }
 .game-result[data-outcome="victory"] { --ribbon: #d9801a; }
-.game-result:is([data-outcome="defeat"], [data-outcome="draw"], [data-outcome="pending"]) {
+.game-result:is([data-outcome="defeat"], [data-outcome="draw"]) {
   --trim: #d5dde4;
   --ribbon: #56687a;
 }

@@ -1,255 +1,75 @@
 import { NextResponse } from "next/server";
 
 import { CASTLE_DEFENDER_CAP, loadUnits } from "@/lib/units";
-import prisma from "@/lib/prismadb";
+import { liegeCastleKey } from "@/lib/castle-blocks-server";
+import { castleSiteProblem } from "@/lib/city";
 import { playerTitles } from "@/lib/nations";
-import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import { confirmDong, setRasterBaseUrl } from "@/lib/server-walkable";
 import {
   activeCastleMembers,
   CASTLE_MEMBER_CAP,
-  LORD_CASTLE_COST,
-  LORD_CASTLE_HP,
-  NOBLE_CASTLE_MAX_HP,
-  NOBLE_CASTLE_MIN_HP,
-  NOBLE_CASTLE_PER_USER,
-  NOBLE_DIST_MAX_M,
-  OWN_CASTLE_CAP,
-  classAtLeast,
-  countOwnedCastles,
-  currentSeasonId,
+  createCastle,
   ensureCastleSeason,
   getSiegeCooldownRemainingSecTx,
   listReinforcements,
-  getUserClass,
-  haversineM,
-  isCastleInSeason,
-  parseCastleMeta,
-  parseLatLon,
-  refreshUserClass,
+  lockCastleSites,
   requireSessionUserId,
   resolveTerritoryContext,
-  serializeCastleMeta,
-  spendInfluence,
   territoryDisabledResponse,
   withNamedLock,
-  type CastleClass,
-  type CastleKind,
   type Tx,
 } from "@/lib/territory";
 
-const parseNumber = (value: unknown): number | null => {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
-};
-
-type BuildBody = {
+type FoundBody = {
   dongCode?: unknown;
-  kind?: unknown;
   name?: unknown;
   lat?: unknown;
   lon?: unknown;
-  accuracy?: unknown;
-  hp?: unknown;
-  home?: unknown;
 };
 
+const refuse = (status: number, code: string, message: string): NextResponse =>
+  NextResponse.json({ ok: false, code, message }, { status });
+
+/** 본거지 영주성 세우기. 한 사람당 하나, 바로 선다. (요새는 일꾼이 짓는다: /api/city/action의 fortress) */
 export async function POST(request: Request) {
   const userId = await requireSessionUserId();
-  if (!userId) {
-    return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
-  }
+  if (!userId) return refuse(401, "login", "로그인이 필요합니다.");
   const ctx = await resolveTerritoryContext(userId);
   if (!ctx) {
     return territoryDisabledResponse();
   }
 
-  let body: BuildBody;
+  const body = (await request.json().catch(() => null)) as FoundBody | null;
+  const name = typeof body?.name === "string" ? body.name.trim().slice(0, 30) : "";
+  const dong = typeof body?.dongCode === "string" ? body.dongCode.trim().slice(0, 64) : "";
+  const { lat, lon } = body ?? {};
+  if (!name || !dong || typeof lat !== "number" || typeof lon !== "number" || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) {
+    return refuse(400, "invalid", "잘못된 요청입니다.");
+  }
+  setRasterBaseUrl(new URL(request.url).origin);
+  if (!(await confirmDong(dong, lat, lon))) return refuse(400, "dong", "이 자리의 동네를 확인하지 못했습니다. 다시 골라 주세요.");
+
   try {
-    body = (await request.json()) as BuildBody;
-  } catch {
-    return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
-  }
-
-  const kind: CastleKind | null = body.kind === "lord" || body.kind === "noble" ? body.kind : null;
-  const name = typeof body.name === "string" ? body.name.trim().slice(0, 30) : "";
-  const dongCode = typeof body.dongCode === "string" ? body.dongCode.trim().slice(0, 64) : "";
-  const lat = parseNumber(body.lat);
-  const lon = parseNumber(body.lon);
-  const hpParam = parseNumber(body.hp);
-
-  if (!kind || !name || !dongCode || lat === null || lon === null) {
-    return NextResponse.json({ ok: false, code: "invalid" }, { status: 400 });
-  }
-  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-    return NextResponse.json({ ok: false, code: "invalid_coordinates" }, { status: 400 });
-  }
-  // 축성 위치는 지도에서 직접 지정하므로 GPS 정확도를 검증하지 않는다.
-  const hp =
-    kind === "lord"
-      ? LORD_CASTLE_HP
-      : Math.max(
-          NOBLE_CASTLE_MIN_HP,
-          Math.min(NOBLE_CASTLE_MAX_HP, hpParam === null ? NOBLE_CASTLE_MIN_HP : Math.trunc(hpParam)),
-        );
-
-  // GPS 신선도는 검사하지 않는다 (위치는 지도 지정 + 동 영역 제한으로 통제).
-
-  const klass: CastleClass = await refreshUserClass(prisma, userId, ctx.missionKey);
-  try {
-    const result = await withNamedLock(
-      `castle-create:${ctx.missionKey}:${dongCode}`,
-      async (tx: Tx) => {
-        await acquirePgLock(tx, `castle-builder:${ctx.missionKey}:${userId}`);
-        const seasonId = currentSeasonId();
-        const events = await tx.aRMissionEvent.findMany({
-          where: { ARMissionKey: ctx.missionKey, EventKey: { startsWith: "castle-" } },
-          select: { EventKey: true, string_param1: true },
+    return await withNamedLock(`castle-builder:${ctx.missionKey}:${userId}`, async (tx: Tx) => {
+      const sites = await lockCastleSites(tx, ctx.missionKey);
+      if (sites.some(({ meta }) => meta.owner === userId && meta.kind === "lord")) {
+        return refuse(409, "already_home", "이미 본거지 영주성이 있습니다.");
+      }
+      const problem = castleSiteProblem({ lat, lon }, sites);
+      if (problem) return refuse(409, "site", problem);
+      const castleKey = await createCastle(tx, ctx.missionKey, sites, { owner: userId, kind: "lord", dong, name, lat, lon });
+      // 본거지를 세우면 영주가 된다. 소속(teamId)은 남의 성에 신하로 들어갈 때만 쓴다.
+      const { count } = await tx.missionTeam.updateMany({ where: { userId }, data: { classId: "lord" } });
+      if (count === 0) {
+        await tx.missionTeam.create({
+          data: { ARMissionKey: ctx.missionKey, userId, teamId: null, classId: "lord", Features: "" },
         });
-        const current = events.map(e => ({ key: e.EventKey ?? "", meta: parseCastleMeta(e.string_param1) }))
-          .filter(c => c.meta && isCastleInSeason(c.meta, seasonId));
-        const dongCastles = current.filter(c => c.meta?.dong === dongCode);
-        const lords = dongCastles.filter(c => c.meta?.kind === "lord");
-        const homeFounding = kind === "lord" && !current.some(c => c.meta?.owner === userId && c.meta.kind === "lord");
-        if (body.home === true && !homeFounding) throw new Error("already_home");
-        // 영주성은 한 사람당 1개만 지을 수 있다 (이미 가진 영주성이 있으면 거절).
-        if (kind === "lord" && !homeFounding) throw new Error("lord_exists");
-        if (kind === "noble") {
-          if (!classAtLeast(klass, "noble")) throw new Error("class_ineligible");
-          if (dongCastles.filter(c => c.meta?.kind === "noble" && c.meta.owner === userId).length >= NOBLE_CASTLE_PER_USER) {
-            throw new Error("limit");
-          }
-          const owned = await countOwnedCastles(tx, userId, ctx.missionKey);
-          if (owned >= OWN_CASTLE_CAP[klass]) {
-            throw new Error("limit");
-          }
-        }
-
-        if (kind === "noble") {
-          if (lords.length === 0) throw new Error("no_lord");
-          const positions = await tx.aRMissionGPS.findMany({
-            where: { ARMissionKey: ctx.missionKey, EventKey: { in: lords.map(c => c.key) } },
-            select: { location: true },
-          });
-          if (!positions.some(row => {
-            const pos = parseLatLon(row.location);
-            return pos && haversineM(lat, lon, pos.lat, pos.lon) <= NOBLE_DIST_MAX_M;
-          })) throw new Error("distance");
-        }
-
-        const cost = kind === "lord" ? (homeFounding || lords.length === 0 ? 0 : LORD_CASTLE_COST) : hp * 200;
-        const paid = await spendInfluence(tx, userId, cost);
-        if (!paid) {
-          throw new Error("funds");
-        }
-
-        const prefix = `castle-${dongCode}-`;
-        let seq = 0;
-        for (const e of events) {
-          const key = e.EventKey ?? "";
-          if (key.startsWith(prefix)) {
-            const n = Number(key.slice(prefix.length));
-            if (Number.isFinite(n) && Math.trunc(n) > seq) {
-              seq = Math.trunc(n);
-            }
-          }
-        }
-        const castleKey = `${prefix}${seq + 1}`;
-
-        const meta = {
-          owner: userId,
-          kind,
-          dong: dongCode,
-          hp,
-          maxHp: hp,
-          garrison: 0,
-          siegeWins: 0,
-          seasonId,
-          status: kind === "noble" ? ("pending" as const) : ("active" as const),
-          createdAt: new Date().toISOString(),
-        };
-
-        await tx.aRMissionGPS.create({
-          data: {
-            EventKey: castleKey,
-            ARMissionKey: ctx.missionKey,
-            location: `${lat.toFixed(6)},${lon.toFixed(6)}`,
-            locationname: name,
-            SpotPrefab: "castle",
-            SpotVisitedPrefab: "castle-visited",
-            MinimapMarkerPrefab: "castle-mini",
-          },
-        });
-        await tx.aRMissionEvent.create({
-          data: {
-            EventKey: castleKey,
-            ARMissionKey: ctx.missionKey,
-            // 성은 EventKey의 castle- prefix로 식별한다 (EventType은 표시용 "castle").
-            EventType: "castle",
-            EventURI: "",
-            QuizCount: 0,
-            int_param1: hp,
-            string_param1: serializeCastleMeta(meta),
-            string_param2: JSON.stringify({ joinMode: "auto" }).slice(0, 1200),
-            string_param3: dongCode,
-            string_param4: "",
-            string_param5: "",
-            string_param6: "",
-          },
-        });
-
-        // 동 최초 영주성 창시자는 영주로 (창시 경로)
-        const becameLord = kind === "lord" && klass !== "lord";
-        const newClass: CastleClass = becameLord ? "lord" : klass;
-        const existing = await tx.missionTeam.findFirst({
-          where: { userId },
-          select: { id: true },
-        });
-        if (existing) {
-          await tx.missionTeam.updateMany({
-            where: { userId },
-            data: { teamId: castleKey, classId: newClass },
-          });
-        } else {
-          await tx.missionTeam.create({
-            data: {
-              ARMissionKey: ctx.missionKey,
-              userId,
-              teamId: castleKey,
-              classId: newClass,
-              Features: "",
-            },
-          });
-        }
-
-        return { castleKey, hp, pending: meta.status === "pending", becameLord };
-      },
-    );
-
-    return NextResponse.json({ ok: true, ...result });
+      }
+      return NextResponse.json({ ok: true, castleKey });
+    });
   } catch (error) {
-    const code =
-      error instanceof Error &&
-      ["already_home", "lord_exists", "limit", "distance", "funds", "no_lord", "class_ineligible", "founder_ineligible"].includes(
-        error.message
-      )
-        ? error.message
-        : "build_failed";
-    const status =
-      code === "funds"
-        ? 402
-        : code === "limit" || code === "lord_exists" || code === "no_lord" || code === "class_ineligible"
-          ? 403
-          : 400;
-    if (code === "build_failed") {
-      console.error("[castles] build failed", error);
-    }
-    return NextResponse.json({ ok: false, code }, { status });
+    console.error("[castles] build failed", error);
+    return refuse(500, "build_failed", "성을 세우지 못했습니다. 다시 시도하세요.");
   }
 }
 
@@ -279,12 +99,12 @@ export async function GET(request: Request) {
       if (!castle) {
         throw new Error("castle_not_found");
       }
-      const [members, klass, cooldownSec, reinforcements] = await Promise.all([
+      const [members, liege, cooldownSec, reinforcements] = await Promise.all([
         tx.missionTeam.findMany({
           where: { teamId: castleKey },
-          select: { userId: true, teamId: true, classId: true, Features: true },
+          select: { userId: true, Features: true },
         }),
-        getUserClass(tx, userId),
+        liegeCastleKey(tx, userId, ctx.missionKey),
         getSiegeCooldownRemainingSecTx(tx, userId, castleKey, ctx.missionKey),
         listReinforcements(tx, ctx.missionKey, castleKey),
       ]);
@@ -299,9 +119,10 @@ export async function GET(request: Request) {
         return { id: `ally:${rec.lenderUserId}:${rec.unitId}`, name: unit?.name ?? "동맹 원군" };
       });
       const ownDefenders = castle.meta.defenderIds?.length ?? Math.min(CASTLE_DEFENDER_CAP, castle.meta.garrison);
-      const activeMembers = activeCastleMembers(members);
+      // 성주는 자기 성의 소속원이 아니어도 성 사람으로 보여 준다
+      const people = [...new Set([castle.meta.owner, ...activeCastleMembers(members).map((m) => m.userId)])].filter((id): id is string => !!id);
       const nicknames = await tx.missionUser.findMany({
-        where: { userId: { in: activeMembers.map((m) => m.userId ?? "").filter(Boolean) } },
+        where: { userId: { in: people } },
         select: { userId: true, nickname: true },
       });
       const titles = await playerTitles(tx, ctx.missionKey, nicknames.map(n => n.userId));
@@ -320,24 +141,25 @@ export async function GET(request: Request) {
         maxHp: castle.meta.maxHp,
         owner: castle.meta.owner,
         status: castle.meta.status,
+        // 공사 진행 막대용
+        createdAt: Date.parse(castle.meta.createdAt),
+        readyAt: castle.meta.readyAt ?? null,
         garrison: castle.meta.garrison + alliedUnits.length,
         defenderCount: Math.min(CASTLE_DEFENDER_CAP, ownDefenders + alliedUnits.length),
         alliedUnits: isOwner ? alliedUnits : undefined,
         defenderIds: castle.meta.owner === userId ? castle.meta.defenderIds : undefined,
         joinMode: castle.settings.joinMode,
-        members: activeMembers.map((m) => ({
-          userId: m.userId,
-          nickname: nicknameById.get(m.userId ?? "") ?? (m.userId ?? ""),
-          classId: m.classId,
-          title: titles.get(m.userId ?? "") ?? "부족장",
-          isOwner: m.userId === castle.meta.owner,
+        members: people.map((id) => ({
+          userId: id,
+          nickname: nicknameById.get(id) ?? id,
+          title: titles.get(id) ?? "부족장",
+          isOwner: id === castle.meta.owner,
         })),
         capacity: CASTLE_MEMBER_CAP[castle.meta.kind],
         isOwner: castle.meta.owner === userId,
-        myMemberCastle:
-          !myPending && myRow?.teamId && myRow.teamId !== castleKey ? myRow.teamId : null,
+        // 내가 신하로 섬기는 성 (이 성일 수도 있다)
+        myMemberCastle: liege,
         myPending,
-        myClass: klass,
         cooldownSec,
       };
     });

@@ -16,12 +16,11 @@ interface TerritoryMe extends ArmyCount {
   nickname: string;
   class: string;
   influence: number;
-  ownedCastles: number;
   contribution: number;
 }
 
 /** 영토전 모드 좌상단 플레이어 대시. */
-export default function TerritoryDash({ title, army, lord }: { title: string; army: ArmyCount | null; lord: LordId }) {
+export default function TerritoryDash({ title, castles, army, lord }: { title: string; castles: number | null; army: ArmyCount | null; lord: LordId }) {
   const [me, setMe] = useState<TerritoryMe | null>(null);
   // 금·석재·나무·철광석 (성 내정 갱신 알림으로 받는다)
   const [res, setRes] = useState<{ gold: number; stone: number; wood: number; iron: number } | null>(null);
@@ -51,7 +50,6 @@ export default function TerritoryDash({ title, army, lord }: { title: string; ar
           nickname: typeof payload.nickname === "string" ? payload.nickname.trim() : "",
           class: typeof payload.class === "string" ? payload.class : "slave",
           influence: typeof payload.influence === "number" ? payload.influence : 0,
-          ownedCastles: typeof payload.ownedCastles === "number" ? payload.ownedCastles : 0,
           unitsAlive:
             typeof payload.unitsAlive === "number" ? payload.unitsAlive : 0,
           unitCap: typeof payload.unitCap === "number" ? payload.unitCap : 0,
@@ -78,7 +76,7 @@ export default function TerritoryDash({ title, army, lord }: { title: string; ar
           <p className="truncate text-base leading-tight">{me?.nickname || "내 영지"}</p>
           <div className="flex items-center gap-2.5 text-sm leading-tight tabular-nums text-[#ffd9a0]">
             <span className="flex items-center gap-0.5" title={title}><DashboardIcon kind={title === "국왕" ? "king" : title === "제후" ? "vassal" : "chief"} size={22} />{title}</span>
-            <span className="flex items-center gap-0.5" title="보유 성"><Castle aria-label="보유 성" size={18} />{me?.ownedCastles ?? "·"}</span>
+            <span className="flex items-center gap-0.5" title="보유 성"><Castle aria-label="보유 성" size={18} />{castles ?? "·"}</span>
             <span className="flex items-center gap-0.5" title="부대"><Flag aria-label="부대" size={17} />{shown ? `${shown.unitsAlive}/${shown.unitCap}` : "·"}</span>
           </div>
         </div>
