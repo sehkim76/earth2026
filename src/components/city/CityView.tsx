@@ -523,7 +523,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
         ))}
       </nav>
 
-      {view?.home && (
+      {process.env.NODE_ENV !== "production" && view?.home && (
         <aside aria-label="성내 테스트 도구" className="absolute bottom-[calc(env(safe-area-inset-bottom)+6.6rem)] left-2 z-10">
           {testPanelOpen ? (
             <div id="city-test-jobs" data-city-blocker className="gx-panel w-[min(21rem,calc(100vw_-_1rem))] p-3">

@@ -6,6 +6,8 @@ import { requireSessionUserId, resolveTerritoryContext, territoryDisabledRespons
 import { loadUnits, lordGarrisonCastle, withUnits } from "@/lib/units";
 
 export async function POST(request: Request): Promise<NextResponse> {
+  // 테스트 명령은 개발 서버에서만 받는다.
+  if (process.env.NODE_ENV === "production") return NextResponse.json({ ok: false }, { status: 404 });
   const userId = await requireSessionUserId();
   if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
   const ctx = await resolveTerritoryContext(userId);
