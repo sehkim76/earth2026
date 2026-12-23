@@ -13,3 +13,9 @@ export const pgLockKey = (name: string): bigint => {
 export const acquirePgLock = async (tx: RawClient, name: string): Promise<void> => {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(${pgLockKey(name)})`;
 };
+
+/** 여러 사람의 같은 종류 잠금을 늘 같은 순서로 잡는다. 서로 공격한 두 정산이 상대를 기다리다 막히지 않게 한다. */
+export const acquireUserLocks = async (tx: RawClient, kind: "unit" | "city", userIds: ReadonlyArray<string | null>): Promise<void> => {
+  const ids = [...new Set(userIds)].filter((id): id is string => !!id).sort();
+  for (const id of ids) await acquirePgLock(tx, `${kind}:${id}`);
+};

@@ -1,4 +1,4 @@
-import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import { STORAGE_BASE, STORAGE_PER_LEVEL } from "@/lib/city";
 
 import { getServerSession } from "next-auth";
@@ -77,11 +77,15 @@ export const seasonEndsAt = (): number => SEASON_START_MS + currentSeasonId() * 
 
 export type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-/** pg_advisory_xact_lock 기반 이름 락. fn 내부는 전부 tx로 수행한다. */
-export async function withNamedLock<T>(name: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+/**
+ * pg_advisory_xact_lock 기반 이름 락. fn 내부는 전부 tx로 수행한다.
+ * MissionUser.data(부대·부상·경험치·설정)를 고칠 때는 누구의 것이든 `unit:<userId>`를 잡고 읽은 뒤 쓴다.
+ * 잡는 순서: unit → castle → city.
+ */
+export async function withNamedLock<T>(name: string | readonly string[], fn: (tx: Tx) => Promise<T>): Promise<T> {
   return prisma.$transaction(
     async (tx) => {
-      await acquirePgLock(tx, name);
+      for (const one of [...new Set([name].flat())].sort()) await acquirePgLock(tx, one);
       return fn(tx as Tx);
     },
     { maxWait: 10000, timeout: 20000 },
@@ -834,6 +838,7 @@ export interface CastleDamageResult {
 
 /** 정복 시 이전 주인의 해당 성 주둔 부대를 본거지로 자동 귀환시킨다. */
 export async function returnGarrisonedUnitsHome(tx: Tx, ownerId: string, castleKey: string): Promise<void> {
+  await acquirePgLock(tx, `unit:${ownerId}`);
   const prev = await tx.missionUser.findUnique({
     where: { userId: ownerId },
     select: { data: true },
@@ -914,6 +919,7 @@ async function returnReinforcedUnitsHome(tx: Tx, missionKey: string, castleKey: 
     const mine = all.filter((r) => r.castleKey === castleKey);
     if (mine.length === 0) continue;
     const rest = all.filter((r) => r.castleKey !== castleKey);
+    await acquireUserLocks(tx, "unit", mine.map((r) => r.lenderUserId));
     for (const rec of mine) {
       const lender = await tx.missionUser.findUnique({
         where: { userId: rec.lenderUserId },
@@ -947,6 +953,7 @@ export async function clearAllianceReinforcements(tx: Tx, allianceId: string): P
   const row = await tx.territoryDiplomacy.findUnique({ where: { id: allianceId }, select: { payload: true } });
   if (!row) return;
   const all = parseReinforcements(row.payload);
+  await acquireUserLocks(tx, "unit", all.map((r) => r.lenderUserId));
   for (const rec of all) {
     const lender = await tx.missionUser.findUnique({
       where: { userId: rec.lenderUserId },
@@ -999,6 +1006,17 @@ export async function listReinforcements(
     }
   }
   return out;
+}
+
+/** 이 성에 부대를 둘 수 있는 사람들(주인·신하·원군). 성을 빼앗기 전에, 성 잠금보다 먼저 이들의 unit 잠금을 잡는다. */
+export async function castleTroopOwners(db: Tx | typeof prisma, missionKey: string, castleKey: string): Promise<string[]> {
+  const client = db as typeof prisma;
+  const [castle, members, lenders] = await Promise.all([
+    loadCastle(db, castleKey, missionKey),
+    client.missionTeam.findMany({ where: { teamId: castleKey }, select: { userId: true } }),
+    listReinforcements(db, missionKey, castleKey),
+  ]);
+  return [castle?.meta.owner, ...members.map((m) => m.userId), ...lenders.map((r) => r.lenderUserId)].filter((id): id is string => !!id);
 }
 
 /** 해당 성에 주둔 중인 원군 수 (공성 쿨다운 가산용). */

@@ -37,11 +37,12 @@ export async function POST(request: Request) {
       if (!row) throw new Error("not_found");
       if (row.fromNationId !== mine.id && row.toNationId !== mine.id) throw new Error("forbidden");
 
+      // unit 잠금은 금(사용자 행)을 고치기 전에 잡는다.
+      if (row.type === "alliance") await clearAllianceReinforcements(tx, row.id);
       // 배신 페널티: 파기 측(요청자) 영향력 -20% (원군은 귀환).
       const current = await getInfluence(tx, userId);
       const penalty = Math.floor(current * 0.2);
       if (penalty > 0) await loseInfluence(tx, userId, penalty);
-      if (row.type === "alliance") await clearAllianceReinforcements(tx, row.id);
       const updated = await tx.territoryDiplomacy.update({
         where: { id: row.id },
         data: { status: "broken", decidedAt: new Date() },

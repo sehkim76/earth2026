@@ -287,11 +287,11 @@ async function saveUserData(tx: Tx, userId: string, data: JsonObject): Promise<v
 }
 
 /**
- * 영주 부상 치료: lordInjuredUntil 을 지운다. 오토배틀 정산과 겹치지 않게 같은 잠금을 쓴다.
+ * 영주 부상 치료: lordInjuredUntil 을 지운다. 전투 정산·부대 명령과 겹치지 않게 같은 잠금을 쓴다.
  * 부상 중이 아니었으면 false.
  */
 export async function healLordForUser(userId: string): Promise<boolean> {
-  return withNamedLock(`autobattle:${userId}`, async (tx) => {
+  return withNamedLock(`unit:${userId}`, async (tx) => {
     const data = await loadUserData(tx, userId);
     const until = data.lordInjuredUntil;
     if (typeof until !== "number" || until <= Date.now()) {

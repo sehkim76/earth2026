@@ -8,6 +8,7 @@ import {
   sanitizeMapUserSettings,
 } from "@/lib/map-settings";
 import prisma from "@/lib/prismadb";
+import { withNamedLock } from "@/lib/territory";
 
 type MapSettingsRequestBody = {
   selectedCharacter?: unknown;
@@ -51,26 +52,18 @@ export async function POST(request: Request) {
 
   const settings = sanitizeMapUserSettings(body);
 
-  const user = await prisma.missionUser.findUnique({
-    where: { userId },
-    select: { data: true },
+  const saved = await withNamedLock(`unit:${userId}`, async (tx) => {
+    const user = await tx.missionUser.findUnique({ where: { userId }, select: { data: true } });
+    if (!user) return false;
+    await tx.missionUser.update({
+      where: { userId },
+      data: { data: mergeMapUserSettingsIntoData({ existingData: user.data, settings }) },
+    });
+    return true;
   });
-
-  if (!user) {
+  if (!saved) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
-
-  const mergedData = mergeMapUserSettingsIntoData({
-    existingData: user.data,
-    settings,
-  });
-
-  await prisma.missionUser.update({
-    where: { userId },
-    data: {
-      data: mergedData,
-    },
-  });
 
   return NextResponse.json({ ok: true, settings });
 }

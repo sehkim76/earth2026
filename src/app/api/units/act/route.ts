@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { unitTravelMs } from "@/lib/map-movement";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import prisma from "@/lib/prismadb";
 
 import { castleOnPath } from "@/lib/castle-blocks";
 import { liegeCastleKey, loadCastleBlocks } from "@/lib/castle-blocks-server";
@@ -18,6 +19,7 @@ import {
 import {
   SIEGE_DAILY_CAP,
   applyUnitTouch,
+  castleTroopOwners,
   ensureCastleSeason,
   getSiegeAttemptsLast24h,
   getSiegeCooldownRemainingSecTx,
@@ -156,7 +158,9 @@ export async function POST(request: Request) {
   let lastMoveDtSec = -1;
 
   try {
-    const result = await withNamedLock(`unit:${userId}`, async (tx: Tx) => {
+    // 공성은 성을 빼앗으면 남의 부대도 돌려보내므로 그 사람들까지 함께 잠근다.
+    const holders = action === "siege" ? await castleTroopOwners(prisma, ctx.missionKey, castleKey) : [];
+    const result = await withNamedLock([userId, ...holders].map((id) => `unit:${id}`), async (tx: Tx) => {
       const row = await tx.missionUser.findUnique({
         where: { userId },
         select: { data: true },

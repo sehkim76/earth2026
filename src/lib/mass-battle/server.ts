@@ -27,11 +27,12 @@ import {
 } from "@/lib/mass-battle/sim";
 import { marchDefeatedHome } from "@/lib/mass-battle/retreat";
 import { approvedNation, canAttack, siegeFaction, siegeGain } from "@/lib/nations";
-import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
 import { recordBattleResult } from "@/lib/records";
 import { readPendingReturns, withPendingReturns } from "@/lib/units";
 import {
+  castleTroopOwners,
   clearSiegeGauges,
   conquerCastle,
   currentSeasonId,
@@ -286,6 +287,8 @@ async function settle(
 ): Promise<0 | 1 | "draw"> {
   const { setup, spec } = fight;
   const { target, defOwner } = setup;
+  const holders = target.type === "castle" ? await castleTroopOwners(tx, missionKey, target.castleKey) : [];
+  await acquireUserLocks(tx, "unit", [userId, defOwner, ...setup.reinforced.map((rec) => rec.lenderUserId), ...holders]);
   if (defOwner) {
     const holder = await tx.territoryNationMember.findFirst({
       where: { userId: defOwner, nation: approvedNation(missionKey) },
@@ -314,6 +317,8 @@ async function settle(
       return "draw";
     }
   }
+  // 금을 고치기 전에 잡는다. 성 정산(city → 금)과 순서가 같아야 서로 막히지 않는다.
+  await acquireUserLocks(tx, "city", [userId, defOwner]);
   const winner = outcome.winner;
   const won = winner === 0;
   const seasonId = currentSeasonId();
@@ -395,12 +400,10 @@ async function settle(
   }
   await recordBattleResult(tx, { missionKey, seasonId, userId, won, outlaw: target.type === "outlaw" });
   if (defOwner && setup.defLead) {
-    await acquirePgLock(tx, `autobattle:${defOwner}`);
     await settleDefenderLead(tx, defOwner, setup.defLead, winner === 1, Math.min(5, outcome.routed[1]), now);
     await recordBattleResult(tx, { missionKey, seasonId, userId: defOwner, won: winner === 1, outlaw: false });
   }
   for (const rec of setup.reinforced) {
-    await acquirePgLock(tx, `autobattle:${rec.lenderUserId}`);
     await settleReinforcement(tx, rec.lenderUserId, rec.unitId, now);
   }
   return winner;

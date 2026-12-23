@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 
 import { approvedNation, ALLIANCE_CAP, allianceCount, getMyNation, parseTributePayload } from "@/lib/nations";
+import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import {
   clearSiegeGauges,
+  castleTroopOwners,
   conquerCastle,
   ensureCastleSeason,
   grantInfluence,
@@ -79,6 +81,10 @@ export async function POST(request: Request) {
           select: { leaderUserId: true },
         });
         if (!fromNation || !toNation) throw new Error("nation_gone");
+        if (tribute.castleKey) {
+          await acquireUserLocks(tx, "unit", await castleTroopOwners(tx, ctx.missionKey, tribute.castleKey));
+          await acquirePgLock(tx, `castle:${tribute.castleKey}`);
+        }
         if (tribute.influence && tribute.influence > 0) {
           const ok = await spendInfluence(tx, fromNation.leaderUserId, tribute.influence);
           if (!ok) throw new Error("funds");

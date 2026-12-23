@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { castleBlocksFor, friendsOf, isForeignLeader, isFriendlyCastle, loadPlayerSides, memberCastleKey } from "@/lib/castle-blocks-server";
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
+import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
 import {
   currentSeasonId,
@@ -15,7 +16,7 @@ import {
   resolveTerritoryContext,
   seasonEndsAt,
   territoryDisabledResponse,
-  withCastleLock,
+  withNamedLock,
   type CastleMeta,
 } from "@/lib/territory";
 
@@ -58,7 +59,10 @@ export async function GET() {
       }
       // 시즌이 끝난 내 요새를 비운다. 이때 주둔 부대가 영주성으로 돌아온다.
       if (stored.owner === userId && !isCastleInSeason(stored, seasonId)) {
-        await withCastleLock(key, (tx) => ensureCastleSeason(tx, key, ctx.missionKey));
+        await withNamedLock(`unit:${userId}`, async (tx) => {
+          await acquirePgLock(tx, `castle:${key}`);
+          await ensureCastleSeason(tx, key, ctx.missionKey);
+        });
       }
       const meta = parseCastleThisSeason(event.string_param1)!;
       parsed.push({ key, meta });
