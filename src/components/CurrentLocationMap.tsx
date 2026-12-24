@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixed, MapPinOff, Minus, Plus, Settings, Swords } from "lucide-react";
+import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixed, Minus, Plus, Settings, Swords } from "lucide-react";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
-import type { Circle, LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileErrorEvent, TileEvent } from "leaflet";
+import type { LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileErrorEvent, TileEvent } from "leaflet";
 import type * as ThreeTypes from "three";
 
 import { adminFeaturesInBounds, getAdminFeatureBbox } from "@/lib/admin-feature-index";
@@ -107,7 +107,7 @@ import {
   WALKABLE_BORDER_WIDTH_PX,
 } from "@/lib/walkable-overlay";
 import type { WalkableSurface } from "@/lib/walkable-surface";
-import { mapPollingActive, noteMapActivity, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
+import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
 import { nodesInBounds } from "@/lib/resource-nodes";
 import { useNationCouncil } from "@/components/territory/nation-council";
 import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
@@ -123,13 +123,6 @@ const UNIT_MARKER_Z = 1000;
 
 /** 행정경계 전용 Leaflet pane (canvas 렌더러, overlayPane(400) 위·markerPane(600) 아래). */
 const ADMIN_LEAFLET_PANE = "adminBoundaryPane";
-
-type GeoResult = {
-  lat: number;
-  lon: number;
-  accuracy?: number;
-  timestamp?: number;
-};
 
 type NearbyPlayer = {
   title?: string;
@@ -197,10 +190,6 @@ const wildPathPoints = (t: UnitMoveTargetMark | null | undefined): Array<{ lat: 
   }
   return null;
 };
-
-type Status = "idle" | "loading" | "success" | "error";
-
-type LocationPermissionState = "granted" | "prompt" | "denied" | "unsupported" | null;
 
 type MapPoint = {
   id: number;
@@ -478,58 +467,6 @@ const SPRITE_DIRECTION_LON_THRESHOLD = 0.000001;
 const EDGE_INDICATOR_BOTTOM_SAFE_GAP = 8;
 const EDGE_INDICATOR_FALLBACK_TOOLBAR_HEIGHT = 104;
 const EMPTY_POINTS: MapPoint[] = [];
-const LOCATION_CACHE_KEY_PREFIX = "armission-map-location:";
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-};
-
-const parseCachedLocation = (serializedLocation: string | null): GeoResult | null => {
-  if (serializedLocation === null) {
-    return null;
-  }
-
-  let parsedLocation: unknown;
-  try {
-    parsedLocation = JSON.parse(serializedLocation);
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return null;
-    }
-
-    throw error;
-  }
-
-  if (!isRecord(parsedLocation)) {
-    return null;
-  }
-
-  const { lat, lon } = parsedLocation;
-  const hasTimestamp = Object.prototype.hasOwnProperty.call(parsedLocation, "timestamp");
-  const timestamp = hasTimestamp ? parsedLocation.timestamp : undefined;
-
-  if (
-    typeof lat !== "number" ||
-    !Number.isFinite(lat) ||
-    lat < -90 ||
-    lat > 90 ||
-    typeof lon !== "number" ||
-    !Number.isFinite(lon) ||
-    lon < -180 ||
-    lon > 180 ||
-    (hasTimestamp && (typeof timestamp !== "number" || !Number.isFinite(timestamp)))
-  ) {
-    return null;
-  }
-
-  const accuracy = parsedLocation.accuracy;
-  return {
-    lat,
-    lon,
-    ...(typeof accuracy === "number" && Number.isFinite(accuracy) && accuracy >= 0 ? { accuracy } : {}),
-    ...(typeof timestamp === "number" ? { timestamp } : {}),
-  };
-};
 
 const normalizeHeadingDeg = (headingDeg: number): number => {
   let normalized = headingDeg % 360;
@@ -540,24 +477,6 @@ const normalizeHeadingDeg = (headingDeg: number): number => {
     normalized += 360;
   }
   return normalized;
-};
-
-type GpsAccuracyTier = "좋음" | "약함" | "나쁨";
-
-const gpsAccuracyTier = (accuracyMeters: number): GpsAccuracyTier => {
-  if (accuracyMeters <= 10) {
-    return "좋음";
-  }
-  if (accuracyMeters <= 15) {
-    return "약함";
-  }
-  return "나쁨";
-};
-
-const GPS_ACCURACY_TIER_TEXT_CLASS: Record<GpsAccuracyTier, string> = {
-  좋음: "text-emerald-200",
-  약함: "text-amber-200",
-  나쁨: "text-rose-300",
 };
 
 /** 무법자 패널의 등급·권장 전력·예상 승률 줄 (서버와 같은 등급 계산). */
@@ -920,11 +839,6 @@ export default function CurrentLocationMap({
   const router = useRouter();
   useEffect(() => territoryEnabled ? watchFirstPlay(JSON.stringify([missionKey, locationCacheKey]), false, missionKey) : undefined, [territoryEnabled, missionKey, locationCacheKey]);
   const council = useNationCouncil(territoryEnabled);
-  const locationStorageKey = `${LOCATION_CACHE_KEY_PREFIX}${locationCacheKey}`;
-  const [status, setStatus] = useState<Status>("idle");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [permissionState, setPermissionState] = useState<LocationPermissionState>(null);
-  const [location, setLocation] = useState<GeoResult | null>(null);
   const [tileError, setTileError] = useState<string | null>(null);
   const [isMapReady, setIsMapReady] = useState(false);
   const [dialog, setDialog] = useState<MapDialog | null>(null);
@@ -969,8 +883,8 @@ export default function CurrentLocationMap({
   // 영주(플레이어) 이동 주문 (부대와 동일한 이동 지시 방식, 클라이언트 권위).
   // 주문 종료(도착/중지) 후에는 그 자리 정착 지점에서 머문다. 정착지와 진행 중
   // 주문은 세션 스토리지에 저장해 새로고침 후에도 이어받는다.
-  const LORD_BASE_STORAGE_KEY = "lord-move-base";
-  const LORD_ORDER_STORAGE_KEY = "lord-move-order";
+  const LORD_BASE_STORAGE_KEY = `lord-move-base:${locationCacheKey}`;
+  const LORD_ORDER_STORAGE_KEY = `lord-move-order:${locationCacheKey}`;
   const readStoredLordBase = (): { lat: number; lon: number } | null => {
     try {
       const raw = window.sessionStorage.getItem(LORD_BASE_STORAGE_KEY);
@@ -1105,11 +1019,10 @@ export default function CurrentLocationMap({
     };
     tick();
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [playerMoveTarget]);
+  }, [playerMoveTarget, LORD_BASE_STORAGE_KEY, LORD_ORDER_STORAGE_KEY]);
   // 플레이어 위치 단일 진실 공급원.
   // - 영주 이동 주문이 있으면 주문 경로를 따라 이동 (부대와 동일한 보간).
-  // - 영토전이면 저장된 시작 위치 (GPS 미사용).
-  // - 그 외 GPS. 직접 GPS(location)를 게임 로직에 쓰지 않는다.
+  // - 영토전이면 저장된 시작 위치.
   const playerLocation = useMemo(() => {
     if (playerMoveTarget) {
       const pos = positionAtMoveTarget(playerMoveTarget, Date.now());
@@ -1130,11 +1043,8 @@ export default function CurrentLocationMap({
       }
       return null;
     }
-    if (location && Number.isFinite(location.lat) && Number.isFinite(location.lon)) {
-      return { lat: location.lat, lon: location.lon };
-    }
     return null;
-  }, [playerMoveTarget, playerManualBase, territoryEnabled, territoryStart, location, playerMoveTick]);
+  }, [playerMoveTarget, playerManualBase, territoryEnabled, territoryStart, playerMoveTick]);
   // 최신 플레이어 위치 ref (영주 이동 중 500ms마다 바뀌는 객체를 이펙트 의존성 없이 읽기 위함).
   const playerLocationRef = useRef(playerLocation);
   useLayoutEffect(() => {
@@ -2464,7 +2374,6 @@ interface UnitMoveAnimation {
     });
   }, []);
 
-  const isHeadingUpModeRef = useRef(false);
 
   useEffect(() => {
     viewHeadingDegRef.current = normalizeHeadingDeg(-mapRotationDeg);
@@ -2512,7 +2421,6 @@ interface UnitMoveAnimation {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<RotatableLeafletMap | null>(null);
   const markerRef = useRef<Marker | null>(null);
-  const circleRef = useRef<Circle | null>(null);
   // 기반 타일 레이어 (팬 방향 프리페치용).
   const imageryLayerRef = useRef<import("leaflet").TileLayer | null>(null);
   const pointsLayerRef = useRef<LayerGroup | null>(null);
@@ -2561,10 +2469,7 @@ interface UnitMoveAnimation {
     el.classList.add("hostile-selected");
     hostileSelectedElsRef.current.add(el);
   }, []);
-  const watchIdRef = useRef<number | null>(null);
-  const locationRef = useRef<GeoResult | null>(null);
-  const hasCachedLocationRef = useRef(false);
-  const lastLocationWriteRef = useRef<GeoResult | null>(null);
+  const lastLocationWriteRef = useRef<{ lat: number; lon: number } | null>(null);
   useEffect(() => {
     try {
       document.querySelectorAll(".three-player-marker").forEach((el) => {
@@ -3016,102 +2921,6 @@ interface UnitMoveAnimation {
     if (map) applyZoomLevel(map.getZoom() - 1);
   }, [applyZoomLevel]);
 
-  const requestLocation = useCallback(() => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setStatus(hasCachedLocationRef.current ? "success" : "error");
-      setPermissionState("unsupported");
-      setErrorMessage("이 브라우저는 위치 서비스를 지원하지 않습니다.");
-      return;
-    }
-
-    if (watchIdRef.current !== null) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-
-    setStatus(hasCachedLocationRef.current ? "success" : "loading");
-    setErrorMessage(null);
-    setPermissionState(null);
-
-    let activityLocation = locationRef.current;
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        const { latitude, longitude, accuracy } = pos.coords;
-        const nextLocation: GeoResult = {
-          lat: latitude,
-          lon: longitude,
-          accuracy: accuracy === undefined ? undefined : Number(accuracy),
-          timestamp: pos.timestamp,
-        };
-
-        locationRef.current = nextLocation;
-        if (!activityLocation) activityLocation = nextLocation;
-        if (!territoryEnabledRef.current &&
-            calculateDistance(activityLocation.lat, activityLocation.lon, latitude, longitude) >
-              Math.max(15, accuracy || 0, activityLocation.accuracy || 0)) {
-          activityLocation = nextLocation;
-          noteMapActivity();
-        }
-        setLocation(nextLocation);
-        try {
-          window.sessionStorage.setItem(locationStorageKey, JSON.stringify(nextLocation));
-          hasCachedLocationRef.current = true;
-        } catch (error) {
-          if (!(error instanceof DOMException)) {
-            throw error;
-          }
-        }
-        setPermissionState("granted");
-        setStatus("success");
-        if (isHeadingUpModeRef.current) {
-          const course = pos.coords.heading;
-          const speed = pos.coords.speed;
-          if (
-            typeof course === "number" &&
-            Number.isFinite(course) &&
-            course >= 0 &&
-            typeof speed === "number" &&
-            speed > 0.5
-          ) {
-            commitMapRotation(-normalizeHeadingDeg(course), performance.now());
-          }
-        }
-      },
-      (err: GeolocationPositionError) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setPermissionState("denied");
-          setErrorMessage(
-            "브라우저 설정에서 위치를 허용해 주세요."
-          );
-        } else if (err.code === err.POSITION_UNAVAILABLE) {
-          setErrorMessage("GPS 신호가 약합니다. 다시 시도해 주세요.");
-        } else if (err.code === err.TIMEOUT) {
-          setErrorMessage("위치 확인 시간이 초과되었습니다. 다시 시도해주세요.");
-        } else {
-          setErrorMessage(err.message || "위치를 불러오지 못했습니다. 다시 시도해주세요.");
-        }
-        if (err.code === err.PERMISSION_DENIED || !hasCachedLocationRef.current) {
-          setStatus("error");
-        }
-
-        const permissions = (navigator as Navigator & { permissions?: Permissions }).permissions;
-        if (permissions?.query) {
-          void permissions
-            .query({ name: "geolocation" as PermissionName })
-            .then((result: PermissionStatus) => {
-              setPermissionState(result.state as "granted" | "prompt" | "denied");
-            })
-            .catch(() => undefined);
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 8000,
-        maximumAge: 1000,
-      }
-    );
-  }, [locationStorageKey, commitMapRotation]);
-
   const ensureNearbyPlayerLayer = useCallback(() => {
     const map = mapInstanceRef.current;
     const L = leafletRef.current;
@@ -3152,51 +2961,10 @@ interface UnitMoveAnimation {
     };
   }, [createPlayerMarkerElement]);
 
-  useLayoutEffect(() => {
-    // 영토전 모드에서는 GPS를 아예 사용하지 않는다 (watch 미시작·캐시 복원 생략).
-    if (territoryEnabled) {
-      if (watchIdRef.current !== null) {
-        try {
-          navigator.geolocation.clearWatch(watchIdRef.current);
-        } catch {}
-        watchIdRef.current = null;
-      }
-      return;
-    }
-    let cachedLocation: GeoResult | null = null;
-    try {
-      cachedLocation = parseCachedLocation(window.sessionStorage.getItem(locationStorageKey));
-    } catch (error) {
-      if (!(error instanceof DOMException)) {
-        throw error;
-      }
-    }
-
-    if (cachedLocation) {
-      locationRef.current = cachedLocation;
-      hasCachedLocationRef.current = true;
-      setLocation(cachedLocation);
-      setStatus("success");
-    }
-
-    // 영토전 GPS-free 모드에서는 실시간 GPS 감시를 시작하지 않는다
-    // (브라우저 권한 요청 방지. 시작 위치·조이스틱 기준으로 동작).
-    if (territoryEnabled) {
-      return;
-    }
-
-    const id = window.setTimeout(() => {
-      requestLocation();
-    }, 0);
-    return () => {
-      window.clearTimeout(id);
-    };
-  }, [locationStorageKey, requestLocation, territoryEnabled]);
-
   useEffect(() => {
     const container = mapContainerRef.current;
-    // 영토전 GPS-free: 시작 위치(플레이어 위치) 기준으로 초기화한다.
-    const baseLoc = playerLocation ?? location;
+    // 시작 위치(플레이어 위치) 기준으로 초기화한다.
+    const baseLoc = playerLocation;
     if (!baseLoc || !container) {
       return;
     }
@@ -3286,6 +3054,7 @@ interface UnitMoveAnimation {
         satelliteTileLayer.on("tileloadstart", placeTile);
         labelTileLayer.on("tileloadstart", placeTile);
         satelliteTileLayer.on("tileerror", handleTileError);
+        satelliteTileLayer.on("tileload", () => setTileError(null));
 
         satelliteTileLayer.addTo(map);
         labelTileLayer.addTo(map);
@@ -3321,26 +3090,6 @@ interface UnitMoveAnimation {
         setZoomLevel(nextZoomLevel);
       }
       satelliteFollowPositionRef.current = { map, lat: centerLat, lon: centerLon };
-
-      // 정밀도 원은 GPS fix가 있을 때만 (영토전 GPS-free에서는 생략).
-      if (!territoryEnabled && location && location.accuracy && location.accuracy > 0) {
-        if (!circleRef.current) {
-          circleRef.current = L.circle([baseLoc.lat, baseLoc.lon], {
-            radius: location.accuracy,
-            color: "#38bdf8",
-            fillColor: "#38bdf8",
-            fillOpacity: 0.1,
-            weight: 2,
-            stroke: true,
-          }).addTo(map);
-        } else {
-          circleRef.current.setLatLng([baseLoc.lat, baseLoc.lon]);
-          circleRef.current.setRadius(location.accuracy);
-        }
-      } else if (circleRef.current) {
-        circleRef.current.remove();
-        circleRef.current = null;
-      }
 
       const markerLat = baseLoc.lat;
       const markerLon = baseLoc.lon;
@@ -3431,7 +3180,7 @@ interface UnitMoveAnimation {
     return () => {
       isCancelled = true;
     };
-  }, [selectedCharacter, createPlayerMarkerElement, isMapReady, location, mapRotationDeg, isHeadingUpMode, playerMapLabel, lordGarrisonCastle, renderablePoiPoints, showMarkerPanel, territoryEnabled, playerLocation, playerMoveTarget]);
+  }, [selectedCharacter, createPlayerMarkerElement, isMapReady, mapRotationDeg, isHeadingUpMode, playerMapLabel, lordGarrisonCastle, renderablePoiPoints, showMarkerPanel, territoryEnabled, playerLocation, playerMoveTarget]);
 
   // 지도 위치만 매 프레임 보간한다. UI·서버 위치 갱신 주기는 독립적이다.
   useEffect(() => {
@@ -3506,7 +3255,7 @@ interface UnitMoveAnimation {
       // 한국 동 경계의 shapeID는 도로 격자 ID와 동일하다.
       ensureWalkableSelectedDong(selectedAdminCode);
     }
-  }, [territoryEnabled, location, playerLocation, selectedAdminCode, adminGeoJson]);
+  }, [territoryEnabled, playerLocation, selectedAdminCode, adminGeoJson]);
 
   const getWalkableOverlayDongIds = (base: { lat: number; lon: number }): string[] => {
     const ids = new Set<string>();
@@ -3890,7 +3639,7 @@ interface UnitMoveAnimation {
       map.off("rotateend", scheduleImmediate);
       map.off("resize", scheduleImmediate);
     };
-  }, [clusterUnits, isMapReady, playerLocation, location, renderablePoiPoints]);
+  }, [clusterUnits, isMapReady, playerLocation, renderablePoiPoints]);
 
   useEffect(() => {
     if (!isMapReady || clusterUnits.length === 0) {
@@ -3904,21 +3653,6 @@ interface UnitMoveAnimation {
 
     updateEdgeIndicatorsRef.current?.();
   }, [isHeadingUpMode, mapRotationDeg, isMapReady, clusterUnits.length]);
-
-  const statusLabel = useMemo(() => {
-    if (status === "loading") return "위치 가져오는 중";
-    if (status === "success") return "현재 위치 확인됨";
-    if (status === "error") return "위치 확인 실패";
-    return "대기 중";
-  }, [status]);
-
-  const subtitle = useMemo(() => {
-    if (status === "loading") return "브라우저에서 위치 권한을 확인하는 중입니다";
-    if (status === "error") return errorMessage ?? "알 수 없는 오류";
-    if (tileError) return tileError;
-    if (status === "success") return "지도의 중앙에 현재 위치를 표시했습니다";
-    return "위치 초기화 중";
-  }, [errorMessage, status, tileError]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3977,10 +3711,6 @@ interface UnitMoveAnimation {
     map.setBearing(isHeadingUpMode ? mapRotationDeg : 0);
   }, [isHeadingUpMode, isMapReady, mapRotationDeg]);
 
-  // 영토전 GPS-free + 시작 위치 확정 시에는 위치 오버레이를 띄우지 않는다.
-  const showOverlay =
-    (status !== "success" && !(territoryEnabled && territoryStart)) || Boolean(tileError);
-
   useEffect(() => {
     if (!isMapReady) {
       return;
@@ -4023,18 +3753,12 @@ interface UnitMoveAnimation {
       const start = territoryStartRef.current;
       const startLocation =
         isTerritory && start
-          ? { lat: start.lat, lon: start.lon, accuracy: undefined as number | undefined }
+          ? { lat: start.lat, lon: start.lon }
           : null;
-      // 영토전은 실시간 GPS 대신 현재 영주 위치(이동 중 위치·수동 위치·시작 위치 순)를 기록한다.
+      // 현재 영주 위치(이동 중 위치·수동 위치·시작 위치 순)를 기록한다.
       // 상대방 지도에는 이 위치에 영주 캐릭터가 표시된다.
       const lordLocation = isTerritory ? playerLocationRef.current : null;
-      const currentLocation = isTerritory
-        ? lordLocation
-          ? { lat: lordLocation.lat, lon: lordLocation.lon, accuracy: undefined as number | undefined }
-          : startLocation
-        : locationRef.current ?? startLocation;
-
-      const baseLocation = currentLocation;
+      const baseLocation = lordLocation ?? startLocation;
 
       const previousWriteLocation = lastLocationWriteRef.current;
       const movedDistance =
@@ -4063,14 +3787,6 @@ interface UnitMoveAnimation {
             body: JSON.stringify({
               lat: baseLocation.lat,
               lon: baseLocation.lon,
-              // 영토전 GPS-free면 시작 위치를 기록한다.
-              source:
-                startLocation &&
-                      baseLocation.lat === startLocation.lat &&
-                      baseLocation.lon === startLocation.lon
-                    ? "start"
-                    : "gps",
-              accuracy: baseLocation.accuracy ?? null,
             }),
           });
 
@@ -6256,11 +5972,6 @@ const isMapPerfEnabled = (): boolean => {
 
   const handleExit = useCallback(async () => {
     await signOut({ redirect: false });
-    // 같은 탭에서 다른 계정으로 들어오면 앞사람의 이동·성 짓기를 이어받지 않게 한다
-    try {
-      window.sessionStorage.removeItem(LORD_ORDER_STORAGE_KEY);
-      window.sessionStorage.removeItem(LORD_BASE_STORAGE_KEY);
-    } catch { /* 저장소가 비활성화된 경우 */ }
     router.push("/");
   }, [router]);
 
@@ -6297,30 +6008,10 @@ const isMapPerfEnabled = (): boolean => {
           getLord={getMarchTarget} project={projectMarch} onArrival={finishReinforcement} />
       ))}
 
-      {showOverlay ? (
-        <div
-          className={cn(
-            "absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/60 px-6 text-center text-white",
-            status === "error" ? "pointer-events-auto" : "pointer-events-none"
-          )}
-        >
-          {status === "error" ? (
-            <>
-              <MapPinOff aria-hidden="true" size={64} className="text-[#ff9d86]" />
-              <p className="text-xl">{statusLabel}</p>
-              <p className="text-base text-white/80">{subtitle}</p>
-              <GameButton size="lg" onClick={requestLocation}><LocateFixed aria-hidden="true" size={26} />위치 켜기</GameButton>
-              {permissionState === "denied" ? (
-                <p className="max-w-xs text-base text-white/80">주소창의 자물쇠를 눌러 위치를 「허용」으로 바꿔 주세요.</p>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <UnitImage kind="farmer" size={110} className="gx-bob" />
-              <p className="text-xl">{statusLabel}</p>
-              <p className="text-base text-white/80">{subtitle}</p>
-            </>
-          )}
+      {(startRestored && !territoryStart) || tileError ? (
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/60 px-6 text-center text-white">
+          <UnitImage kind="farmer" size={110} className="gx-bob" />
+          <p className="text-xl">{tileError ?? "시작할 동네를 골라 주세요"}</p>
         </div>
       ) : null}
 
@@ -6638,36 +6329,6 @@ className="gx-round pointer-events-auto"
               <span className="text-xs font-black leading-none text-emerald-200">◎</span>
             )}
           </button>
-
-          {status === "success" && location?.accuracy !== undefined ? (
-            (() => {
-              const tier = gpsAccuracyTier(location.accuracy);
-              return (
-                <div
-                  className="pointer-events-auto absolute right-full top-0 mr-2 inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#35200f] bg-[#3c2411d9] px-2.5 py-1 text-sm text-[#fff1d0]"
-                  title={`GPS 상태: ${tier} (${location.accuracy.toFixed(1)}m)`}
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                    className="h-5 w-5 text-sky-200"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M13 7 9 3 5 7l4 4" />
-                    <path d="m17 11 4 4-4 4-4-4" />
-                    <path d="m8 12 4 4 6-6-4-4Z" />
-                    <path d="m16 8 3-3" />
-                    <path d="M9 21a6 6 0 0 0-6-6" />
-                  </svg>
-                  <span className={GPS_ACCURACY_TIER_TEXT_CLASS[tier]}>{tier}</span>
-                </div>
-              );
-            })()
-          ) : null}
 
           <button type="button" aria-label="지도 확대" onClick={handleZoomIn} className="gx-round pointer-events-auto"><Plus aria-hidden="true" size={30} strokeWidth={3.5} /></button>
           <button type="button" aria-label="지도 축소" onClick={handleZoomOut} className="gx-round pointer-events-auto"><Minus aria-hidden="true" size={30} strokeWidth={3.5} /></button>

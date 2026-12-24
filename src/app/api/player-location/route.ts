@@ -7,9 +7,6 @@ import prisma from "@/lib/prismadb";
 type PlayerLocationBody = {
   lat?: unknown;
   lon?: unknown;
-  // 조이스틱 ON이면 조이스틱 위치를 실제 위치로 기록한다.
-  source?: unknown;
-  accuracy?: unknown;
 };
 
 const parseNumber = (value: unknown): number | null => {
@@ -55,11 +52,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "invalid_coordinates" }, { status: 400 });
   }
 
-  const source =
-    typeof body.source === "string" && body.source.trim() === "start"
-      ? "start"
-      : "gps";
-
   const now = new Date();
   const latString = lat.toFixed(6);
   const lonString = lon.toFixed(6);
@@ -73,5 +65,5 @@ export async function POST(request: Request) {
     WHERE "userId" = ${userId}
   `;
 
-  return NextResponse.json({ ok: true, mode: source });
+  return NextResponse.json({ ok: true });
 }

@@ -42,5 +42,7 @@ export const fillFromWiderTile = async (
     tile.src = canvas.toDataURL("image/jpeg", 0.85);
     return true;
   }
+  // 전부 실패했으면 연결이 끊긴 것이다. 기억을 비워 다음에 다시 받게 한다.
+  ancestors.clear();
   return false;
 };

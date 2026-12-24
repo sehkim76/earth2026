@@ -647,6 +647,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   /** 마지막으로 건 영주 이동 주문 (상태 반영을 기다리지 않고 도착 시각을 서버에 알린다) */
   const lordOrderRef = useRef<UnitMoveTarget | null>(null);
   const orderLord = (order: UnitMoveTarget): void => {
+    if (props.lordMoveTarget?.buildHome && !order.buildHome) flash("성 짓기를 멈췄습니다.");
     lordOrderRef.current = order;
     props.onLordMoveOrder?.(order);
   };

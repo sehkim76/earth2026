@@ -38,7 +38,19 @@ const parseLocation = (raw: string | null | undefined): { lat: number; lon: numb
   return { lat: first, lon: second };
 }
 
-const FALLBACK_MISSION_KEY = "test-mission-2024";
+/** 끝난 행사의 계정이거나 게임 정보를 잠시 읽지 못했을 때. */
+function GameClosed() {
+  return (
+    <main className="grid min-h-dvh place-content-center justify-items-center gap-4 bg-[#2a1a0d] px-6 text-center text-[#fff1d0] [word-break:keep-all]">
+      <h1 className="text-2xl">지금은 게임에 들어갈 수 없어요</h1>
+      <p className="text-base">잠시 뒤 다시 시도해 주세요. 계속 이 화면이 나오면 끝난 행사의 계정일 수 있어요.</p>
+      <a href="/map" className="gx-btn">다시 시도</a>
+      {/* 로그인 쿠키를 지우고 첫 화면으로 보낸다. 쿠키가 남으면 첫 화면이 다시 이곳으로 보낸다. Link는 미리 불러오다 로그인을 풀 수 있어 쓰지 않는다. */}
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+      <a href="/api/auth/clear?next=/" className="underline">다른 계정으로 로그인</a>
+    </main>
+  );
+}
 
 export default async function MapPage() {
   const session = await getSafeServerSession({ returnTo: "/map" });
@@ -58,88 +70,52 @@ export default async function MapPage() {
   });
 
   const missionKey = userRecord?.ARMissionKey?.trim();
+  if (!missionKey || !(await isTerritoryEnabled(missionKey))) return <GameClosed />;
 
-  const effectiveMissionKey = missionKey || FALLBACK_MISSION_KEY;
-  const initialSettings = extractMapUserSettingsFromData(userRecord?.data);
+  const rows: {
+    id: number;
+    location: string | null;
+    locationname: string | null;
+    EventKey: string | null;
+    eventType: string | null;
+  }[] = await prisma.$queryRaw`
+    SELECT gps.id,
+           gps.location,
+           gps.locationname,
+           gps."EventKey",
+           evt."EventType" AS "eventType"
+    FROM "ARMissionGPS" AS gps
+    LEFT JOIN "ARMissionEvent" AS evt
+      ON evt."ARMissionKey" = ${missionKey} AND evt."EventKey" = gps."EventKey"
+    WHERE gps."ARMissionKey" = ${missionKey}
+  `;
 
-  let mapPoints: MapPoint[] = [];
-  const territoryEnabled = effectiveMissionKey ? await isTerritoryEnabled(effectiveMissionKey) : false;
-
-  console.log("[/map] checking mission key", {
-    userId: session.user.id,
-    userRecord,
-    missionKey,
-    effectiveMissionKey,
-    usingFallback: !missionKey,
-  });
-
-  if (!effectiveMissionKey) {
-    console.warn("[/map] Warning: User does not have a mission key. Data loading skipped.");
-  }
-
-  if (effectiveMissionKey) {
-    const rows: {
-      id: number;
-      location: string | null;
-      locationname: string | null;
-      EventKey: string | null;
-      eventType: string | null;
-    }[] = await prisma.$queryRaw`
-      SELECT gps.id,
-             gps.location,
-             gps.locationname,
-             gps."EventKey",
-             evt."EventType" AS "eventType"
-      FROM "ARMissionGPS" AS gps
-      LEFT JOIN "ARMissionEvent" AS evt
-        ON evt."ARMissionKey" = ${missionKey} AND evt."EventKey" = gps."EventKey"
-      WHERE gps."ARMissionKey" = ${missionKey}
-    `;
-
-    console.log("[/map] fetched ARMissionGPS rows", {
-      missionKey,
-      count: rows.length,
-      sample: rows.slice(0, 5).map((row) => ({
+  const mapPoints = rows.reduce<MapPoint[]>((acc, row) => {
+    // 퀴즈 마커(성이 아닌 GPS 지점 — 지도에 병사 모양으로 표시되던 것)는 표시하지 않는다.
+    // 이벤트 종류(퀴즈형·URL형)와 상관없이 성(castle- 키)만 남긴다.
+    if (!(row.EventKey ?? "").trim().startsWith("castle-")) {
+      return acc;
+    }
+    const coords = parseLocation(row.location);
+    if (!coords) {
+      console.warn("[/map] skip gps row due to invalid coords", {
         id: row.id,
         location: row.location,
-        name: row.locationname,
-        eventType: row.eventType,
-      })),
-    });
-
-    mapPoints = rows.reduce<MapPoint[]>((acc, row) => {
-      // 퀴즈 마커(성이 아닌 GPS 지점 — 지도에 병사 모양으로 표시되던 것)는 표시하지 않는다.
-      // 이벤트 종류(퀴즈형·URL형)와 상관없이 성(castle- 키)만 남긴다.
-      if (!(row.EventKey ?? "").trim().startsWith("castle-")) {
-        return acc;
-      }
-      const coords = parseLocation(row.location);
-      if (!coords) {
-        console.warn("[/map] skip gps row due to invalid coords", {
-          id: row.id,
-          location: row.location,
-        });
-        return acc;
-      }
-
-      acc.push({
-        id: row.id,
-        lat: coords.lat,
-        lon: coords.lon,
-        label: row.locationname ?? undefined,
-        eventType: row.eventType ?? undefined,
-        eventKey: row.EventKey?.trim(),
       });
-
       return acc;
-    }, []);
+    }
 
-    console.log("[/map] parsed map points", {
-      missionKey,
-      count: mapPoints.length,
-      sample: mapPoints.slice(0, 5),
+    acc.push({
+      id: row.id,
+      lat: coords.lat,
+      lon: coords.lon,
+      label: row.locationname ?? undefined,
+      eventType: row.eventType ?? undefined,
+      eventKey: row.EventKey?.trim(),
     });
-  }
+
+    return acc;
+  }, []);
 
   return (
     <div className="min-h-dvh w-full">
@@ -149,9 +125,9 @@ export default async function MapPage() {
         className="h-full min-h-dvh w-full"
         points={mapPoints}
         playerNickname={session.user.nickname || session.user.name || "PLAYER"}
-        initialSettings={initialSettings}
-        territoryEnabled={territoryEnabled}
-        missionKey={effectiveMissionKey}
+        initialSettings={extractMapUserSettingsFromData(userRecord?.data)}
+        territoryEnabled
+        missionKey={missionKey}
       />
     </div>
   );

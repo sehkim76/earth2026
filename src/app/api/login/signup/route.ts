@@ -39,9 +39,20 @@ export async function POST(request: Request) {
       const owner = await findNicknameOwner(tx, nickname, deviceId);
       if (owner.result === "duplicate") return "duplicate";
 
+      // 끝난 행사의 키로 들어오면 게임이 없는 지도에 묶이므로 지금 열린 게임으로 보낸다.
+      // isTerritoryEnabled는 DB 오류도 닫힘으로 답해 멀쩡한 계정을 옮길 수 있어 직접 묻는다.
+      const isOpen = async (key: string): Promise<boolean> =>
+        key !== "" && await tx.missionTable.count({ where: { ARMissionKey: key, hasTerritory: true } }) > 0;
+      const requested = text(body.ARMissionKey);
+      const missionKey = await isOpen(requested) ? requested : DEFAULT_MISSION_KEY;
+
       let userId: string;
       if (owner.result === "owned") {
         userId = owner.userId;
+        const { ARMissionKey } = await tx.missionUser.findUniqueOrThrow({ where: { userId }, select: { ARMissionKey: true } });
+        if (!await isOpen(text(ARMissionKey))) {
+          await tx.missionUser.update({ where: { userId }, data: { ARMissionKey: missionKey } });
+        }
       } else {
         userId = crypto.randomUUID();
         await tx.missionUser.create({
@@ -53,7 +64,7 @@ export async function POST(request: Request) {
             email: "",
             createdate: new Date(),
             score: 0,
-            ARMissionKey: text(body.ARMissionKey) || DEFAULT_MISSION_KEY,
+            ARMissionKey: missionKey,
             MainSceneName: "",
             device_id: deviceId,
             Features: "",
