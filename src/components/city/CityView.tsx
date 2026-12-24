@@ -462,7 +462,7 @@ export function CityView({ open, patrol, onClose, onReinforce, initialOffice, of
                             <GameButton size="sm" disabled={busy || !!s.research || blocked || !affordable(cost)}
                               onClick={() => void act({ type: "research", tech: t.key as TechKey })}
                               aria-label={blocked ? `${t.name}: 학당 레벨 ${lv + 1} 필요` : `${t.name} 연구`}>
-                              {blocked ? <><Lock aria-hidden="true" size={18} />{lv + 1}</> : <><BookOpen aria-hidden="true" size={20} />연구</>}
+                              {blocked ? <><Lock aria-hidden="true" size={18} />Lv.{lv + 1}</> : <><BookOpen aria-hidden="true" size={20} />연구</>}
                             </GameButton>
                           )}
                         </div>
@@ -720,7 +720,7 @@ function BuildingSheet({
               onClick={keepBlock ? () => onGoTo("keep", `본관을 Lv.${lv + 1}로 먼저 올려 주세요`) : onUpgrade}
               aria-label={keepBlock ? `본관 레벨 ${lv + 1} 필요` : undefined}
             >
-              {keepBlock ? <><Lock aria-hidden="true" size={20} />본관 {lv + 1}</> :
+              {keepBlock ? <><Lock aria-hidden="true" size={20} />본관 Lv.{lv + 1}</> :
                 <><Hammer aria-hidden="true" size={22} />{s.build ? "공사 중" : lv === 0 ? "건설" : "올리기"}</>}
             </GameButton>
           </div>

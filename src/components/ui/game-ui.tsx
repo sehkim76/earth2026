@@ -79,5 +79,5 @@ export function GameBar({ value, label, tone = "green", busy, children, classNam
 }
 
 export function LevelBadge({ level, className }: { level: number; className?: string }): ReactElement {
-  return <span className={cn("gx-level", className)}><span className="sr-only">레벨 </span>{level}</span>;
+  return <span className={cn("gx-level", className)}><span className="sr-only">레벨 {level}</span><span aria-hidden="true">Lv.{level}</span></span>;
 }

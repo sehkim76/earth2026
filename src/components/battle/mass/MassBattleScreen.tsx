@@ -504,7 +504,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
               <HelpTip>{view.castle
                 ? "투석기는 성벽을, 보병은 성문을 부숩니다. 명령하지 않은 부대는 알아서 싸웁니다."
                 : "명령하지 않은 부대는 알아서 싸웁니다. 전투 중에 부대를 골라 움직일 수 있습니다."}</HelpTip>
-              <span className="ml-auto text-base text-[#b3301d]">적 {FORMATIONS[view.spec.armies[1].formation].name}{view.spec.walls ? ` · 성벽 ${view.spec.walls.level}` : ""}</span>
+              <span className="ml-auto text-base text-[#b3301d]">적 {FORMATIONS[view.spec.armies[1].formation].name}{view.spec.walls ? ` · 성벽 Lv.${view.spec.walls.level}` : ""}</span>
             </header>
             <div className="grid grid-cols-2 gap-2">
               {FORMATION_KEYS.map((key) => (
