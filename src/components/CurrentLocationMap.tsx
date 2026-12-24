@@ -995,12 +995,16 @@ export default function CurrentLocationMap({
       ) {
         return null;
       }
-      if (Date.now() >= parsed.endsAt && !parsed.returnCastleKey) return null;
+      const build = parsed.buildHome;
+      const buildHome = build && typeof build.name === "string" && typeof build.dong === "string" &&
+        typeof build.lat === "number" && typeof build.lon === "number" ? build : undefined;
+      if (Date.now() >= parsed.endsAt && !parsed.returnCastleKey && !buildHome) return null;
       return {
         fromLat: parsed.fromLat, fromLon: parsed.fromLon,
         lat: parsed.lat, lon: parsed.lon,
         startedAt: parsed.startedAt, endsAt: parsed.endsAt,
         returnCastleKey: typeof parsed.returnCastleKey === "string" ? parsed.returnCastleKey : undefined,
+        buildHome,
         ...(parsed.defeated === true ? { defeated: true as const } : {}),
         via: null,
         path: Array.isArray(parsed.path) ? parsed.path : null,
@@ -1055,6 +1059,29 @@ export default function CurrentLocationMap({
             setPlacementNotice({ id: Date.now(), message: result.code === "garrison_full"
               ? "주둔이 가득 차 성 앞에서 기다립니다." : "성 밖에서 기다립니다." });
           }
+        } catch {
+          if (!cancelled) timer = window.setTimeout(() => void settle(), 15000);
+          return;
+        }
+      }
+      if (playerMoveTarget.buildHome) {
+        const { name, dong, lat, lon } = playerMoveTarget.buildHome;
+        try {
+          const response = await fetch("/api/castles", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ dongCode: dong, name, lat, lon }),
+          });
+          if (response.status >= 500) throw new Error("retry");
+          const result = (await response.json()) as { ok: boolean; message: string };
+          // 성이 섰으면 그 사이 이동을 바꿨더라도 알린다
+          if (result.ok) {
+            window.dispatchEvent(new Event("nation-territory-changed"));
+            milestone("castle");
+            setFoundedHome(name);
+            void fetchCity();
+          }
+          if (cancelled) return;
+          if (!result.ok) setPlacementNotice({ id: Date.now(), message: result.message });
         } catch {
           if (!cancelled) timer = window.setTimeout(() => void settle(), 15000);
           return;
@@ -5356,16 +5383,20 @@ const isMapPerfEnabled = (): boolean => {
   }, [placing, isMapReady]);
   const confirmCastlePlacement = async (): Promise<void> => {
     if (!castlePlacement?.site || castlePlacement.problem !== null || placementBusy) return;
-    const { name, home: founding, site } = castlePlacement;
+    const { name, march, site } = castlePlacement;
     setPlacementBusy(true);
-    const result = founding
-      ? await fetch("/api/castles", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dongCode: site.dong, name, lat: site.lat, lon: site.lon }),
-        }).then((res) => res.json() as Promise<{ ok: boolean; code: string; message: string }>)
-          .catch(() => ({ ok: false, code: "network", message: "네트워크 오류입니다." }))
-      : await cityAction({ type: "fortress", name, ...site });
+    if (march) {
+      const moved = await march({ name, ...site });
+      setPlacementBusy(false);
+      if (moved === "ok") {
+        setCastlePlacement(null);
+        setPlacementNotice({ id: Date.now(), message: "영주가 성을 지으러 떠났습니다. 도착하면 성이 섭니다." });
+      } else if (moved === "skip") {
+        setPlacementNotice({ id: Date.now(), message: "영주가 지금은 움직일 수 없습니다. 성 안에 있으면 먼저 밖으로 나와 주세요." });
+      }
+      return;
+    }
+    const result = await cityAction({ type: "fortress", name, ...site });
     setPlacementBusy(false);
     if (!result.ok && (result.code === "site" || result.code === "dong")) {
       setCastlePlacement((current) => current && { ...current, problem: result.message });
@@ -5377,13 +5408,7 @@ const isMapPerfEnabled = (): boolean => {
     }
     setCastlePlacement(null);
     window.dispatchEvent(new Event("nation-territory-changed"));
-    if (founding) {
-      milestone("castle");
-      setFoundedHome(name);
-      void fetchCity();
-    } else {
-      setPlacementNotice({ id: Date.now(), message: "일꾼이 요새를 지으러 떠났습니다." });
-    }
+    setPlacementNotice({ id: Date.now(), message: "일꾼이 요새를 지으러 떠났습니다." });
   };
 
   // 영토전: 공성 게이지가 쌓인 성 위에 게이지 막대 (성 마커가 보이는 확대 15 이상)
@@ -6231,6 +6256,11 @@ const isMapPerfEnabled = (): boolean => {
 
   const handleExit = useCallback(async () => {
     await signOut({ redirect: false });
+    // 같은 탭에서 다른 계정으로 들어오면 앞사람의 이동·성 짓기를 이어받지 않게 한다
+    try {
+      window.sessionStorage.removeItem(LORD_ORDER_STORAGE_KEY);
+      window.sessionStorage.removeItem(LORD_BASE_STORAGE_KEY);
+    } catch { /* 저장소가 비활성화된 경우 */ }
     router.push("/");
   }, [router]);
 
@@ -6948,7 +6978,7 @@ className="gx-round pointer-events-auto"
               <p role="status" className={cn("flex min-h-12 items-center gap-1 break-keep text-base leading-6", castlePlacement.problem && "text-[#b3401f]")}>
                 {!castlePlacement.site ? "길가에 세울 자리를 누르세요"
                   : castlePlacement.problem === "" ? "자리를 살피는 중…"
-                  : castlePlacement.problem ?? (castlePlacement.home || !cityForMap?.home ? "이 자리에 세울 수 있습니다" : <>
+                  : castlePlacement.problem ?? (castlePlacement.home || !cityForMap?.home ? "영주가 가서 세웁니다" : <>
                     <House aria-label="영주성에서" size={20} />{formatEdgeIndicatorDistance(cityDistanceM(cityForMap.home, castlePlacement.site))}
                     <Clock aria-label="완공까지" size={20} className="ml-2" />약 {Math.ceil(cityDistanceM(cityForMap.home, castlePlacement.site) / workerSpeedMps(cityForMap.state) / 60 * 1.3 + fortressMs(fortressCount) / 60_000)}분
                   </>)}

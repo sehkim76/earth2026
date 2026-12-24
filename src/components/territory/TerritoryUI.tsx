@@ -22,7 +22,7 @@ import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
 import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, UNIT_SPEED_MPS, activeUnits, armyCount, movePolyline, positionAtMoveTarget } from "@/lib/units";
-import type { ArmyCount, UnitMoveTarget } from "@/lib/units";
+import type { ArmyCount, HomeSite, UnitMoveTarget } from "@/lib/units";
 import {
   ensureWalkableData,
   findWalkablePathRecursive,
@@ -190,6 +190,8 @@ export interface CastleBuildDraft {
   name: string;
   /** 본거지 영주성. 아니면 요새다. */
   home?: boolean;
+  /** 영주를 성 자리로 보낸다. 성은 도착하면 선다. */
+  march?: (site: HomeSite) => Promise<"ok" | "fail" | "skip">;
 }
 
 interface CastleDetail {
@@ -950,7 +952,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     else openDialog({ kind: "city", office, castleKey: targetCastle });
   };
   const startHomePlacement = (): void => {
-    props.onStartPlacement({ name: homeName.trim() || defaultHomeName, home: true });
+    props.onStartPlacement({
+      name: homeName.trim() || defaultHomeName,
+      home: true,
+      march: (site) => moveLordRef.current({ dest: site, buildHome: site }),
+    });
     closeDialog("homePrompt");
   };
   const [outlawWinRates, setOutlawWinRates] = useState<Record<1 | 2 | 3, number | null> | null>(null);
@@ -2106,6 +2112,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       flash(CODE_MESSAGE.defeat_return!);
       return;
     }
+    if (props.lordMoveTarget?.buildHome) flash("성 짓기를 멈췄습니다.");
     clearRoute(LORD_UNIT_ID);
     props.onLordMoveStop?.();
   };
@@ -2151,7 +2158,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     blocks.length > 0 ? "길이 없거나 다른 나라 성이 막고 있습니다." : "길이 막혔습니다. 다른 곳을 골라 주세요.";
   /** "ok" 새 이동 등록, "fail" 길찾기 실패, "skip" 다른 작업 중이라 건너뜀 */
   const moveLordToCenter = async (
-    opts?: { dest?: { lat: number; lon: number }; quiet?: boolean; returnCastleKey?: string; defeated?: boolean },
+    opts?: { dest?: { lat: number; lon: number }; quiet?: boolean; returnCastleKey?: string; defeated?: boolean; buildHome?: HomeSite },
   ): Promise<"ok" | "fail" | "skip"> => {
     if (props.lordGarrisonCastle || (isReturning(LORD_UNIT_ID) && !opts?.defeated)) return "skip";
     const quiet = opts?.quiet === true;
@@ -2200,6 +2207,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       if (distM < 1) {
         orderLord({
           returnCastleKey: opts?.returnCastleKey,
+          buildHome: opts?.buildHome,
           ...(opts?.defeated ? { defeated: true as const } : {}),
           fromLat: startLat,
           fromLon: startLon,
@@ -2280,6 +2288,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       const startedAt = Date.now();
       const order: UnitMoveTarget = {
         returnCastleKey: opts?.returnCastleKey,
+        buildHome: opts?.buildHome,
         ...(opts?.defeated ? { defeated: true as const } : {}),
         fromLat: startLat,
         fromLon: startLon,
@@ -2317,6 +2326,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       setFindingPathUnitId((current) => (current === LORD_UNIT_ID ? null : current));
     }
   };
+  // 성 자리를 고르는 동안 위치·성 목록이 바뀌므로 누른 순간의 최신 함수를 부른다
+  const moveLordRef = useRef(moveLordToCenter);
+  useEffect(() => {
+    moveLordRef.current = moveLordToCenter;
+  });
 
   // 다구간 이동 체인: 구간별로 경로를 풀면서 이동한다 (초장거리 대응).
   // 단일 구간이면 길 없을 때 차단하고, 다구간이면 데이터 없는 구간은 직선으로 메운다.

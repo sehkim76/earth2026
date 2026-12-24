@@ -28,6 +28,13 @@ export interface UnitHQ {
   lon: number;
 }
 
+export interface HomeSite {
+  name: string;
+  dong: string;
+  lat: number;
+  lon: number;
+}
+
 /** 진행 중인 이동 지시 (서버 저장, 새로고침·타인 화면에서도 이어진다).
  *  path: 목적지 설정 시 확정된 전체 행군 경로. 서버는 위치를 틱으로 전진시키지 않고
  *  positionAtMoveTarget()으로 시각 기준 결정적 위치를 계산한다 (서버 권위).
@@ -36,6 +43,8 @@ export interface UnitMoveTarget {
   returnCastleKey?: string;
   /** 전투에서 져서 돌아가는 행군. 도착할 때까지 다른 명령을 받지 않는다. */
   defeated?: true;
+  /** 영주 전용(화면에서만 쓴다): 도착하면 이 자리에 본거지 영주성을 세운다. */
+  buildHome?: HomeSite;
   fromLat: number;
   fromLon: number;
   lat: number;
