@@ -32,12 +32,14 @@ const getSingleParam = (value: string | string[] | undefined): string | undefine
 
 export default async function Home({ searchParams }: HomeProps) {
     const session = await getSafeServerSession({ returnTo: "/" });
+    const params = (await searchParams) ?? {};
+    const callback = getSingleParam(params.callbackUrl);
+    const safeCallback = callback?.startsWith("/") && !/^\/[/\\]/.test(callback) ? callback : undefined;
 
-    if (session?.user?.nickname) {
-        redirect('/map');
+    if (session?.user?.id) {
+        redirect(safeCallback ?? "/map");
     }
 
-    const params = (await searchParams) ?? {};
     const initialMissionKey =
         getSingleParam(params.ARMissionKey) ??
         getSingleParam(params.armissionkey) ??
@@ -46,9 +48,8 @@ export default async function Home({ searchParams }: HomeProps) {
 
     let trackingKey = initialMissionKey.trim();
     if (!trackingKey) {
-        const callback = getSingleParam(params.callbackUrl);
-        if (callback?.startsWith("/") && !callback.startsWith("//")) {
-            const nested = new URL(callback, "http://local").searchParams;
+        if (safeCallback) {
+            const nested = new URL(safeCallback, "http://local").searchParams;
             trackingKey = (nested.get("ARMissionKey") ?? nested.get("armissionkey") ?? nested.get("armissionKey") ?? "").trim();
         }
     }
@@ -65,7 +66,7 @@ export default async function Home({ searchParams }: HomeProps) {
                     </div>
                     <div className="w-full max-w-md">
                         <Suspense fallback={<p className="text-center text-lg">준비 중…</p>}>
-                            <NicknameInput trackTerritoryVisit={trackTerritoryVisit} defaultValue="" initialMissionKey={initialMissionKey.trim()} />
+                            <NicknameInput signedIn={Boolean(session?.user?.social)} trackTerritoryVisit={trackTerritoryVisit} initialMissionKey={initialMissionKey.trim()} />
                         </Suspense>
                     </div>
                 </section>

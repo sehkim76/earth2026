@@ -203,6 +203,13 @@ model MissionUser {
   @@index([location_cell, location_updated_at], map: "idx_missionuser_cell_updated_at")
 }
 
+/// 구글·카카오 로그인과 게임 계정을 잇는다. id는 "google:<회원번호>"처럼 로그인 종류를 앞에 붙인다.
+model SocialAccount {
+  id        String   @id @db.VarChar(255)
+  userId    String   @unique @db.VarChar(255)
+  createdAt DateTime @default(now()) @db.Timestamp(0)
+}
+
 model NoticeTable {
   id            Int       @id @default(autoincrement())
   ARMissionKey  String    @db.VarChar(255)

@@ -408,10 +408,6 @@ export type TerritoryNationScalarRelationFilter = {
   isNot?: Prisma.TerritoryNationWhereInput
 }
 
-export type DateTimeFieldUpdateOperationsInput = {
-  set?: Date | string
-}
-
 export type TerritoryNationCreateNestedOneWithoutDeclarationInput = {
   create?: Prisma.XOR<Prisma.TerritoryNationCreateWithoutDeclarationInput, Prisma.TerritoryNationUncheckedCreateWithoutDeclarationInput>
   connectOrCreate?: Prisma.TerritoryNationCreateOrConnectWithoutDeclarationInput

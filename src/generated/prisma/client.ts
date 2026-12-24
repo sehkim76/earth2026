@@ -38,8 +38,8 @@ export { Prisma }
 
 
 // file annotations for bundling tools to include these files
-path.join(__dirname, "libquery_engine-debian-openssl-3.0.x.so.node")
-path.join(process.cwd(), "src/generated/prisma/libquery_engine-debian-openssl-3.0.x.so.node")
+path.join(__dirname, "libquery_engine-darwin-arm64.dylib.node")
+path.join(process.cwd(), "src/generated/prisma/libquery_engine-darwin-arm64.dylib.node")
 
 // file annotations for bundling tools to include these files
 path.join(__dirname, "libquery_engine-rhel-openssl-3.0.x.so.node")
@@ -120,6 +120,11 @@ export type MissionTeam = Prisma.MissionTeamModel
  * 
  */
 export type MissionUser = Prisma.MissionUserModel
+/**
+ * Model SocialAccount
+ * 구글·카카오 로그인과 게임 계정을 잇는다. id는 "google:<회원번호>"처럼 로그인 종류를 앞에 붙인다.
+ */
+export type SocialAccount = Prisma.SocialAccountModel
 /**
  * Model NoticeTable
  * 

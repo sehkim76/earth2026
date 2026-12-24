@@ -3,17 +3,12 @@ import type { DefaultSession } from "next-auth";
 declare module "next-auth" {
   interface Session {
     user: DefaultSession["user"] & {
+      /** 로그인만 하고 아직 영주를 만들지 않았으면 빈 문자열이다. */
       id: string;
       nickname: string;
-      deviceId: string;
       ARMissionKey: string;
+      social: string;
     };
-  }
-
-  interface User {
-    nickname: string;
-    deviceId: string;
-    ARMissionKey?: string;
   }
 }
 
@@ -21,8 +16,8 @@ declare module "next-auth/jwt" {
   interface JWT {
     userId?: string;
     nickname?: string;
-    deviceId?: string;
     ARMissionKey?: string;
+    social?: string;
   }
 }
 

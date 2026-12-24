@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation';
 import { Dices, Swords } from "lucide-react";
 import { GameButton } from "@/components/ui/game-ui";
-import { signIn } from 'next-auth/react';
+import { getSession, signIn, signOut } from 'next-auth/react';
 import { LORDS, lordDesign, lordImage, type LordId } from "@/lib/lord-roster";
 import {
   AUTH_DEVICE_STORAGE_KEY,
@@ -18,9 +18,10 @@ import {
 
 
 type NicknameInputProps = {
+  /** 구글·카카오 로그인은 했지만 아직 영주가 없는 상태 */
+  signedIn: boolean;
   title?: string;
   subtitle?: string;
-  defaultValue?: string;
   minLen?: number;
   maxLen?: number;
   /**
@@ -41,10 +42,13 @@ type NicknameInputProps = {
    
 };
 
+const DUPLICATE_MESSAGE = '이미 있는 이름이에요. 내 영주라면 마지막으로 접속한 기기에서 로그인해 주세요';
+const SOCIAL_BUTTON = 'flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl text-lg font-bold';
+
 export default function NicknameInput({
+    signedIn,
     title = '닉네임을 입력해 주세요',
     subtitle = '영주 이름',
-    defaultValue = '',
     minLen = AUTH_MIN_NICKNAME_LENGTH,
     maxLen = AUTH_MAX_NICKNAME_LENGTH,
 
@@ -87,8 +91,6 @@ export default function NicknameInput({
         return DEFAULT_MISSION_KEY;
     }, [searchParams, rawCallbackUrl, initialMissionKey]);
     
-    console.log("[NicknameInput] ARMissionKey from URL:", ARMissionKey);
-    
     useEffect(() => {
         if (!trackTerritoryVisit) return;
         try { if (localStorage.getItem(storageKey)) return; } catch { return; }
@@ -99,20 +101,16 @@ export default function NicknameInput({
         }).catch(() => {});
         return () => { cancelled = true; stop?.(); };
     }, [ARMissionKey, trackTerritoryVisit, storageKey]);
-    const [value, setValue] = useState(defaultValue);
+    const [value, setValue] = useState('');
     const [touched, setTouched] = useState(false);
     const [nicknameCheck, setNicknameCheck] = useState<{ nickname: string; available: boolean; owned: boolean } | null>(null);
 
-    // ✅ LocalStorage에 저장된 닉네임
     const [character, setCharacter] = useState<LordId>(LORDS[0].id);
-    const [savedNickname, setSavedNickname] = useState<string>('');
     const [authError, setAuthError] = useState<string>('');
     const deviceIdRef = useRef<string>('');
 
-    // ✅ 저장된 닉네임을 보여줄지 여부
-    const [useSavedView, setUseSavedView] = useState(false);
+    const [busy, setBusy] = useState(false);
 
-    
     const ensureDeviceId = useCallback((): string => {
         if (deviceIdRef.current) {
             return deviceIdRef.current;
@@ -130,81 +128,36 @@ export default function NicknameInput({
         return created;
     }, [deviceIdRef]);
 
-    const onConfirmedNickname = useCallback(async (nickname: string, targetDeviceId?: string) => {
-        console.log("[NicknameInput] 로그인 시도 시작", { nickname, hasTargetDeviceId: !!targetDeviceId, ARMissionKey });
-        
-        const resolvedDeviceId = targetDeviceId ?? ensureDeviceId();
-        console.log("[NicknameInput] deviceId 확보", { resolvedDeviceId });
-        
-        if (!resolvedDeviceId) {
-            console.error("[NicknameInput] 기기 식별 정보 없음");
-            setAuthError('기기 식별 정보를 확인할 수 없습니다. 다시 시도해 주세요.');
-            return;
-        }
-
-        console.log("[NicknameInput] signIn 호출 전", { nickname, resolvedDeviceId, ARMissionKey });
-        
-        const result = await signIn('credentials', {
-            redirect: false,
-            nickname,
-            deviceId: resolvedDeviceId,
-            ARMissionKey,
-            selectedCharacter: character,
-            callbackUrl: safeCallbackUrl,
-        });
-
-        console.log("[NicknameInput] signIn 결과", { result, error: result?.error });
-
-        if (!result || result.error) {
-            console.error("[NicknameInput] 로그인 실패", { error: result?.error });
-            setAuthError('이미 다른 기기에서 사용 중인 아이디이거나 로그인에 실패했습니다.');
-            return;
-        }
-
-        console.log("[NicknameInput] 로그인 성공, localStorage 저장", { nickname });
-        
-        try {
-            window.localStorage.setItem(storageKey, nickname);
-            console.log("[NicknameInput] localStorage 저장 완료");
-        } catch (e) {
-            console.error("[NicknameInput] localStorage 저장 실패", e);
-        }
-
-        console.log("[NicknameInput] /map으로 이동");
-        window.location.href = safeCallbackUrl;
-    }, [ensureDeviceId, storageKey, ARMissionKey, safeCallbackUrl, character]);
-
-
-
-
-    // ✅ 클라이언트에서 localStorage 로드
-    useEffect(() => {
-            try {
-            ensureDeviceId();
-
-            const saved = window.localStorage.getItem(storageKey)?.trim() ?? '';
-            if (saved) {
-                setTimeout(() => {
-                    setSavedNickname(saved);
-                    setUseSavedView(true);
-                }, 0);
-            }
-            } catch {
-            // localStorage 접근 실패(사파리 프라이빗 등) 시 무시
-            }
-    }, [ensureDeviceId, storageKey]);
-
-
     const trimmed = useMemo(() => value.trim(), [value]);
 
     const canSubmit = trimmed.length >= minLen && trimmed.length <= maxLen && allowRegex.test(trimmed);
 
     const handleSubmit = async () => {
         setTouched(true);
-        if (!canSubmit) return;
+        if (!canSubmit || busy) return;
 
         setAuthError('');
-        await onConfirmedNickname(trimmed);
+        setBusy(true);
+        try {
+            const res = await fetch('/api/login/signup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ nickname: trimmed, deviceId: ensureDeviceId(), ARMissionKey, selectedCharacter: character }),
+            });
+            if (res.ok) {
+                try { window.localStorage.setItem(storageKey, trimmed); } catch {}
+                // 새로 이어진 계정이 로그인 쿠키에 담기게 한 번 다시 읽는다.
+                await getSession();
+                window.location.href = safeCallbackUrl;
+                return;
+            }
+            setAuthError(res.status === 409 ? DUPLICATE_MESSAGE
+                : res.status === 401 ? '로그인이 풀렸어요. 새로고침한 뒤 다시 로그인해 주세요.'
+                : '영주를 만들지 못했어요. 다시 시도해 주세요.');
+        } catch {
+            setAuthError('연결이 끊겼어요. 다시 시도해 주세요.');
+        }
+        setBusy(false);
     };
 
     //const a = ['용감한', '반짝이는', '신비한', '빠른', '차분한', '똑똑한', '귀여운'];
@@ -214,7 +167,6 @@ export default function NicknameInput({
     const b = ['탐험가', '라이더', '마법사', '도전자', '챔피언', '연구자', '크리에이터', '히어로', '레전드', '어린이'];
 
     const checkNickname = useCallback(async (nickname: string) => {
-    console.log("[checkNickname] 시작:", nickname);
     try {
         const resolvedDeviceId = ensureDeviceId();
 
@@ -226,12 +178,9 @@ export default function NicknameInput({
             body: JSON.stringify({ nickname, deviceId: resolvedDeviceId }),
         });
         const data = (await res.json()) as { result?: string };
-        
-        console.log("[checkNickname] 결과:", data);
 
         setNicknameCheck({ nickname, available: data.result === "unique" || data.result === "owned", owned: data.result === "owned" });
-    } catch (e) {
-        console.log("[checkNickname] 에러:", e);
+    } catch {
         setNicknameCheck(null);
     }
     }, [ensureDeviceId]);
@@ -253,9 +202,7 @@ export default function NicknameInput({
         const resolvedDeviceId = ensureDeviceId();
         const r : string = generateRandomNickname();
         let rn : string = r;
-        
-        console.log("[randomNick] 생성된 닉네임:", rn);
-        
+
         let res = await fetch('/api/login/check_nickname', {
             method: 'POST',
             headers: {
@@ -264,12 +211,9 @@ export default function NicknameInput({
             body: JSON.stringify({ nickname: r, deviceId: resolvedDeviceId }),
         });
         let data = (await res.json()) as { result?: string };
-        
-        console.log("[randomNick] 첫 결과:", data);
 
         while (data.result === 'duplicate') {
             rn = r + generateRandomNumber(0, 10000).toString();
-            console.log("[randomNick] 중복, 새 닉네임:", rn);
             res = await fetch('/api/login/check_nickname', {
                 method: 'POST',
                 headers: {
@@ -278,39 +222,50 @@ export default function NicknameInput({
                 body: JSON.stringify({ nickname: rn, deviceId: resolvedDeviceId }),
             });
             data = (await res.json()) as { result?: string };
-            console.log("[randomNick] 재확인 결과:", data);
         }
-        
-        console.log("[randomNick] 최종:", rn, "result:", data.result);
-        
+
         setValue(rn);
         setTouched(true);
         setNicknameCheck({ nickname: rn, available: data.result === 'unique' || data.result === 'owned', owned: data.result === 'owned' });
     };
 
-    const changeNickname = () => {
-        // ✅ 입력 모드로 복귀
-        setUseSavedView(false);
-        setValue('');
-        setTouched(false);
-        setAuthError('');
-        setNicknameCheck(null);
+    // 이 기기에서 예전에 쓰던 이름이 있으면 채워 두어 그 계정을 바로 이어받게 한다.
+    useEffect(() => {
+        if (!signedIn) return;
+        let saved = '';
+        try { saved = window.localStorage.getItem(storageKey)?.trim() ?? ''; } catch {}
+        if (!saved) return;
+        const timer = setTimeout(() => {
+            setValue(saved);
+            setTouched(true);
+            void checkNickname(saved);
+        }, 0);
+        return () => clearTimeout(timer);
+    }, [signedIn, storageKey, checkNickname]);
 
-        try {
-            window.localStorage.removeItem(storageKey);
-        } catch {
-        }
-    };
-
-    if (useSavedView && savedNickname) {
+    if (!signedIn) {
+        const login = (provider: 'google' | 'kakao') => {
+            // 돌아온 뒤에도 초대 주소의 값이 남도록 지금 주소로 돌아온다. 지난 오류 표시는 뺀다.
+            const back = new URL(window.location.href);
+            back.searchParams.delete('error');
+            void signIn(provider, { callbackUrl: back.toString() });
+        };
         return (
-            <div className="gx-panel grid grid-cols-1 gap-3 p-4 text-center">
-                <p className="truncate text-2xl text-[#5a3110]">{savedNickname}</p>
-                <GameButton size="lg" shine className="w-full" onClick={() => onConfirmedNickname(savedNickname)}>
-                    <Swords size={28} aria-hidden="true" />계속하기
-                </GameButton>
-                <GameButton tone="paper" size="sm" className="justify-self-center" onClick={changeNickname}>다른 이름</GameButton>
-                {authError && <p role="alert" className="gx-lack text-base">{authError}</p>}
+            <div className="gx-panel grid grid-cols-1 gap-3 p-4">
+                <button type="button" onClick={() => login('kakao')} className={`${SOCIAL_BUTTON} bg-[#fee500] text-[#191919]`}>
+                    <svg viewBox="0 0 24 24" className="size-6" aria-hidden="true"><path fill="currentColor" d="M12 3C6.5 3 2 6.5 2 10.8c0 2.8 1.9 5.2 4.7 6.6l-1 3.6c-.1.3.3.6.6.4l4.3-2.8 1.4.1c5.5 0 10-3.5 10-7.9S17.5 3 12 3Z" /></svg>
+                    카카오로 시작하기
+                </button>
+                <button type="button" onClick={() => login('google')} className={`${SOCIAL_BUTTON} border border-[#747775] bg-white text-[#1f1f1f]`}>
+                    <svg viewBox="0 0 48 48" className="size-6" aria-hidden="true">
+                        <path fill="#EA4335" d="M24 9.500c3.540 0 6.710 1.220 9.210 3.600l6.850-6.850C35.900 2.380 30.470 0 24 0 14.620 0 6.510 5.380 2.560 13.220l7.980 6.190C12.430 13.720 17.740 9.500 24 9.500z" />
+                        <path fill="#4285F4" d="M46.980 24.550c0-1.570-.15-3.090-.38-4.550H24v9.020h12.940c-.58 2.960-2.260 5.480-4.780 7.180l7.730 6c4.510-4.180 7.090-10.360 7.090-17.650z" />
+                        <path fill="#FBBC05" d="M10.530 28.590c-.48-1.450-.76-2.990-.76-4.590s.27-3.140.76-4.590l-7.980-6.190C.92 16.460 0 20.120 0 24c0 3.880.92 7.540 2.560 10.780l7.970-6.190z" />
+                        <path fill="#34A853" d="M24 48c6.480 0 11.930-2.130 15.890-5.810l-7.730-6c-2.150 1.450-4.920 2.300-8.160 2.300-6.260 0-11.570-4.220-13.470-9.910l-7.980 6.190C6.510 42.620 14.620 48 24 48z" />
+                    </svg>
+                    Google로 시작하기
+                </button>
+                {searchParams?.get('error') && <p role="alert" className="gx-lack text-center text-base">로그인하지 못했어요. 다시 시도해 주세요.</p>}
             </div>
         );
     }
@@ -366,10 +321,11 @@ export default function NicknameInput({
             <p id="nickname-help" aria-live="polite" className="min-h-6 text-center text-base">
                 {authError ? <span className="gx-lack">{authError}</span> :
                     touched && canSubmit && nicknameCheck?.nickname === trimmed
-                        ? isExisting ? <span className="gx-up">이미 있는 영주로 이어서 해요</span> : nicknameCheck.available ? <span className="gx-up">좋은 이름이에요!</span> : <span className="gx-lack">이미 있는 이름이에요</span>
+                        ? isExisting ? <span className="gx-up">이 기기에서 쓰던 영주로 이어서 해요</span> : nicknameCheck.available ? <span className="gx-up">좋은 이름이에요!</span> : <span className="gx-lack">{DUPLICATE_MESSAGE}</span>
                         : `${minLen}~${maxLen}자 · 특수문자 제외`}
             </p>
-            <GameButton type="submit" size="lg" shine disabled={!canSubmit} className="w-full"><Swords size={28} aria-hidden="true" />시작하기</GameButton>
+            <GameButton type="submit" size="lg" shine disabled={!canSubmit || busy} className="w-full"><Swords size={28} aria-hidden="true" />시작하기</GameButton>
+            <GameButton tone="paper" size="sm" className="justify-self-center" onClick={() => void signOut({ callbackUrl: window.location.href })}>다른 계정으로 로그인</GameButton>
         </form>
     );
 }

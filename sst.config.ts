@@ -14,6 +14,15 @@ export default $config({
     },
 
     async run() {
+        // 키 없이 배포하면 아무도 로그인할 수 없으므로 배포를 멈춘다.
+        const loginKeys = Object.fromEntries(
+            ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "KAKAO_CLIENT_ID", "KAKAO_CLIENT_SECRET"].map((name) => {
+                const value = process.env[name];
+                if (!value) throw new Error(`${name} 값이 없습니다. .env.production에 넣어 주세요.`);
+                return [name, value];
+            }),
+        );
+
         // SST가 이미지·캐시용 보조 함수의 버전을 20으로 고정해 두어서, 모든 서버 함수를 여기서 한 번에 바꾼다.
         $transform(sst.aws.Function, (args) => {
             args.runtime = "nodejs22.x";
@@ -120,6 +129,9 @@ export default $config({
             NEXT_PUBLIC_STAGE: $app.stage,
             DATABASE_URL: process.env.DATABASE_URL!,
             NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET!,
+            ...loginKeys,
+            // 구글·카카오가 로그인 뒤 돌려보낼 주소. .env.production의 값은 예전 도메인이다.
+            ...($app.stage === "production" ? { NEXTAUTH_URL: "https://tribes.oceanwalk.kr" } : {}),
             ...(voteSettle ? {
                 NATION_SETTLE_FUNCTION_ARN: voteSettle.fn.arn,
                 NATION_SCHEDULER_ROLE_ARN: voteSettle.role.arn,
