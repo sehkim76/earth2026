@@ -5,11 +5,12 @@ import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixe
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
-import type { Circle, LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileEvent } from "leaflet";
+import type { Circle, LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileErrorEvent, TileEvent } from "leaflet";
 import type * as ThreeTypes from "three";
 
 import { adminFeaturesInBounds, getAdminFeatureBbox } from "@/lib/admin-feature-index";
 import { bufferLeafletRenderer } from "@/lib/leaflet-buffered-renderer";
+import { fillFromWiderTile } from "@/lib/map-tile-fallback";
 
 // three.js는 나침반 아이콘 1회 렌더에만 쓰므로 필요할 때 동적으로 불러온다 (초기 번들 축소).
 let threeModulePromise: Promise<typeof import("three")> | null = null;
@@ -3213,8 +3214,10 @@ interface UnitMoveAnimation {
       map.invalidateSize();
 
       if (!isMapReady) {
+        // blankTile=false: 자료가 없는 곳에 "Map data not yet available" 그림 대신 404를 받는다.
+        const satelliteUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false";
         const satelliteTileLayer = L.tileLayer(
-          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          satelliteUrl,
           {
             maxZoom: MAX_ZOOM_LEVEL,
             // 버퍼는 2링으로 줄인다 (4링은 타일 수백 장을 한 번에 물어
@@ -3224,7 +3227,7 @@ interface UnitMoveAnimation {
         );
 
         const labelTileLayer = L.tileLayer(
-          "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+          "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}?blankTile=false",
           {
             maxZoom: MAX_ZOOM_LEVEL,
             opacity: 1,
@@ -3232,8 +3235,11 @@ interface UnitMoveAnimation {
           }
         );
 
-        const handleTileError = () => {
-          setTileError("지도 타일을 불러오지 못했습니다.");
+        const handleTileError = async ({ tile, coords }: TileErrorEvent): Promise<void> => {
+          const filled = await fillFromWiderTile(tile as HTMLImageElement, coords, (x, y, z) =>
+            L.Util.template(satelliteUrl, { x: ((x % 2 ** z) + 2 ** z) % 2 ** z, y, z })
+          );
+          if (!filled) setTileError("지도 타일을 불러오지 못했습니다.");
         };
 
         // Tiles stay fixed within a zoom level. Composite the level as a whole when panning.
@@ -3253,7 +3259,6 @@ interface UnitMoveAnimation {
         satelliteTileLayer.on("tileloadstart", placeTile);
         labelTileLayer.on("tileloadstart", placeTile);
         satelliteTileLayer.on("tileerror", handleTileError);
-        labelTileLayer.on("tileerror", handleTileError);
 
         satelliteTileLayer.addTo(map);
         labelTileLayer.addTo(map);
