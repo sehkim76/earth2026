@@ -39,7 +39,7 @@ import { CommanderPortrait } from "@/components/territory/commander-portrait";
 import { RosterTroops } from "@/components/territory/roster-troops";
 import { CommanderInfoCard } from "@/components/territory/CommanderInfoCard";
 import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
-import { CloseButton, GameBar, GameButton, HelpTip, RoundButton } from "@/components/ui/game-ui";
+import { CloseButton, GameBar, GameButton, HelpTip, RoundButton, SwitchMark } from "@/components/ui/game-ui";
 
 export interface TerritoryCastlePoint {
   eventKey: string;
@@ -80,8 +80,10 @@ interface TerritoryUIProps {
   myLocation: { lat: number; lon: number; accuracy?: number } | null;
   getMapCenter: () => { lat: number; lon: number } | null;
   panToLocation: (lat: number, lon: number) => void;
-  /** 위치가 창(화면 좌표)에 가려질 때만 창 위쪽으로 지도를 옮긴다. */
-  revealAbovePanel: (lat: number, lon: number, panel: DOMRect) => void;
+  /** 위치가 창(화면 좌표)에 가려질 때만 창 위쪽으로 지도를 옮긴다. follow면 가려지지 않아도 늘 옮긴다. */
+  revealAbovePanel: (lat: number, lon: number, panel: DOMRect, follow: boolean) => void;
+  /** 지도를 손으로 끌기 시작할 때 알린다. 돌려준 함수를 부르면 그만둔다. */
+  onMapDrag: (listener: () => void) => () => void;
   getPlayerLocation: () => { lat: number; lon: number } | null;
   isLocationVisible: (lat: number, lon: number) => boolean;
   workerCity: CityViewData | null;
@@ -3776,12 +3778,15 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // 이동 중인 영주·부대가 이동 창에 가려지면 지도를 옮긴다. 목적지를 고르는 동안은 지도 중심이 목적지라 건드리지 않는다.
   const movePanelRef = useRef<HTMLDivElement>(null);
   const followMove = sheet === "move" && selectedUnit !== null && !aimPicking && findingPathUnitId !== selectedUnit;
-  const { getPlayerLocation } = props;
+  const [followView, setFollowView] = useState(false);
+  const { getPlayerLocation, onMapDrag } = props;
+  // 따라가는 중에 지도를 직접 끌면 다른 곳을 보려는 것이므로 끈다
+  useEffect(() => (followMove && followView ? onMapDrag(() => setFollowView(false)) : undefined), [followMove, followView, onMapDrag]);
   useEffect(() => {
     if (!followMove || !movePanelRef.current) return;
     const pos = selectedUnit === LORD_UNIT_ID ? getPlayerLocation() : unitsRef.current.find((item) => item.id === selectedUnit);
-    if (pos) revealAbovePanel(pos.lat, pos.lon, movePanelRef.current.getBoundingClientRect());
-  }, [followMove, selectedUnit, unitOffscreenTick, getPlayerLocation, revealAbovePanel]);
+    if (pos) revealAbovePanel(pos.lat, pos.lon, movePanelRef.current.getBoundingClientRect(), followView);
+  }, [followMove, followView, selectedUnit, unitOffscreenTick, getPlayerLocation, revealAbovePanel]);
   const targetDistanceLabel = (() => {
     const aimAt = aimLock ?? targetCenter;
     if (!aimAt || !aimOrigin) {
@@ -3977,6 +3982,12 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 ) : null}
               </p>
             ) : null}
+            <button type="button" role="switch" aria-checked={followView} onClick={() => setFollowView((on) => !on)}
+              className="mb-2 flex min-h-11 w-full items-center gap-2 text-left text-base">
+              <LocateFixed aria-hidden="true" size={24} className="shrink-0 text-[#8a5a1c]" />
+              <span className="flex-1">시점 따라가기</span>
+              <SwitchMark on={followView} />
+            </button>
             {isLordSelected && lordActive && lordTarget ? (
               <MoveSchedule endsAt={lordTarget.endsAt} rides={lordTarget.rides} now={moveNow ?? lordTarget.startedAt} />
             ) : !isLordSelected && isSelectedUnitMoving && !isFindingPath && selectedMoveProgress && moveNow !== null ? (
@@ -4654,10 +4665,7 @@ function ManagePanels(props: {
       >
         <span className="text-base">신하 자동 승인</span>
         <span id="castle-join-mode-description" className="sr-only">{automatic ? "신청하면 바로 신하가 됩니다." : "성주가 승인하면 신하가 됩니다."}</span>
-        <span aria-hidden="true" className={`relative h-9 w-[4.5rem] shrink-0 rounded-full border-2 border-[#35200f] shadow-inner transition-colors ${automatic ? "bg-[#56b02c]" : "bg-[#6f6455]"}`}>
-          <span className={`absolute inset-y-0 flex items-center text-sm text-white ${automatic ? "left-2.5" : "right-2"}`}>{automatic ? "ON" : "OFF"}</span>
-          <span className={`absolute left-0.5 top-0.5 size-7 rounded-full border-2 border-[#35200f] bg-[#ffd166] transition-transform motion-reduce:transition-none ${automatic ? "translate-x-9" : "translate-x-0"}`} />
-        </span>
+        <SwitchMark on={automatic} />
       </button>
     </div>
   );

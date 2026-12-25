@@ -24,6 +24,16 @@ export function GameButton({ tone = "green", size = "md", icon, shine, className
   );
 }
 
+/** 켜고 끄는 단추(role="switch") 안에 넣는 ON/OFF 그림 */
+export function SwitchMark({ on }: { on: boolean }): ReactElement {
+  return (
+    <span aria-hidden="true" className={cn("relative h-9 w-[4.5rem] shrink-0 rounded-full border-2 border-[#35200f] shadow-inner transition-colors", on ? "bg-[#56b02c]" : "bg-[#6f6455]")}>
+      <span className={cn("absolute inset-y-0 flex items-center text-sm text-white", on ? "left-2.5" : "right-2")}>{on ? "ON" : "OFF"}</span>
+      <span className={cn("absolute left-0.5 top-0.5 size-7 rounded-full border-2 border-[#35200f] bg-[#ffd166] transition-transform motion-reduce:transition-none", on ? "translate-x-9" : "translate-x-0")} />
+    </span>
+  );
+}
+
 /** 둥근 그림 단추. 이름은 아래 작은 글자와 화면 읽기에 쓴다. */
 export function RoundButton({ label, caption = true, tone, className, children, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> & {
   label: string;

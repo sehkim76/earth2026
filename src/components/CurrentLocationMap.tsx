@@ -4060,7 +4060,7 @@ interface UnitMoveAnimation {
     [],
   );
 
-  const revealAbovePanel = useCallback((lat: number, lon: number, panel: DOMRect): void => {
+  const revealAbovePanel = useCallback((lat: number, lon: number, panel: DOMRect, follow: boolean): void => {
     const map = mapInstanceRef.current;
     // 손가락으로 끌고 있는 지도를 빼앗지 않는다.
     if (!map || !isLeafletMapLoaded(map) || document.body.classList.contains("leaflet-dragging")) return;
@@ -4069,14 +4069,28 @@ interface UnitMoveAnimation {
     const x = point.x + box.left;
     const y = point.y + box.top;
     // 캐릭터 폭과 발밑 이름표까지 포함한 여유. 화면 밖으로 치워 둔 캐릭터는 따라가지 않는다.
-    if (x < panel.left - 40 || x > panel.right + 40 || y < panel.top - 56 || y > panel.bottom) return;
+    if (!follow && (x < panel.left - 40 || x > panel.right + 40 || y < panel.top - 56 || y > panel.bottom)) return;
     const size = map.getSize();
     const center = map.containerPointToLatLng([
       size.x / 2 + x - (panel.left + panel.right) / 2,
       size.y / 2 + y - panel.top * 0.6,
     ]);
-    panTerritoryTo(center.lat, center.lng);
+    if (!follow) {
+      panTerritoryTo(center.lat, center.lng);
+      return;
+    }
+    // 두 손가락 확대·확대 애니메이션 도중에는 옮기지 않는다 (확대가 끊긴다)
+    const zooming = map as unknown as { _animatingZoom?: boolean; touchZoom?: { _zooming?: boolean } };
+    if (zooming._animatingZoom || zooming.touchZoom?._zooming) return;
+    // 1초마다 불리므로 1초 동안 고르게 옮겨 끊기지 않게 한다. 화면보다 멀면 바로 옮긴다.
+    map.panTo(center, { duration: 1, easeLinearity: 1 });
   }, [panTerritoryTo]);
+
+  const onMapDrag = useCallback((listener: () => void): (() => void) => {
+    const map = mapInstanceRef.current;
+    map?.on("dragstart", listener);
+    return () => void map?.off("dragstart", listener);
+  }, []);
 
   const castlePoints = useMemo(
     () => [
@@ -6627,6 +6641,7 @@ className="gx-round pointer-events-auto"
           onVisibleWorkers={setVisibleWorkers}
           panToLocation={panTerritoryTo}
           revealAbovePanel={revealAbovePanel}
+          onMapDrag={onMapDrag}
           territoryStart={territoryStart}
           ownedCastleKeys={finishedCastleKeys}
           joinRequestCastle={joinRequestCastle}
