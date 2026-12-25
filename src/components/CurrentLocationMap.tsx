@@ -1392,7 +1392,7 @@ export default function CurrentLocationMap({
   const overlayDongKeyRef = useRef("");
   const getStableOverlayIds = (base: { lat: number; lon: number }): string[] => {
     const baseDongIds = getWalkableDongIdsAt(base.lat, base.lon).slice().sort();
-    const forceKey = `${moveTargetCenter?.lat ?? ""},${moveTargetCenter?.lon ?? ""}|${selectedAdminCode ?? ""}`;
+    const forceKey = `${moveTargetCenter?.lat ?? ""},${moveTargetCenter?.lon ?? ""}|${selectedAdminCode ?? ""}|${routeDongKey}`;
     let overlayIds = overlayIdsRef.current;
     if (baseDongIds.length === 0 && overlayIds) {
       // 데이터 공백 지대에서는 이전 집합을 유지한다 (후보 찜찜 방지).
@@ -2127,7 +2127,7 @@ interface UnitMoveAnimation {
   const updateEdgeIndicatorsRef = useRef<(() => void) | null>(null);
   const lastMapRotationCommitTimeRef = useRef<number | null>(null);
   const [neutralPoints, setNeutralPoints] = useState<MapPoint[]>([]);
-  const satelliteFollowPositionRef = useRef<{ map: LeafletMap; lat: number; lon: number } | null>(null);
+  const satelliteFollowPositionRef = useRef<{ map: LeafletMap; lat: number; lon: number; ordered: boolean } | null>(null);
   const [selectedNeutralPoints, setSelectedNeutralPoints] = useState<MapPoint[]>([]);
   const neutralCenterRef = useRef<{ lat: number; lon: number } | null>(null);
 
@@ -3023,18 +3023,19 @@ interface UnitMoveAnimation {
       const previousFollow = satelliteFollowPositionRef.current;
       const isNewMap = previousFollow?.map !== map;
       const playerMoved = previousFollow?.lat !== centerLat || previousFollow?.lon !== centerLon;
-      // 영주 이동 중에는 자동 추적을 멈춘다 (드래그와 경합 방지).
+      // 영주 이동 중에는, 그리고 멈추거나 도착한 순간에도 자동 추적을 하지 않는다 (보던 곳을 빼앗지 않게).
       // 진행률은 부대 메뉴에서 확인하고, 지도는 사용자가 자유롭게 본다.
       const lordMovingNow = playerMoveTarget !== null && Date.now() < playerMoveTarget.endsAt;
+      const lordOrdered = playerMoveTarget !== null || previousFollow?.ordered === true;
       // POI 목록 변경은 현재 뷰를 유지하고, 플레이어 이동은 지역 선택 여부와 무관하게 따라간다.
       // 단, 아직 중심·줌을 한 번도 받지 못한 지도(새 지도)는 영주 이동 중이어도 반드시 위치를 정한다.
       // (건너뛰면 지도가 '로드 전' 상태로 남아 드래그 끝·좌표 변환마다 "Set map center and zoom first" 예외가 난다)
       const mapUnloaded = !isLeafletMapLoaded(map);
-      if (mapUnloaded || ((isNewMap || playerMoved) && !lordMovingNow)) {
+      if (mapUnloaded || ((isNewMap || playerMoved) && !lordOrdered)) {
         map.setView([centerLat, centerLon], nextZoomLevel);
         setZoomLevel(nextZoomLevel);
       }
-      satelliteFollowPositionRef.current = { map, lat: centerLat, lon: centerLon };
+      satelliteFollowPositionRef.current = { map, lat: centerLat, lon: centerLon, ordered: playerMoveTarget !== null };
 
       const markerLat = baseLoc.lat;
       const markerLon = baseLoc.lon;
@@ -3202,6 +3203,28 @@ interface UnitMoveAnimation {
     }
   }, [territoryEnabled, playerLocation, selectedAdminCode, adminGeoJson]);
 
+  // 표시 중인 이동 경로가 화면 근처에서 지나는 동 (100m마다 확인).
+  const routeDongKey = useMemo((): string => {
+    if (!unitMovePath || !adminViewport || zoomLevel < 15) return "";
+    const NEAR_DEG = 0.04;
+    const ids = new Set<string>();
+    unitMovePath.forEach((b, i) => {
+      const a = unitMovePath[i - 1] ?? b;
+      if (Math.max(a.lat, b.lat) < adminViewport.lat - NEAR_DEG || Math.min(a.lat, b.lat) > adminViewport.lat + NEAR_DEG ||
+          Math.max(a.lon, b.lon) < adminViewport.lon - NEAR_DEG || Math.min(a.lon, b.lon) > adminViewport.lon + NEAR_DEG) return;
+      const steps = Math.max(1, Math.ceil(Math.max(Math.abs(b.lat - a.lat), Math.abs(b.lon - a.lon)) / 0.001));
+      for (let k = 1; k <= steps; k += 1) {
+        const lat = a.lat + ((b.lat - a.lat) * k) / steps;
+        const lon = a.lon + ((b.lon - a.lon) * k) / steps;
+        if (Math.abs(lat - adminViewport.lat) > NEAR_DEG || Math.abs(lon - adminViewport.lon) > NEAR_DEG) continue;
+        for (const id of getWalkableDongIdsAt(lat, lon)) ids.add(id);
+      }
+    });
+    return [...ids].sort().join(",");
+    // walkableTick: 도로망 인덱스가 로드된 뒤 다시 계산한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unitMovePath, adminViewport, zoomLevel, walkableTick]);
+
   const getWalkableOverlayDongIds = (base: { lat: number; lon: number }): string[] => {
     const ids = new Set<string>();
     getWalkableDongIdsAt(base.lat, base.lon).forEach((id) => {
@@ -3218,6 +3241,8 @@ interface UnitMoveAnimation {
     if (selectedAdminCode) {
       ids.add(selectedAdminCode);
     }
+    // 이동 경로가 지나는 옆 동의 길도 칠한다 (안 칠하면 길 밖으로 가는 것처럼 보인다).
+    if (routeDongKey) routeDongKey.split(",").forEach((id) => ids.add(id));
     return [...ids];
   };
 
@@ -3297,7 +3322,7 @@ interface UnitMoveAnimation {
       prefetchWalkableRasters([...ring]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showWalkable, walkableTick, playerWalkableDongKey, selectedAdminCode, adminGeoJson, moveTargetCenter]);
+  }, [showWalkable, walkableTick, playerWalkableDongKey, selectedAdminCode, adminGeoJson, moveTargetCenter, routeDongKey]);
 
   useEffect(() => {
     if (!surfaceTiles.length) {
