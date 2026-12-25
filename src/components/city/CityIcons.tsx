@@ -24,12 +24,17 @@ function Picture({ src, size, className }: { src: string; size: number; classNam
   );
 }
 
-export function BuildingIcon({ kind, level = 1, size = 48, className }: {
+/** 항구에서 무역·어업 건물로 바뀌는 자리 (모델과 같다) */
+const HARBOR_KINDS: ReadonlySet<string> = new Set(["mint", "sawmill", "quarry", "forge", "camp", "academy"]);
+
+export function BuildingIcon({ kind, level = 1, harbor = false, size = 48, className }: {
   kind: BuildingKey | "gyeongdang";
   level?: number;
+  harbor?: boolean;
   size?: number;
   className?: string;
 }): ReactElement {
+  if (harbor && HARBOR_KINDS.has(kind)) return <Picture src={`/ui/buildings/harbor-${kind}.webp`} size={size} className={className} />;
   const tier = kind === "gyeongdang" ? 1 : tierOf(level);
   return <Picture src={`/ui/buildings/${kind}-${tier}.webp`} size={size} className={className} />;
 }

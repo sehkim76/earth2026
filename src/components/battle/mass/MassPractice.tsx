@@ -16,6 +16,8 @@ interface MassPracticeProps {
   total?: number;
   /** 성벽 전장으로 */
   siege?: boolean;
+  /** 성벽 전장을 항구로 */
+  harbor?: boolean;
   /** 성벽 전장의 치 수 */
   chi?: number;
   dpr?: number;
@@ -90,7 +92,7 @@ function practiceView(props: MassPracticeProps, lordId?: string): MassBattleView
       ],
     };
   }
-  return { battleId: "practice", spec, defenderName, tier, castle: !!spec.walls, castleLook: spec.walls ? defaultCastleLook("lord") : null, place: props.place ?? null, expiresAt: 0, serverNow: 0, result: null };
+  return { battleId: "practice", spec, defenderName, tier, castle: !!spec.walls, castleLook: spec.walls ? { ...defaultCastleLook("lord"), harbor: props.harbor || undefined } : null, place: props.place ?? null, expiresAt: 0, serverNow: 0, result: null };
 }
 
 export function MassPractice(props: MassPracticeProps) {

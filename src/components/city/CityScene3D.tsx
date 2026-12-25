@@ -6,6 +6,7 @@ import { BookOpen, GraduationCap, Hammer, Swords } from "lucide-react";
 
 import type { CastleBurn } from "@/lib/castle-side";
 import type { LordId } from "@/lib/lord-roster";
+import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { CommanderPortrait } from "@/components/territory/commander-portrait";
 import { GameBar, LevelBadge } from "@/components/ui/game-ui";
 import type { CityLotKey } from "@/components/city/city-scene-models";
@@ -39,6 +40,9 @@ export interface CityPatrolMember {
 interface CityScene3DProps {
   patrol: CityPatrolMember[];
   lots: CitySceneLot[];
+  harbor?: boolean;
+  /** 항구 둘레의 실제 지형 (처음 받은 값만 쓴다) */
+  place?: BattlePlace | null;
   district: CityDistrict;
   siege: { fighting: boolean; burn: CastleBurn; wallLevel: number };
   selected: CityLotKey | null;
@@ -46,13 +50,14 @@ interface CityScene3DProps {
 }
 
 /** 성 안 3D 마당 (three.js). 이름표는 3D 위치를 따라다니는 HTML. */
-export default function CityScene3D({ lots, patrol, district, siege: { fighting, burn, wallLevel }, selected, onSelect }: CityScene3DProps): ReactElement | null {
+export default function CityScene3D({ lots, harbor = false, place = null, patrol, district, siege: { fighting, burn, wallLevel }, selected, onSelect }: CityScene3DProps): ReactElement | null {
   const [unavailable, setUnavailable] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<CityWorld | null>(null);
   const labelsRef = useRef(new Map<CityLotKey, HTMLDivElement>());
   const patrolLabels = useRef(new Map<string, HTMLDivElement>());
   const onSelectRef = useRef(onSelect);
+  const placeRef = useRef(place);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
@@ -68,6 +73,8 @@ export default function CityScene3D({ lots, patrol, district, siege: { fighting,
         onPick: (k) => onSelectRef.current(k),
         patrolLabelFor: (id) => patrolLabels.current.get(id) ?? null,
         labelFor: (k) => labels.get(k) ?? null,
+        harbor,
+        place: placeRef.current,
       });
     } catch (error) {
       console.error("[city] 3D renderer unavailable", error);
@@ -79,7 +86,7 @@ export default function CityScene3D({ lots, patrol, district, siege: { fighting,
       world.dispose();
       worldRef.current = null;
     };
-  }, []);
+  }, [harbor]);
 
   useEffect(() => {
     worldRef.current?.setPatrol(patrol, wallLevel);

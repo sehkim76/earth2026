@@ -70,7 +70,7 @@ export async function GET() {
         ownerIds.add(meta.owner);
       }
     }
-    const myFortresses = parsed.filter(({ meta }) => meta.owner === userId && meta.kind === "noble").map(({ key }) => key);
+    const myFortresses = parsed.filter(({ meta }) => meta.owner === userId && meta.kind !== "lord").map(({ key }) => key);
     const joinRequest = myFortresses.length ? await prisma.missionTeam.findFirst({
       where: { teamId: { in: myFortresses }, Features: { startsWith: "join-pending:" } },
       select: { teamId: true },

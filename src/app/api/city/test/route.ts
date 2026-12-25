@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { CityError, runCity } from "@/lib/city-server";
+import { CityError, runCity, runHarbor } from "@/lib/city-server";
 import { finishUnitTraining } from "@/lib/finish-unit-training";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse, withNamedLock } from "@/lib/territory";
 import { loadUnits, lordGarrisonCastle, withUnits } from "@/lib/units";
@@ -13,6 +13,9 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (!ctx) return territoryDisabledResponse();
   const body: unknown = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || !("type" in body)) return invalid();
+  const harborKey = "castleKey" in body && typeof body.castleKey === "string" ? body.castleKey : null;
+  const run = (action: Parameters<typeof runCity>[2]): ReturnType<typeof runCity> =>
+    harborKey ? runHarbor(userId, ctx.missionKey, harborKey, action) : runCity(userId, ctx.missionKey, action);
   try {
     if (body.type === "finishRecruit" && "id" in body && typeof body.id === "string" && "endsAt" in body && typeof body.endsAt === "number") {
       await withNamedLock(`unit:${userId}`, async (tx) => {
@@ -25,13 +28,13 @@ export async function POST(request: Request): Promise<NextResponse> {
         });
         await tx.missionUser.update({ where: { userId }, data: { data: withUnits(row.data, next) } });
       });
-      return NextResponse.json({ ok: true, ...await runCity(userId, ctx.missionKey, null) });
+      return NextResponse.json({ ok: true, ...await run(null) });
     }
     const action = body.type === "grantResources" ? { type: "grantResources" as const } :
       body.type === "finishTask" && "id" in body && typeof body.id === "string" && body.id.length <= 256
         ? { type: "finishTask" as const, id: body.id } : null;
     if (!action) return invalid();
-    return NextResponse.json({ ok: true, ...await runCity(userId, ctx.missionKey, action) });
+    return NextResponse.json({ ok: true, ...await run(action) });
   } catch (error) {
     if (error instanceof CityError) return NextResponse.json({ ok: false, code: error.code, message: error.message }, { status: error.status });
     console.error("[city/test]", error);

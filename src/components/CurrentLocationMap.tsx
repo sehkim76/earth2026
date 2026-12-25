@@ -80,9 +80,10 @@ import {
 import { LORDS, lordDesign, lordImage } from "@/lib/lord-roster";
 import { cn } from "@/lib/utils";
 import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
-import { FORTRESS_IMAGE } from "@/components/territory/fortress-sheet";
+import { castleSheetImage, FORTRESS_IMAGE } from "@/components/territory/fortress-sheet";
 
 import type { CastleBlock } from "@/lib/castle-blocks";
+import { HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
 import { addCastleFire, castleBurn, markCastleSide, markUnitSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
 import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
@@ -541,18 +542,6 @@ function buildingMarkerImage(neutral: boolean, kind: string | null, damaged: boo
 /** 지도 건물 마커 크기 (px). 영주성은 성곽 전체를 담은 그림이라 더 크게 그린다. */
 const BUILDING_MARKER_PX = 54;
 const buildingMarkerPx = (kind: string | null): number => (kind === "lord" ? 80 : kind === "noble" ? 72 : BUILDING_MARKER_PX);
-
-/** 항구 한 곳: 이름, 등급, 위도, 경도 (scripts/bake-harbors.py) */
-type HarborSite = [name: string, kind: string, lat: number, lon: number];
-let harborsPromise: Promise<HarborSite[]> | null = null;
-const loadHarbors = (): Promise<HarborSite[]> =>
-  (harborsPromise ??= fetch("/map-assets/harbors.json").then(async (response) => {
-    if (!response.ok) throw new Error(`harbors.json ${response.status}`);
-    return ((await response.json()) as { sites: HarborSite[] }).sites;
-  }).catch((error: unknown) => {
-    harborsPromise = null;
-    throw error;
-  }));
 
 const appendBuildingMarkerImage = (element: HTMLElement, src: string, size = BUILDING_MARKER_PX): void => {
   const image = document.createElement("img");
@@ -1232,7 +1221,8 @@ export default function CurrentLocationMap({
               : typeof row.friendly !== "boolean" ? sides.get(key) ?? "foe"
               : row.friendly ? "friend" : row.relation === "war" ? "war" : "foe";
             sides.set(key, side);
-            if (typeof row.id === "number" && typeof row.lat === "number" && typeof row.lon === "number") {
+            // 항구는 전국 고정 자리라 아래 항구 마커가 따로 그린다
+            if (row.kind !== "harbor" && typeof row.id === "number" && typeof row.lat === "number" && typeof row.lon === "number") {
               nextPoints.push({ id: row.id, lat: row.lat, lon: row.lon, label: typeof row.name === "string" ? row.name : undefined, eventType: "castle", eventKey: key });
             }
             nextKinds.set(key, { kind: row.kind, tier: castleTier(Number(row.keepLevel)), side, building: typeof row.readyAt === "number",
@@ -4089,8 +4079,8 @@ interface UnitMoveAnimation {
   }, [panTerritoryTo]);
 
   const castlePoints = useMemo(
-    () =>
-      (points ?? [])
+    () => [
+      ...(points ?? [])
         .filter((p) => (p.eventKey ?? "").trim().startsWith("castle-"))
         .map((p) => ({
           eventKey: (p.eventKey ?? "").trim(),
@@ -4098,6 +4088,8 @@ interface UnitMoveAnimation {
           lon: p.lon,
           label: p.label ?? "",
         })),
+      ...HARBORS.map(({ key, lat, lon, name }) => ({ eventKey: key, lat, lon, label: name })),
+    ],
     [points]
   );
 
@@ -4782,19 +4774,18 @@ const isMapPerfEnabled = (): boolean => {
     };
   }, []);
   const showResourceNodes = territoryEnabled && zoomLevel >= 15;
+  const heldHarbors = useMemo(() => new Set(territoryCastles.filter((c) => c.kind === "harbor" && c.owner).map((c) => c.castleKey)), [territoryCastles]);
   const harborSize = !territoryEnabled || zoomLevel < 8 ? 0 : zoomLevel < 10 ? 26 : zoomLevel < 12 ? 34 : 80;
-  // 항구: 전국 고정 위치. 보기만 하는 그림이라 누르면 아래 지도로 넘어간다.
+  // 항구: 전국 고정 위치의 중립성. 누르면 성 창이 열리고, 주인이 있으면 편 표시가 붙는다.
   useEffect(() => {
     const map = mapInstanceRef.current;
     const L = leafletRef.current;
     if (!harborSize || !isMapReady || !map || !L) return;
     const markers = new Map<HarborSite, L.Marker>();
-    let sites: HarborSite[] = [];
-    let closed = false;
     const update = (): void => {
       const bounds = map.getBounds().pad(0.2);
-      for (const site of sites) {
-        const [name, , lat, lon] = site;
+      for (const site of HARBORS) {
+        const { key, name, lat, lon } = site;
         const marker = markers.get(site);
         if (!bounds.contains([lat, lon])) {
           marker?.remove();
@@ -4811,22 +4802,23 @@ const isMapPerfEnabled = (): boolean => {
           }
           const icon = L.divIcon({ className: "", html: shell, iconSize: [harborSize, harborSize] });
           // 성·부대·자원지보다 아래
-          markers.set(site, L.marker([lat, lon], { icon, interactive: false, keyboard: false, zIndexOffset: -10_000 }).addTo(map));
+          const added = L.marker([lat, lon], { icon, title: name, zIndexOffset: -10_000 }).on("click", () => openCastle(key)).addTo(map);
+          const castle = heldHarbors.has(key) ? castleKindMap.get(key) : undefined;
+          if (castle) {
+            addCastleFire(shell, castle.burn);
+            markCastleSide(shell, castle.side, name);
+          }
+          markers.set(site, added);
         }
       }
     };
-    loadHarbors().then((loaded) => {
-      if (closed) return;
-      sites = loaded;
-      update();
-    }).catch((error: unknown) => console.error("[harbors] 항구 자료를 불러오지 못했습니다", error));
+    update();
     map.on("moveend", update);
     return () => {
-      closed = true;
       map.off("moveend", update);
       markers.forEach((marker) => marker.remove());
     };
-  }, [harborSize, isMapReady]);
+  }, [harborSize, isMapReady, heldHarbors, castleKindMap, openCastle]);
   const showFerries = harborSize > 0;
   // 국내 여객선 뱃길: 보기만 하는 점선
   useEffect(() => {
@@ -4857,10 +4849,12 @@ const isMapPerfEnabled = (): boolean => {
       const bounds = map.getBounds().pad(0.1);
       const now = serverNow();
       const docked = new Set<string>();
+      // 머무는 배는 항구 그림을 덮지 않게 화면에서 60px 떨어진 뱃길 위에 댄다
+      const berthM = (60 * 40_075_017 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / (256 * 2 ** map.getZoom());
       for (const ship of ships) {
-        const position = ferryPosition(ship, now);
+        const position = ferryPosition(ship, now, berthM);
         const { sailing, lat, lon, path } = position;
-        const berth = `${lat},${lon}`;
+        const berth = String(path.points[path.points.length - 1]);
         const visible = bounds.contains([lat, lon]) && (sailing || (shipSize === 96 && !docked.has(berth)));
         let entry = markers.get(ship);
         if (!visible) {
@@ -4885,8 +4879,6 @@ const isMapPerfEnabled = (): boolean => {
         entry.marker.setLatLng([lat, lon]);
         const frame = ((Math.round((position.course + (map.getBearing?.() ?? 0)) / 22.5) % 16) + 16) % 16;
         entry.image.style.backgroundPositionX = `${(frame * 100) / 15}%`;
-        // 머무는 배는 항구 그림을 덮지 않게 옆에 댄다
-        entry.image.style.transform = sailing ? "" : "translate(50%, 30%)";
         entry.caption.hidden = !sailing || shipSize < 96;
         entry.caption.textContent = `${ship.name} · ${path.from} → ${path.to}`;
       }
@@ -6655,7 +6647,7 @@ className="gx-round pointer-events-auto"
           onSiegeMarchHandled={clearSiegeMarch}
           onLordSelectedChange={setLordSelected}
           onCastleBattle={(castleKey, name) =>
-            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, fort: castleKindMap.get(castleKey)?.kind === "noble" }, nonce: Date.now() } })
+            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, image: castleSheetImage(isHarborKey(castleKey) ? "harbor" : castleKindMap.get(castleKey)?.kind) }, nonce: Date.now() } })
           }
           choosingStart={!territoryStart}
           dongCode={selectedAdminCode}

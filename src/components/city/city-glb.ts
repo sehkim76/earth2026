@@ -49,6 +49,15 @@ const CITY_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = {
   gyeongdang: { tiers: { 1: GYEONGDANG_URL, 2: GYEONGDANG_URL, 3: GYEONGDANG_URL, 4: GYEONGDANG_URL }, yaw: TRIPO_YAW },
 };
 
+/** 점령한 항구에서 무역·어업 건물로 바뀌는 자리. 단계 없이 한 모델을 쓴다. */
+const HARBOR_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = Object.fromEntries(
+  (["mint", "sawmill", "quarry", "forge", "camp", "academy"] as const).map((key) => {
+    const url = `/models/city/harbor-${key}.glb`;
+    return [key, { tiers: { 1: url, 2: url, 3: url, 4: url }, yaw: TRIPO_YAW }];
+  }),
+);
+const glbSpec = (key: CityLotKey, harbor: boolean): CityGlbSpec | undefined => (harbor ? HARBOR_GLB[key] : undefined) ?? CITY_GLB[key];
+
 /** 성벽 조각: 직선 구간·정문·모서리 망루. 단계마다 세 조각이 다 있어야 쓴다. 1단계(나무)는 코드로 만든다. */
 export type WallPiece = "segment" | "gate" | "corner";
 const WALL_PIECES: WallPiece[] = ["segment", "gate", "corner"];
@@ -68,13 +77,13 @@ let loader: GLTFLoader | null = null;
  * 받는 중이면 끝났을 때 true(성공)/false(실패)를 주는 Promise.
  * 실패한 파일은 절차 모델로 남는다. 화면에 나온 단계만 받아서 모바일 용량을 아낀다.
  */
-export function ensureCityGlb(key: CityLotKey, tier: number): Promise<boolean> | null {
+export function ensureCityGlb(key: CityLotKey, tier: number, harbor = false): Promise<boolean> | null {
   if (key === "wall") {
     if (tier < 2 || tier > 4) return null;
     const loads = WALL_PIECES.map((piece) => loadUrl(wallUrl(piece, tier))).filter((p): p is Promise<boolean> => p !== null);
     return loads.length ? Promise.all(loads).then((r) => r.every(Boolean)) : null;
   }
-  const url = CITY_GLB[key]?.tiers[tier as 1 | 2 | 3 | 4];
+  const url = glbSpec(key, harbor)?.tiers[tier as 1 | 2 | 3 | 4];
   return url ? loadUrl(url) : null;
 }
 
@@ -109,8 +118,8 @@ export interface CityGlbModel {
 }
 
 /** 받아 둔 모델을 자리 크기(w×d)에 맞춰 복제한다. 아직 없으면 null. */
-export function cityGlbModel(key: CityLotKey, tier: number, width: number, depth: number): CityGlbModel | null {
-  const spec = CITY_GLB[key];
+export function cityGlbModel(key: CityLotKey, tier: number, width: number, depth: number, harbor = false): CityGlbModel | null {
+  const spec = glbSpec(key, harbor);
   const url = spec?.tiers[tier as 1 | 2 | 3 | 4];
   const source = url ? scenes.get(url) : undefined;
   if (!spec || !source) return null;

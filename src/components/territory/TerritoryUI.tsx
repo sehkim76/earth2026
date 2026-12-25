@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, Footprints, GraduationCap, Handshake, HeartPulse, House, LocateFixed, LogOut, MapPin, Octagon, Shield, Telescope, Trophy, Wheat, X } from "lucide-react";
 
 import { FirstOrders } from "@/components/territory/first-orders";
-import { FORTRESS_IMAGE, FortressProgress, FortressSheet } from "@/components/territory/fortress-sheet";
+import { castleSheetImage, FortressProgress, FortressSheet } from "@/components/territory/fortress-sheet";
 import { availableGatherWorkers, RESOURCE_LABEL, gatherParties, gatherPhase, isBuildingFortress, WORKER_PHASE_LABEL, type VisibleWorker, type LordReinforcement, type TroopCounts } from "@/lib/city";
 import type { LordId } from "@/lib/lord-roster";
 import { noteServerTime, serverNow } from "@/lib/server-clock";
@@ -18,6 +18,7 @@ import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
 import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/lib/auto-battle-estimate";
+import { isHarborKey } from "@/lib/harbors";
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
@@ -201,7 +202,7 @@ interface CastleDetail {
   name: string;
   lat: number;
   lon: number;
-  kind: "lord" | "noble";
+  kind: "lord" | "noble" | "harbor";
   hp: number;
   maxHp: number;
   owner: string | null;
@@ -4035,7 +4036,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
       ) : null}
 
       {dialog?.kind === "city" && (
-        <CityView open patrol={patrol} initialOffice={dialog.office} notice={notice}
+        <CityView open harborKey={castleKey && isHarborKey(castleKey) ? castleKey : undefined} patrol={patrol} initialOffice={dialog.office} notice={notice}
           onClose={() => closeDialog("city")} onReinforce={props.onReinforce}
           recruitEndsAt={trainingUnit?.trainingCompleteAt ?? null}
           recruits={units.flatMap((unit) => unit.state === "training" && typeof unit.trainingCompleteAt === "number"
@@ -4432,7 +4433,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
       {dialog?.kind === "castle" && castleKey && sheet === null ? (
         <section className={sheetStyle} aria-labelledby="castle-info-title">
           <header className="gx-title">
-            <UiImage src={detail?.castleKey === castleKey && detail.kind === "noble" ? FORTRESS_IMAGE : "/markers/castle-t4.webp"} size={76} className="-my-2" />
+            <UiImage src={castleSheetImage(isHarborKey(castleKey) ? "harbor" : detail?.castleKey === castleKey ? detail.kind : undefined)} size={76} className="-my-2" />
             <h2 id="castle-info-title" className="min-w-0 flex-1 truncate" title={detail?.name}>
               {detail?.castleKey === castleKey ? detail.name : detailLoading ? "불러오는 중…" : castleKey}
             </h2>
@@ -4444,7 +4445,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               {detail.status !== "active" && detail.readyAt !== null ? (
                 <FortressProgress startedAt={detail.createdAt} readyAt={detail.readyAt} onDone={() => void refreshDetail(detail.castleKey)} />
               ) : null}
-              {!detail.owner ? <p className="text-base text-[#7a5a34]">주인 없는 성</p> : null}
+              {!detail.owner ? <p className="text-base text-[#7a5a34]">{detail.kind === "harbor" ? "주인 없는 항구" : "주인 없는 성"}</p> : null}
               {detail.myMemberCastle === detail.castleKey ? (
                 <p className="flex items-center gap-1.5 text-base"><DashboardIcon kind="vassal" size={30} />내가 신하로 섬기는 성</p>
               ) : null}

@@ -13,8 +13,9 @@ import { findServerRoute } from "@/lib/server-graph";
 import { confirmDong } from "@/lib/server-walkable";
 import { listCommanders, readCommanders, toJsonObject } from "@/lib/battle-server";
 import { levelFromXp, type CommanderListItem } from "@/lib/battle";
+import { placeAt, type BattlePlace } from "@/lib/mass-battle/terrain";
 import {
-  BUILDING_BY_KEY,
+  buildingDef,
   MAX_BUILDING_LEVEL,
   MAX_TECH_LEVEL,
   TECH_BY_KEY,
@@ -53,6 +54,8 @@ import {
   type ResourceNode,
   nodeEpoch,
   parseCityState,
+  parseHarborCity,
+  serializeHarborCity,
   pathLengthM,
   truncatePath,
   payNonGold,
@@ -72,6 +75,11 @@ import {
   type BuildingKey,
   type CitySiege,
   type CityState,
+  SHIP_LABEL,
+  shipCost,
+  shipLimit,
+  shipMs,
+  type ShipKind,
   type LordReinforcement,
   type Cost,
   type TechKey,
@@ -82,6 +90,7 @@ import {
 import {
   clearSiegeGauges,
   createCastle,
+  ensureCastleSeason,
   getInfluence,
   loadCastle,
   lockCastleSites,
@@ -370,7 +379,11 @@ export interface CityView {
   now: number;
   home: HomeCastle | null;
   gold: number;
+  /** 자원 창고 한도. 항구에서도 영주성 창고를 쓴다. */
+  storage: number;
   state: CityState;
+  /** 항구 둘레의 실제 지형 */
+  place?: BattlePlace;
   commanders: Array<{ id: string; name: string; kind: string; level: number; state: string; troops: TroopCounts; cap: number }>;
   events: string[];
 }
@@ -389,6 +402,7 @@ function view(
     now,
     home,
     gold,
+    storage: storageCap(state.buildings.storehouse),
     state,
     commanders: commanders
       .filter((c) => c.state !== "dead")
@@ -505,6 +519,7 @@ export type CityAction =
   | { type: "upgrade"; building: BuildingKey }
   | { type: "chi" }
   | { type: "repair" }
+  | { type: "ship"; ship: ShipKind }
   | { type: "research"; tech: TechKey }
   | { type: "train"; troop: TroopKind; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }
@@ -514,6 +529,70 @@ export type CityAction =
   | { type: "recall"; gatherId: string };
 
 type CityDebugAction = Exclude<CityTestAction, { type: "finishRecruit" }>;
+
+/** 항구에서 할 수 있는 일. 연구·병력 배치·일꾼은 영주성에서 한다. */
+const HARBOR_ACTIONS: ReadonlySet<string> = new Set(["upgrade", "chi", "repair", "train", "ship", "grantResources", "finishTask"]);
+
+/**
+ * 점령한 항구의 내정. 항구에 쌓인 물자는 들를 때마다 영주성 창고로 옮기고(넘치면 항구에 남는다),
+ * 비용은 영주성 창고에서 내며, 훈련을 마친 병력은 영주성 예비 병력이 된다.
+ */
+export async function runHarbor(userId: string, missionKey: string, castleKey: string, action: CityAction | CityDebugAction | null): Promise<CityView> {
+  if (action && !HARBOR_ACTIONS.has(action.type)) throw new CityError("invalid", 400, "영주성에서만 할 수 있습니다.");
+  return withNamedLock(`castle:${castleKey}`, async (tx) => {
+    const castle = await ensureCastleSeason(tx, castleKey, missionKey);
+    if (castle?.meta.kind !== "harbor" || castle.meta.owner !== userId) throw new CityError("not_owner", 403, "내가 점령한 항구가 아닙니다.");
+    await acquirePgLock(tx, `city:${userId}`);
+    const now = Date.now();
+    const loaded = await loadCityRow(tx, userId, missionKey, now);
+    const settledHome = settleCity(loaded, now);
+    const homeState = settledHome.state;
+    const cap = storageCap(homeState.buildings.storehouse);
+
+    const stored: CityState = { ...parseHarborCity(castle.harborCity, now), tech: homeState.tech };
+    const task = action?.type === "finishTask" ? cityTestTasks(stored, now).find((job) => job.id === action.id) : undefined;
+    if (task && task.endsAt > now) task.finish(now);
+    const settled = settleCity(stored, now);
+    const left = settled.state.res;
+    for (const kind of ["stone", "wood", "iron"] as const) {
+      const moved = Math.min(left[kind], Math.max(0, cap - homeState.res[kind]));
+      homeState.res[kind] += moved;
+      left[kind] -= moved;
+    }
+    for (const kind of TROOP_KINDS) homeState.reserve[kind] += settled.state.reserve[kind];
+    await grantGold(tx, userId, settledHome.goldGain + Math.min(settled.goldGain, storageCap(settled.state.buildings.storehouse)), cap);
+
+    // 자원과 예비 병력은 영주성 것을 그대로 가리킨다
+    const state: CityState = { ...settled.state, res: homeState.res, reserve: homeState.reserve, assigned: homeState.assigned };
+    const home = await findHomeCastle(tx, userId, missionKey);
+    const commanders = await commanderList(tx, userId, now);
+    const events = [...settledHome.events, ...settled.events];
+    let damage = await castleDamage(tx, missionKey, castleKey);
+    if (action && !home) throw new CityError("no_home", 409, "먼저 영주성을 세우세요.");
+    if (action?.type === "grantResources") {
+      for (const kind of ["stone", "wood", "iron"] as const) homeState.res[kind] = Math.max(cap, homeState.res[kind]);
+      await grantGold(tx, userId, cap, cap);
+      events.push("모든 자원을 창고 한도까지 채웠습니다.");
+    } else if (action?.type === "finishTask") {
+      if (events.length === 0) events.push(task ? `${task.label} 완료` : "이미 종료되었거나 변경된 작업입니다.");
+    } else if (action && action.type !== "fortress") {
+      const goldCost = applyAction(state, action, now, home, commanders, events, null, null, null, damage);
+      if (action.type === "repair") {
+        await repairCastle(tx, missionKey, castleKey);
+        damage = await castleDamage(tx, missionKey, castleKey);
+      }
+      if (goldCost > 0 && !(await spendInfluence(tx, userId, goldCost))) throw new CityError("funds", 402, "금이 부족합니다.");
+    }
+    if (action || events.length > 0 || changedBeyondProduction(loaded, homeState)) await saveCityRow(tx, userId, homeState, now);
+    else await saveProductionClock(tx, userId, homeState);
+    await tx.aRMissionEvent.updateMany({
+      where: { EventKey: castleKey, ARMissionKey: missionKey },
+      data: { string_param3: serializeHarborCity(state, left) },
+    });
+    const { name, lat, lon } = castle;
+    return { ...view(now, { castleKey, name, lat, lon }, await getInfluence(tx, userId), homeState, commanders, events, damage), state, place: placeAt(lat, lon) };
+  });
+}
 
 /** 잠금 안에서 정산 → (행동) → 저장. 행동이 없으면 조회. */
 export async function runCity(userId: string, missionKey: string, action: CityAction | CityDebugAction | null): Promise<CityView> {
@@ -646,12 +725,12 @@ function applyAction(
 ): number {
   switch (action.type) {
     case "upgrade": {
-      const def = BUILDING_BY_KEY[action.building];
+      const def = buildingDef(action.building, state.harbor);
       if (state.build) throw new CityError("busy", 409, "이미 건설 중인 건물이 있습니다.");
       const lv = state.buildings[action.building];
       if (lv >= MAX_BUILDING_LEVEL) throw new CityError("max", 409, "최고 레벨입니다.");
       if (action.building !== "keep" && lv + 1 > state.buildings.keep) {
-        throw new CityError("keep", 409, `본관 레벨(${state.buildings.keep})을 넘을 수 없습니다.`);
+        throw new CityError("keep", 409, `${buildingDef("keep", state.harbor).name} 레벨(${state.buildings.keep})을 넘을 수 없습니다.`);
       }
       const gold = charge(state, upgradeCost(action.building, lv));
       state.build = { key: action.building, toLevel: lv + 1, startedAt: now, endsAt: now + upgradeMs(action.building, lv) };
@@ -697,6 +776,18 @@ function applyAction(
       const gold = charge(state, multiplyCost(TROOP_COST[action.troop], count));
       state.training[action.troop] = { kind: action.troop, count, startedAt: now, endsAt: now + troopTrainMs(action.troop, lv) * count };
       events.push(`${TROOP_LABEL[action.troop]} ${count}명 훈련 시작`);
+      return gold;
+    }
+    case "ship": {
+      if (!state.ships) throw new CityError("invalid", 400, "배는 점령한 항구의 조선소에서 만듭니다.");
+      const limit = shipLimit(state.buildings.camp);
+      if (limit <= 0) throw new CityError("no_building", 409, "먼저 조선소를 지으세요.");
+      if (state.shipJob) throw new CityError("busy", 409, "이미 배를 만들고 있습니다.");
+      const owned = state.ships[action.ship];
+      if (owned >= limit) throw new CityError("max", 409, `지금 조선소로는 ${SHIP_LABEL[action.ship]}을 ${limit}척까지 둘 수 있습니다.`);
+      const gold = charge(state, shipCost(action.ship, owned));
+      state.shipJob = { kind: action.ship, startedAt: now, endsAt: now + shipMs(action.ship, owned) };
+      events.push(`${SHIP_LABEL[action.ship]} 제조 시작`);
       return gold;
     }
     case "assign": {

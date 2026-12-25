@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { isBuildingKey, isTechKey, TROOP_KINDS, type TroopCounts, type TroopKind } from "@/lib/city";
-import { CityError, runCity, type CityAction } from "@/lib/city-server";
+import { isBuildingKey, isShipKind, isTechKey, TROOP_KINDS, type TroopCounts, type TroopKind } from "@/lib/city";
+import { CityError, runCity, runHarbor, type CityAction } from "@/lib/city-server";
 import { setGraphBaseUrl } from "@/lib/server-graph";
 import { setRasterBaseUrl } from "@/lib/server-walkable";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
@@ -20,6 +20,8 @@ function parseAction(body: unknown): CityAction | null {
       return { type: "chi" };
     case "repair":
       return { type: "repair" };
+    case "ship":
+      return isShipKind(b.ship) ? { type: "ship", ship: b.ship } : null;
     case "research":
       return isTechKey(b.tech) ? { type: "research", tech: b.tech } : null;
     case "train":
@@ -62,7 +64,7 @@ function parseAction(body: unknown): CityAction | null {
   }
 }
 
-/** POST /api/city/action — 건설·치 세우기·성벽 수리·연구·훈련·병력 배치·일꾼 파견·회수·요새 짓기. */
+/** POST /api/city/action — 건설·치 세우기·성벽 수리·배 만들기·연구·훈련·병력 배치·일꾼 파견·회수·요새 짓기. */
 export async function POST(request: Request): Promise<NextResponse> {
   const userId = await requireSessionUserId();
   if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
@@ -83,7 +85,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       setGraphBaseUrl(origin);
       setRasterBaseUrl(origin);
     }
-    const v = await runCity(userId, ctx.missionKey, action);
+    const harborKey = (body as { castleKey?: unknown }).castleKey;
+    const v = typeof harborKey === "string" ? await runHarbor(userId, ctx.missionKey, harborKey, action) : await runCity(userId, ctx.missionKey, action);
     return NextResponse.json({ ok: true, ...v });
   } catch (error) {
     if (error instanceof CityError) {

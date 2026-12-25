@@ -9,7 +9,10 @@ import { wallStage } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { ensureCityGlb } from "@/components/city/city-glb";
 import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
-import { LOTS, PATROL_POSTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, tierOf, type CityPropKind, type Mats } from "@/components/city/city-scene-models";
+import { buildMassTerrain } from "@/components/battle/mass/mass-terrain";
+import { HARBOR_SEA, HARBOR_WATER_Y, buildHarborDock } from "@/components/city/harbor-dock";
+import type { BattlePlace } from "@/lib/mass-battle/terrain";
+import { LOTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, patrolPosts, tierOf, type CityPropKind, type Mats } from "@/components/city/city-scene-models";
 import { buildCityProps } from "@/components/city/city-props";
 import { createCityInterface } from "@/components/city/city-scene-interface";
 import type { CastleBurn } from "@/lib/castle-side";
@@ -31,6 +34,10 @@ export interface CityWorldOptions {
   /** 건물 이름표 요소 (엔진이 매 프레임 위치를 옮긴다) */
   patrolLabelFor: (id: string) => HTMLElement | null;
   labelFor: (key: CityLotKey) => HTMLElement | null;
+  /** 항구: 무역·어업 건물로 그리고, 실제 지형의 바닷가에 선착장을 둔다 */
+  harbor: boolean;
+  /** 항구 둘레의 실제 지형 */
+  place: BattlePlace | null;
 }
 
 export type CityDistrict = "buildings" | "research" | "troops" | "workers";
@@ -100,6 +107,14 @@ function disposeTree(root: THREE.Object3D, keepMats: Set<THREE.Material>): void 
       for (const mt of mats) if (!keepMats.has(mt)) mt.dispose();
     }
   });
+}
+
+/** 지형은 전투마다·항구마다 새로 만들므로 그림까지 지운다 */
+function disposeTerrain(group: THREE.Group): void {
+  group.traverse((o) => {
+    if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshToonMaterial) o.material.map?.dispose();
+  });
+  disposeTree(group, new Set());
 }
 
 function makeWalker(m: Mats, gradientMap: THREE.Texture, rnd: () => number, officer = false): Pick<Walker, "obj" | "arms" | "legs"> {
@@ -235,7 +250,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     });
   };
 
-  const world = buildStaticWorld(mats);
+  const PATROL_POSTS = patrolPosts(opts.harbor);
+  const world = buildStaticWorld(mats, opts.harbor);
   scene.add(world.group, world.flags);
   // 나무·석등·우물: Tripo 소품을 받는 동안은 비워 두고, 받으면 인스턴스로 세운다. 실패하면 기본 모델.
   for (const kind of Object.keys(world.props.spots) as CityPropKind[]) {
@@ -251,6 +267,31 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     });
   }
   const flagMeshes: THREE.Object3D[] = [...world.flags.children];
+
+  /** 성 밖 땅 높이 (항구만 울퉁불퉁하다) */
+  let groundY: (x: number, z: number) => number = () => 0;
+  let harborTerrain: THREE.Group | null = null;
+  if (opts.harbor) {
+    scene.add(buildHarborDock(tex.gradient));
+    sun.shadow.camera.right = sun.shadow.camera.top = 80;
+    // 지형을 받는 동안은 바다 위에 떠 있는 항구로 보인다
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), new THREE.MeshBasicMaterial({ color: HARBOR_SEA }));
+    sea.rotation.x = -Math.PI / 2;
+    sea.position.y = HARBOR_WATER_Y;
+    scene.add(sea);
+    const painted = toonMaterial({ vertexColors: true, gradientMap: tex.gradient });
+    void buildMassTerrain(opts.place, painted, tex.gradient, 0, { z: WALL.z1, half: WALL.x1 }, true).then((terrain) => {
+      if (disposed) {
+        disposeTerrain(terrain.group);
+        return;
+      }
+      scene.remove(sea);
+      disposeTree(sea, new Set());
+      scene.add(terrain.group);
+      harborTerrain = terrain.group;
+      groundY = terrain.heightAt;
+    });
+  }
 
   // ── 건물 자리 ──
   const lotRoot = new THREE.Group();
@@ -274,6 +315,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     [WALL.x0, (WALL.z0 + WALL.z1) / 2, WALL.t, WALL.z1 - WALL.z0],
     [WALL.x1, (WALL.z0 + WALL.z1) / 2, WALL.t, WALL.z1 - WALL.z0],
   ]) {
+    if (opts.harbor && x === WALL.x1) continue;
     const side = new THREE.Mesh(new THREE.BoxGeometry(width, WALL.h, depth), pickMat);
     side.position.set(x, WALL.h / 2, z);
     side.userData.key = "wall";
@@ -459,7 +501,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   }
 
   // ── 카메라 조작 ──
-  const cam = { tx: 0, tz: 4, dist: 92 };
+  const cam = { tx: opts.harbor ? 16 : 0, tz: 4, dist: 92 };
   let district: CityDistrict = "buildings";
   let framing: { x: number; z: number; distance: number } | null = null;
   let overview = { ...cam };
@@ -467,7 +509,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const fitDist = (): number => {
     const w = host.clientWidth || 1;
     const h = host.clientHeight || 1;
-    return w / h < 0.75 ? 135 : 100;
+    return (w / h < 0.75 ? 135 : 100) + (opts.harbor ? 20 : 0);
   };
   cam.dist = fitDist();
   let w = 1;
@@ -485,7 +527,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       offsetY = y;
     }
     cam.dist = Math.max(MIN_DIST, Math.min(MAX_DIST, cam.dist));
-    cam.tx = Math.max(WALL.x0 - 4, Math.min(WALL.x1 + 4, cam.tx));
+    cam.tx = Math.max(WALL.x0 - 4, Math.min(WALL.x1 + (opts.harbor ? 30 : 4), cam.tx));
     cam.tz = Math.max(WALL.z0 - 4, Math.min(WALL.z1 + 10, cam.tz));
     const hor = Math.cos(PITCH) * cam.dist;
     camera.position.set(cam.tx + Math.sin(YAW) * hor, Math.sin(PITCH) * cam.dist, cam.tz + Math.cos(YAW) * hor);
@@ -672,13 +714,14 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         guard.root.rotation.y = Math.atan2(streetAhead.x * direction, streetAhead.y * direction);
         continue;
       }
-      const post = PATROL_POSTS[guard.post];
+      const at = guard.post % PATROL_POSTS.length;
+      const post = PATROL_POSTS[at];
       const angle = time * 0.22 + guard.post * 2;
       const along = 6.2 * Math.sin(angle);
       const across = (patrolInset >= 1 ? 0.25 : 0.12) * Math.cos(angle) - patrolInset * (post.alongX ? 1 : Math.sign(post.x));
       const forward = 6.2 * Math.cos(angle);
       const turn = -0.25 * Math.sin(angle);
-      guard.root.position.set(post.x + (post.alongX ? along : across), patrolHeightAt(guard.post, along), post.z + (post.alongX ? across : along));
+      guard.root.position.set(post.x + (post.alongX ? along : across), patrolHeightAt(at, along), post.z + (post.alongX ? across : along));
       guard.root.rotation.y = post.alongX ? Math.atan2(forward, turn) : Math.atan2(turn, forward);
     }
 
@@ -757,13 +800,13 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       if (wk.rig) {
         // 걷기 클립은 초속 약 1.4 기준. 걸음이 빠른 백성은 클립도 빨리 돈다.
         if (!reducedMotion.matches) wk.rig.update(dt * (wk.speed / 1.4));
-        wk.obj.position.set(px, 0, pz);
+        wk.obj.position.set(px, groundY(px, pz), pz);
       } else {
         wk.arms[0].rotation.x = stride;
         wk.arms[1].rotation.x = -stride;
         wk.legs[0].rotation.x = -stride;
         wk.legs[1].rotation.x = stride;
-        wk.obj.position.set(px, Math.abs(stride) * 0.11, pz);
+        wk.obj.position.set(px, groundY(px, pz) + Math.abs(stride) * 0.11, pz);
       }
       wk.obj.rotation.y = Math.atan2(dx * wk.dir, dz * wk.dir);
     }
@@ -811,7 +854,9 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     if (lot.key === "wall" || lot.key === "keep") return;
     if (lot.operating && lot.level > 0) {
       if (!entry.operation) {
-        entry.operation = createCityOperation(lot.key, mats, addBlobShadow);
+        // 항구의 부두·교역소에는 대장장이나 석공 대신 짐꾼이 다닌다
+        const porter = opts.harbor && ["mint", "sawmill", "quarry", "forge"].includes(lot.key);
+        entry.operation = createCityOperation(porter ? "camp" : lot.key, mats, addBlobShadow);
         entry.group.add(entry.operation.group);
       }
     } else if (entry.operation) {
@@ -911,7 +956,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         }
         renderer.shadowMap.needsUpdate = true;
         if (cur) clearLot(cur);
-        const built = buildLot(l.key, l.level, l.building, mats, l.chi);
+        const built = buildLot(l.key, l.level, l.building, mats, l.chi, opts.harbor);
         const lot = LOTS[l.key];
         built.group.position.set(lot.x, 0, lot.z);
         lotRoot.add(built.group);
@@ -952,7 +997,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         setOperation(entry, l);
         // Tripo 모델을 아직 안 받았으면 받은 뒤 이 자리만 다시 그린다.
         if (l.level > 0) {
-          const loading = ensureCityGlb(l.key, tierOf(l.level));
+          const loading = ensureCityGlb(l.key, tierOf(l.level), opts.harbor);
           // 받는 동안은 자리를 비워 둔다 (기본 모델이 잠깐 보였다 바뀌지 않게). 실패하면 기본 모델을 보인다.
           if (loading) {
             built.group.visible = false;
@@ -1019,6 +1064,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       guards.clear();
       for (const wk of walkers) wk.rig?.dispose();
       cityInterface?.dispose();
+      if (harborTerrain) disposeTerrain(harborTerrain);
       disposeTree(scene, new Set());
       smokeMatBase.dispose();
       for (const tx of tex.all) tx.dispose();

@@ -56,18 +56,19 @@ const pointAt = (path: FerryPath, meters: number): LatLon => {
   return [points[i - 1][0] + (points[i][0] - points[i - 1][0]) * t, points[i - 1][1] + (points[i][1] - points[i - 1][1]) * t];
 };
 
-/** 지금 배가 있는 곳. 가장 최근에 떠난 편을 따라가고, 다 갔으면 그 항구에 머문다. */
-export const ferryPosition = (ship: FerryShip, nowMs: number): FerryPosition => {
+/** 지금 배가 있는 곳. 가장 최근에 떠난 편을 따라가고, 다 갔으면 그 항구에 머문다. 머무는 배는 들어온 뱃길을 따라 berthM만큼 물러나 바다에 선다. */
+export const ferryPosition = (ship: FerryShip, nowMs: number, berthM = 0): FerryPosition => {
   const minute = (nowMs / 60_000 + KST_OFFSET_MINUTES) % DAY_MINUTES;
   const elapsed = (trip: FerryTrip): number => (minute - trip.depart + DAY_MINUTES) % DAY_MINUTES;
   const trip = ship.trips.reduce((a, b) => (elapsed(b) < elapsed(a) ? b : a));
   const total = trip.path.at[trip.path.at.length - 1];
-  const meters = Math.min(1, elapsed(trip) / trip.minutes) * total;
+  const sailing = elapsed(trip) < trip.minutes;
+  const meters = sailing ? (elapsed(trip) / trip.minutes) * total : total - Math.min(berthM, total / 2);
   const [lat, lon] = pointAt(trip.path, meters);
   // 짧은 꺾임에 뱃머리가 흔들리지 않게 앞뒤 200m를 이은 방향을 본다
   const back = pointAt(trip.path, meters - 200), ahead = pointAt(trip.path, meters + 200);
   const course = (Math.atan2((ahead[1] - back[1]) * Math.cos((lat * Math.PI) / 180), ahead[0] - back[0]) * 180) / Math.PI;
-  return { sailing: meters < total, lat, lon, course, path: trip.path };
+  return { sailing, lat, lon, course, path: trip.path };
 };
 
 // ---------------------------------------------------------------------------

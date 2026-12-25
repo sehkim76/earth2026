@@ -1,7 +1,8 @@
 // 영주성 내정 API 호출 + 갱신 알림 (상황판·지도·성 화면이 같은 값을 쓰도록).
 
 import type { CityTestAction } from "@/lib/city-test-tasks";
-import type { CastleDamage, CityState, GatherWorker, LordReinforcement, TroopCounts } from "@/lib/city";
+import type { BattlePlace } from "@/lib/mass-battle/terrain";
+import type { CastleDamage, CityState, GatherWorker, LordReinforcement, ShipKind, TroopCounts } from "@/lib/city";
 
 export interface CityHome {
   castleKey: string;
@@ -25,7 +26,11 @@ export interface CityViewData {
   now: number;
   home: CityHome | null;
   gold: number;
+  /** 자원 창고 한도 (항구에서도 영주성 창고) */
+  storage: number;
   state: CityState;
+  /** 항구 둘레의 실제 지형 */
+  place?: BattlePlace;
   commanders: CityCommander[];
   events: string[];
   damage: CastleDamage | null;
@@ -35,15 +40,30 @@ export interface CityViewData {
 
 export const CITY_EVENT = "tribes:city";
 
+const HARBOR_EVENT = "tribes:harbor";
+
 let last: CityViewData | null = null;
+/** 마지막으로 연 항구. 지도가 쓰는 영주성 값(last)과 섞지 않는다. */
+let lastHarbor: CityViewData | null = null;
+export const lastHarborView = (castleKey: string): CityViewData | null => lastHarbor?.home?.castleKey === castleKey ? lastHarbor : null;
 export const lastCityView = (): CityViewData | null => last;
 
 export function subscribeCityView(listener: () => void): () => void {
   window.addEventListener(CITY_EVENT, listener);
-  return () => window.removeEventListener(CITY_EVENT, listener);
+  window.addEventListener(HARBOR_EVENT, listener);
+  return () => {
+    window.removeEventListener(CITY_EVENT, listener);
+    window.removeEventListener(HARBOR_EVENT, listener);
+  };
 }
 
 function publish(v: CityViewData): void {
+  if (v.state.harbor) {
+    if (lastHarbor && lastHarbor.home?.castleKey === v.home?.castleKey && lastHarbor.now > v.now) return;
+    lastHarbor = v;
+    window.dispatchEvent(new Event(HARBOR_EVENT));
+    return;
+  }
   if (last && last.now > v.now) return;
   last = v;
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent<CityViewData>(CITY_EVENT, { detail: v }));
@@ -69,12 +89,15 @@ async function call(url: string, init?: RequestInit): Promise<{ ok: true; view: 
   return { ok: true, view };
 }
 
-export const fetchCity = (): ReturnType<typeof call> => call("/api/city");
+/** castleKey를 주면 점령한 항구, 없으면 영주성 */
+export const fetchCity = (castleKey?: string): ReturnType<typeof call> =>
+  call(castleKey ? `/api/city?castle=${encodeURIComponent(castleKey)}` : "/api/city");
 
 export type CityActionBody =
   | { type: "upgrade"; building: string }
   | { type: "chi" }
   | { type: "repair" }
+  | { type: "ship"; ship: ShipKind }
   | { type: "research"; tech: string }
   | { type: "train"; troop: string; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }
@@ -83,18 +106,18 @@ export type CityActionBody =
   | { type: "fortress"; name: string; dong: string; lat: number; lon: number }
   | { type: "recall"; gatherId: string };
 
-export const cityAction = (action: CityActionBody): ReturnType<typeof call> =>
+export const cityAction = (action: CityActionBody, castleKey?: string): ReturnType<typeof call> =>
   call("/api/city/action", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(action),
+    body: JSON.stringify({ ...action, castleKey }),
   });
 
-export const cityTestAction = (action: CityTestAction): ReturnType<typeof call> =>
+export const cityTestAction = (action: CityTestAction, castleKey?: string): ReturnType<typeof call> =>
   call("/api/city/test", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(action),
+    body: JSON.stringify({ ...action, castleKey }),
   });
 
 /** 숫자 줄임 표기 (1.2만) */

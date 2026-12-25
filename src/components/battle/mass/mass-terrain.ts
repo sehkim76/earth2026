@@ -7,7 +7,8 @@
 
 import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { BALL, BOX, CONE, CYLINDER, merge, part } from "@/components/battle/mass/mass-models";
+import { BALL, BOX, CONE, CYLINDER, merge, paint } from "@/components/battle/mass/mass-models";
+import { HARBOR_SEA, HARBOR_WATER_Y, QUAY_X } from "@/components/city/harbor-dock";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { toonMaterial } from "@/lib/toon-lighting";
 
@@ -140,6 +141,25 @@ function scenicTurn(place: BattlePlace, elevation: (lat: number, lon: number) =>
   return best;
 }
 
+/** 항구: 실제 바다가 선착장 쪽(+x)에, 땅이 그 뒤에 오게 하는 각도 */
+function harborTurn(place: BattlePlace, elevation: (lat: number, lon: number) => number): number {
+  let best = 0, bestScore = -Infinity;
+  for (let k = 0; k < 32; k += 1) {
+    const turn = (k / 32) * Math.PI * 2;
+    const isSea = (x: number, z: number): boolean => elevation(...toLatLon({ ...place, turn }, x, z)) <= SEA_M;
+    let score = 0;
+    for (let a = -0.9; a < 1; a += 0.3) {
+      for (let r = 40; r <= 260; r += 20) {
+        score += (isSea(Math.cos(a) * r, Math.sin(a) * r) ? 1 : 0) + (isSea(-Math.cos(a) * r, Math.sin(a) * r) ? 0 : 0.5);
+        // 정문 길이 바다로 들어가지 않게 문 앞도 땅인 쪽을 고른다
+        if (r <= 160 && !isSea(Math.sin(a) * r * 0.6, Math.cos(a) * r)) score += 0.5;
+      }
+    }
+    if (score > bestScore) [best, bestScore] = [turn, score];
+  }
+  return best;
+}
+
 /** 둘레의 길 [동쪽 m, 남쪽 m] */
 async function loadRoads(place: BattlePlace): Promise<Line[]> {
   const get = async (path: string): Promise<unknown> => {
@@ -180,9 +200,6 @@ async function loadProp(name: PropName, gradient: T.Texture, painted: T.Material
     return null;
   }
 }
-
-/** part()는 색을 한 번 더 어둡게 바꾸므로 적은 색 그대로 보이게 미리 밝힌다 */
-const paint: typeof part = (geo, hex, ...at) => part(geo, new T.Color().setHex(hex, T.LinearSRGBColorSpace).getHex(), ...at);
 
 const conifer = (): T.BufferGeometry => merge([
   paint(CYLINDER, 0x6b4a30, 0, 0.8, 0, 0.35, 1.8, 0.35),
@@ -233,32 +250,39 @@ const noise = (a: number, b: number): number => {
 
 // ── 짓기 ──────────────────────────────────────────────────────────────────
 
+/** harbor면 성의 +x 쪽을 실제 바다로 연다. soldiers가 0이면 싸울 마당 없이 성곽 둘레만 평평하다 (성 화면). */
 export async function buildMassTerrain(
   at: BattlePlace | null,
   material: T.Material,
   gradient: T.Texture,
   soldiers: number,
   wall: { z: number; half: number } | null,
+  harbor = false,
 ): Promise<MassTerrain> {
   const [metresAt, mapRoads] = await Promise.all([
     at ? loadElevation(at).catch(() => null) : null,
     at ? loadRoads(at).catch((): Line[] => []) : [],
   ]);
-  const place: View | null = at && { ...at, turn: metresAt ? scenicTurn(at, metresAt) : 0 };
+  const place: View | null = at && { ...at, turn: metresAt ? (harbor ? harborTurn : scenicTurn)(at, metresAt) : 0 };
   const elevation = place && metresAt ? (x: number, z: number): number => metresAt(...toLatLon(place, x, z)) : null;
   const cosT = Math.cos(place?.turn ?? 0), sinT = Math.sin(place?.turn ?? 0);
   const roads = mapRoads.map((line) => line.map(([e, s]): [number, number] => [e * cosT + s * sinT, s * cosT - e * sinT]));
   // 병사가 많을수록 넓게 서므로 평평한 곳도 넓힌다
-  const edge = Math.min(128, 74 + soldiers * 0.018);
+  const edge = soldiers ? Math.min(128, 74 + soldiers * 0.018) : 44;
   /** 평평한 전장(공성전은 성곽도)에서 떨어진 거리. 0 이하는 전장 안. */
   const outside = (x: number, z: number): number => {
     const field = Math.hypot(x / 1.2, z) - edge;
     if (!wall) return field;
     const middle = wall.z + 12 - CASTLE_DEPTH / 2;
     const dx = Math.abs(x) - wall.half - 16, dz = Math.abs(z - middle) - CASTLE_DEPTH / 2 - 8;
-    return Math.min(field, Math.max(dx, dz) > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) : Math.max(dx, dz));
+    const castle = Math.max(dx, dz) > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) : Math.max(dx, dz);
+    return soldiers ? Math.min(field, castle) : castle;
   };
-  const base = Math.max(1, elevation?.(0, 0) ?? 1);
+  /** 선착장 앞은 높낮이 자료가 거칠어도 늘 물이다. 멀어지면 실제 해안선을 따른다. */
+  const basin = (x: number, z: number): boolean =>
+    harbor && !!wall && x > QUAY_X && x < QUAY_X + 130 && (!soldiers || z < wall.z - 2) && Math.abs(z - wall.z + 36) < 42 + (x - QUAY_X) * 0.7;
+  // 항구는 안벽 위(0)와 바다의 높이 차가 선착장 모델과 맞아야 한다: scaleUp(0) = HARBOR_WATER_Y
+  const base = harbor ? (-HARBOR_WATER_Y * SHRINK) / LIFT : Math.max(1, elevation?.(0, 0) ?? 1);
   const scaleUp = (metres: number): number => PEAK * Math.tanh(((metres - base) * LIFT) / SHRINK / PEAK);
   const seaY = scaleUp(0);
 
@@ -266,17 +290,35 @@ export async function buildMassTerrain(
   const N = CELLS + 1, step = SIZE / CELLS, half = SIZE / 2;
   const heights = new Float32Array(N * N);
   const sea = new Uint8Array(N * N);
-  const coast = !!place && hasCoast(place);
+  const coast = harbor || (!!place && hasCoast(place));
   for (let j = 0; j < N; j += 1) {
     for (let i = 0; i < N; i += 1) {
       const x = i * step - half, z = j * step - half, d = outside(x, z);
+      if (basin(x, z)) {
+        sea[j * N + i] = 1;
+        heights[j * N + i] = seaY - 1.5;
+        continue;
+      }
       if (!elevation || d <= 0) continue;
       const metres = elevation(x, z);
-      const t = Math.min(1, d / BLEND), ease = t * t * (3 - 2 * t);
-      if (coast && metres <= SEA_M) {
+      const t = Math.min(1, d / (harbor ? BLEND / 2 : BLEND)), ease = t * t * (3 - 2 * t);
+      // 항구 성곽 가까이는 해안선이 성벽을 따라 반듯하게 잘리지 않게 물결 모양으로 땅을 남긴다
+      const beach = harbor ? 12 + 6 * Math.sin(x / 13) + 5 * Math.cos(z / 11) : 0;
+      if (coast && metres <= SEA_M && d > beach) {
         sea[j * N + i] = 1;
         heights[j * N + i] = Math.min(seaY - 1.5, 0);
       } else heights[j * N + i] = scaleUp(metres) * ease;
+    }
+  }
+  // 가까이서 보는 항구의 해안선은 톱니가 보이지 않게 이웃 높이와 섞는다
+  for (let pass = 0; harbor && pass < 3; pass += 1) {
+    const before = heights.slice();
+    for (let j = 1; j < N - 1; j += 1) {
+      for (let i = 1; i < N - 1; i += 1) {
+        const k = j * N + i;
+        if (outside(i * step - half, j * step - half) <= 0) continue;
+        heights[k] = (before[k]! * 4 + before[k - 1]! + before[k + 1]! + before[k - N]! + before[k + N]!) / 8;
+      }
     }
   }
   const cell = (v: number): number => Math.min(CELLS - 1, Math.max(0, Math.floor((v + half) / step)));
@@ -294,7 +336,11 @@ export async function buildMassTerrain(
   const geo = new T.PlaneGeometry(SIZE, SIZE, CELLS, CELLS);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.getAttribute("position");
-  for (let k = 0; k < N * N; k += 1) pos.setY(k, heights[k]!);
+  for (let k = 0; k < N * N; k += 1) {
+    // 항구의 돌마당과 겹쳐 깜빡이지 않게 마당 밑의 땅은 조금 내린다
+    const yard = harbor && wall && Math.abs(pos.getX(k)) < 43 && pos.getZ(k) < wall.z - 1 && pos.getZ(k) > wall.z - 71;
+    pos.setY(k, heights[k]! - (yard && !sea[k] ? 0.4 : 0));
+  }
   geo.computeVertexNormals();
   const stacks: Spot[] = [];
   const map = new T.CanvasTexture(paintGround(place, roads, heights, sea, N, outside, stacks));
@@ -304,7 +350,7 @@ export async function buildMassTerrain(
 
   const isSea = (x: number, z: number): boolean => sea[near(x, z)] === 1;
   if (sea.some(Boolean)) {
-    const water = new T.Mesh(new T.PlaneGeometry(1400, 1400), new T.MeshBasicMaterial({ color: 0x4a9fb8 }));
+    const water = new T.Mesh(new T.PlaneGeometry(1400, 1400), new T.MeshBasicMaterial({ color: harbor ? HARBOR_SEA : 0x4a9fb8 }));
     water.rotation.x = -Math.PI / 2;
     // 전장이 바다보다 낮아 보이는 일이 없게 땅보다 조금 아래에 둔다
     water.position.y = Math.min(-0.5, seaY);
@@ -431,7 +477,7 @@ export async function buildMassTerrain(
   // 바다 위 돛단배
   const boats: Spot[] = [];
   for (let i = 0; i < 400 && boats.length < 5; i += 1) {
-    const a = i * 2.39996, r = edge + 25 + i * 0.5;
+    const a = i * 2.39996, r = Math.max(edge + 25, harbor ? 120 : 0) + i * 0.5;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const open = [[0, 0], [18, 0], [-18, 0], [0, 18], [0, -18]].every(([dx, dz]) => isSea(x + dx!, z + dz!));
     if (open && boats.every((b) => Math.hypot(b.x - x, b.z - z) > 60)) boats.push({ x, z, y: Math.min(-0.5, seaY), yaw: i, scale: 1 });

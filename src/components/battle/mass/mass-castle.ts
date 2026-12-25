@@ -23,6 +23,7 @@ import {
   type Mats,
   type SceneTextures,
 } from "@/components/city/city-scene-models";
+import { buildHarborDock } from "@/components/city/harbor-dock";
 import type { CastleLook } from "@/lib/mass-battle/armies";
 import { segmentCenter, WALL_WALK, type MassWall } from "@/lib/mass-battle/sim";
 
@@ -61,6 +62,11 @@ export class MassCastle {
     this.tier = look.fort ? 3 : (Math.min(4, Math.max(1, tierOf(wallLevel))) as 1 | 2 | 3 | 4);
     // 성 화면의 정문 쪽 성벽(z1)을 전투 성벽 선에 맞춘다
     this.dz = wall.z - WALL.z1;
+    if (look.harbor) {
+      const dock = buildHarborDock(made.tex.gradient);
+      dock.position.z = this.dz;
+      this.group.add(dock);
+    }
     for (const key of LOT_KEYS) this.placeLot(key);
     if (look.fort) {
       const pending = ensureFortTower();
@@ -87,7 +93,7 @@ export class MassCastle {
     const level = Math.max(0, Math.floor(this.look.buildings[key as keyof CastleLook["buildings"]] ?? 0));
     if (level <= 0) return;
     // 성 화면 모델(Tripo)을 아직 받지 않았으면 받은 뒤에 세운다 (예전 절차 모델은 보이지 않게)
-    const pending = ensureCityGlb(key, tierOf(level));
+    const pending = ensureCityGlb(key, tierOf(level), this.look.harbor);
     if (pending) {
       void pending.then((ok) => ok && !this.disposed && this.placeLot(key));
       return;
@@ -95,7 +101,7 @@ export class MassCastle {
     const old = this.lots.get(key);
     if (old) this.group.remove(old);
     const lot = LOTS[key];
-    const built = buildLot(key, level, false, this.mats);
+    const built = buildLot(key, level, false, this.mats, 0, this.look.harbor);
     built.group.position.set(lot.x, 0, lot.z + this.dz);
     this.group.add(built.group);
     this.lots.set(key, built.group);
@@ -177,7 +183,8 @@ export class MassCastle {
     const runs: Array<[number, number, number, boolean, number]> = [
       [WALL.x0 + half, WALL.x1 - half, z0, true, Math.PI],
       [z0 + half, z1 - half, WALL.x0, false, -Math.PI / 2],
-      [z0 + half, z1 - half, WALL.x1, false, Math.PI / 2],
+      // 항구는 선착장 쪽을 튼다
+      ...(this.look.harbor ? [] : [[z0 + half, z1 - half, WALL.x1, false, Math.PI / 2] as [number, number, number, boolean, number]]),
     ];
     for (const [a, b, fixed, alongX, yaw] of runs) {
       const n = Math.max(1, Math.round((b - a) / (size.h * 2.4)));

@@ -86,6 +86,12 @@ def dong_at(p: Point) -> str | None:
     return None
 
 
+def home_dong(p: Point) -> str:
+    """항구가 속한 동. 부두가 바다 위면 가장 가까운 해안의 동."""
+    near = lambda land: math.hypot(max(land[0] - p[0], 0, p[0] - land[2]), max(land[1] - p[1], 0, p[1] - land[3])) < 0.02
+    return dong_at(p) or min((min(dist(p, q) for q in land[4]), land[5]) for land in LAND if near(land))[1]
+
+
 def nearest_road(p: Point) -> tuple[float, str, int, int, Point]:
     """(거리, 동, 도로 번호, 점 번호, 도로 위 지점). 점 번호는 그 지점이 놓인 구간의 뒤쪽 점이다."""
     best = (math.inf, "", 0, 0, p)
@@ -168,17 +174,18 @@ def connect(p: Point) -> tuple[str, Point]:
 path = PUBLIC / "map-assets/harbors.json"
 data = json.loads(path.read_text())
 for site in data["sites"]:
-    name, _, lat, lon = site
+    name, _, lat, lon = site[:4]
     how, (x, y) = connect((lon, lat))
     moved = dist((x, y), (lon, lat))
-    site[2], site[3] = round(y, 5), round(x, 5)
+    site[2:] = [round(y, 5), round(x, 5), home_dong((x, y))]
     if how != "그대로" and (how != "옮김" or moved > 300):
         print(f"{how}: {name} (항구 이동 {moved:.0f}m)", file=sys.stderr)
-for name, _, lat, lon in data["sites"]:
+for name, _, lat, lon, *_dong in data["sites"]:
     gap = nearest_road((lon, lat))[0]
     if gap > BESIDE_M + 6:
         raise ValueError(f"도로에 붙지 않았습니다: {name} {gap:.0f}m")
 
+data["fields"] = ["name", "kind", "lat", "lon", "dong"]
 rows = ",\n".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) for s in data.pop("sites"))
 path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"sites":[\n' + rows + "\n]}\n")
 for dong in changed:

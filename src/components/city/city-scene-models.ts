@@ -654,11 +654,14 @@ export interface LotDef {
 export const WALL = { x0: -36, x1: 36, z0: -34, z1: 38, t: 2.6, h: 3.8, gate: 6 } as const;
 
 // 정문 옆과 양쪽 성벽의 보행 구간. 목책의 발판과 순찰 경로가 같은 위치를 쓴다.
-export const PATROL_POSTS = [
+const PATROL_POSTS = [
   { x: WALL.x0, z: -6, alongX: false },
   { x: -17, z: WALL.z1, alongX: true },
   { x: WALL.x1, z: 0, alongX: false },
 ] as const;
+
+/** 항구는 선착장 쪽(+x) 성벽이 없다 */
+export const patrolPosts = (harbor: boolean): ReadonlyArray<(typeof PATROL_POSTS)[number]> => (harbor ? PATROL_POSTS.slice(0, 2) : PATROL_POSTS);
 
 /** 성 안 건물 자리 (정문은 +z 쪽) */
 export type CityLotKey = BuildingKey | "gyeongdang";
@@ -1386,7 +1389,7 @@ export function buildChi(segment: THREE.Object3D, tier: 1 | 2 | 3 | 4, m: Mats):
  * 직선 구간은 긴 축을 변 방향에 맞춰 늘려 붙이고, 모서리엔 망루, 남쪽 가운데엔 정문을 둔다.
  * Tripo 결과물은 정면이 +X라서, 정문은 -π/2 돌려 바깥(+Z)을 보게 한다.
  */
-function buildGlbWall(c: Ctx, tier: number, chi: number): number | null {
+function buildGlbWall(c: Ctx, tier: number, chi: number, harbor: boolean): number | null {
   const pieces = cityWallPieces(tier);
   if (!pieces) return null;
   const size = WALL_GLB_SIZE[tier as 1 | 2 | 3 | 4];
@@ -1429,6 +1432,7 @@ function buildGlbWall(c: Ctx, tier: number, chi: number): number | null {
   // 대성 조각은 여장이 한쪽(-Z)에만 있어, 여장이 바깥을 보도록 뒤집는다.
   const segFlip = tier === 4 ? Math.PI : 0;
   for (const [a, b, fixed, alongX, yaw] of runs) {
+    if (harbor && fixed === x1) continue; // 선착장 쪽은 튼다
     const len = b - a;
     const n = Math.max(1, Math.round(len / (size.h * 2.4)));
     const piece = len / n;
@@ -1462,7 +1466,7 @@ function buildGlbWall(c: Ctx, tier: number, chi: number): number | null {
   door.position.set(0, 0, z1);
   c.d.add(door);
   const gateTop = gate.y;
-  if (tier === 1) patrolWalkways(c);
+  if (tier === 1) patrolWalkways(c, harbor);
   for (const x of CHI_X.slice(0, chi)) {
     const bastion = buildChi(pieces.segment, tier as 1 | 2 | 3 | 4, c.m);
     bastion.position.set(x, 0, z1 + size.t / 2);
@@ -1472,9 +1476,9 @@ function buildGlbWall(c: Ctx, tier: number, chi: number): number | null {
 }
 
 /** 목책 안쪽 순찰 발판 (순찰병이 2.45 높이에 선다). */
-function patrolWalkways(c: Ctx): void {
+function patrolWalkways(c: Ctx, harbor: boolean): void {
   const m = c.m;
-  for (const post of PATROL_POSTS) {
+  for (const post of patrolPosts(harbor)) {
     const x = post.x - (post.alongX ? 0 : Math.sign(post.x));
     const z = post.z - (post.alongX ? 1 : 0);
     box(c, post.alongX ? 15 : 1.8, 0.24, post.alongX ? 1.8 : 15, m.plank, x, 2.21, z);
@@ -1484,14 +1488,14 @@ function patrolWalkways(c: Ctx): void {
   }
 }
 
-function buildWall(c: Ctx, lv: number, chi: number): number {
+function buildWall(c: Ctx, lv: number, chi: number, harbor: boolean): number {
   const m = c.m;
   const { x0, x1, z0, z1, gate } = WALL;
   const stage = lv <= 3 ? 1 : lv <= 6 ? 2 : lv <= 9 ? 3 : 4;
   const sides: Array<[number, number, number, number]> = [
     [x0, z0, x1, z0],
     [x0, z0, x0, z1],
-    [x1, z0, x1, z1],
+    ...(harbor ? [] : [[x1, z0, x1, z1] as [number, number, number, number]]),
     [x0, z1, -gate - 1, z1],
     [gate + 1, z1, x1, z1],
   ];
@@ -1515,7 +1519,7 @@ function buildWall(c: Ctx, lv: number, chi: number): number {
       const alongX = Math.abs(bx - ax) > Math.abs(bz - az);
       box(c, alongX ? Math.abs(bx - ax) : 0.2, 0.2, alongX ? 0.2 : Math.abs(bz - az), m.wood, (ax + bx) / 2, 1.6, (az + bz) / 2);
     }
-    for (const post of PATROL_POSTS) {
+    for (const post of patrolPosts(harbor)) {
       const x = post.x - (post.alongX ? 0 : Math.sign(post.x));
       const z = post.z - (post.alongX ? 1 : 0);
       box(c, post.alongX ? 15 : 1.8, 0.24, post.alongX ? 1.8 : 15, m.plank, x, 2.21, z);
@@ -1782,14 +1786,14 @@ export interface BuiltLot {
 }
 
 /** 건물 한 자리 만들기 (자리 중심이 원점, 성벽만 성 중심이 원점) */
-export function buildLot(key: CityLotKey, level: number, building: boolean, m: Mats, chi = 0): BuiltLot {
+export function buildLot(key: CityLotKey, level: number, building: boolean, m: Mats, chi = 0, harbor = false): BuiltLot {
   const tier = tierOf(level);
   const c = newCtx(m, Math.max(1, tier));
   const lot = LOTS[key];
   let top: number;
   let scale = 1;
   if (key === "wall") {
-    top = level > 0 ? (buildGlbWall(c, tier, chi) ?? buildWall(c, level, chi)) : 0;
+    top = level > 0 ? (buildGlbWall(c, tier, chi, harbor) ?? buildWall(c, level, chi, harbor)) : 0;
     // 정문 자리 기준으로 옮겨 둔다 (엔진이 자리 위치에 놓는다)
     c.s.position.set(-lot.x, 0, -lot.z);
     c.d.position.set(-lot.x, 0, -lot.z);
@@ -1809,7 +1813,7 @@ export function buildLot(key: CityLotKey, level: number, building: boolean, m: M
       top = 4.5;
     }
   } else {
-    const glb = cityGlbModel(key, tier, lot.w, lot.d);
+    const glb = cityGlbModel(key, tier, lot.w, lot.d, harbor);
     if (glb) {
       c.d.add(glb.object);
       top = glb.top;
@@ -1888,7 +1892,8 @@ export interface CityProps {
   fallback: Record<CityPropKind, THREE.Group>;
 }
 
-export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Group; smoke: THREE.Vector3[]; props: CityProps } {
+/** 항구는 땅과 성 밖 풍경을 실제 지형(buildMassTerrain)으로 그리므로 성 안 장식만 만든다. */
+export function buildStaticWorld(m: Mats, harbor = false): { group: THREE.Group; flags: THREE.Group; smoke: THREE.Vector3[]; props: CityProps } {
   const out = new THREE.Group();
   const kinds: CityPropKind[] = ["pine", "roundTree", "lantern", "well", "pavilion", "flowerbed", "chogaA", "chogaB"];
   const propCtx = Object.fromEntries(kinds.map((k) => [k, newCtx(m)])) as Record<CityPropKind, Ctx>;
@@ -1907,11 +1912,13 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), m.grass);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
-  out.add(ground);
+  if (!harbor) out.add(ground);
 
   const c = newCtx(m);
   // 길
-  for (const r of ROADS) {
+  for (const road of ROADS) {
+    // 항구의 성 밖 길은 평평한 곳까지만 낸다
+    const r = harbor && road.z > WALL.z1 ? { ...road, z: 48, d: 20 } : road;
     const g = new THREE.PlaneGeometry(r.w, r.d);
     g.rotateX(-Math.PI / 2);
     const uv = g.attributes.uv as THREE.BufferAttribute;
@@ -2013,13 +2020,13 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     [20, 61],
     [-11, 66],
   ] as const;
-  houses.forEach(([hx, hz], i) => {
+  if (!harbor) houses.forEach(([hx, hz], i) => {
     const ww = 4 + r() * 1.5; // 숲 배치 난수 순서를 지키려고 그대로 뽑는다
     const kind: CityPropKind = i % 2 === 0 ? "chogaA" : "chogaB";
     spots[kind].push({ x: hx, z: hz, s: 1, yaw: hx < 0 ? Math.PI / 2 : -Math.PI / 2 });
     hall(propCtx[kind], { x: hx, z: hz, w: ww, d: 3, h: 1.9, base: 0.25, wall: m.mud, roof: "thatch", roofH: 1.3, over: 0.9, plain: true });
   });
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < (harbor ? 0 : 150); i++) {
     const a = r() * Math.PI * 2;
     const rad = 46 + r() * 70;
     const tx = Math.cos(a) * rad * 1.05;
@@ -2030,7 +2037,7 @@ export function buildStaticWorld(m: Mats): { group: THREE.Group; flags: THREE.Gr
     else addRound(tx, tz, 0.9 + r() * 0.7);
   }
   const mc = newCtx(m);
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < (harbor ? 0 : 14); i++) {
     const a = -Math.PI * 0.95 + (i / 13) * Math.PI * 0.9 + (r() - 0.5) * 0.15;
     const rad = 175 + r() * 60;
     cone(mc, 38 + r() * 30, 28 + r() * 26, m.mountain, Math.cos(a) * rad - 30, -1, Math.sin(a) * rad - 30, 9);

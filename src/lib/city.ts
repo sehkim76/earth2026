@@ -93,9 +93,42 @@ export const BUILDINGS: readonly BuildingDef[] = [
   { key: "stable", name: "마구간", category: "military", desc: "기병을 훈련합니다. 레벨이 오르면 기병이 강해집니다.", baseCost: { wood: 220, stone: 160, iron: 60 }, baseSec: 75, trains: "cavalry" },
   { key: "tower", name: "공성 공방", category: "military", desc: "투석기를 운용하는 공성병을 훈련합니다. 레벨이 오르면 공성병이 강해집니다.", baseCost: { stone: 260, iron: 80, gold: 60 }, baseSec: 90, trains: "mage" },
 ];
+/** 항구에서 이름과 하는 일이 달라지는 건물. 자리·비용·생산량은 일반성의 같은 키 건물과 같다. */
+const HARBOR_BUILDINGS: Partial<Record<BuildingKey, Pick<BuildingDef, "name" | "desc">>> = {
+  keep: { name: "항만 관아", desc: "항구의 중심. 다른 건물은 관아 레벨까지만 올릴 수 있습니다." },
+  wall: { name: "성벽", desc: "항구를 두른 성벽. 공격받을 때 성벽과 성문이 더 오래 버팁니다. 목책 → 토성 → 석성으로 바뀌고, 토성부터 치를 세울 수 있습니다." },
+  storehouse: { name: "어물 창고", desc: "항구를 비운 동안 생산한 물자를 쌓아 두는 양이 늘어납니다. 항구에 들어오면 쌓인 물자가 영주성 창고로 옮겨집니다." },
+  mint: { name: "어선 부두", desc: "고깃배가 잡아 온 생선을 팔아 시간마다 금을 법니다." },
+  sawmill: { name: "건어장", desc: "말린 생선을 내륙의 목재와 바꿔 시간마다 나무를 얻습니다." },
+  quarry: { name: "교역소", desc: "상단과 거래해 시간마다 석재를 들여옵니다." },
+  forge: { name: "무역 부두", desc: "무역선이 시간마다 철광석을 실어 옵니다." },
+  camp: { name: "조선소", desc: "무역선과 어선을 만듭니다. 무역선은 교역소와 무역 부두, 어선은 어선 부두와 건어장의 생산량을 높입니다. 레벨마다 배를 종류별로 한 척씩 더 둘 수 있습니다." },
+  academy: { name: "등대", desc: "뱃길을 밝혀 항구의 모든 생산량을 높입니다." },
+};
+/** 등대 레벨마다, 그리고 배 한 척마다 늘어나는 생산량(%) */
+export const HARBOR_BOOST_PCT = 5;
+
+/** 조선소에서 만드는 배. trade는 석재·철광석, fishing은 금·나무 생산량을 높인다. */
+export const SHIP_KINDS = ["trade", "fishing"] as const;
+export type ShipKind = (typeof SHIP_KINDS)[number];
+export const SHIP_LABEL: Readonly<Record<ShipKind, string>> = { trade: "무역선", fishing: "어선" };
+export const isShipKind = (v: unknown): v is ShipKind => (SHIP_KINDS as readonly unknown[]).includes(v);
+/** 종류별로 둘 수 있는 배 = 조선소 레벨 */
+export const shipLimit = (shipyardLevel: number): number => shipyardLevel;
+const SHIP_BASE: Readonly<Record<ShipKind, { cost: Cost; minutes: number }>> = {
+  trade: { cost: { wood: 500, iron: 150, gold: 80 }, minutes: 10 },
+  fishing: { cost: { wood: 300, iron: 60, gold: 30 }, minutes: 5 },
+};
+/** 이미 owned척 있을 때 다음 한 척의 비용과 시간 */
+export const shipCost = (kind: ShipKind, owned: number): Cost => scaleCost(SHIP_BASE[kind].cost, owned + 1);
+export const shipMs = (kind: ShipKind, owned: number): number => SHIP_BASE[kind].minutes * (owned + 1) * 60_000;
+
 export const BUILDING_BY_KEY: Readonly<Record<BuildingKey, BuildingDef>> = Object.fromEntries(
   BUILDINGS.map((b) => [b.key, b]),
 ) as Record<BuildingKey, BuildingDef>;
+/** 이 성에서의 건물 정보 (항구는 이름과 설명이 다르다) */
+export const buildingDef = (key: BuildingKey, harbor = false): BuildingDef =>
+  harbor ? { ...BUILDING_BY_KEY[key], ...HARBOR_BUILDINGS[key] } : BUILDING_BY_KEY[key];
 export const isBuildingKey = (v: unknown): v is BuildingKey => typeof v === "string" && v in BUILDING_BY_KEY;
 
 const scaleCost = (base: Cost, mult: number): Cost => {
@@ -319,11 +352,16 @@ export interface BuildJob {
   endsAt: number;
 }
 /** 공사 이름: "성벽 Lv.5" 또는 "치 2번째" */
-export const buildJobLabel = (job: BuildJob): string =>
-  job.chi ? `치 ${job.chi}번째` : `${BUILDING_BY_KEY[job.key].name} Lv.${job.toLevel}`;
+export const buildJobLabel = (job: BuildJob, harbor = false): string =>
+  job.chi ? `치 ${job.chi}번째` : `${buildingDef(job.key, harbor).name} Lv.${job.toLevel}`;
 export interface ResearchJob {
   key: TechKey;
   toLevel: number;
+  startedAt: number;
+  endsAt: number;
+}
+export interface ShipJob {
+  kind: ShipKind;
   startedAt: number;
   endsAt: number;
 }
@@ -423,6 +461,11 @@ export interface CityState {
   /** 아직 지급하지 않은 금 소수점 */
   goldAcc: number;
   siege?: CitySiege;
+  /** 점령한 항구의 내정 */
+  harbor?: true;
+  /** 항구에서 만든 배와 만들고 있는 배 */
+  ships?: Record<ShipKind, number>;
+  shipJob?: ShipJob | null;
 }
 
 export function newCityState(now: number): CityState {
@@ -521,20 +564,51 @@ export function parseCityState(raw: unknown, now: number): CityState {
   };
 }
 
+/**
+ * 항구 내정 (성 정보 줄에 저장). 건물·공사·훈련·쌓인 물자만 항구마다 따로 있고,
+ * 자원 창고·예비 병력·연구는 주인의 영주성 것을 함께 쓴다.
+ */
+export function parseHarborCity(raw: string | null | undefined, now: number): CityState {
+  let saved: unknown = null;
+  try {
+    saved = JSON.parse(raw ?? "");
+  } catch {
+    // 아직 점령한 적 없는 항구
+  }
+  const buildings = { ...newCityState(now).buildings, mint: 1, camp: 0 };
+  const state = parseCityState({ res: { stone: 0, wood: 0, iron: 0 }, assigned: {}, buildings, ...(isObj(saved) ? saved : {}) }, now);
+  const { ships, shipJob } = (isObj(saved) ? saved : {}) as Pick<CityState, "ships" | "shipJob">;
+  return { ...state, harbor: true, ships: { trade: num(ships?.trade), fishing: num(ships?.fishing) }, shipJob: shipJob ?? null };
+}
+
+export function serializeHarborCity({ buildings, chi, build, training, settledAt, goldAcc, ships, shipJob }: CityState, res: CityState["res"]): string {
+  const round = (n: number): number => Math.round(n * 1000) / 1000;
+  const rounded = { stone: round(res.stone), wood: round(res.wood), iron: round(res.iron) };
+  return JSON.stringify({ res: rounded, buildings, chi, build, training, settledAt, goldAcc: round(goldAcc), ships, shipJob });
+}
+
+/** 점령당한 항구: 건물과 배는 남고, 옛 주인의 공사·훈련·쌓인 물자는 사라진다. */
+export const capturedHarborCity = (raw: string | null | undefined, now: number): string =>
+  serializeHarborCity({ ...parseHarborCity(raw, now), build: null, shipJob: null, training: {}, settledAt: now, goldAcc: 0 }, { stone: 0, wood: 0, iron: 0 });
+
 /** 창고 상한 (금·석재·나무·철광석 각각). 금 적립 SQL(grantInfluence)도 이 값을 쓴다. */
 export const STORAGE_BASE = 2000;
 export const STORAGE_PER_LEVEL = 3000;
 export const storageCap = (storehouseLevel: number): number => STORAGE_BASE + Math.max(0, storehouseLevel) * STORAGE_PER_LEVEL;
 
 /** 시간당 생산량 */
-export function productionPerHour(state: Pick<CityState, "buildings" | "tech">): Record<ResourceKind, number> {
+export function productionPerHour(state: Pick<CityState, "buildings" | "tech" | "harbor" | "ships">): Record<ResourceKind, number> {
   const mult = 1 + (state.tech.husbandry * TECH_BY_KEY.husbandry.perLevel) / 100;
+  const boost = (kind: ShipKind): number =>
+    state.harbor ? 1 + ((state.buildings.academy + (state.ships?.[kind] ?? 0)) * HARBOR_BOOST_PCT) / 100 : 1;
+  const fishing = boost("fishing");
+  const trade = boost("trade");
   const per = (lv: number, base: number): number => Math.round(lv * base * mult);
   return {
-    wood: per(state.buildings.sawmill, 120),
-    stone: per(state.buildings.quarry, 100),
-    iron: per(state.buildings.forge, 60),
-    gold: per(state.buildings.mint, 40),
+    wood: per(state.buildings.sawmill, 120 * fishing),
+    stone: per(state.buildings.quarry, 100 * trade),
+    iron: per(state.buildings.forge, 60 * trade),
+    gold: per(state.buildings.mint, 40 * fishing),
   };
 }
 
@@ -577,8 +651,13 @@ export function settleCity(state: CityState, now: number): { state: CityState; g
   if (s.build && s.build.endsAt <= now) {
     if (s.build.chi) s.chi = Math.min(chiLimit(s.buildings.wall), s.build.chi);
     else s.buildings[s.build.key] = s.build.toLevel;
-    events.push(`${buildJobLabel(s.build)} 완공`);
+    events.push(`${buildJobLabel(s.build, s.harbor)} 완공`);
     s.build = null;
+  }
+  if (s.shipJob && s.ships && s.shipJob.endsAt <= now) {
+    s.ships[s.shipJob.kind] += 1;
+    events.push(`${SHIP_LABEL[s.shipJob.kind]} 완성`);
+    s.shipJob = null;
   }
   if (s.research && s.research.endsAt <= now) {
     s.tech[s.research.key] = s.research.toLevel;

@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import CurrentLocationMap from "@/components/CurrentLocationMap";
 import { getSafeServerSession } from "@/lib/auth-session";
+import { isHarborKey } from "@/lib/harbors";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import prisma from "@/lib/prismadb";
 import { isTerritoryEnabled } from "@/lib/territory-gate";
@@ -93,7 +94,9 @@ export default async function MapPage() {
   const mapPoints = rows.reduce<MapPoint[]>((acc, row) => {
     // 퀴즈 마커(성이 아닌 GPS 지점 — 지도에 병사 모양으로 표시되던 것)는 표시하지 않는다.
     // 이벤트 종류(퀴즈형·URL형)와 상관없이 성(castle- 키)만 남긴다.
-    if (!(row.EventKey ?? "").trim().startsWith("castle-")) {
+    // 항구는 지도가 고정 위치에 따로 그린다.
+    const key = (row.EventKey ?? "").trim();
+    if (!key.startsWith("castle-") || isHarborKey(key)) {
       return acc;
     }
     const coords = parseLocation(row.location);

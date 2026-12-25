@@ -97,7 +97,7 @@ export function createSiegeScene({ fighting, burn, wallLevel: level, lotTop }: S
 
   const fireHeight = deck + (stage === "earth" ? 0.9 : 0.35);
   const wallFires = [
-    [-13, wallZ], [12, wallZ], [-29, wallZ], [29, wallZ], [WALL.x1, 20], [WALL.x0, 27],
+    [-13, wallZ], [12, wallZ], [-29, wallZ], [29, wallZ], [WALL.x0, 27], [WALL.x0, -10],
   ].slice(0, burn * 2).map(([x, z]) => ({ x, z, height: (): number | null => fireHeight }));
   const lotFires = BURNING_LOTS.slice(0, burn * 2).map((key) => ({
     x: LOTS[key].x + LOTS[key].w * 0.12,

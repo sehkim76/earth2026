@@ -19,6 +19,7 @@ import {
   type MassSquadSpec,
   type MassWallSpec,
 } from "@/lib/mass-battle/sim";
+import type { CastleKind } from "@/lib/territory";
 
 export type CommanderKind = "lord" | "infantry" | "archer" | "cavalry" | "mage";
 
@@ -164,10 +165,10 @@ export function outlawArmy(tier: 1 | 2 | 3, scale: number): BuiltArmy {
 // ── 성 ───────────────────────────────────────────────────────────────────
 
 /** 주인 없는 성 수비대 (성급별) */
-export function garrisonCommanders(kind: "lord" | "noble"): ArmyCommander[] {
+export function garrisonCommanders(kind: CastleKind): ArmyCommander[] {
   const troops = (infantry: number, archer: number, cavalry: number, mage: number): TroopCounts => ({ infantry, archer, cavalry, mage });
-  return kind === "noble"
-    ? [{ commanderId: null, name: "성 수비대", kind: "infantry", level: 2, troops: troops(70, 50, 20, 0), mult: null }]
+  return kind !== "lord"
+    ? [{ commanderId: null, name: kind === "harbor" ? "항구 수비대" : "성 수비대", kind: "infantry", level: 2, troops: troops(70, 50, 20, 0), mult: null }]
     : [{ commanderId: null, name: "성주 대리", kind: "lord", level: 3, troops: troops(120, 90, 30, 20), mult: null }];
 }
 
@@ -181,8 +182,8 @@ export function wallSpec(level: number, chi = 0): MassWallSpec {
   return { level: lv, segmentHp: 500 + lv * 180, gateHp: 350 + lv * 120, ...(chi > 0 ? { chi } : {}) };
 }
 
-/** 성에 쓸 성벽 단계: 영주 본거지는 성벽 건물 레벨, 그 밖은 성급별 기본값 */
-export function castleWallLevel(castleKind: "lord" | "noble", homeWallLevel: number | null): number {
+/** 성에 쓸 성벽 단계: 영주 본거지와 항구는 성벽 건물 레벨, 그 밖은 성급별 기본값 */
+export function castleWallLevel(castleKind: CastleKind, homeWallLevel: number | null): number {
   if (homeWallLevel !== null) return Math.max(1, homeWallLevel);
   return castleKind === "lord" ? 4 : 2;
 }
@@ -194,10 +195,12 @@ export interface CastleLook {
   buildings: Partial<Record<BuildingKey, number>>;
   /** 요새: 지도 그림처럼 석성으로 두르고 본관 자리에 큰 망루를 세운다 */
   fort?: true;
+  /** 항구: 무역·어업 건물로 그린다 */
+  harbor?: true;
 }
 
 /** 주인 없는 성·본거지가 아닌 성의 기본 모습: 영주성은 단청(Lv.7) 단계, 요새는 큰 망루와 군사 건물만 */
-export function defaultCastleLook(castleKind: "lord" | "noble"): CastleLook {
+export function defaultCastleLook(castleKind: Exclude<CastleKind, "harbor">): CastleLook {
   if (castleKind === "noble") return { fort: true, buildings: { storehouse: 4, camp: 4, tower: 4, barracks: 4, range: 4 } };
   const lv = 7;
   const small = 5;

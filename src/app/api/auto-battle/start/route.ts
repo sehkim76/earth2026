@@ -20,7 +20,7 @@ import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M, SIEGE_ADJACENT_M } from "@/lib/au
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
-import { troopTotal, type TroopCounts } from "@/lib/city";
+import { parseHarborCity, troopTotal, type TroopCounts } from "@/lib/city";
 import { findHomeCastle, readTroopBonuses } from "@/lib/city-server";
 import {
   battleScale,
@@ -45,6 +45,7 @@ import prisma from "@/lib/prismadb";
 import { CASTLE_DEFENDER_CAP, castleDefenderIds, loadUnits, lordGarrisonCastle, stationedCommanderIds } from "@/lib/units";
 import {
   ensureCastleSeason,
+  ensureHarborRow,
   listReinforcements,
   requireSessionUserId,
   resolveTerritoryContext,
@@ -299,6 +300,7 @@ export async function POST(request: Request) {
 
       // 성벽 배치와 같은 시점의 주둔 명단으로 공성을 시작한다.
       await acquirePgLock(tx, `castle:${target.castleKey}`);
+      await ensureHarborRow(tx, ctx.missionKey, target.castleKey);
       const castle = await ensureCastleSeason(tx, target.castleKey, ctx.missionKey);
       if (!castle) throw new BattleError("not_found", 404, "성을 찾을 수 없습니다.");
       if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 짓고 있는 성입니다.");
@@ -340,7 +342,13 @@ export async function POST(request: Request) {
       let defTroops: Record<string, TroopCounts> = {};
       let homeWall: number | null = null;
       let homeChi = 0;
-      let castleLook: CastleLook = defaultCastleLook(castle.meta.kind);
+      let castleLook: CastleLook;
+      if (castle.meta.kind === "harbor") {
+        const harbor = parseHarborCity(castle.harborCity, now);
+        homeWall = harbor.buildings.wall;
+        homeChi = harbor.chi;
+        castleLook = { harbor: true, buildings: harbor.buildings };
+      } else castleLook = defaultCastleLook(castle.meta.kind);
       const reinforced: Array<{ lenderUserId: string; unitId: string }> = [];
       if (ownerId) {
         const ownerRow = await tx.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true, nickname: true } });

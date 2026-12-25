@@ -200,8 +200,10 @@ export class MassStage {
 
     const ground = new T.Mesh(new T.PlaneGeometry(800, 800), toonMaterial({ color: colors.ground, gradientMap: this.gradient }));
     ground.rotation.x = -Math.PI / 2;
+    const harbor = !!opts.castleLook?.harbor;
+    if (harbor) ground.position.y = -0.4; // 항구의 돌마당과 겹치지 않게
     scene.add(ground);
-    void buildMassTerrain(opts.place, this.material, this.gradient, battle.count, battle.wall).then((terrain) => {
+    void buildMassTerrain(opts.place, this.material, this.gradient, battle.count, battle.wall, harbor).then((terrain) => {
       if (this.disposed) return;
       scene.remove(ground);
       ground.geometry.dispose();

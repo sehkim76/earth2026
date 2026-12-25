@@ -22,7 +22,8 @@ export function castleBlocksFor(
   return castles.flatMap(({ key, meta, name, location }) => {
     const at = parseLatLon(location);
     const friendly = isFriendlyCastle(key, meta.owner, userId, friends, homeCastleKey);
-    return !at || meta.status !== "active" || friendly ? [] : [{ lat: at.lat, lon: at.lon, name }];
+    // 항구는 배가 닿는 곳이라 누가 차지해도 지나갈 수 있다
+    return !at || meta.status !== "active" || meta.kind === "harbor" || friendly ? [] : [{ lat: at.lat, lon: at.lon, name }];
   });
 }
 

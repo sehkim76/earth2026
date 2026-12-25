@@ -43,6 +43,9 @@ export function part(geo: T.BufferGeometry, hex: number, x: number, y: number, z
   return g;
 }
 
+/** part()는 색을 한 번 더 어둡게 바꾸므로 적은 색 그대로 보이게 미리 밝힌다 */
+export const paint: typeof part = (geo, hex, ...at) => part(geo, new T.Color().setHex(hex, T.LinearSRGBColorSpace).getHex(), ...at);
+
 export function merge(parts: T.BufferGeometry[]): T.BufferGeometry {
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
