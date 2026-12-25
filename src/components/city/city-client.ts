@@ -111,6 +111,7 @@ export function fmtRemain(ms: number): string {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
+  if (h >= 24) return `${Math.floor(h / 24)}일 ${h % 24}시간`;
   if (h > 0) return `${h}시간 ${m}분`;
   if (m > 0) return `${m}분 ${sec}초`;
   return `${sec}초`;

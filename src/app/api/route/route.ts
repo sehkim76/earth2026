@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { loadCastleBlocks } from "@/lib/castle-blocks-server";
+import { findFerryVoyage } from "@/lib/ferry-route";
 import { findServerRoute, setGraphBaseUrl } from "@/lib/server-graph";
-import { setRasterBaseUrl } from "@/lib/server-walkable";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
 
 type RouteBody = {
@@ -10,12 +10,14 @@ type RouteBody = {
   fromLon?: unknown;
   toLat?: unknown;
   toLon?: unknown;
+  /** true면 배를 타는 길을 찾는다 */
+  ferry?: unknown;
 };
 
 const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
-/** 서버 통합 그래프 라우팅. POST {fromLat,fromLon,toLat,toLon} → {ok, path, dongs}. */
+/** 서버 통합 그래프 라우팅. POST {fromLat,fromLon,toLat,toLon} → {ok, path, dongs}. ferry가 true면 {ok, voyage}. */
 export async function POST(request: Request) {
   const userId = await requireSessionUserId();
   if (!userId) {
@@ -42,8 +44,12 @@ export async function POST(request: Request) {
 
   try {
     setGraphBaseUrl(new URL(request.url).origin);
-    setRasterBaseUrl(new URL(request.url).origin);
-    const result = await findServerRoute(fromLat, fromLon, toLat, toLon, await loadCastleBlocks(userId, ctx.missionKey));
+    const castles = await loadCastleBlocks(userId, ctx.missionKey);
+    if (body.ferry === true) {
+      const voyage = await findFerryVoyage(new URL(request.url).origin, { lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon }, castles);
+      return NextResponse.json({ ok: true, voyage });
+    }
+    const result = await findServerRoute(fromLat, fromLon, toLat, toLon, castles);
     if (!result.ok) {
       return NextResponse.json({ ok: false, code: "no_path", reason: result.reason, legs: result.legs, totalMs: result.totalMs });
     }

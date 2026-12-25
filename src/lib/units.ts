@@ -35,6 +35,19 @@ export interface HomeSite {
   lon: number;
 }
 
+/** 이동 중에 배를 타는 구간. 거리는 출발지부터 이동 경로를 따라 잰 값(m), 시각은 ms. */
+export interface FerryRide {
+  ship: string;
+  from: string;
+  to: string;
+  startM: number;
+  endM: number;
+  /** 항구에 닿는 시각. 여기서 departAt까지 배를 기다린다. */
+  dockAt: number;
+  departAt: number;
+  arriveAt: number;
+}
+
 /** 진행 중인 이동 지시 (서버 저장, 새로고침·타인 화면에서도 이어진다).
  *  path: 목적지 설정 시 확정된 전체 행군 경로. 서버는 위치를 틱으로 전진시키지 않고
  *  positionAtMoveTarget()으로 시각 기준 결정적 위치를 계산한다 (서버 권위).
@@ -53,6 +66,7 @@ export interface UnitMoveTarget {
   endsAt: number;
   via: Array<{ lat: number; lon: number }> | null;
   path: Array<{ lat: number; lon: number }> | null;
+  rides?: FerryRide[];
 }
 
 export interface Unit {
@@ -156,7 +170,7 @@ function normalizeMoveTarget(v: unknown): UnitMoveTarget | null {
         .slice(0, 200)
         .map((point) => ({ lat: point.lat, lon: point.lon }))
     : null;
-  // 확정 행군 경로 (신 주문서). 점 개수 상한 2000.
+  // 확정 행군 경로 (신 주문서). 점 개수 상한은 등록할 때와 같은 5000.
   const path = Array.isArray(r.path)
     ? r.path
         .filter(
@@ -166,7 +180,7 @@ function normalizeMoveTarget(v: unknown): UnitMoveTarget | null {
             isFiniteNumber((point as { lat?: unknown }).lat) &&
             isFiniteNumber((point as { lon?: unknown }).lon),
         )
-        .slice(0, 2000)
+        .slice(0, 5000)
         .map((point) => ({ lat: point.lat, lon: point.lon }))
     : null;
   return {
@@ -180,7 +194,15 @@ function normalizeMoveTarget(v: unknown): UnitMoveTarget | null {
     endsAt: r.endsAt,
     via,
     path: path && path.length > 0 ? path : null,
+    ...(Array.isArray(r.rides) && r.rides.length > 0 && r.rides.every(isFerryRide) ? { rides: r.rides } : {}),
   };
+}
+
+export function isFerryRide(v: unknown): v is FerryRide {
+  if (typeof v !== "object" || v === null) return false;
+  const r = v as Record<string, unknown>;
+  return [r.ship, r.from, r.to].every((name) => typeof name === "string") &&
+    [r.startM, r.endM, r.dockAt, r.departAt, r.arriveAt].every(isFiniteNumber);
 }
 
 function isValidUnit(v: unknown): v is UnitRecord {
@@ -327,7 +349,22 @@ export function movePolyline(target: UnitMoveTarget): Array<{ lat: number; lon: 
   return line;
 }
 
-const motionSamplers = new WeakMap<UnitMoveTarget, ReturnType<typeof createRouteSampler>>();
+/** 배를 타고 바다 위에 있는지. 내릴 때까지 멈추거나 다른 명령을 받을 수 없다. */
+export const isAboardFerry = (target: Pick<UnitMoveTarget, "rides"> | null | undefined, now: number): boolean =>
+  target?.rides?.some((ride) => now >= ride.departAt && now < ride.arriveAt) ?? false;
+
+/** 지금까지 간 비율 (0~1). 걷기·배 기다리기·배 타기마다 빠르기가 다르다. */
+function travelledFraction(target: UnitMoveTarget, total: number, now: number): number {
+  if (!target.rides?.length) return (now - target.startedAt) / (target.endsAt - target.startedAt);
+  const knots = [[target.startedAt, 0], ...target.rides.flatMap((ride) =>
+    [[ride.dockAt, ride.startM], [ride.departAt, ride.startM], [ride.arriveAt, ride.endM]]), [target.endsAt, total]] as Array<[at: number, m: number]>;
+  const next = Math.max(1, knots.findIndex(([at]) => at > now));
+  const [fromAt, fromM] = knots[next - 1]!;
+  const [toAt, toM] = knots[next]!;
+  return (fromM + ((toM - fromM) * (now - fromAt)) / Math.max(1, toAt - fromAt)) / Math.max(1, total);
+}
+
+const motionSamplers = new WeakMap<UnitMoveTarget, { sample: ReturnType<typeof createRouteSampler>; total: number }>();
 
 /** 주문 시각 기준 위치. now >= endsAt면 목적지. 이동 중이면 {lat, lon, arrived:false}. */
 export function positionAtMoveTarget(
@@ -337,18 +374,17 @@ export function positionAtMoveTarget(
   if (now >= target.endsAt) {
     return { lat: target.lat, lon: target.lon, arrived: true };
   }
-  const elapsedMs = now - target.startedAt;
-  if (elapsedMs <= 0) {
+  if (now <= target.startedAt) {
     return { lat: target.fromLat, lon: target.fromLon, arrived: false };
   }
-  let sample = motionSamplers.get(target);
-  if (!sample) {
+  let motion = motionSamplers.get(target);
+  if (!motion) {
     const line = movePolyline(target);
     if (line.length < 2) return { lat: target.lat, lon: target.lon, arrived: true };
-    sample = createRouteSampler(line, (a, b) => distM(a.lat, a.lon, b.lat, b.lon));
-    motionSamplers.set(target, sample);
+    motion = { sample: createRouteSampler(line, (a, b) => distM(a.lat, a.lon, b.lat, b.lon)), total: movePathLengthM(target) };
+    motionSamplers.set(target, motion);
   }
-  const pos = sample(elapsedMs / (target.endsAt - target.startedAt));
+  const pos = motion.sample(travelledFraction(target, motion.total, now));
   return { lat: pos.lat, lon: pos.lon, arrived: false };
 }
 

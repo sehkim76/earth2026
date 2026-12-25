@@ -3,9 +3,11 @@ import { unitTravelMs } from "@/lib/map-movement";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 
 import { castleOnPath } from "@/lib/castle-blocks";
+import { loadFerryNetwork, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
 import { liegeCastleKey, loadCastleBlocks } from "@/lib/castle-blocks-server";
 import {
   UNIT_SPEED_MPS,
+  isAboardFerry,
   isDefeatReturning,
   loadUnits,
   movePathLengthM,
@@ -56,6 +58,8 @@ type ActBody = {
   reorder?: unknown;
   via?: unknown;
   path?: unknown;
+  /** 배를 타는 이동 {walks, rides}. 시각은 서버가 시간표로 계산한다 */
+  voyage?: unknown;
   action?: unknown;
   castleKey?: unknown;
 };
@@ -91,6 +95,17 @@ function parseOrderPath(via: unknown, path: unknown): Array<{ lat: number; lon: 
     return pts.length > 0 ? pts : null;
   };
   return pick(path) ?? pick(via);
+}
+
+/** 배를 타는 이동 파싱. 점은 모두 합쳐 4000개, 배는 8번까지만 받는다 (뱃길 점까지 더해 경로 상한 5000). */
+function parseVoyage(value: unknown): FerryVoyage | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { walks, rides } = value as Record<string, unknown>;
+  if (!Array.isArray(walks) || !Array.isArray(rides) || rides.length === 0 || rides.length > 8 || walks.length !== rides.length + 1) return null;
+  if (!rides.every((ride): ride is [number, number] => Array.isArray(ride) && ride.length === 2 && ride.every(Number.isInteger))) return null;
+  const parsed = walks.map((walk) => parseOrderPath(null, walk) ?? []);
+  if (parsed.some((walk) => walk.length === 0) || parsed.reduce((sum, walk) => sum + walk.length, 0) > 4000) return null;
+  return { walks: parsed, rides };
 }
 
 /**
@@ -146,6 +161,10 @@ export async function POST(request: Request) {
     ? await loadCastleBlocks(userId, ctx.missionKey).catch(() => null) : [];
   if (!castles) return NextResponse.json({ ok: false, code: "act_failed" }, { status: 500 });
 
+  const voyage = parseVoyage(body.voyage);
+  const ferries = voyage ? await loadFerryNetwork(new URL(request.url).origin).catch(() => null) : null;
+  if (body.voyage && !ferries) return NextResponse.json({ ok: false, code: "act_failed" }, { status: 500 });
+
   let lastMoveDistM = -1;
   let lastMoveDtSec = -1;
 
@@ -188,6 +207,9 @@ export async function POST(request: Request) {
       // 클라이언트 주장(toLat/toLon)은 신규 주문의 목적지로만 쓰고 위치로는 신뢰하지 않는다.
       const activeTarget =
         unit.moveTarget && unit.moveTarget.endsAt > now ? unit.moveTarget : null;
+      if (isAboardFerry(activeTarget, now)) {
+        throw new Error("aboard");
+      }
       const effPos = activeTarget
         ? positionAtMoveTarget(activeTarget, now)
         : { lat: unit.lat, lon: unit.lon, arrived: false };
@@ -276,7 +298,9 @@ export async function POST(request: Request) {
           hasActiveMove &&
           !!activeTarget &&
           haversineM(destLat, destLon, activeTarget.lat, activeTarget.lon) < 1;
-        const submittedPath = parseOrderPath(body.via, body.path);
+        const sailing = voyage && ferries ? scheduleVoyage(ferries, voyage, now) : null;
+        if (voyage && !sailing) throw new Error("no_ferry");
+        const submittedPath = sailing ? sailing.path : parseOrderPath(body.via, body.path);
         // path(확정 경로)와 via(구 경유점 joints)를 구분해 저장한다.
         const submittedVia = Array.isArray(body.via)
           ? body.via
@@ -305,7 +329,7 @@ export async function POST(request: Request) {
         const fromLon = effPos.lon;
         // 제출 경로 검증: 양 끝이 출발지·목적지 근처(100m)여야 채택, 아니면 직선 fallback.
         let orderPath = submittedPath;
-        let hasRealPath = Array.isArray(body.path);
+        let hasRealPath = !!sailing || Array.isArray(body.path);
         if (orderPath && orderPath.length > 0) {
           const first = orderPath[0];
           const last = orderPath[orderPath.length - 1];
@@ -314,6 +338,7 @@ export async function POST(request: Request) {
             !!last &&
             haversineM(fromLat, fromLon, first.lat, first.lon) <= 100 &&
             haversineM(destLat, destLon, last.lat, last.lon) <= 100;
+          if (!endsOk && sailing) throw new Error("no_ferry");
           if (!endsOk) {
             orderPath = null;
             hasRealPath = false;
@@ -356,7 +381,7 @@ export async function POST(request: Request) {
             : Math.min(clientDurationMs ?? 0, 3 * straightFloorMs);
         const durationMs = Math.max(straightFloorMs, pathFloorMs, clientCappedMs);
         const startedAt = now;
-        const endsAt = now + durationMs;
+        const endsAt = sailing ? sailing.endsAt : now + durationMs;
         const newTarget = {
           ...(typeof body.returnCastleKey === "string" && body.returnCastleKey ? { returnCastleKey: body.returnCastleKey } : {}),
           fromLat,
@@ -367,6 +392,7 @@ export async function POST(request: Request) {
           endsAt,
           via: hasRealPath ? null : (submittedVia ?? activeTarget?.via ?? null),
           path: hasRealPath ? orderPath : null,
+          ...(sailing ? { rides: sailing.rides } : {}),
         };
         const moved = units.map((s) =>
           s.id === unitId
@@ -521,6 +547,8 @@ export async function POST(request: Request) {
         "unit_dead",
         "unit_garrisoned",
         "defeat_return",
+        "aboard",
+        "no_ferry",
         "too_fast",
         "recall",
         "castle_not_found",
@@ -544,7 +572,7 @@ export async function POST(request: Request) {
         ? 404
         : code === "funds"
           ? 402
-          : ["defeat_return", "already_member", "defend_cooldown", "transfer_cooldown"].includes(code)
+          : ["defeat_return", "aboard", "already_member", "defend_cooldown", "transfer_cooldown"].includes(code)
             ? 409
             : 400;
     if (code === "act_failed") {

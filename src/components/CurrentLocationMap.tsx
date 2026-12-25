@@ -48,7 +48,7 @@ import {
 import { CITY_EVENT, cityAction, fetchCity, lastCityView, type CityViewData } from "@/components/city/city-client";
 import { OUTLAW_AUTO_ADVICE, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { difficultyOf } from "@/lib/auto-battle-estimate";
-import { positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib/units";
+import { isFerryRide, positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib/units";
 import { neutralLegSubpath } from "@/lib/neutral-leg";
 import { OUTLAW_TIER_LABEL, OUTLAW_TIER_STARS, outlawTierForId } from "@/lib/battle/outlaw";
 import { GameResultPanel } from "@/components/game-result-panel";
@@ -156,6 +156,7 @@ interface UnitMoveTargetMark {
   path?: Array<{ lat: number; lon: number }> | null;
   /** 무법자: 현재 다리 목적지가 놓인 경로 구간의 끝 정점 인덱스 (서버 진행 인덱스). */
   pathIdx?: number | null;
+  rides?: UnitMoveTarget["rides"];
 }
 
 // 저장 경로에서 표시용 점 목록 추출.
@@ -936,6 +937,7 @@ export default function CurrentLocationMap({
         ...(parsed.defeated === true ? { defeated: true as const } : {}),
         via: null,
         path: Array.isArray(parsed.path) ? parsed.path : null,
+        ...(Array.isArray(parsed.rides) && parsed.rides.every(isFerryRide) ? { rides: parsed.rides } : {}),
       };
     } catch {
       return null;

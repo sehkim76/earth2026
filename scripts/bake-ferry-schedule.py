@@ -194,28 +194,34 @@ legs: dict[tuple[str, str], list[Point] | None] = {}
 trips = defaultdict(list)
 for region, time, ship, route, way, port, *_ in rows:
     stops = STOPS[route] if way == "정방향" else STOPS[route][::-1]
+    early = 0
     if route == "목포-도초-우이" and port != "목포":
-        stops = ["도초", "북항"]
+        # 밤을 우이도에서 보내고 아침에 도초를 거쳐 나온다. 시간표에는 도초 출항만 있어 그만큼 일찍 떠난다
+        stops, early = ["우이", "도초", "북항"], 45
     if route == "산양-횡간" and way != "정방향":
         stops = ["산양", "횡간", "산양", "땅끝"]
     for pair in zip(stops, stops[1:]):
         if pair not in legs:
             legs[pair] = leg(*pair)
-    trips[region, ship].append((int(time[:2]) * 60 + int(time[2:]), tuple(stops)))
+    trips[region, ship].append((int(time[:2]) * 60 + int(time[2:]) - early, tuple(stops)))
 missing = sorted(p for p, path in legs.items() if path is None)
 if missing:
     raise ValueError(f"뱃길이 없는 구간: {missing}")
 
 paths: dict[tuple[str, ...], int] = {}
-shapes, ships, notes = [], [], []
+shapes, halts, ships, notes = [], [], [], []
+port_ids = {name: i for i, name in enumerate(PORTS)}
 for (_, ship), runs in sorted(trips.items()):
     runs = sorted(set(runs))
     out = []
     for i, (start, stops) in enumerate(runs):
         if stops not in paths:
             points = [PORTS[stops[0]]]
+            halt = [port_ids[stops[0]], 0]  # 서는 항구 번호와 뱃길 점 번호를 번갈아 적는다
             for pair in zip(stops, stops[1:]):
                 points += legs[pair][1:]
+                halt += [port_ids[pair[1]], len(points) - 1]
+            halts.append(halt)
             paths[stops] = len(shapes)
             shapes.append([[round(a, 4), round(b, 4)] for a, b in points])
         shape = shapes[paths[stops]]
@@ -239,8 +245,9 @@ output = ROOT / "public/map-assets/ferry-schedule.json"
 output.write_text(json.dumps({
     "source": "한국해양교통안전공단 운항정보, © OpenStreetMap contributors", "license": "ODbL-1.0",
     "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
-    "fields": {"paths": "[출발, 도착, [[lat, lon], …]]", "ships": "[이름, [[출항(분, 한국 시각), 걸리는 분, path 번호], …]]"},
-    "paths": [[*r, s] for r, s in zip(routes, shapes)], "ships": ships,
+    "fields": {"paths": "[출발, 도착, [[lat, lon], …], [서는 항구 번호, 점 번호, …]]", "ports": "[이름, lat, lon]", "ships": "[이름, [[출항(분, 한국 시각), 걸리는 분, path 번호], …]]"},
+    "ports": [[LABELS.get(n, n), *at] for n, at in PORTS.items()],
+    "paths": [[*r, s, h] for r, s, h in zip(routes, shapes, halts)], "ships": ships,
 }, ensure_ascii=False, separators=(",", ":")) + "\n")
 print("\n".join(notes))
 print(f"배 {len(ships)}척, 출항 {sum(len(s[1]) for s in ships)}편, 뱃길 {len(shapes)}개 → {output}")

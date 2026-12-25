@@ -11,7 +11,7 @@ import { noteServerTime, serverNow } from "@/lib/server-clock";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
 import { territoryOwnerColor } from "@/lib/territory-colors";
 import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
-import { CITY_EVENT, fetchCity, type CityHome, type CityViewData } from "@/components/city/city-client";
+import { CITY_EVENT, fetchCity, fmtRemain, type CityHome, type CityViewData } from "@/components/city/city-client";
 import { CityView, type CityOffice } from "@/components/city/CityView";
 import type { BattleTargetRequest } from "@/components/territory/map-dialog";
 import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
@@ -21,8 +21,9 @@ import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/l
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
-import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, UNIT_SPEED_MPS, activeUnits, armyCount, movePolyline, positionAtMoveTarget } from "@/lib/units";
-import type { ArmyCount, HomeSite, UnitMoveTarget } from "@/lib/units";
+import { loadFerryNetwork, needsFerry, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
+import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, UNIT_SPEED_MPS, activeUnits, armyCount, isAboardFerry, isFerryRide, movePolyline, positionAtMoveTarget } from "@/lib/units";
+import type { ArmyCount, FerryRide, HomeSite, UnitMoveTarget } from "@/lib/units";
 import {
   ensureWalkableData,
   findWalkablePathRecursive,
@@ -176,6 +177,7 @@ interface UnitInfo {
     fromLon?: number;
     via?: Array<{ lat: number; lon: number }> | null;
     path?: Array<{ lat: number; lon: number }> | null;
+    rides?: FerryRide[];
   } | null;
 }
 
@@ -323,6 +325,8 @@ const CODE_MESSAGE: Record<string, string> = {
   castle_not_found: "성을 찾을 수 없습니다.",
   castle_pending: "아직 짓고 있는 성입니다.",
   no_owner: "주인 없는 성에는 신하로 들어갈 수 없습니다.",
+  aboard: "배를 타고 있습니다. 내린 뒤에 명령할 수 있습니다.",
+  no_ferry: "탈 배를 찾지 못했습니다. 다시 눌러 주세요.",
   castle_blocked: "다른 나라 성이 길을 막고 있습니다.",
   own_castle_membership: "내 소유의 성에는 신하로 가입할 수 없습니다.",
   own_castle: "자기 성은 공격할 수 없습니다.",
@@ -352,6 +356,58 @@ async function callApi<T>(url: string, body?: unknown): Promise<T> {
     throw new Error(code);
   }
   return payload as T;
+}
+
+/** 길찾기 전체 제한 시간. 서버가 먼저 찾고, 남은 시간만 화면에서 더 찾는다. */
+const ROUTE_TOTAL_MS = 19_000;
+const ROUTE_SERVER_MS = 15_000;
+
+/** 서버 길찾기. 제때 답이 없거나 길이 없으면 null. */
+async function requestRoute<T>(from: { lat: number; lon: number }, to: { lat: number; lon: number }, ferry?: true): Promise<T | null> {
+  try {
+    return await Promise.race([
+      callApi<T>("/api/route", { fromLat: from.lat, fromLon: from.lon, toLat: to.lat, toLon: to.lon, ferry }),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), ROUTE_SERVER_MS)),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
+/** 바다를 건너야 하면 배를 타는 길을 찾는다. voyage가 null이면 탈 배가 없다. */
+async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: number; lon: number }): Promise<{ sea: boolean; voyage: FerryVoyage | null }> {
+  const net = await loadFerryNetwork().catch(() => null);
+  if (!net || !needsFerry(net, from, to)) return { sea: false, voyage: null };
+  return { sea: true, voyage: (await requestRoute<{ voyage: FerryVoyage | null }>(from, to, true))?.voyage ?? null };
+}
+
+/** 시각: "오후 3:20", "내일 오전 9:05", "12월 28일 오전 9:05" */
+const whenLabel = (at: number, now: number): string => {
+  const clock = new Date(at).toLocaleTimeString("ko-KR", { timeStyle: "short" });
+  const days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days === 0) return clock;
+  return `${days === 1 ? "내일" : new Date(at).toLocaleDateString("ko-KR", { month: "long", day: "numeric" })} ${clock}`;
+};
+
+const NO_FERRY_MESSAGE = "그곳까지 가는 배가 없거나 항구까지 길이 막혔습니다.";
+
+/** 배를 타는 이동이 지금 어디쯤인지. 남은 배가 없으면 null. */
+const ferryLabel = (rides: readonly FerryRide[] | undefined, now: number): string | null => {
+  const ride = rides?.find((item) => now < item.arriveAt);
+  if (!ride) return null;
+  if (now >= ride.departAt) return `${ride.ship} 타고 ${ride.to} 가는 중 · ${whenLabel(ride.arriveAt, now)} 내림`;
+  return `${ride.from}항 ${now >= ride.dockAt ? "대기 중" : "가는 중"} · ${whenLabel(ride.departAt, now)} ${ride.ship} 승선`;
+};
+
+/** 이동 창의 도착 시각과 배편 안내 */
+function MoveSchedule({ endsAt, rides, now }: { endsAt: number; rides?: readonly FerryRide[]; now: number }): React.ReactNode {
+  const ferry = ferryLabel(rides, now);
+  return (
+    <div className="mb-1.5 text-base text-[#7a5a34]">
+      {ferry ? <p className="text-[#1f5f86]">{ferry}</p> : null}
+      <p>{whenLabel(endsAt, now)} 도착</p>
+    </div>
+  );
 }
 
 const approachUrl = "/api/neutral-units/approach";
@@ -603,6 +659,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         legLabel?: string;
         finalLat?: number;
         finalLon?: number;
+        rides?: FerryRide[];
       }
     >
   >({});
@@ -612,7 +669,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // 사용자가 이동중지를 눌렀는지 (조용한 중단 vs 오류 메시지 구분용).
   const stopRequestedRef = useRef<Set<string>>(new Set());
   // 길찾기 전체 시간 예산 (초과 시 풀린 앞부분까지만 부분 행군한다).
-  const ROUTE_BUDGET_MS = 25000;
+  const ROUTE_BUDGET_MS = ROUTE_TOTAL_MS;
   // 다구간 이동의 전체 소요시간 추정치 (구간 확정마다 정교화, 동기화 시 서버에 전달).
   // 단일 체인 구간 길이 상한 (m). 초과분은 다음 구간으로 넘긴다.
   const CHAIN_LEG_M = 5000;
@@ -659,6 +716,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   };
   /** 명령 처리용: 가장 최근 부대 목록으로 본다 */
   const isReturning = (cid: string): boolean => returningIn(unitsRef.current, cid);
+  /** 배를 타고 바다 위에 있는지. 내릴 때까지 명령을 받지 않는다. */
+  const isAboard = (cid: string): boolean =>
+    isAboardFerry(cid === LORD_UNIT_ID ? props.lordMoveTarget : activeUnitRoutes.current.get(cid), Date.now());
   /** 지금 귀환 명령을 처리 중인 지휘관 */
   const returningRef = useRef(new Set<string>());
   const lastMoveRef = useRef(0);
@@ -784,7 +844,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                     typeof (point as { lat?: unknown }).lat === "number" &&
                     typeof (point as { lon?: unknown }).lon === "number",
                 ) as Array<{ lat: number; lon: number }>
-              ).slice(0, 2000)
+              ).slice(0, 5000)
             : null;
           const moveTarget =
             rawTarget &&
@@ -803,6 +863,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
                   endsAt: rawTarget.endsAt,
                   via,
                   path,
+                  ...(Array.isArray(rawTarget.rides) && rawTarget.rides.every(isFerryRide) ? { rides: rawTarget.rides } : {}),
                 }
               : null;
           return {
@@ -1592,6 +1653,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         if (chaseReroutingRef.current.has(cid) || findingPathUnitId === cid) {
           continue;
         }
+        if (isAboard(cid)) continue;
         const tpos = getPos?.(entry.targetId) ?? null;
         if (!tpos) {
           entry.misses += 1;
@@ -1748,6 +1810,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     };
   }, [heldWildId, hold, closeDialog, flash]);
   const readyToAttack = async (cid: string, req: AttackApproachRequest): Promise<void> => {
+    if (isAboard(cid)) {
+      flash(CODE_MESSAGE.aboard!);
+      return;
+    }
     const sequence = ++preparation.current;
     attackIntentRef.current.delete(cid);
     endChase(cid);
@@ -2101,6 +2167,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       flash(CODE_MESSAGE.defeat_return!);
       return;
     }
+    if (isAboard(LORD_UNIT_ID)) {
+      flash(CODE_MESSAGE.aboard!);
+      return;
+    }
     if (props.lordMoveTarget?.buildHome) flash("성 짓기를 멈췄습니다.");
     clearRoute(LORD_UNIT_ID);
     props.onLordMoveStop?.();
@@ -2151,6 +2221,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   ): Promise<"ok" | "fail" | "skip"> => {
     if (props.lordGarrisonCastle || (isReturning(LORD_UNIT_ID) && !opts?.defeated)) return "skip";
     const quiet = opts?.quiet === true;
+    if (isAboard(LORD_UNIT_ID) && !opts?.defeated) {
+      if (!quiet) flash(CODE_MESSAGE.aboard!);
+      return "skip";
+    }
+    const routeStartedAt = Date.now();
     const center = opts?.dest ?? getMapCenter();
     const from = props.getPlayerLocation() ?? getMapCenter();
     if (!center || !from) {
@@ -2217,40 +2292,25 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         const out = removePathLoops(pts);
         return out.some((p, i) => i > 0 && segmentBlocked(blocks, out[i - 1]!, p)) ? pts : out;
       };
-      // 부대와 동일한 클라이언트 길찾기 (이동가능영역 그래프).
-      let path: Array<{ lat: number; lon: number }> | null = null;
-      try {
-        const deadlineMs = Date.now() + Math.min(ROUTE_BUDGET_MS, 8000);
-        const found = await findWalkablePathRecursive(startLat, startLon, toLat, toLon, 8000, deadlineMs, blocks);
-        if (found && found.length >= 2) {
-          const smoothed = smoothPathLatLon(found, blocks);
-          const trimmed = untangle(smoothed.length >= 2 ? smoothed : found);
-          if (trimmed.length >= 2) {
-            path = trimmed;
-          }
-        }
-      } catch {
-        path = null;
-      }
+      const lordTo = { lat: toLat, lon: toLon };
+      const { sea, voyage } = await findSeaRoute(lordFrom, lordTo);
+      // 진 영주는 배를 기다리지 않는다 (길이 없으면 곧장 돌아온다)
+      if (sea && opts?.defeated) return "fail";
+      const sailing = voyage ? scheduleVoyage(await loadFerryNetwork(), voyage, Date.now()) : null;
+      let path: Array<{ lat: number; lon: number }> | null = sailing?.path ?? null;
       if (!path && distM > 20000) {
+        const routed = await requestRoute<{ path?: Array<{ lat: number; lon: number }> }>(lordFrom, lordTo);
+        const trimmed = untangle(routed?.path ?? []);
+        if (trimmed.length >= 2) path = trimmed;
+      }
+      if (!path) {
+        // 부대와 동일한 클라이언트 길찾기 (이동가능영역 그래프).
         try {
-          const routed = (await callApi<{
-            path?: Array<{ lat?: unknown; lon?: unknown }>;
-            reason?: unknown;
-            totalMs?: unknown;
-          }>("/api/route", {
-            fromLat: startLat,
-            fromLon: startLon,
-            toLat,
-            toLon,
-          })) as { path?: Array<{ lat?: unknown; lon?: unknown }> };
-          if (Array.isArray(routed.path)) {
-            const pts = routed.path.flatMap((p) => {
-              const plat = typeof p?.lat === "number" ? p.lat : Number(p?.lat);
-              const plon = typeof p?.lon === "number" ? p.lon : Number(p?.lon);
-              return Number.isFinite(plat) && Number.isFinite(plon) ? [{ lat: plat, lon: plon }] : [];
-            });
-            const trimmed = untangle(pts);
+          const deadlineMs = Math.min(Date.now() + 8000, routeStartedAt + ROUTE_TOTAL_MS);
+          const found = await findWalkablePathRecursive(startLat, startLon, toLat, toLon, 8000, deadlineMs, blocks);
+          if (found && found.length >= 2) {
+            const smoothed = smoothPathLatLon(found, blocks);
+            const trimmed = untangle(smoothed.length >= 2 ? smoothed : found);
             if (trimmed.length >= 2) {
               path = trimmed;
             }
@@ -2265,15 +2325,16 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         }
         showActionDialog({
           title: "영주를 이동할 수 없습니다",
-          message: blockedMessage(blocks),
+          message: sea ? NO_FERRY_MESSAGE : blockedMessage(blocks),
         });
         return "fail";
       }
-      if (gate) {
+      if (sailing && !quiet) flash(ferryLabel(sailing.rides, Date.now()) ?? "");
+      if (gate && !sailing) {
         path = stopAtCastle([lordFrom, ...path, { lat: toLat, lon: toLon }], gate);
         if (!quiet) flash(`${gate.name} 앞에서 멈춥니다`);
       }
-      const end = (gate ? path.at(-1) : null) ?? { lat: toLat, lon: toLon };
+      const end = (gate || sailing ? path.at(-1) : null) ?? { lat: toLat, lon: toLon };
       const startedAt = Date.now();
       const order: UnitMoveTarget = {
         returnCastleKey: opts?.returnCastleKey,
@@ -2287,6 +2348,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         endsAt: startedAt,
         via: null,
         path,
+        ...(sailing ? { rides: sailing.rides } : {}),
       };
       const line = movePolyline(order);
       let totalLen = 0;
@@ -2300,7 +2362,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         totalLen += Math.hypot((b.lon - a.lon) * segKx, (b.lat - a.lat) * 110540);
       }
       const durationMs = unitTravelMs(totalLen, opts?.defeated);
-      order.endsAt = startedAt + durationMs;
+      order.endsAt = sailing ? sailing.endsAt : startedAt + durationMs;
       orderLord(order);
       publishRouteLive(LORD_UNIT_ID, line, end, true);
       setMoveNow(Date.now());
@@ -2343,8 +2405,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     budgetMs?: number;
     // 서버 통합 그래프 경로 (있으면 클라이언트 라우팅 1~2단계를 스킵한다).
     presetPath?: Array<{ lat: number; lon: number }>;
+    // 배를 타는 이동. 서버가 시간표로 시각을 정해 돌려준다.
+    voyage?: FerryVoyage;
   }): Promise<{ ok: boolean; endLat: number; endLon: number; partial: boolean }> => {
-    const { unitId, fromLat, fromLon, destLat, destLon, via, tripStartedAt, register, strictEnd = false, displayDest, legLabel, budgetMs, presetPath } = args;
+    const { unitId, fromLat, fromLon, destLat, destLon, via, tripStartedAt, register, strictEnd = false, displayDest, legLabel, budgetMs, presetPath, voyage } = args;
     const routeBudgetMs = budgetMs ?? ROUTE_BUDGET_MS;
     const tripFrom = { lat: fromLat, lon: fromLon };
     const blocks = routeBlocks(props.castleBlocks, tripFrom, { lat: destLat, lon: destLon });
@@ -2353,6 +2417,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     // 서버 주문 시각 (등록 후 서버 응답으로 확정 — 애니메이션·진행률 기준).
     let orderStartedAt = tripStartedAt;
     let orderEndsAt = tripStartedAt;
+    let rides: FerryRide[] | undefined;
     const kx = 111320 * Math.cos((fromLat * Math.PI) / 180);
     const straightOf = (aLat: number, aLon: number, bLat: number, bLon: number): number =>
       Math.hypot((bLon - aLon) * kx, (bLat - aLat) * 110540);
@@ -2618,7 +2683,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     // 서버 경로도 스무딩으로 막다른·우회를 제거한다.
     // lineOpen은 격자 true 구간만 단축하므로 미로드 구간은 원본 유지(안전)한다.
-    const smoothed = smoothPathLatLon(full, blocks);
+    const smoothed = voyage ? full : smoothPathLatLon(full, blocks);
     if (smoothed.length === 0 || !movingUnitIdsRef.current.has(unitId)) {
       if (movingUnitIdsRef.current.has(unitId) || !stopRequestedRef.current.has(unitId)) {
         showActionDialog({
@@ -2746,7 +2811,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     // 막힌 성이 목적지면 성 앞에서 멈춘다.
     const shownDest = gate ? undefined : displayDest;
-    if (gate) {
+    if (gate && voyage) {
+      // 서버가 이미 성 앞에서 끊었다
+      partial = true;
+    } else if (gate) {
       finalPath = stopAtCastle([tripFrom, ...finalPath, ...(partial ? [] : [{ lat: destLat, lon: destLon }])], gate);
       partial = true;
       // 이미 성 앞이면 움직일 것이 없다.
@@ -2903,7 +2971,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           toLon: fromLon,
           destLat: marchDestLat,
           destLon: marchDestLon,
-          path: orderPath,
+          ...(voyage ? { voyage } : { path: orderPath }),
           returnCastleKey: partial ? undefined : args.returnCastleKey,
           durationMs: totalEst,
           orderStartedAt: Date.now(),
@@ -2916,7 +2984,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           throw new Error(typeof registered.code === "string" ? registered.code : "stale_order");
         }
         const target = registered.moveTarget as
-          | { startedAt?: unknown; endsAt?: unknown }
+          | { startedAt?: unknown; endsAt?: unknown; path?: Array<{ lat: number; lon: number }> | null; rides?: FerryRide[] }
           | null
           | undefined;
         if (
@@ -2943,6 +3011,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         // 서버 주문 시각을 기준으로 진행률·애니메이션을 맞춘다 (서버 권위와 일치).
         orderStartedAt = target.startedAt;
         orderEndsAt = target.endsAt;
+        if (target.rides && target.path) {
+          rides = target.rides;
+          finalPath = target.path;
+          flash(ferryLabel(rides, Date.now()) ?? "");
+        }
       } catch (error) {
         await refreshUnits();
         showActionDialog({ title: "부대 이동을 시작할 수 없습니다", message: messageOf(error) });
@@ -2965,6 +3038,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       marchDestLon,
       true,
       partial ? undefined : args.returnCastleKey,
+      rides,
     );
     if (!movingUnitIdsRef.current.has(unitId)) {
       return fail;
@@ -2987,6 +3061,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (moveTasks.current.has(unitId) || isReturning(unitId)) {
       return;
     }
+    const routeStartedAt = Date.now();
     const finishMovement = addMovingUnit(unitId);
     stopRequestedRef.current.delete(unitId);
     setFindingPathUnitId(unitId);
@@ -3052,44 +3127,18 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       // 성공하면 클라이언트 라우팅을 스킵하고 바로 주문·출발한다.
       // 실패하면 기존 클라이언트 라우팅으로 폴백한다.
       let presetPath: Array<{ lat: number; lon: number }> | undefined;
-      if (distM > 20000) {
-        try {
-          const routed = (await callApi<{
-            path?: Array<{ lat?: unknown; lon?: unknown }>;
-            reason?: unknown;
-            totalMs?: unknown;
-          }>("/api/route", {
-            fromLat,
-            fromLon,
-            toLat,
-            toLon,
-          })) as {
-            path?: Array<{ lat?: unknown; lon?: unknown }>;
-            reason?: unknown;
-            totalMs?: unknown;
-          };
-          console.debug(
-            "[walkable] server route",
-            typeof routed.reason === "string" ? routed.reason : "ok",
-            typeof routed.totalMs === "number" ? `${routed.totalMs}ms` : "",
-          );
-          const pts = Array.isArray(routed.path)
-            ? routed.path.filter(
-              (pt): pt is { lat: number; lon: number } =>
-                !!pt &&
-                typeof pt.lat === "number" &&
-                typeof pt.lon === "number" &&
-                Number.isFinite(pt.lat) &&
-                Number.isFinite(pt.lon),
-            )
-            : [];
-          if (pts.length >= 2) {
-            presetPath = pts;
-            console.debug("[walkable] preset pts", pts.length);
-          }
-        } catch {
-          presetPath = undefined;
-        }
+      const unitFrom = { lat: fromLat, lon: fromLon };
+      const unitTo = { lat: toLat, lon: toLon };
+      const { sea, voyage } = await findSeaRoute(unitFrom, unitTo);
+      if (sea && !voyage) {
+        if (!quiet) showActionDialog({ title: "부대를 이동할 수 없습니다", message: NO_FERRY_MESSAGE });
+        return;
+      }
+      if (voyage) {
+        presetPath = voyage.walks.flat();
+      } else if (distM > 20000) {
+        const routed = await requestRoute<{ path?: Array<{ lat: number; lon: number }> }>(unitFrom, unitTo);
+        if (routed?.path && routed.path.length >= 2) presetPath = routed.path;
       }
       // 전 구간을 한 번에 풀어 단일 주문으로 출발한다 (이전 방식).
       // 부분 행군이면 실제 도착점에서 멈추고 안내한다.
@@ -3105,6 +3154,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         register: true,
         displayDest: { lat: toLat, lon: toLon },
         ...(presetPath ? { presetPath } : null),
+        ...(voyage ? { voyage } : null),
+        budgetMs: Math.max(3000, routeStartedAt + ROUTE_TOTAL_MS - Date.now()),
       });
     } catch (error) {
       // runMoveChain 내 예상 밖 예외는 finally로 조용히 사라지므로 여기서 반드시 알린다.
@@ -3136,6 +3187,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     destLon: number,
     finalize: boolean,
     returnCastleKey?: string,
+    rides?: FerryRide[],
   ): Promise<{ lat: number; lon: number }> => {
     // 서버 권위 위치와 동일한 수식으로 렌더링만 한다 (위치 전진 POST 없음).
     const orderLike = {
@@ -3148,6 +3200,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       endsAt: progressStartedAt + progressDurationMs,
       via: null,
       path,
+      ...(rides ? { rides } : {}),
     };
     activeUnitRoutes.current.set(unitId, orderLike);
     setMoveProgressMap((prev) => ({
@@ -3157,6 +3210,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         durationMs: progressDurationMs,
         destLat,
         destLon,
+        ...(rides ? { rides } : null),
         ...(prev[unitId]?.legLabel ? { legLabel: prev[unitId]?.legLabel } : null),
         ...(prev[unitId]?.finalLat !== undefined
           ? { finalLat: prev[unitId]?.finalLat, finalLon: prev[unitId]?.finalLon }
@@ -3245,8 +3299,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (!movingUnitIdsRef.current.has(unitId)) {
       return true;
     }
-    if (isReturning(unitId)) {
-      flash(CODE_MESSAGE.defeat_return!);
+    if (isReturning(unitId) || isAboard(unitId)) {
+      flash(isReturning(unitId) ? CODE_MESSAGE.defeat_return! : CODE_MESSAGE.aboard!);
       return false;
     }
     const unit = unitsRef.current.find((item) => item.id === unitId);
@@ -3330,6 +3384,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         target.lon,
         true,
         target.returnCastleKey,
+        target.rides,
       );
       resumedMoveIdsRef.current.delete(unit.id);
     } finally {
@@ -3548,7 +3603,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       ? "남은 시간 확인 중"
       : trainingSecondsRemaining === 0
         ? "완료 처리 중"
-        : `${Math.floor(trainingSecondsRemaining / 60)}:${String(trainingSecondsRemaining % 60).padStart(2, "0")} 남음`;
+        : `${fmtRemain(trainingSecondsRemaining * 1000)} 남음`;
 
   // 선택된 부대의 이동 진행률 (동시 이동 가능하므로 부대별 map에서 조회).
   const selectedMoveProgress =
@@ -3557,9 +3612,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // 직선 잔여가 0이 되기 전에는 100%가 될 수 없어, 도착 전 100% 고착이 생기지 않는다.
   const effectiveMoveDurationMs = (
     unitId: string,
-    progress: { startedAt: number; durationMs: number; destLat: number; destLon: number },
+    progress: { startedAt: number; durationMs: number; destLat: number; destLon: number; rides?: FerryRide[] },
     nowMs: number,
   ): number => {
+    if (progress.rides) return progress.durationMs;
     const elapsed = Math.max(0, nowMs - progress.startedAt);
     const unit = unitsRef.current.find((item) => item.id === unitId);
     if (!unit) {
@@ -3634,8 +3690,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (!lordTarget) {
       return "";
     }
-    const remainSec = Math.max(0, Math.ceil((lordTarget.endsAt - Date.now()) / 1000));
-    return `${Math.floor(remainSec / 60)}:${String(remainSec % 60).padStart(2, "0")}`;
+    return `${fmtRemain(lordTarget.endsAt - Date.now())} 남음`;
   })();
   // 이동 목표 지정 중 지도 중앙까지의 거리를 마커 아래에 표시한다.
   const [targetCenter, setTargetCenter] = useState<{ lat: number; lon: number } | null>(null);
@@ -3745,16 +3800,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     const effDuration = effectiveMoveDurationMs(unitId, progress, moveNow);
     const remaining = Math.max(0, effDuration - Math.max(0, moveNow - progress.startedAt));
-    const seconds = Math.ceil(remaining / 1000);
-    if (seconds === 0) {
-      return "도착 처리 중";
-    }
-    if (seconds >= 3600) {
-      const hours = Math.floor(seconds / 3600);
-      const minutes = Math.floor((seconds % 3600) / 60);
-      return `${hours}시간 ${minutes}분 후 도착`;
-    }
-    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} 후 도착`;
+    return remaining === 0 ? "도착 처리 중" : `${fmtRemain(remaining)} 남음`;
   };
   const moveProgressPctFor = (unitId: string): number => {
     const progress = moveProgressMap[unitId];
@@ -3929,6 +3975,11 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                   <GameButton size="sm" tone="paper" className="ml-auto" onClick={() => endChase(selectedUnit)}>해제</GameButton>
                 ) : null}
               </p>
+            ) : null}
+            {isLordSelected && lordActive && lordTarget ? (
+              <MoveSchedule endsAt={lordTarget.endsAt} rides={lordTarget.rides} now={moveNow ?? lordTarget.startedAt} />
+            ) : !isLordSelected && isSelectedUnitMoving && !isFindingPath && selectedMoveProgress && moveNow !== null ? (
+              <MoveSchedule endsAt={moveNow + (moveRemainingMs ?? 0)} rides={selectedMoveProgress.rides} now={moveNow} />
             ) : null}
             {isLordSelected && lordActive ? (
               <div aria-live="polite" className="flex items-center gap-2">
