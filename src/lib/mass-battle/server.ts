@@ -25,6 +25,7 @@ import {
   type MassOutcome,
   SIEGE_SAFETY_SECONDS,
 } from "@/lib/mass-battle/sim";
+import type { BattleTerrain } from "@/lib/mass-battle/terrain";
 import { marchDefeatedHome } from "@/lib/mass-battle/retreat";
 import { approvedNation, canAttack, siegeFaction, siegeGain } from "@/lib/nations";
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
@@ -62,6 +63,8 @@ export interface MassSetup {
   home: boolean;
   /** 공성 화면에 그릴 성 모습 (성 전투만) */
   castleLook?: CastleLook | null;
+  /** 싸우는 곳의 지도 지형 (예전 전투 기록에는 없다) */
+  terrain?: BattleTerrain;
 }
 
 export interface MassResult {
@@ -91,6 +94,7 @@ export interface MassEncounterView {
   tier: number | null;
   castle: boolean;
   castleLook: CastleLook | null;
+  terrain: BattleTerrain;
   expiresAt: number;
   serverNow: number;
   result: MassResult | null;
@@ -109,6 +113,7 @@ function present(fight: MassEncounter, battleId: string): MassEncounterView {
     tier: fight.setup.tier,
     castle: fight.setup.target.type === "castle",
     castleLook: fight.setup.castleLook ?? (fight.setup.target.type === "castle" ? defaultCastleLook("noble") : null),
+    terrain: fight.setup.terrain ?? "field",
     expiresAt: fight.expiresAt,
     serverNow: Date.now(),
     result: fight.result,

@@ -39,6 +39,7 @@ import {
 } from "@/lib/mass-battle/armies";
 import { beginMassEncounter, resumeMassEncounter, type MassSetup } from "@/lib/mass-battle/server";
 import { SIEGE_SAFETY_SECONDS, type MassBattleSpec } from "@/lib/mass-battle/sim";
+import { terrainAt } from "@/lib/mass-battle/terrain";
 import { approvedNation, canAttack, siegeFaction } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
@@ -249,6 +250,7 @@ export async function POST(request: Request) {
         return (await begin({ tier }, null, {
           defenderName: OUTLAW_TIER_LABEL[tier],
           tier,
+          terrain: terrainAt(pos.lat, pos.lon),
           defTroops: {},
           defOwner: null,
           defLead: null,
@@ -287,6 +289,7 @@ export async function POST(request: Request) {
         return (await begin(defenders, null, {
           defenderName: isLord || !snap.ownerName ? snap.defender.name : `${snap.ownerName}의 ${snap.defender.name}`,
           tier: null,
+          terrain: terrainAt(snap.defender.lat, snap.defender.lon),
           defTroops: ownerTroops.troops,
           defOwner: target.targetOwnerId,
           defLead: built.leadId,
@@ -387,6 +390,7 @@ export async function POST(request: Request) {
         reinforced,
         home: isHome,
         castleLook,
+        terrain: terrainAt(castle.lat, castle.lon),
       })).battleId;
     });
     return NextResponse.json({ ok: true, battleId });

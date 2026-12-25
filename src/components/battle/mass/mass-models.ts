@@ -17,16 +17,16 @@ export interface MassSoldierMesh {
   armPivot: T.Vector3;
 }
 
-const BOX = new T.BoxGeometry();
-const BALL = new T.IcosahedronGeometry(1, 0);
+export const BOX = new T.BoxGeometry();
+export const BALL = new T.IcosahedronGeometry(1, 0);
 const HEAD = new T.IcosahedronGeometry(1, 1);
-const CONE = new T.ConeGeometry(1, 1, 6);
-const CYLINDER = new T.CylinderGeometry(1, 1, 1, 8);
+export const CONE = new T.ConeGeometry(1, 1, 6);
+export const CYLINDER = new T.CylinderGeometry(1, 1, 1, 8);
 const DISC = new T.CylinderGeometry(1, 1, 1, 10);
 
 const color = new T.Color();
 
-function part(geo: T.BufferGeometry, hex: number, x: number, y: number, z: number, w: number, h: number, d: number, rx = 0, rz = 0): T.BufferGeometry {
+export function part(geo: T.BufferGeometry, hex: number, x: number, y: number, z: number, w: number, h: number, d: number, rx = 0, rz = 0): T.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo.clone();
   g.deleteAttribute("uv");
   const m = new T.Matrix4().compose(
@@ -43,7 +43,7 @@ function part(geo: T.BufferGeometry, hex: number, x: number, y: number, z: numbe
   return g;
 }
 
-function merge(parts: T.BufferGeometry[]): T.BufferGeometry {
+export function merge(parts: T.BufferGeometry[]): T.BufferGeometry {
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
   if (!merged) throw new Error("mass soldier merge failed");

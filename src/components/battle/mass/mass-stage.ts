@@ -35,10 +35,12 @@ import {
   type MassKind,
 } from "@/lib/mass-battle/sim";
 import { LADDER_FOOT, LadderQueues } from "@/components/battle/mass/mass-ladders";
+import { buildTerrainScenery, TERRAIN_COLORS } from "@/components/battle/mass/mass-scenery";
 import { MassCastle } from "@/components/battle/mass/mass-castle";
 import { makeLord, type LordModel } from "@/components/battle/lord-model";
 import { lordDesign } from "@/lib/lord-roster";
 import { defaultCastleLook, type CastleLook } from "@/lib/mass-battle/armies";
+import type { BattleTerrain } from "@/lib/mass-battle/terrain";
 import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 
 const SLOW_FRAME_MS = 40;
@@ -91,6 +93,8 @@ export interface StageOptions {
   onPovChange?: (squad: number) => void;
   /** 공성전: 성 화면 모델로 세울 성 모습 */
   castleLook?: CastleLook | null;
+  /** 전투가 벌어진 곳의 배경 */
+  terrain: BattleTerrain;
   /** 성벽 레벨 (성 모델 단계) */
   wallLevel?: number;
   /** false면 가벼운 예전 병사로 그린다 (모의전 비교용) */
@@ -155,7 +159,7 @@ export class MassStage {
   private followTo = new T.Vector3();
   private distance = 95;
   private camYaw = 0.45;
-  private readonly pitch = 0.72;
+  private readonly pitch = 0.6;
   private follow = true;
   private pointers = new Map<number, { x: number; y: number; sx: number; sy: number; at: number }>();
   private pinch = 0;
@@ -181,8 +185,9 @@ export class MassStage {
     this.renderer = renderer;
 
     const scene = this.scene;
-    scene.background = new T.Color(0xbfd8e6);
-    scene.fog = new T.Fog(0xbfd8e6, 150, 280);
+    const colors = TERRAIN_COLORS[opts.terrain];
+    scene.background = new T.Color(colors.sky);
+    scene.fog = new T.Fog(colors.sky, 150, 280);
     this.camera = new T.PerspectiveCamera(38, host.clientWidth / Math.max(1, host.clientHeight), 0.3, 700);
     this.gradient = createToonGradient();
     scene.add(new T.HemisphereLight(0xeaf4ff, 0x5d6b3c, 1.6));
@@ -191,10 +196,10 @@ export class MassStage {
     scene.add(sun);
     this.material = toonMaterial({ vertexColors: true, gradientMap: this.gradient });
 
-    const ground = new T.Mesh(new T.PlaneGeometry(800, 800), toonMaterial({ color: 0x86a95c, gradientMap: this.gradient }));
+    const ground = new T.Mesh(new T.PlaneGeometry(800, 800), toonMaterial({ color: colors.ground, gradientMap: this.gradient }));
     ground.rotation.x = -Math.PI / 2;
     scene.add(ground);
-    this.buildScenery();
+    scene.add(buildTerrainScenery(opts.terrain, this.material, this.gradient, battle.count, battle.wall));
 
     const make = (geo: T.BufferGeometry, max: number): T.InstancedMesh => {
       const m = new T.InstancedMesh(geo, this.material, max);
@@ -466,22 +471,6 @@ export class MassStage {
         }
       }
     }
-  }
-
-  private buildScenery(): void {
-    // 가장자리 나무 (한 번에 그림)
-    const treeGeo = new T.ConeGeometry(2.4, 6, 6);
-    treeGeo.translate(0, 4, 0);
-    const trees = new T.InstancedMesh(treeGeo, toonMaterial({ color: 0x3f7a4a, gradientMap: this.gradient }), 160);
-    const tm = new T.Matrix4();
-    for (let i = 0; i < 160; i += 1) {
-      const a = (i / 160) * Math.PI * 2;
-      const r = 135 + ((i * 37) % 40);
-      const s = 0.8 + ((i * 13) % 7) / 10;
-      tm.makeScale(s, s, s).setPosition(Math.cos(a) * r * 1.2, 0, Math.sin(a) * r);
-      trees.setMatrixAt(i, tm);
-    }
-    this.scene.add(trees);
   }
 
   private buildWalls(): void {
