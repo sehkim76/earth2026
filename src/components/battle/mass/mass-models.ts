@@ -405,13 +405,14 @@ export function buildLadder(): T.BufferGeometry {
 }
 
 /** 무너진 성벽 잔해 */
-export function buildRubble(segW: number): T.BufferGeometry {
+export function buildRubble(segW: number, wood: boolean): T.BufferGeometry {
   const parts: T.BufferGeometry[] = [];
   for (let k = 0; k < 9; k += 1) {
     const x = -segW / 2 + ((k * 37) % 10) / 10 * segW;
     const z = -2.5 + ((k * 53) % 10) / 10 * 3.5;
     const s = 0.5 + ((k * 29) % 7) / 10;
-    parts.push(part(BALL, k % 2 ? STONE : STONE_DARK, x, s * 0.3, z, s, s * 0.6, s));
+    if (wood) parts.push(part(BOX, k % 2 ? 0xd9a873 : 0xc08a58, x, 0.2 + (k % 3) * 0.15, z, 1.6 + s * 1.4, 0.18, 0.4, k * 0.7, ((k % 5) - 2) * 0.16));
+    else parts.push(part(BALL, k % 2 ? STONE : STONE_DARK, x, s * 0.3, z, s, s * 0.6, s));
   }
   return merge(parts);
 }

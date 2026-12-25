@@ -13,12 +13,12 @@ const OUT = "public/models/battle";
 const fresh = process.argv[2];
 if (!fresh) throw new Error("Tripo GLB 폴더를 적어 주세요");
 
-/** tris: 목표 면 수, size: [맞출 축, 길이], yaw: 정면을 +Z로 돌리는 각도 */
+/** tris: 목표 면 수, size: [맞출 축, 길이], yaw: 정면을 +Z로 돌리는 각도, far: 먼 곳에 세울 -far.glb의 면 수 */
 const MODELS = {
-  "giwa-a": { dir: fresh, tris: 2000, size: ["x", 10], yaw: -Math.PI / 2 },
-  "giwa-b": { dir: fresh, tris: 2000, size: ["x", 10], yaw: 0 },
-  "choga-a": { dir: PROPS, tris: 1800, size: ["x", 9.5], yaw: -Math.PI / 2 },
-  "choga-b": { dir: PROPS, tris: 1800, size: ["x", 8.5], yaw: 0 },
+  "giwa-a": { dir: fresh, tris: 2000, size: ["x", 10], yaw: -Math.PI / 2, far: 500 },
+  "giwa-b": { dir: fresh, tris: 2000, size: ["x", 10], yaw: 0, far: 500 },
+  "choga-a": { dir: PROPS, tris: 1800, size: ["x", 9.5], yaw: -Math.PI / 2, far: 500 },
+  "choga-b": { dir: PROPS, tris: 1800, size: ["x", 8.5], yaw: 0, far: 500 },
   conifer: { dir: fresh, tris: 700, size: ["y", 7.4], yaw: 0 },
   roundtree: { dir: PROPS, tris: 700, size: ["y", 6.4], yaw: 0 },
   pine: { dir: PROPS, tris: 800, size: ["y", 6.6], yaw: 0 },
@@ -60,7 +60,106 @@ function readGlb(file) {
   return { json, view, accessor };
 }
 
-async function bake(name, { dir, tris, size, yaw }) {
+/** attributes: [이름, 값, componentType, type, 점 하나의 바이트 수]. 파일 크기(KB)를 돌려준다. */
+function writeGlb(name, attributes, order, image) {
+  const chunks = [...attributes.map(([, values]) => values), order, ...(image ? [image] : [])].map((a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength));
+  let offset = 0;
+  const bufferViews = chunks.map((b, i) => {
+    const v = { buffer: 0, byteOffset: offset, byteLength: b.length, ...(attributes[i] && { byteStride: attributes[i][4] }) };
+    offset += Math.ceil(b.length / 4) * 4;
+    return v;
+  });
+  const bin = Buffer.concat(chunks.map((b) => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4)])));
+  const points = attributes[0][1], count = points.length / 3;
+  const bound = (pick) => [0, 1, 2].map((a) => points.reduce((m, v, i) => (i % 3 === a ? pick(m, v) : m), pick === Math.min ? Infinity : -Infinity));
+  const json = {
+    asset: { version: "2.0" },
+    extensionsUsed: ["KHR_mesh_quantization"],
+    extensionsRequired: ["KHR_mesh_quantization"],
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: Object.fromEntries(attributes.map(([key], i) => [key, i])), indices: attributes.length, material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { metallicFactor: 0, ...(image && { baseColorTexture: { index: 0 } }) } }],
+    ...(image && { textures: [{ source: 0 }], images: [{ bufferView: attributes.length + 1, mimeType: "image/jpeg" }] }),
+    accessors: [
+      ...attributes.map(([key, , componentType, type], i) => ({
+        bufferView: i, componentType, count, type, ...(componentType !== 5126 && { normalized: true }),
+        ...(key === "POSITION" && { min: bound(Math.min), max: bound(Math.max) }),
+      })),
+      { bufferView: attributes.length, componentType: 5123, count: order.length, type: "SCALAR" },
+    ],
+    bufferViews,
+    buffers: [{ byteLength: bin.length }],
+  };
+  let text = JSON.stringify(json);
+  text += " ".repeat((4 - (Buffer.byteLength(text) % 4)) % 4);
+  const head = Buffer.alloc(20), tail = Buffer.alloc(8);
+  head.write("glTF");
+  head.writeUInt32LE(2, 4);
+  head.writeUInt32LE(28 + text.length + bin.length, 8);
+  head.writeUInt32LE(text.length, 12);
+  head.write("JSON", 16);
+  tail.writeUInt32LE(bin.length, 0);
+  tail.write("BIN\0", 4);
+  const glb = Buffer.concat([head, Buffer.from(text), tail, bin]);
+  writeFileSync(path.join(OUT, `${name}.glb`), glb);
+  return Math.round(glb.length / 1024);
+}
+
+/** 먼 곳용: 가까운 점을 합쳐 가며 목표 면 수까지 줄이고, 그림 대신 원본에서 가장 가까운 면의 색을 면마다 칠한다. */
+async function bakeFar(name, tris, { pos, uv, index, place, texture }) {
+  const span = MeshoptSimplifier.getScale(pos, 3);
+  let kept = index;
+  for (let cell = span / 80; kept.length > tris * 3 * 1.2; cell *= 1.25) {
+    const ids = new Map();
+    const weld = index.map((v) => {
+      const key = [0, 1, 2].map((a) => Math.round(pos[v * 3 + a] / cell)).join();
+      if (!ids.has(key)) ids.set(key, v);
+      return ids.get(key);
+    });
+    const solid = [];
+    for (let i = 0; i < weld.length; i += 3) {
+      const [a, b, c] = weld.subarray(i, i + 3);
+      if (a !== b && b !== c && c !== a) solid.push(a, b, c);
+    }
+    [kept] = MeshoptSimplifier.simplify(Uint32Array.from(solid), pos, 3, Math.min(tris * 3, solid.length), 0.2);
+  }
+  if (!kept.length) throw new Error(`${name}-far: 남은 면이 없습니다`);
+
+  const { data, info } = await sharp(texture).resize(256, 256).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const mid = (ix, i, arr, w) => Array.from({ length: w }, (_, a) => (arr[ix[i] * w + a] + arr[ix[i + 1] * w + a] + arr[ix[i + 2] * w + a]) / 3);
+  const faces = [];
+  for (let i = 0; i < index.length; i += 3) {
+    const [u, v] = mid(index, i, uv, 2);
+    const px = (Math.min(255, Math.max(0, Math.floor(v * 256))) * 256 + Math.min(255, Math.max(0, Math.floor(u * 256)))) * info.channels;
+    faces.push({ at: mid(index, i, pos, 3), rgb: [0, 1, 2].map((c) => linear(data[px + c] / 255)) });
+  }
+
+  const outPos = new Float32Array(kept.length * 3), outNor = new Int8Array(kept.length * 4), outColor = new Uint16Array(kept.length * 4).fill(65535);
+  for (let i = 0; i < kept.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => place(pos.subarray(kept[i + k] * 3, kept[i + k] * 3 + 3)));
+    const e = b.map((v, k) => v - a[k]), f = c.map((v, k) => v - a[k]);
+    const n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]], len = Math.hypot(...n) || 1;
+    const at = mid(kept, i, pos, 3);
+    const near = faces.map((face) => [Math.hypot(...face.at.map((v, k) => v - at[k])), face.rgb]).sort((p, q) => p[0] - q[0]).slice(0, 8);
+    const rgb = [0, 1, 2].map((k) => Math.round((near.reduce((sum, [, color]) => sum + color[k], 0) / near.length) * 65535));
+    [a, b, c].forEach((p, k) => {
+      outPos.set(p, (i + k) * 3);
+      outNor.set(n.map((v) => Math.round((v / len) * 127)), (i + k) * 4);
+      outColor.set(rgb, (i + k) * 4);
+    });
+  }
+  const kb = writeGlb(`${name}-far`, [
+    ["POSITION", outPos, 5126, "VEC3", 12],
+    ["NORMAL", outNor, 5120, "VEC3", 4],
+    ["COLOR_0", outColor, 5123, "VEC4", 8],
+  ], Uint16Array.from(kept, (_, i) => i));
+  console.log(`${name}-far: ${kept.length / 3}면, ${kb}KB`);
+}
+
+async function bake(name, { dir, tris, size, yaw, far }) {
   const { json, view, accessor } = readGlb(path.join(dir, `${name}.glb`));
   // Tripo 내보내기는 늘 메시 하나·재질 하나다
   const node = json.nodes.find((n) => n.mesh !== undefined);
@@ -95,49 +194,14 @@ async function bake(name, { dir, tris, size, yaw }) {
   const source = texture.source ?? Object.values(texture.extensions)[0].source;
   const image = await sharp(view(json.images[source].bufferView).data).resize(512, 512).jpeg({ quality: 82 }).toBuffer();
 
-  const chunks = [outPos, outNor, outUv, order, image].map((a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength));
-  let offset = 0;
-  const bufferViews = chunks.map((b, i) => {
-    const v = { buffer: 0, byteOffset: offset, byteLength: b.length, ...(i === 1 && { byteStride: 4 }) };
-    offset += Math.ceil(b.length / 4) * 4;
-    return v;
-  });
-  const bin = Buffer.concat(chunks.map((b) => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4)])));
-  const count = verts.length;
-  const outJson = {
-    asset: { version: "2.0" },
-    extensionsUsed: ["KHR_mesh_quantization"],
-    extensionsRequired: ["KHR_mesh_quantization"],
-    scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0 }],
-    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
-    materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0 } }],
-    textures: [{ source: 0 }],
-    images: [{ bufferView: 4, mimeType: "image/jpeg" }],
-    accessors: [
-      { bufferView: 0, componentType: 5126, count, type: "VEC3", min: lo.map((p, a) => (p - shift[a]) * unit), max: hi.map((p, a) => (p - shift[a]) * unit) },
-      { bufferView: 1, componentType: 5120, normalized: true, count, type: "VEC3" },
-      { bufferView: 2, componentType: 5126, count, type: "VEC2" },
-      { bufferView: 3, componentType: 5123, count: order.length, type: "SCALAR" },
-    ],
-    bufferViews,
-    buffers: [{ byteLength: bin.length }],
-  };
-  let text = JSON.stringify(outJson);
-  text += " ".repeat((4 - (Buffer.byteLength(text) % 4)) % 4);
-  const head = Buffer.alloc(20), tail = Buffer.alloc(8);
-  head.write("glTF");
-  head.writeUInt32LE(2, 4);
-  head.writeUInt32LE(28 + text.length + bin.length, 8);
-  head.writeUInt32LE(text.length, 12);
-  head.write("JSON", 16);
-  tail.writeUInt32LE(bin.length, 0);
-  tail.write("BIN\0", 4);
-  const glb = Buffer.concat([head, Buffer.from(text), tail, bin]);
-  writeFileSync(path.join(OUT, `${name}.glb`), glb);
+  const kb = writeGlb(name, [
+    ["POSITION", outPos, 5126, "VEC3", 12],
+    ["NORMAL", outNor, 5120, "VEC3", 4],
+    ["TEXCOORD_0", outUv, 5126, "VEC2", 8],
+  ], order, image);
   const dims = [0, 1, 2].map((a) => ((hi[a] - lo[a]) * unit).toFixed(1)).join("×");
-  console.log(`${name}: ${index.length / 3} → ${order.length / 3}면, ${dims}, ${Math.round(glb.length / 1024)}KB`);
+  console.log(`${name}: ${index.length / 3} → ${order.length / 3}면, ${dims}, ${kb}KB`);
+  if (far) await bakeFar(name, far, { pos, uv, index, place: (p) => turn(p, 0).map((v, a) => (v - shift[a]) * unit), texture: view(json.images[source].bufferView).data });
 }
 
 await Promise.all([MeshoptDecoder.ready, MeshoptSimplifier.ready]);

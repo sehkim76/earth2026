@@ -134,7 +134,8 @@ export class MassStage {
   private queues: LadderQueues | null = null;
   private ring: T.Mesh;
   private marker: T.Mesh;
-  private wallParts: Array<{ seg: number; standing: T.Object3D[]; rubble: T.Object3D }> = [];
+  /** fellAt: 무너지기 시작한 전투 시각 (서 있으면 null) */
+  private wallParts: Array<{ seg: number; standing: T.Object3D[]; rubble: T.Object3D; fellAt: number | null }> = [];
   private castle: MassCastle | null = null;
   /** 성벽 위 걷는 길 높이 (성 모델 단계에 따라 바뀐다) */
   private walkY = WALL_WALK_Y;
@@ -490,18 +491,20 @@ export class MassStage {
     this.ladders.frustumCulled = false;
     this.ladders.count = 0;
     this.scene.add(this.ladders);
+    // 성은 성 화면과 같은 모델로 세운다 (성 모습이 없으면 지방 성 기본값)
+    this.castle = new MassCastle(w, this.opts.castleLook ?? defaultCastleLook("noble"), this.opts.wallLevel ?? 1, () => this.useCastleWalls());
+    this.scene.add(this.castle.group);
     // 무너진 구간의 잔해 (서 있는 성벽은 성 화면 모델 조각으로 세운다)
-    const rubble = buildRubble(w.segW);
+    const rubble = buildRubble(w.segW, this.castle.tier === 1);
     for (let k = 0; k < w.hp.length; k += 1) {
       const r = new T.Mesh(rubble, this.material);
       r.position.set(segmentCenter(w, k), 0, w.z);
       r.visible = false;
       this.scene.add(r);
-      this.wallParts.push({ seg: k, standing: [], rubble: r });
+      this.wallParts.push({ seg: k, standing: [], rubble: r, fellAt: null });
     }
-    // 성은 성 화면과 같은 모델로 세운다 (성 모습이 없으면 지방 성 기본값)
-    this.castle = new MassCastle(w, this.opts.castleLook ?? defaultCastleLook("noble"), this.opts.wallLevel ?? 1, () => this.useCastleWalls());
-    this.scene.add(this.castle.group);
+    // 목책이나 이미 받아 둔 성벽은 MassCastle을 만드는 도중에 다 세워져, 위의 알림이 this.castle보다 먼저 온다
+    this.useCastleWalls();
   }
 
   /** Tripo 성벽을 다 받으면 앞 성벽 구간을 그 조각으로 바꾼다 */
@@ -820,7 +823,7 @@ export class MassStage {
     this.drawBanners(px, pz);
     this.drawGenerals(px, pz, dt, now);
     this.drawProjectiles(extra);
-    this.drawWalls();
+    this.drawWalls(b.time + extra);
     this.drawSelection();
     this.renderer.render(this.scene, this.camera);
   }
@@ -1052,7 +1055,12 @@ export class MassStage {
     const debrisArr = this.debris.instanceMatrix.array;
     const color = this.dustColor;
     let n = 0, m = 0;
-    for (const im of b.impacts) {
+    const falls = this.wallParts.flatMap(({ seg, fellAt }) => {
+      if (!b.wall || fellAt === null) return [];
+      const x = segmentCenter(b.wall, seg), z = b.wall.z;
+      return [-0.35, 0, 0.35].map((f) => ({ x: x + f * b.wall!.segW, z, at: fellAt + Math.abs(f) * 0.4, wall: true }));
+    });
+    for (const im of [...falls, ...b.impacts]) {
       const age = b.time + extra - im.at;
       if (age < 0 || age > IMPACT_LIFE) continue;
       const seed = Math.abs(Math.sin(im.at * 12.9898 + im.x * 78.233 + im.z * 37.719)) * 43758.5453;
@@ -1105,12 +1113,18 @@ export class MassStage {
     this.debris.instanceMatrix.needsUpdate = true;
   }
 
-  private drawWalls(): void {
+  /** 내구도가 0이 된 구간은 먼지 속에 내려앉고 잔해가 남는다 */
+  private drawWalls(now: number): void {
     const w = this.battle.wall;
     if (!w) return;
     for (const part of this.wallParts) {
       const up = w.hp[part.seg]! > 0;
-      for (const o of part.standing) o.visible = up;
+      part.fellAt = up ? null : (part.fellAt ?? now);
+      const left = part.fellAt === null ? 1 : 1 - Math.min(1, (now - part.fellAt) / WALL_FALL_S) ** 2;
+      for (const o of part.standing) {
+        o.visible = left > 0.02;
+        o.scale.y = Math.max(0.02, left);
+      }
       part.rubble.visible = !up;
     }
   }
@@ -1177,6 +1191,8 @@ const POV_BEHIND = 4;
 const POV_HEIGHT = 5;
 /** 투석 적중 효과가 남는 시간(초) */
 const IMPACT_LIFE = 2.2;
+/** 성벽·성문이 내려앉는 시간(초) */
+const WALL_FALL_S = 0.9;
 const DUST_MAX = 640;
 const DEBRIS_MAX = 320;
 const DUST_LIGHT = new T.Color(0xe2d7c0);

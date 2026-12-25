@@ -34,7 +34,7 @@ const CELLS = 144;
 const BLEND = 70;
 /** 공성전에서 성곽이 차지하는 깊이 (앞 성벽에서 뒤로) */
 const CASTLE_DEPTH = 92;
-/** 전장에서 가까운 순서로 Tripo 모델을 쓰는 수 (종류마다). 나머지는 단순한 모델. */
+/** 전장에서 가까운 순서로 자세한 모델을 쓰는 수 (종류마다). 나머지 집은 가벼운 Tripo 모델, 나무는 단순한 모델. */
 const NEAR_HOUSES = 90;
 const NEAR_TREES = 160;
 
@@ -159,18 +159,20 @@ async function loadRoads(place: BattlePlace): Promise<Line[]> {
 }
 
 // ── 모델 ──────────────────────────────────────────────────────────────────
-// 전장 가까이는 Tripo 모델(scripts/bake-battle-props.mjs로 줄인 것), 먼 곳은 아래의 단순한 모델로 그린다.
+// 전장 가까이는 Tripo 모델(scripts/bake-battle-props.mjs로 줄인 것), 먼 집은 더 줄인 -far 모델, 먼 나무와 못 받은 모델은 아래의 단순한 모델로 그린다.
 
-type PropName = "giwa-a" | "giwa-b" | "choga-a" | "choga-b" | "conifer" | "roundtree" | "pine" | "rock-a" | "rock-b" | "bush" | "rice-stack" | "sailboat";
+type HouseName = "giwa-a" | "giwa-b" | "choga-a" | "choga-b";
+type PropName = HouseName | `${HouseName}-far` | "conifer" | "roundtree" | "pine" | "rock-a" | "rock-b" | "bush" | "rice-stack" | "sailboat";
 
 /** 못 받으면 null. 전투마다 새로 읽어 화면을 닫을 때 같이 정리된다. */
-async function loadProp(name: PropName, gradient: T.Texture): Promise<{ geometry: T.BufferGeometry; material: T.Material } | null> {
+async function loadProp(name: PropName, gradient: T.Texture, painted: T.Material): Promise<{ geometry: T.BufferGeometry; material: T.Material } | null> {
   try {
     const res = await fetch(`/models/battle/${name}.glb`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok) throw new Error(`${name} ${res.status}`);
     const { scene } = await new GLTFLoader().parseAsync(await res.arrayBuffer(), "");
     const mesh = scene.getObjectByProperty("isMesh", true) as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>;
-    const material = toonMaterial({ map: mesh.material.map, gradientMap: gradient });
+    // -far 모델은 그림 없이 꼭짓점에 색이 있다
+    const material = mesh.material.map ? toonMaterial({ map: mesh.material.map, gradientMap: gradient }) : painted;
     mesh.material.dispose();
     return { geometry: mesh.geometry, material };
   } catch (error: unknown) {
@@ -328,18 +330,25 @@ export async function buildMassTerrain(
       group.add(mesh);
     }
   };
-  /** 가까운 순서로 온 자리 가운데 앞의 near곳은 Tripo 모델 names를 번갈아, 나머지는 단순한 모델 far로 세운다. */
-  const put = (names: PropName[], spots: Spot[], sink = 0, far?: { model: T.BufferGeometry; near: number }): void => {
-    const near = far ? spots.slice(0, far.near) : spots;
-    if (far) stand(far.model, material, spots.slice(far.near), sink);
+  /** names를 번갈아 세운다. 못 받은 모델은 단순한 모델 spare로 대신한다. */
+  const put = (names: PropName[], spots: Spot[], sink = 0, spare?: T.BufferGeometry): void => {
     names.forEach((name, k) => {
-      const mine = near.filter((_, i) => i % names.length === k);
+      const mine = spots.filter((_, i) => i % names.length === k);
       if (!mine.length) return;
-      jobs.push(loadProp(name, gradient).then((prop) => {
+      jobs.push(loadProp(name, gradient, material).then((prop) => {
         if (prop) stand(prop.geometry, prop.material, mine, sink);
-        else if (far) stand(far.model, material, mine, sink);
+        else if (spare) stand(spare, material, mine, sink);
       }));
     });
+  };
+  // 자리는 전장에서 가까운 순서로 온다: 앞쪽은 자세한 모델, 나머지는 가벼운 모델
+  const putHouses = (names: HouseName[], spots: Spot[], spare: T.BufferGeometry): void => {
+    put(names, spots.slice(0, NEAR_HOUSES), 0.1, spare);
+    put(names.map((name) => `${name}-far` as const), spots.slice(NEAR_HOUSES), 0.1, spare);
+  };
+  const putTrees = (name: PropName, spots: Spot[], simple: T.BufferGeometry): void => {
+    put([name], spots.slice(0, NEAR_TREES), 0.4, simple);
+    stand(simple, material, spots.slice(NEAR_TREES), 0.4);
   };
 
   // 길가의 집: 실제 길을 따라 고을은 촘촘히, 들판·바닷가는 드문드문
@@ -386,8 +395,8 @@ export async function buildMassTerrain(
       y: Math.min(heightAt(x - 4, z - 4), heightAt(x + 4, z - 4), heightAt(x - 4, z + 4), heightAt(x + 4, z + 4)),
     });
   }
-  put(["giwa-a", "giwa-b"], tiled, 0.1, { model: house(0x4b5158, 0xe4d8bd), near: NEAR_HOUSES });
-  put(["choga-a", "choga-b"], thatched, 0.1, { model: house(0xc09a55, 0xcdb58a), near: NEAR_HOUSES });
+  putHouses(["giwa-a", "giwa-b"], tiled, house(0x4b5158, 0xe4d8bd));
+  putHouses(["choga-a", "choga-b"], thatched, house(0xc09a55, 0xcdb58a));
   put(["rice-stack"], stacks
     .filter(({ x, z }) => !taken.has(slot(x, z, 4)) && !taken.has(slot(x, z, 11)))
     .sort((p, q) => outside(p.x, p.z) - outside(q.x, q.z))
@@ -413,9 +422,9 @@ export async function buildMassTerrain(
     else if (kind === "c" && !wooded) pines.push(spot);
     else (wooded && noise(i, 11) < 0.7 ? conifers : rounds).push(spot);
   }
-  put(["conifer"], conifers, 0.4, { model: conifer(), near: NEAR_TREES });
-  put(["roundtree"], rounds, 0.4, { model: roundTree(), near: NEAR_TREES });
-  put(["pine"], pines, 0.4, { model: pine(), near: NEAR_TREES });
+  putTrees("conifer", conifers, conifer());
+  putTrees("roundtree", rounds, roundTree());
+  putTrees("pine", pines, pine());
   put(["rock-a", "rock-b"], rocks, 0.7);
   put(["bush"], bushes, 0.1);
 

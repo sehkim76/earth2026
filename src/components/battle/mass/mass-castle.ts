@@ -42,7 +42,7 @@ export class MassCastle {
   private readonly mats: Mats;
   private readonly tex: SceneTextures;
   private readonly lots = new Map<CityLotKey, T.Object3D>();
-  private readonly tier: 1 | 2 | 3 | 4;
+  readonly tier: 1 | 2 | 3 | 4;
   private readonly dz: number;
   private disposed = false;
 
@@ -152,8 +152,9 @@ export class MassCastle {
         list.push(segment);
         // 얇은 성벽(목책 등)은 뒤에 수비군이 설 발판을 댄다
         if (deckDepth > 0.2) {
-          const deck = new T.Mesh(new T.BoxGeometry(w.segW, 0.25, deckDepth), walkDeck);
-          deck.position.set(x, WALK_Y[this.tier] - 0.13, backZ - deckDepth / 2);
+          // 원점을 바닥에 두어야 성벽이 무너질 때 함께 내려앉는다
+          const deck = new T.Mesh(new T.BoxGeometry(w.segW, 0.25, deckDepth).translate(0, WALK_Y[this.tier] - 0.13, 0), walkDeck);
+          deck.position.set(x, 0, backZ - deckDepth / 2);
           this.group.add(deck);
           list.push(deck);
         }
