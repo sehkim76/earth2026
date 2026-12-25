@@ -4754,7 +4754,7 @@ const isMapPerfEnabled = (): boolean => {
       window.removeEventListener(CITY_EVENT, on);
     };
   }, []);
-  const showResourceNodes = territoryEnabled && zoomLevel >= 14;
+  const showResourceNodes = territoryEnabled && zoomLevel >= 15;
   const harborSize = !territoryEnabled || zoomLevel < 8 ? 0 : zoomLevel < 10 ? 26 : zoomLevel < 12 ? 34 : 80;
   // 항구: 전국 고정 위치. 보기만 하는 그림이라 누르면 아래 지도로 넘어간다.
   useEffect(() => {
