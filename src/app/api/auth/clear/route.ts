@@ -18,7 +18,9 @@ const authCookiesToClear = [
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const nextPath = requestUrl.searchParams.get("next") || "/";
-  const redirectUrl = new URL(nextPath, requestUrl.origin);
+  // 다른 사이트 주소가 오면 첫 화면으로 보낸다 (피싱에 쓰이지 않게).
+  const target = URL.canParse(nextPath, requestUrl.origin) ? new URL(nextPath, requestUrl.origin) : null;
+  const redirectUrl = target?.origin === requestUrl.origin ? target : new URL("/", requestUrl.origin);
   const response = NextResponse.redirect(redirectUrl);
   const requestCookieNames = request.cookies.getAll().map((cookie) => cookie.name);
   const cookieNamesToClear = new Set<string>(authCookiesToClear);

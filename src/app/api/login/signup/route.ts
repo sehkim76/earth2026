@@ -13,6 +13,7 @@ type RequestBody = {
   deviceId?: unknown;
   ARMissionKey?: unknown;
   selectedCharacter?: unknown;
+  isOver14?: unknown;
 };
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
@@ -30,6 +31,10 @@ export async function POST(request: Request) {
     const deviceId = text(body.deviceId);
     if (!isValidNickname(nickname)) {
       return NextResponse.json({ result: "invalid" }, { status: 400 });
+    }
+    // 만 14세 미만의 정보는 모으지 않는다 (개인정보처리방침 9번).
+    if (body.isOver14 !== true) {
+      return NextResponse.json({ result: "age" }, { status: 400 });
     }
 
     const result = await withNamedLock([`social:${social}`, `nickname:${nickname}`], async (tx) => {

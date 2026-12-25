@@ -66,10 +66,10 @@ export default function PrivacyPage(): ReactElement {
             <li><b>쓰는 곳:</b> 로그인한 사람의 게임 계정을 찾는 데에만 씁니다. 광고, 이용자 분석, 인공지능 학습에는 쓰지 않습니다.</li>
             <li><b>보관과 보호:</b> 접근이 제한된 데이터베이스에 보관하고, 암호화된 통신(HTTPS)으로만 주고받습니다.</li>
             <li><b>공유:</b> 팔거나 제3자에게 제공하지 않습니다. 6번에 적은 서버·데이터베이스 회사만 게임 운영을 위해 대신 처리합니다.</li>
-            <li><b>삭제:</b> 계정을 지울 때까지 보관하며, {email}로 요청하면 게임 기록과 함께 지웁니다.</li>
+            <li><b>삭제:</b> 계정을 지울 때까지 보관하며, 게임의 설정 → 계정 정보 → 탈퇴하기에서 게임 기록과 함께 바로 지울 수 있습니다.</li>
           </ul>
           <p lang="en" className={CARD}>
-            When you sign in with Google, Tribes accesses and stores only your Google account ID (the OpenID Connect “sub” value). We do not request or receive your name, email address, profile photo, contacts or any other Google data. We use this ID only to sign you in to your own game account, never for advertising, profiling or AI training. We do not sell it or share it with third parties; only our hosting provider (Amazon Web Services) and database provider (Neon) process it on our behalf. It is sent over HTTPS and kept in an access-restricted database until your account is deleted. To delete your account and this data, email {email}.
+            When you sign in with Google, Tribes accesses and stores only your Google account ID (the OpenID Connect “sub” value). We do not request or receive your name, email address, profile photo, contacts or any other Google data. We use this ID only to sign you in to your own game account, never for advertising, profiling or AI training. We do not sell it or share it with third parties; only our hosting provider (Amazon Web Services) and database provider (Neon) process it on our behalf. It is sent over HTTPS and kept in an access-restricted database until your account is deleted. To delete your account and this data, use Settings → Account → Delete account in the game (설정 → 계정 정보 → 탈퇴하기) or email {email}.
           </p>
         </Section>
 
@@ -79,7 +79,7 @@ export default function PrivacyPage(): ReactElement {
 
         <Section title="4. 보관 기간과 삭제">
           <ul className={LIST}>
-            <li>계정과 게임 기록은 이용자가 삭제를 요청할 때까지 보관하고, 요청을 받으면 본인 확인 뒤 지체 없이 되살릴 수 없게 지웁니다.</li>
+            <li>계정과 게임 기록은 이용자가 탈퇴할 때까지 보관합니다. 게임의 설정 → 계정 정보 → 탈퇴하기를 누르면 바로, 이메일로 요청하면 본인 확인 뒤 지체 없이 되살릴 수 없게 지웁니다.</li>
             <li>IP 주소 등 서버 이용 기록은 30일 뒤 자동으로 지워집니다.</li>
             <li>법령이 더 오래 보관하도록 정한 정보는 그 기간 동안 따로 보관합니다.</li>
           </ul>
@@ -102,7 +102,7 @@ export default function PrivacyPage(): ReactElement {
               </div>
             ))}
           </dl>
-          <p>국외 이전을 원하지 않으면 가입하지 않거나 계정 삭제를 요청할 수 있습니다. 이 경우 게임을 이용할 수 없습니다.</p>
+          <p>국외 이전을 원하지 않으면 가입하지 않거나 탈퇴할 수 있습니다. 이 경우 게임을 이용할 수 없습니다.</p>
         </Section>
 
         <Section title="7. 외부 서비스와 쿠키">
@@ -119,8 +119,8 @@ export default function PrivacyPage(): ReactElement {
         </Section>
 
         <Section title="8. 이용자의 권리">
-          <p>이용자는 언제든지 자신의 개인정보를 보거나, 고치거나, 지우거나, 처리를 멈추도록 요구할 수 있습니다. {email}로 닉네임과 로그인 종류(구글 또는 카카오)를 적어 보내 주세요. 본인인지 확인하기 위해 추가로 여쭐 수 있습니다.</p>
-          <p>구글이나 카카오의 계정 설정에서 Tribes 연결을 끊어도 게임 기록은 자동으로 지워지지 않습니다. 기록까지 지우려면 위 이메일로 요청해 주세요.</p>
+          <p>이용자는 언제든지 자신의 개인정보를 보거나, 고치거나, 지우거나, 처리를 멈추도록 요구할 수 있습니다. 삭제는 게임의 설정에서 직접 할 수 있고, 나머지는 {email}로 닉네임과 로그인 종류(구글 또는 카카오)를 적어 보내 주세요. 본인인지 확인하기 위해 추가로 여쭐 수 있습니다.</p>
+          <p>카카오 계정에서 Tribes 연결을 끊으면 게임 계정과 기록도 함께 지워질 수 있습니다. 구글 계정에서 연결을 끊는 것만으로는 기록이 지워지지 않으므로, 지우려면 게임에서 탈퇴하거나 위 이메일로 요청해 주세요.</p>
         </Section>
 
         <Section title="9. 만 14세 미만 아동">

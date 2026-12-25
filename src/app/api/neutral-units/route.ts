@@ -2,10 +2,14 @@ import { NextResponse } from "next/server";
 import { listNeutralUnits, setNeutralRasterBaseUrl } from "@/lib/neutral-units";
 import type { NeutralUnitView } from "@/lib/neutral-units";
 import { mapConcurrent } from "@/lib/map-concurrent";
+import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
 
 /** 중립 부대 조회. GET=단일 동, POST=화면 내 복수 동. 스폰·배회는 읽기 시점에 lazy 처리된다. */
 export const GET = async (request: Request): Promise<NextResponse> => {
   try {
+    const userId = await requireSessionUserId();
+    if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
+    if (!(await resolveTerritoryContext(userId))) return territoryDisabledResponse();
     const url = new URL(request.url);
     setNeutralRasterBaseUrl(url.origin);
     const dong = (url.searchParams.get("dong") ?? "").trim();
@@ -29,6 +33,9 @@ const SEED_CONCURRENCY = 3;
 
 export const POST = async (request: Request): Promise<NextResponse> => {
   try {
+    const userId = await requireSessionUserId();
+    if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
+    if (!(await resolveTerritoryContext(userId))) return territoryDisabledResponse();
     setNeutralRasterBaseUrl(new URL(request.url).origin);
     const body = (await request.json().catch(() => null)) as { seeds?: unknown } | null;
     const raw = Array.isArray(body?.seeds) ? (body?.seeds as unknown[]) : [];

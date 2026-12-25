@@ -109,6 +109,7 @@ import {
 import type { WalkableSurface } from "@/lib/walkable-surface";
 import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
 import { nodesInBounds } from "@/lib/resource-nodes";
+import { AccountDeletion } from "@/components/account-deletion";
 import { useNationCouncil } from "@/components/territory/nation-council";
 import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameBar, GameButton } from "@/components/ui/game-ui";
@@ -2111,10 +2112,6 @@ interface UnitMoveAnimation {
   const updateEdgeIndicatorsRef = useRef<(() => void) | null>(null);
   const lastMapRotationCommitTimeRef = useRef<number | null>(null);
   const [neutralPoints, setNeutralPoints] = useState<MapPoint[]>([]);
-  const [walkablePointLocations, setWalkablePointLocations] = useState<Map<string, { lat: number; lon: number }>>(
-    () => new Map(),
-  );
-  const correctingCastleKeysRef = useRef(new Set<string>());
   const satelliteFollowPositionRef = useRef<{ map: LeafletMap; lat: number; lon: number } | null>(null);
   const [selectedNeutralPoints, setSelectedNeutralPoints] = useState<MapPoint[]>([]);
   const neutralCenterRef = useRef<{ lat: number; lon: number } | null>(null);
@@ -2137,70 +2134,6 @@ interface UnitMoveAnimation {
     territoryEnabled &&
     !castleKindsLoadedRef.current &&
     (eventKey ?? "").trim().startsWith("castle-");
-
-  useEffect(() => {
-    if (!territoryEnabled || castleKindMap.size === 0) return;
-    const castles = points.filter(
-      (point) => point.eventKey?.startsWith("castle-") && castleKindMap.has(point.eventKey),
-    );
-    if (castles.length === 0) return;
-    let cancelled = false;
-    const corrections: {
-      castleKey: string;
-      fromLat: number;
-      fromLon: number;
-      toLat: number;
-      toLon: number;
-    }[] = [];
-    void Promise.all(castles.map(async (point) => {
-      const key = point.eventKey;
-      if (!key || correctingCastleKeysRef.current.has(key)) return;
-      correctingCastleKeysRef.current.add(key);
-      const snapped = await snapToNearestWalkableLocation(point.lat, point.lon);
-      if (!snapped || snapped.distanceM < 0.5) {
-        correctingCastleKeysRef.current.delete(key);
-        return;
-      }
-      corrections.push({
-        castleKey: key,
-        fromLat: point.lat,
-        fromLon: point.lon,
-        toLat: snapped.lat,
-        toLon: snapped.lon,
-      });
-    })).then(() => {
-      if (cancelled || corrections.length === 0) return;
-      setWalkablePointLocations((current) => {
-        const next = new Map(current);
-        corrections.forEach((correction) => {
-          next.set(correction.castleKey, { lat: correction.toLat, lon: correction.toLon });
-        });
-        return next;
-      });
-      void Promise.all(
-        Array.from({ length: Math.ceil(corrections.length / 100) }, (_, batchIndex) =>
-          fetch("/api/castles/correct-locations", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ corrections: corrections.slice(batchIndex * 100, (batchIndex + 1) * 100) }),
-          }),
-        ),
-      ).then((responses) => {
-        if (responses.some((response) => !response.ok)) {
-          corrections.forEach((correction) => correctingCastleKeysRef.current.delete(correction.castleKey));
-        }
-      }).catch(() => {
-        corrections.forEach((correction) => correctingCastleKeysRef.current.delete(correction.castleKey));
-      });
-    }).catch(() => {
-      castles.forEach((point) => {
-        if (point.eventKey) correctingCastleKeysRef.current.delete(point.eventKey);
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [territoryEnabled, points, castleKindMap]);
 
   // 영토전 중립성: 플레이어 20km 내 사무소 로딩 (500m 이상 이동 시 갱신).
   // 기준은 플레이어 위치 (조이스틱 기점 포함) — 직접 GPS 금지.
@@ -2295,11 +2228,8 @@ interface UnitMoveAnimation {
     const neutralById = new Map(
       [...neutralPoints, ...selectedNeutralPoints].map((point) => [point.id, point]),
     );
-    return base.concat([...neutralById.values()]).map((point) => {
-      const corrected = point.eventKey ? walkablePointLocations.get(point.eventKey) : undefined;
-      return corrected ? { ...point, ...corrected } : point;
-    });
-  }, [points, territoryEnabled, neutralPoints, selectedNeutralPoints, walkablePointLocations]);
+    return base.concat([...neutralById.values()]);
+  }, [points, territoryEnabled, neutralPoints, selectedNeutralPoints]);
 
   /** 마커 표시용: 줌 15 미만에서는 중립성·성을 숨긴다 (이동가능영역과 동일 조건).
    *  근접 판정·개수·패널 로직은 renderablePoiPoints를 그대로 쓴다. */
@@ -6471,6 +6401,7 @@ className="gx-round pointer-events-auto"
                   <div><dt className="text-[#7a5a34]">아이디</dt><dd className="break-all">{locationCacheKey}</dd></div>
                   <div><dt className="text-[#7a5a34]">ARMissionKey</dt><dd className="break-all">{missionKey ?? "-"}</dd></div>
                 </dl>
+                <AccountDeletion nickname={playerNickname?.trim() ?? ""} />
               </details>
             </div>
           </div>

@@ -59,7 +59,7 @@ export default function NicknameInput({
 }: NicknameInputProps) {
     const searchParams = useSearchParams();
     const rawCallbackUrl = searchParams?.get('callbackUrl') ?? null;
-    const safeCallbackUrl = rawCallbackUrl && rawCallbackUrl.startsWith('/') && !rawCallbackUrl.startsWith('//')
+    const safeCallbackUrl = rawCallbackUrl && rawCallbackUrl.startsWith('/') && !/^\/[/\\]/.test(rawCallbackUrl)
         ? rawCallbackUrl
         : '/map';
     const ARMissionKey = useMemo(() => {
@@ -109,6 +109,7 @@ export default function NicknameInput({
     const [authError, setAuthError] = useState<string>('');
     const deviceIdRef = useRef<string>('');
 
+    const [isOver14, setIsOver14] = useState(false);
     const [busy, setBusy] = useState(false);
 
     const ensureDeviceId = useCallback((): string => {
@@ -134,7 +135,7 @@ export default function NicknameInput({
 
     const handleSubmit = async () => {
         setTouched(true);
-        if (!canSubmit || busy) return;
+        if (!canSubmit || !isOver14 || busy) return;
 
         setAuthError('');
         setBusy(true);
@@ -142,7 +143,7 @@ export default function NicknameInput({
             const res = await fetch('/api/login/signup', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ nickname: trimmed, deviceId: ensureDeviceId(), ARMissionKey, selectedCharacter: character }),
+                body: JSON.stringify({ nickname: trimmed, deviceId: ensureDeviceId(), ARMissionKey, selectedCharacter: character, isOver14 }),
             });
             if (res.ok) {
                 try { window.localStorage.setItem(storageKey, trimmed); } catch {}
@@ -324,7 +325,11 @@ export default function NicknameInput({
                         ? isExisting ? <span className="gx-up">이 기기에서 쓰던 영주로 이어서 해요</span> : nicknameCheck.available ? <span className="gx-up">좋은 이름이에요!</span> : <span className="gx-lack">{DUPLICATE_MESSAGE}</span>
                         : `${minLen}~${maxLen}자 · 특수문자 제외`}
             </p>
-            <GameButton type="submit" size="lg" shine disabled={!canSubmit || busy} className="w-full"><Swords size={28} aria-hidden="true" />시작하기</GameButton>
+            <label className="flex min-h-11 cursor-pointer items-center justify-center gap-2 text-base">
+                <input type="checkbox" checked={isOver14} onChange={event => setIsOver14(event.target.checked)} className="size-6 accent-[#58b02c]" />
+                만 14세 이상입니다
+            </label>
+            <GameButton type="submit" size="lg" shine disabled={!canSubmit || !isOver14 || busy} className="w-full"><Swords size={28} aria-hidden="true" />시작하기</GameButton>
             <GameButton tone="paper" size="sm" className="justify-self-center" onClick={() => void signOut({ callbackUrl: window.location.href })}>다른 계정으로 로그인</GameButton>
         </form>
     );

@@ -130,6 +130,8 @@ export default $config({
             DATABASE_URL: process.env.DATABASE_URL!,
             NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET!,
             ...loginKeys,
+            // 카카오 연결 끊기 알림 확인용. 없으면 알림을 받지 않을 뿐 로그인은 된다.
+            ...(process.env.KAKAO_ADMIN_KEY ? { KAKAO_ADMIN_KEY: process.env.KAKAO_ADMIN_KEY } : {}),
             // 구글·카카오가 로그인 뒤 돌려보낼 주소. .env.production의 값은 예전 도메인이다.
             ...($app.stage === "production" ? { NEXTAUTH_URL: "https://tribes.oceanwalk.kr" } : {}),
             ...(voteSettle ? {
