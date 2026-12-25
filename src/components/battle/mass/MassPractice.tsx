@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 import { MassBattleScreen, type MassBattleView } from "@/components/battle/mass/MassBattleScreen";
 import { newCityState, troopMultipliers } from "@/lib/city";
 import { battleScale, buildArmy, defaultCastleLook, outlawArmy, outlawTroops, type ArmyCommander } from "@/lib/mass-battle/armies";
-import type { BattleTerrain } from "@/lib/mass-battle/terrain";
+import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { KIND_ARCHER, KIND_CAVALRY, KIND_INFANTRY, KIND_SIEGE, type MassBattleSpec, type MassSquadSpec } from "@/lib/mass-battle/sim";
 
 interface MassPracticeProps {
-  /** 전장 배경 */
-  terrain?: BattleTerrain;
+  /** 싸우는 지도 위치 */
+  place?: BattlePlace;
   /** 첫 토벌 연습: 영주 Lv.1 + 보병 100 대 멧돼지 무리 */
   drill?: boolean;
   /** 모의 전투 병사 수 (양쪽 합) */
@@ -90,7 +90,7 @@ function practiceView(props: MassPracticeProps, lordId?: string): MassBattleView
       ],
     };
   }
-  return { battleId: "practice", spec, defenderName, tier, castle: !!spec.walls, castleLook: spec.walls ? defaultCastleLook("lord") : null, terrain: props.terrain ?? "field", expiresAt: 0, serverNow: 0, result: null };
+  return { battleId: "practice", spec, defenderName, tier, castle: !!spec.walls, castleLook: spec.walls ? defaultCastleLook("lord") : null, place: props.place ?? null, expiresAt: 0, serverNow: 0, result: null };
 }
 
 export function MassPractice(props: MassPracticeProps) {

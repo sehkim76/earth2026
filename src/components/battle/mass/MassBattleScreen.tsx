@@ -146,7 +146,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   const hasView = !!view && !view.result;
   const spec = view?.spec;
   const castleLook = view?.castleLook ?? null;
-  const terrain = view?.terrain ?? "field";
+  const place = view?.place ?? null;
   useEffect(() => {
     const el = host.current;
     if (!hasView || !spec || !el) return;
@@ -165,11 +165,11 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
       },
       onPovChange: (i) => setPov(i),
       castleLook,
-      terrain,
+      place,
       wallLevel: spec.walls?.level ?? 1,
     });
     stage.current.setLabels(labels.current);
-  }, [hasView, spec, formation, dpr, castleLook, terrain, fine]);
+  }, [hasView, spec, formation, dpr, castleLook, place, fine]);
 
   useEffect(
     () => () => {

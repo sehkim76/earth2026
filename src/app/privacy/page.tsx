@@ -110,6 +110,7 @@ export default function PrivacyPage(): ReactElement {
             <li><b>구글·카카오 로그인:</b> 로그인은 각 회사의 화면에서 이루어지며, 비밀번호는 Tribes에 전달되지 않습니다.</li>
             <li><b>로그인 쿠키와 브라우저 저장소:</b> 로그인 유지(최대 30일), 닉네임, 게임 설정을 이용자의 브라우저에 저장합니다. 브라우저 설정에서 지우거나 막을 수 있지만, 막으면 로그인할 수 없습니다.</li>
             <li><b>위성 지도(Esri):</b> 지도 그림을 Esri 서버에서 바로 불러오므로 IP 주소와 보고 있는 지도 구역이 Esri에 전달됩니다.</li>
+            <li><b>지형 높이 자료(Mapzen Terrain Tiles):</b> 전투 화면의 산과 바다를 그리려고 Amazon Web Services의 공개 자료를 바로 불러오므로 IP 주소와 전투가 벌어진 지도 구역이 전달됩니다.</li>
             <li>
               <b>구글 광고(Google AdSense):</b> 구글이 쿠키로 이 사이트와 다른 사이트의 방문 기록을 이용해 광고를 보여 줄 수 있습니다. 맞춤 광고는{" "}
               <a href="https://adssettings.google.com" target="_blank" rel="noreferrer" className="underline">구글 광고 설정</a>에서 끌 수 있고, 자세한 내용은{" "}

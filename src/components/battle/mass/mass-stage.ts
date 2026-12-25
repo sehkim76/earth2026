@@ -35,12 +35,12 @@ import {
   type MassKind,
 } from "@/lib/mass-battle/sim";
 import { LADDER_FOOT, LadderQueues } from "@/components/battle/mass/mass-ladders";
-import { buildTerrainScenery, TERRAIN_COLORS } from "@/components/battle/mass/mass-scenery";
+import { buildMassTerrain, terrainColors } from "@/components/battle/mass/mass-terrain";
 import { MassCastle } from "@/components/battle/mass/mass-castle";
 import { makeLord, type LordModel } from "@/components/battle/lord-model";
 import { lordDesign } from "@/lib/lord-roster";
 import { defaultCastleLook, type CastleLook } from "@/lib/mass-battle/armies";
-import type { BattleTerrain } from "@/lib/mass-battle/terrain";
+import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { createToonGradient, toonMaterial } from "@/lib/toon-lighting";
 
 const SLOW_FRAME_MS = 40;
@@ -93,8 +93,8 @@ export interface StageOptions {
   onPovChange?: (squad: number) => void;
   /** 공성전: 성 화면 모델로 세울 성 모습 */
   castleLook?: CastleLook | null;
-  /** 전투가 벌어진 곳의 배경 */
-  terrain: BattleTerrain;
+  /** 전투가 벌어진 지도 위치 (없으면 평범한 들판) */
+  place: BattlePlace | null;
   /** 성벽 레벨 (성 모델 단계) */
   wallLevel?: number;
   /** false면 가벼운 예전 병사로 그린다 (모의전 비교용) */
@@ -159,7 +159,7 @@ export class MassStage {
   private followTo = new T.Vector3();
   private distance = 95;
   private camYaw = 0.45;
-  private readonly pitch = 0.6;
+  private readonly pitch = 0.52;
   private follow = true;
   private pointers = new Map<number, { x: number; y: number; sx: number; sy: number; at: number }>();
   private pinch = 0;
@@ -167,6 +167,8 @@ export class MassStage {
   /** 지난 프레임의 전투 시각 (초) */
   private lastBattleTime = 0;
   private disposed = false;
+  /** 땅 높이 (지형을 받기 전에는 평지) */
+  private groundY: (x: number, z: number) => number = () => 0;
   private readonly host: HTMLElement;
   private readonly opts: StageOptions;
   battle: MassBattle;
@@ -185,7 +187,7 @@ export class MassStage {
     this.renderer = renderer;
 
     const scene = this.scene;
-    const colors = TERRAIN_COLORS[opts.terrain];
+    const colors = terrainColors(opts.place);
     scene.background = new T.Color(colors.sky);
     scene.fog = new T.Fog(colors.sky, 150, 280);
     this.camera = new T.PerspectiveCamera(38, host.clientWidth / Math.max(1, host.clientHeight), 0.3, 700);
@@ -199,7 +201,14 @@ export class MassStage {
     const ground = new T.Mesh(new T.PlaneGeometry(800, 800), toonMaterial({ color: colors.ground, gradientMap: this.gradient }));
     ground.rotation.x = -Math.PI / 2;
     scene.add(ground);
-    scene.add(buildTerrainScenery(opts.terrain, this.material, this.gradient, battle.count, battle.wall));
+    void buildMassTerrain(opts.place, this.material, this.gradient, battle.count, battle.wall).then((terrain) => {
+      if (this.disposed) return;
+      scene.remove(ground);
+      ground.geometry.dispose();
+      ground.material.dispose();
+      scene.add(terrain.group);
+      this.groundY = terrain.heightAt;
+    });
 
     const make = (geo: T.BufferGeometry, max: number): T.InstancedMesh => {
       const m = new T.InstancedMesh(geo, this.material, max);
@@ -456,7 +465,7 @@ export class MassStage {
       g.placed = true;
       const speed = dt > 0 ? Math.hypot(g.x - ox, g.z - oz) / dt : 0;
       g.root.visible = true;
-      g.root.position.set(g.x, 0, g.z);
+      g.root.position.set(g.x, this.groundY(g.x, g.z), g.z);
       g.root.rotation.y = g.yaw;
       if (speed > 0.25) g.stride += dt * Math.min(9, 3 + speed * 1.5);
       if (g.lord) {
@@ -532,7 +541,7 @@ export class MassStage {
 
   followFight(): void {
     this.follow = true;
-    this.distance = Math.min(this.distance, this.battle.wall ? 90 : 70);
+    this.distance = Math.min(this.distance, this.battle.wall ? 95 : 84);
   }
 
   /** 부대 시점: 부대의 진행 방향 반대쪽 뒤, 5m 위에서 부대를 지켜본다. -1이면 전장 보기로. */
@@ -583,6 +592,8 @@ export class MassStage {
       this.focus.y + Math.sin(this.pitch) * this.distance,
       this.focus.z + Math.cos(this.camYaw) * Math.cos(this.pitch) * this.distance,
     );
+    // 산이나 언덕 속으로 들어가지 않게
+    c.position.y = Math.max(c.position.y, this.groundY(c.position.x, c.position.z) + 12);
     c.lookAt(this.focus);
     // 멀리서 볼수록 안개도 물린다 (줌아웃하면 전장이 안개에 묻히지 않게)
     const fog = this.scene.fog;
@@ -778,13 +789,14 @@ export class MassStage {
       let lift = 0;
       for (const m of q.members) {
         if (b.state[m]! < STATE_DYING) {
-          lift = onWall(b, m) ? this.walkY : 0;
+          lift = onWall(b, m) ? this.walkY : this.groundY(q.ax, q.az);
           break;
         }
       }
       const back = this.povBack + POV_BEHIND;
       // 부대 바로 뒤(진행 방향 반대쪽), 땅에서 5m 위에 떠서 부대와 그 앞을 내려다본다
-      const eye = new T.Vector3(q.ax - fx * back, POV_HEIGHT + lift, q.az - fz * back);
+      const ex = q.ax - fx * back, ez = q.az - fz * back;
+      const eye = new T.Vector3(ex, POV_HEIGHT + Math.max(lift, this.groundY(ex, ez)), ez);
       const at = new T.Vector3(q.ax + fx * 8, lift * 0.8, q.az + fz * 8);
       const k = Math.min(1, dt * 3);
       this.povPos.lerp(eye, k);
@@ -876,7 +888,7 @@ export class MassStage {
       // 뒤에서 기다리는 병사는 무기를 휘두르지 않는다
       const sw = waiting ? Infinity : b.swing[i]! + extra;
       const scale = SCALE[kind];
-      let y = onWall(b, i) ? this.walkY : climbing ? queues.y[i]! : 0;
+      let y = onWall(b, i) ? this.walkY : climbing ? queues.y[i]! : this.groundY(x, z);
       let pitchA = 0, swing = 0;
       if (st === STATE_DYING) {
         const d = b.deathT[i]! + extra;
@@ -978,7 +990,7 @@ export class MassStage {
         return;
       }
       const x = px(lead), z = pz(lead);
-      const y = onWall(b, lead) ? this.walkY : 0;
+      const y = onWall(b, lead) ? this.walkY : this.groundY(x, z);
       const k = (s.side === 1 ? 2 : 0) + (s.lead ? 1 : 0);
       const mesh = this.banners[k]!;
       const n = counts[k]!;
@@ -1013,7 +1025,7 @@ export class MassStage {
       const x = ar.fromX + (ar.toX - ar.fromX) * p;
       const z = ar.fromZ + (ar.toZ - ar.fromZ) * p;
       // 손 높이(1.1)에서 떠서 과녁 몸통 높이(0.6)로 떨어진다
-      const y = 1.1 - 0.5 * p + arc * 4 * p * (1 - p);
+      const y = this.groundY(ar.fromX, ar.fromZ) * (1 - p) + this.groundY(ar.toX, ar.toZ) * p + 1.1 - 0.5 * p + arc * 4 * p * (1 - p);
       const vy = -0.5 + arc * 4 * (1 - 2 * p);
       writeMatrix(arrowArr, n * 16, x, y, z, Math.atan2(ar.toX - ar.fromX, ar.toZ - ar.fromZ), -Math.atan2(vy, dist), 1.35);
       n += 1;
@@ -1031,7 +1043,7 @@ export class MassStage {
       // 팔이 정점에 오른 바구니 높이(약 3.6)에서 떠나 높게 날아 땅에 떨어진다
       const x = st.fromX + (st.toX - st.fromX) * p;
       const z = st.fromZ + (st.toZ - st.fromZ) * p;
-      const y = 3.6 - 3.3 * p + dist * 0.3 * 4 * p * (1 - p);
+      const y = this.groundY(st.fromX, st.fromZ) * (1 - p) + this.groundY(st.toX, st.toZ) * p + 3.6 - 3.3 * p + dist * 0.3 * 4 * p * (1 - p);
       writeMatrix(stoneArr, n * 16, x, y, z, p * 9, p * 7, 0.85);
       n += 1;
     }
@@ -1059,7 +1071,8 @@ export class MassStage {
         const v = Math.sin(seed + k * 91.7) * 43758.5453;
         return v - Math.floor(v);
       };
-      const baseY = im.wall ? 2.2 : 0;
+      const floor = this.groundY(im.x, im.z);
+      const baseY = floor + (im.wall ? 2.2 : 0);
       const out = 1 - Math.pow(1 - Math.min(1, age / 0.9), 3);
       const fade = age < 1.1 ? 1 : 1 - (age - 1.1) / (IMPACT_LIFE - 1.1);
       // 1) 바닥으로 퍼지는 먼지 고리
@@ -1068,7 +1081,7 @@ export class MassStage {
         const r = 0.3 + out * (2.0 + rnd(k + 20) * 1.2);
         const size = (0.75 + out * (1.2 + rnd(k + 40) * 0.5)) * Math.max(0.05, fade);
         const y = baseY + 0.25 + out * 0.5 + (im.wall ? -age * 0.8 : 0);
-        writeMatrix(dustArr, n * 16, im.x + Math.cos(a) * r, Math.max(0.2, y), im.z + Math.sin(a) * r, a, 0, size);
+        writeMatrix(dustArr, n * 16, im.x + Math.cos(a) * r, Math.max(floor + 0.2, y), im.z + Math.sin(a) * r, a, 0, size);
         color.setHex(0x9a8466).lerp(DUST_LIGHT, Math.min(1, age / 1.2));
         this.dust.setColorAt(n, color);
         n += 1;
@@ -1090,7 +1103,7 @@ export class MassStage {
           const up = im.wall ? 1 + rnd(k + 120) * 2 : 5 + rnd(k + 120) * 4;
           const t = age;
           const y = baseY + up * t - 9.8 * t * t * 0.5;
-          if (y < 0) continue;
+          if (y < floor) continue;
           writeMatrix(debrisArr, m * 16, im.x + Math.cos(a) * speed * t, y, im.z + Math.sin(a) * speed * t + (im.wall ? speed * t * 0.4 : 0), t * 11 + k, t * 7, 0.22 + rnd(k + 130) * 0.2);
           m += 1;
         }
@@ -1119,14 +1132,14 @@ export class MassStage {
     if (sel && sel.alive > 0 && this.pov < 0) {
       this.ring.visible = true;
       const r = 2 + Math.sqrt(sel.alive) * (sel.kind === KIND_SIEGE ? 2.2 : sel.kind === KIND_CAVALRY ? 0.95 : 0.7);
-      this.ring.position.set(sel.ax, 0.06, sel.az);
+      this.ring.position.set(sel.ax, this.groundY(sel.ax, sel.az) + 0.06, sel.az);
       this.ring.scale.setScalar(r);
     } else {
       this.ring.visible = false;
     }
     if (this.markerAt && this.pov < 0) {
       this.marker.visible = true;
-      this.marker.position.set(this.markerAt.x, 0.07, this.markerAt.z);
+      this.marker.position.set(this.markerAt.x, this.groundY(this.markerAt.x, this.markerAt.z) + 0.07, this.markerAt.z);
       this.marker.scale.setScalar(1.4 + Math.sin(performance.now() / 180) * 0.25);
     } else {
       this.marker.visible = false;
@@ -1159,7 +1172,10 @@ export class MassStage {
     });
     if (this.fineMaterial) mats.add(this.fineMaterial);
     geos.forEach((g) => g.dispose());
-    mats.forEach((m) => m.dispose());
+    mats.forEach((m) => {
+      if (m instanceof T.MeshToonMaterial) m.map?.dispose();
+      m.dispose();
+    });
     this.gradient.dispose();
     this.renderer.dispose();
     canvas.remove();
