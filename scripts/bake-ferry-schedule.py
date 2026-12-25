@@ -3,6 +3,7 @@
 한국해양교통안전공단 운항정보 조회 화면을 지역(jbcd=C~Q)마다 저장해 한 폴더에 넣고 실행한다.
   https://komsa.or.kr/prog/pssgCurState/kor/sub03_0202/list.do?jbcd=C&pageUnit=1000&pageSize=10&pageIndex=1
 실행: python3 scripts/bake-ferries.py … 다음에 python3 scripts/bake-ferry-schedule.py <폴더>
+지도의 항구 표시(harbors.json)도 여객선이 닿는 부두로 옮긴다. connect-harbors.py를 다시 돌렸으면 이것도 다시 실행한다.
 
 자료에는 출항 시각만 있다. 도착 시각은 거리와 같은 배의 다음 출항 시각으로 셈한다.
 shortcut: 하루치 시간표를 날마다 되풀이한다. 요일·홀짝일·계절 운항까지 맞추려면 날짜별 자료를 받는다.
@@ -67,7 +68,7 @@ PORTS: dict[str, Point] = {
     "욕지": (34.6339, 128.2683), "연화": (34.655, 128.351), "중화": (34.7822, 128.3865), "통영": (34.8393, 128.4204),
     "비진": (34.7321, 128.4605), "당금": (34.6479, 128.5753), "두미": (34.7093, 128.1819), "통영추도": (34.7585, 128.3011),
     "용초": (34.7401, 128.5053), "제승당": (34.7978, 128.4741), "의항": (34.7894, 128.467), "문어포": (34.7977, 128.4636),
-    "삼천포": (34.9242, 128.0773), "포항": (36.0512, 129.3786), "울릉": (37.481, 130.91),
+    "삼천포": (34.9242, 128.0773), "포항": (36.0512, 129.3786), "울릉": (37.4613, 130.8781),
 }
 
 # 운항항로명 → 들르는 곳(정방향). 순환항로는 처음 항구로 돌아온다
@@ -138,6 +139,7 @@ def link(a: Point, b: Point, weight: float = 1) -> None:
 for line in lines:
     for a, b in zip(line, line[1:]):
         link(a, b)
+link((37.4161, 130.8877), (37.4509, 130.8854))  # 포항발 배가 도동이 아니라 사동으로 들어가게 앞바다에서 잇는다
 nodes = list(net)
 for line in lines:
     for end in (line[0], line[-1]):
@@ -251,3 +253,16 @@ output.write_text(json.dumps({
 }, ensure_ascii=False, separators=(",", ":")) + "\n")
 print("\n".join(notes))
 print(f"배 {len(ships)}척, 출항 {sum(len(s[1]) for s in ships)}편, 뱃길 {len(shapes)}개 → {output}")
+
+# 항구 표시를 700m 안의 여객선 부두로 옮긴다. 수대항은 도초 부두의 바다 건너 다른 섬(비금도)이라 뺀다
+harbor_file = ROOT / "public/map-assets/harbors.json"
+harbors = json.loads(harbor_file.read_text())
+for site in harbors["sites"]:
+    pier = min(PORTS.values(), key=lambda at: km(at, (site[2], site[3])))
+    gap = km(pier, (site[2], site[3]))
+    if gap < 0.7 and site[0] != "수대항":
+        if gap > 0.02:
+            print(f"항구 옮김: {site[0]} {gap * 1000:.0f}m")
+        site[2], site[3] = pier
+sites = ",\n".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) for s in harbors.pop("sites"))
+harbor_file.write_text(json.dumps(harbors, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"sites":[\n' + sites + "\n]}\n")

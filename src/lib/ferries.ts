@@ -78,13 +78,13 @@ export const ferryPosition = (ship: FerryShip, nowMs: number): FerryPosition => 
 const BOARDING_MS = 60_000;
 const DAY_MS = DAY_MINUTES * 60_000;
 
-type FerryPort = Point & { name: string; /** 항구에서 가장 가까운 길. 길이 없는 섬에는 내리지 않는다. */ road: Point | null; land: number };
+type FerryPort = Point & { name: string; /** 항구에서 가장 가까운 길. 길이 없는 섬에는 내리지 않는다. */ road: Point | null; /** 그 길에서 부두까지 따라갈 도로 조각의 점들 */ via: Point[]; land: number };
 type Crossing = { ship: string; path: FerryPath; board: number; alight: number; /** 하루 가운데 이 항구를 떠나는 시각(ms) */ departMs: number; durationMs: number };
 export type FerryNetwork = { ports: FerryPort[]; landCells: Map<number, number>; cellDeg: number; crossings: Map<number, Map<number, Crossing[]>> };
 /** 화면이 서버에 내는 배 이동: 걷는 길들과 그 사이에 타는 배의 [타는 항구, 내리는 항구]. 시각은 받는 쪽이 시간표로 계산한다. */
 export type FerryVoyage = { walks: Point[][]; rides: [from: number, to: number][] };
 
-const loadLands = loadOnce("/map-assets/ferry-lands.json", (data) => data as { cellDeg: number; roads: ([number, number, number] | null)[]; lands: number[][] });
+const loadLands = loadOnce("/map-assets/ferry-lands.json", (data) => data as { cellDeg: number; roads: ([lat: number, lon: number, land: number, via?: [number, number][]] | null)[]; lands: number[][] });
 
 export const loadFerryNetwork = async (origin?: string): Promise<FerryNetwork> => {
   const [{ ports, ships }, { cellDeg, roads, lands }] = await Promise.all([loadSchedule(origin), loadLands(origin)]);
@@ -110,7 +110,7 @@ export const loadFerryNetwork = async (origin?: string): Promise<FerryNetwork> =
   return {
     ports: ports.map(([name, lat, lon], i) => {
       const road = roads[i];
-      return { name, lat, lon, road: road && { lat: road[0], lon: road[1] }, land: road ? road[2] : -1 };
+      return { name, lat, lon, road: road && { lat: road[0], lon: road[1] }, via: (road?.[3] ?? []).map(([lat, lon]) => ({ lat, lon })), land: road ? road[2] : -1 };
     }),
     landCells, cellDeg, crossings,
   };

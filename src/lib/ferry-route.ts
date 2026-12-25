@@ -24,7 +24,7 @@ export async function findFerryVoyage(origin: string, from: Point, to: Point, ca
       const near = Math.hypot((a.lat - b.lat) * 110_540, (a.lon - b.lon) * 90_000) < 30;
       const found = near ? null : await findServerRoute(a.lat, a.lon, b.lat, b.lon, castles);
       if (found && !found.ok) return null;
-      const walk = [...(landed ? [landed] : []), a, ...(found ? found.path : []), b, ...(boarding ? [boarding] : [])]
+      const walk = [...(landed ? [landed, ...landed.via.toReversed()] : []), a, ...(found ? found.path : []), b, ...(boarding ? [...boarding.via, boarding] : [])]
         .map(({ lat, lon }) => ({ lat, lon }));
       const gate = next ? null : castleAtDestination(castles, a, to);
       return gate ? stopAtCastle(walk, gate) : walk;

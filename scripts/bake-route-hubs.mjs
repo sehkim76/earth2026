@@ -174,7 +174,27 @@ if (!isMainThread) {
     }
     if (road < 0) return null;
     if (!landIds.has(land[road])) landIds.set(land[road], landIds.size);
-    return [round(lat[road]), round(lon[road]), landIds.get(land[road])];
+    // 큰길에서 부두까지: 길 밖은 5배 멀게 쳐서, 끊어진 도로 조각이 있으면 그 길을 따라간다
+    const OFF_ROAD = 5;
+    const dist = new Map(), prev = new Map(), done = new Set();
+    for (let i = 0; i < count; i += 1) {
+      if (Math.abs(lat[i] - pLat) > 0.011) continue;
+      const m = Math.hypot((lon[i] - pLon) * KX, (lat[i] - pLat) * KY);
+      if (m < limit) dist.set(i, m * OFF_ROAD);
+    }
+    const locals = [...dist.keys()];
+    for (;;) {
+      let at = -1;
+      for (const i of locals) if (!done.has(i) && (at < 0 || dist.get(i) < dist.get(at))) at = i;
+      if (land[at] === land[road]) { road = at; break; }
+      done.add(at);
+      const relax = (i, d) => { if (d < dist.get(i)) { dist.set(i, d); prev.set(i, at); } };
+      for (let e = start[at]; e < start[at + 1]; e += 1) relax(to[e], dist.get(at) + weight[e]);
+      for (const i of locals) if (land[i] !== land[at]) relax(i, dist.get(at) + metres(at, i) * OFF_ROAD);
+    }
+    const via = [];
+    for (let i = prev.get(road); i !== undefined; i = prev.get(i)) via.push([round(lat[i]), round(lon[i])]);
+    return [round(lat[road]), round(lon[road]), landIds.get(land[road]), ...(via.length ? [via] : [])];
   });
   const landCount = landIds.size;
   // 섬 안에 끊겨 있는 도로 조각은 1km 안에서 가장 가까운 섬에 넣는다 (본토가 더 가까우면 본토)
