@@ -56,6 +56,7 @@ import { AutoBattleHost, type SiegeMarchRequest } from "@/components/battle/Auto
 import { ReinforcementMarch } from "@/components/territory/reinforcement-march";
 import { GatherDispatch, WorkerPanel } from "@/components/territory/worker-panel";
 import { showsCastleMembership, type MapDialog, type MarkerPanel } from "@/components/territory/map-dialog";
+import { ferryPosition, loadFerryLines, loadFerryShips, type FerryShip } from "@/lib/ferries";
 import { serverNow } from "@/lib/server-clock";
 import {
   ADMIN_LEVEL_LABEL,
@@ -549,16 +550,6 @@ const loadHarbors = (): Promise<HarborSite[]> =>
     return ((await response.json()) as { sites: HarborSite[] }).sites;
   }).catch((error: unknown) => {
     harborsPromise = null;
-    throw error;
-  }));
-
-let ferriesPromise: Promise<[number, number][][]> | null = null;
-const loadFerries = (): Promise<[number, number][][]> =>
-  (ferriesPromise ??= fetch("/map-assets/ferries.json").then(async (response) => {
-    if (!response.ok) throw new Error(`ferries.json ${response.status}`);
-    return ((await response.json()) as { lines: [number, number][][] }).lines;
-  }).catch((error: unknown) => {
-    ferriesPromise = null;
     throw error;
   }));
 
@@ -4817,7 +4808,7 @@ const isMapPerfEnabled = (): boolean => {
     if (!showFerries || !isMapReady || !map || !L) return;
     let line: L.Polyline | null = null;
     let closed = false;
-    loadFerries().then((lines) => {
+    loadFerryLines().then((lines) => {
       if (closed) return;
       line = L.polyline(lines, { color: "#ffffff", weight: 2, opacity: 0.75, dashArray: "5 7", interactive: false }).addTo(map);
     }).catch((error: unknown) => console.error("[ferries] 여객선 노선을 불러오지 못했습니다", error));
@@ -4826,6 +4817,67 @@ const isMapPerfEnabled = (): boolean => {
       line?.remove();
     };
   }, [showFerries, isMapReady]);
+  const shipSize = !showFerries ? 0 : zoomLevel < 10 ? 40 : zoomLevel < 12 ? 56 : 96;
+  // 여객선: 시간표대로 뱃길을 오간다. 가까이에서는 항구에 머무는 배도 항구마다 한 척 보여준다
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    if (!shipSize || !isMapReady || !map || !L) return;
+    const markers = new Map<FerryShip, { marker: L.Marker; image: HTMLElement; caption: HTMLElement }>();
+    let ships: FerryShip[] = [];
+    let closed = false;
+    const update = (): void => {
+      const bounds = map.getBounds().pad(0.1);
+      const now = serverNow();
+      const docked = new Set<string>();
+      for (const ship of ships) {
+        const position = ferryPosition(ship, now);
+        const { sailing, lat, lon, path } = position;
+        const berth = `${lat},${lon}`;
+        const visible = bounds.contains([lat, lon]) && (sailing || (shipSize === 96 && !docked.has(berth)));
+        let entry = markers.get(ship);
+        if (!visible) {
+          entry?.marker.remove();
+          markers.delete(ship);
+          continue;
+        }
+        if (!sailing) docked.add(berth);
+        if (!entry) {
+          const shell = document.createElement("div");
+          shell.className = "map-ferry map-rotation-upright";
+          const image = document.createElement("div");
+          image.style.cssText = `width:${shipSize}px;height:${shipSize}px;background:url(/markers/ferry.webp) 0 0/1600% 100%;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))`;
+          const caption = document.createElement("span");
+          caption.className = "map-poi-caption";
+          shell.append(image, caption);
+          const icon = L.divIcon({ className: "", html: shell, iconSize: [shipSize, shipSize] });
+          // 항구보다 위, 성·부대보다 아래
+          entry = { image, caption, marker: L.marker([lat, lon], { icon, interactive: false, keyboard: false, zIndexOffset: -9_000 }).addTo(map) };
+          markers.set(ship, entry);
+        }
+        entry.marker.setLatLng([lat, lon]);
+        const frame = ((Math.round((position.course + (map.getBearing?.() ?? 0)) / 22.5) % 16) + 16) % 16;
+        entry.image.style.backgroundPositionX = `${(frame * 100) / 15}%`;
+        // 머무는 배는 항구 그림을 덮지 않게 옆에 댄다
+        entry.image.style.transform = sailing ? "" : "translate(50%, 30%)";
+        entry.caption.hidden = !sailing || shipSize < 96;
+        entry.caption.textContent = `${ship.name} · ${path.from} → ${path.to}`;
+      }
+    };
+    loadFerryShips().then((loaded) => {
+      if (closed) return;
+      ships = loaded;
+      update();
+    }).catch((error: unknown) => console.error("[ferries] 여객선 시간표를 불러오지 못했습니다", error));
+    const timer = window.setInterval(update, 1000);
+    map.on("moveend", update);
+    return () => {
+      closed = true;
+      window.clearInterval(timer);
+      map.off("moveend", update);
+      markers.forEach(({ marker }) => marker.remove());
+    };
+  }, [shipSize, isMapReady]);
   // Production ticks change the city snapshot without changing any resource marker.
   const resourceStockKey = JSON.stringify([
     cityForMap?.state.nodeUsed ?? {},
@@ -6000,6 +6052,7 @@ const isMapPerfEnabled = (): boolean => {
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a>
           <a href="/map-assets/harbors.json" download>항구 좌표</a>
           <a href="/map-assets/ferries.json" download>여객선 노선</a>
+          <a href="/map-assets/ferry-schedule.json" download>여객선 시간표</a>
           <a href="/map-assets/bank-mines.json" download>은행 좌표</a>
           <a href="/map-assets/wooded-roadsides.json" download>수림 도로변 자료</a>
         </div>
