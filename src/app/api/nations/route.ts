@@ -20,7 +20,11 @@ export async function GET(): Promise<NextResponse> {
     const members = nation ? await prisma.territoryNationMember.findMany({
       where: { nationId: nation.id }, select: { userId: true, role: true },
     }) : [];
-    return NextResponse.json({ ok: true, nation: nation ? { ...nation, members } : null, declarations });
+    // 국왕에게 온, 아직 답하지 않은 외교 제안 수
+    const proposals = nation?.myRole === "leader" ? await prisma.territoryDiplomacy.count({
+      where: { toNationId: nation.id, status: "pending", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+    }) : 0;
+    return NextResponse.json({ ok: true, nation: nation ? { ...nation, members } : null, declarations, proposals });
   } catch (error) {
     console.error("[nation-inbox]", error);
     return NextResponse.json({ ok: false }, { status: 500 });

@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
 import { unitTravelMs } from "@/lib/map-movement";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
-import prisma from "@/lib/prismadb";
 
 import { castleOnPath } from "@/lib/castle-blocks";
 import { liegeCastleKey, loadCastleBlocks } from "@/lib/castle-blocks-server";
-import { findHomeCastle, recordSiegeOnHome } from "@/lib/city-server";
 import {
   UNIT_SPEED_MPS,
   isDefeatReturning,
@@ -17,12 +15,7 @@ import {
   type Unit,
 } from "@/lib/units";
 import {
-  SIEGE_DAILY_CAP,
-  applyUnitTouch,
-  castleTroopOwners,
   ensureCastleSeason,
-  getSiegeAttemptsLast24h,
-  getSiegeCooldownRemainingSecTx,
   haversineM,
   parseLatLon,
   performJoin,
@@ -45,7 +38,7 @@ const parseNumber = (value: unknown): number | null => {
   return null;
 };
 
-type ActAction = "move" | "scout" | "siege" | "defend" | "join";
+type ActAction = "move" | "scout" | "defend" | "join";
 
 /** 단말·서버 시계 오차 유예 (stale 판정용). */
 const STALE_SKEW_MS = 30_000;
@@ -102,7 +95,7 @@ function parseOrderPath(via: unknown, path: unknown): Array<{ lat: number; lon: 
 
 /**
  * 부대 조작. 행군 속도 검증 후 행동 수행 (목적지 거리 제한 없음, 행동력 없음).
- * - move: 이동のみ / scout: 500m 내 성 정찰 / siege: 3타=1데미지
+ * - move: 이동만 / scout: 500m 내 성 정찰
  * - defend: 소속성 수성 가담(시간당 1회, 공헌 +10) / join: 부대 위치로 입성
  */
 export async function POST(request: Request) {
@@ -128,7 +121,6 @@ export async function POST(request: Request) {
   const action: ActAction | null =
     body.action === "move" ||
     body.action === "scout" ||
-    body.action === "siege" ||
     body.action === "defend" ||
     body.action === "join"
       ? body.action
@@ -145,7 +137,7 @@ export async function POST(request: Request) {
   if (Math.abs(destLat) > 90 || Math.abs(destLon) > 180) {
     return NextResponse.json({ ok: false, code: "invalid_coordinates" }, { status: 400 });
   }
-  if ((action === "siege" || action === "defend" || action === "join") && !castleKey) {
+  if ((action === "defend" || action === "join") && !castleKey) {
     return NextResponse.json({ ok: false, code: "castle_required" }, { status: 400 });
   }
 
@@ -158,9 +150,7 @@ export async function POST(request: Request) {
   let lastMoveDtSec = -1;
 
   try {
-    // 공성은 성을 빼앗으면 남의 부대도 돌려보내므로 그 사람들까지 함께 잠근다.
-    const holders = action === "siege" ? await castleTroopOwners(prisma, ctx.missionKey, castleKey) : [];
-    const result = await withNamedLock([userId, ...holders].map((id) => `unit:${id}`), async (tx: Tx) => {
+    const result = await withNamedLock(`unit:${userId}`, async (tx: Tx) => {
       const row = await tx.missionUser.findUnique({
         where: { userId },
         select: { data: true },
@@ -445,8 +435,8 @@ export async function POST(request: Request) {
       }
 
       // 직접 가입 및 승인과 같은 성 잠금 안에서 신하 정원을 검사한다.
-      if (action === "join" || action === "siege") await acquirePgLock(tx, `castle:${castleKey}`);
-      // siege / defend / join: 성 필요
+      if (action === "join") await acquirePgLock(tx, `castle:${castleKey}`);
+      // defend / join: 성 필요
       const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
       if (!castle) {
         throw new Error("castle_not_found");
@@ -456,50 +446,6 @@ export async function POST(request: Request) {
       }
       if (haversineM(effPos.lat, effPos.lon, castle.lat, castle.lon) > 100) {
         throw new Error("out_of_range");
-      }
-
-      if (action === "siege") {
-        if (castle.meta.owner === userId) {
-          throw new Error("own_castle");
-        }
-        if ((await liegeCastleKey(tx, userId, ctx.missionKey)) === castleKey) {
-          throw new Error("liege_castle");
-        }
-        const [cooldownSec, attempts] = await Promise.all([
-          getSiegeCooldownRemainingSecTx(tx, userId, castleKey, ctx.missionKey),
-          getSiegeAttemptsLast24h(tx, userId, castleKey),
-        ]);
-        if (cooldownSec > 0) {
-          throw new Error("cooldown");
-        }
-        if (attempts >= SIEGE_DAILY_CAP) {
-          throw new Error("daily_cap");
-        }
-        const ownerId = castle.meta.owner;
-        const home = ownerId && castle.meta.kind === "lord" ? await findHomeCastle(tx, ownerId, ctx.missionKey) : null;
-        const attacker = home?.castleKey === castleKey
-          ? await tx.missionUser.findUnique({ where: { userId }, select: { nickname: true } })
-          : null;
-        const damage = await applyUnitTouch(tx, ctx.missionKey, castle, userId, unitId);
-        await persist();
-        return {
-          action,
-          touches: damage.touches,
-          hp: damage.hp,
-          maxHp: damage.maxHp,
-          conquered: damage.conquered,
-          razed: damage.razed === true,
-          _siegeHome: ownerId && home?.castleKey === castleKey ? {
-            ownerId,
-            record: {
-              castleKey,
-              at: now,
-              by: attacker?.nickname?.trim() || "다른 플레이어",
-              defended: null,
-              conquered: damage.conquered,
-            },
-          } : null,
-        };
       }
 
       if (action === "defend") {
@@ -559,17 +505,6 @@ export async function POST(request: Request) {
       };
     });
 
-    if (result && "_siegeHome" in result) {
-      const { _siegeHome: siegeHome, ...publicResult } = result;
-      if (siegeHome) {
-        try {
-          await recordSiegeOnHome(siegeHome.ownerId, ctx.missionKey, siegeHome.record);
-        } catch (error) {
-          console.error(`[units/act] home siege record failed owner=${siegeHome.ownerId}`, error);
-        }
-      }
-      return NextResponse.json({ ok: true, unitId, servantId: unitId, ...publicResult });
-    }
     if (result && typeof result === "object" && "recalled" in result) {
       return NextResponse.json({ ok: false, code: "recall" }, { status: 400 });
     }
@@ -592,10 +527,6 @@ export async function POST(request: Request) {
         "castle_pending",
         "castle_blocked",
         "out_of_range",
-        "own_castle",
-        "liege_castle",
-        "cooldown",
-        "daily_cap",
         "not_member",
         "defend_cooldown",
         "class_ineligible",
@@ -611,13 +542,11 @@ export async function POST(request: Request) {
     const status =
       code === "unit_not_found" || code === "castle_not_found"
         ? 404
-        : code === "daily_cap"
-          ? 429
-          : code === "funds"
-            ? 402
-            : ["defeat_return", "already_member", "defend_cooldown", "cooldown", "transfer_cooldown"].includes(code)
-              ? 409
-              : 400;
+        : code === "funds"
+          ? 402
+          : ["defeat_return", "already_member", "defend_cooldown", "transfer_cooldown"].includes(code)
+            ? 409
+            : 400;
     if (code === "act_failed") {
       console.error("[units/act] failed", error);
     } else {

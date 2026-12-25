@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DashboardIcon } from "@/components/territory/dashboard-icon";
+import { NationDiplomacy } from "@/components/territory/nation-diplomacy";
 import { CloseButton, GameBar, GameButton, HelpTip } from "@/components/ui/game-ui";
 import { pollActiveMap } from "@/lib/map-polling";
 
@@ -22,6 +23,8 @@ interface Proclamation {
 interface CouncilSnapshot {
   declarations: Proclamation[];
   nation: { id: string; name: string; myRole: string } | null;
+  /** 국왕이 답해야 할 외교 제안 수 */
+  proposals: number;
 }
 
 export function useNationCouncil(enabled: boolean) {
@@ -37,7 +40,7 @@ export function useNationCouncil(enabled: boolean) {
       const data = await res.json();
       if (seq !== sequence.current) return;
       if (!Array.isArray(data.declarations)) throw new Error();
-      setSnapshot({ declarations: data.declarations, nation: data.nation ?? null });
+      setSnapshot({ declarations: data.declarations, nation: data.nation ?? null, proposals: Number(data.proposals) || 0 });
       setLoadError(false);
     } catch {
       if (seq === sequence.current) setLoadError(true);
@@ -84,7 +87,7 @@ export function NationCouncil({ council, castleKey }: CouncilProps) {
   const inFlight = useRef(false);
   const nation = council.snapshot?.nation;
   const isKing = nation?.myRole === "leader";
-  const heading = isKing ? "국가 해체" : castleKey ? "국가 선포" : "국가 선포 소식";
+  const heading = isKing ? "국가 운영" : castleKey ? "국가 선포" : "국가 선포 소식";
   useEffect(() => {
     if (panelOpen && !panel.current?.open) panel.current?.showModal();
   }, [panelOpen]);
@@ -115,7 +118,7 @@ export function NationCouncil({ council, castleKey }: CouncilProps) {
     <div className="mt-2">
       <GameButton tone="gold" aria-haspopup="dialog" className="w-full"
         onClick={() => { setName(""); setFeedback(""); setFinished(null); setPanelOpen(true); }}>
-        <DashboardIcon kind="king" size={32} />{heading}
+        <DashboardIcon kind="king" size={32} />{heading}{council.snapshot?.proposals ? ` · 외교 제안 ${council.snapshot.proposals}` : ""}
       </GameButton>
       {panelOpen && <dialog ref={panel} aria-labelledby="city-council-heading" data-city-scroll
         className="gx-panel fixed inset-0 m-auto max-h-[80dvh] w-[min(25rem,calc(100%_-_2rem))] overflow-y-auto overscroll-contain p-4 backdrop:bg-black/60"
@@ -131,7 +134,9 @@ export function NationCouncil({ council, castleKey }: CouncilProps) {
           {!council.snapshot && !council.loadError && <p role="status">국가 소식을 불러오는 중…</p>}
           {council.snapshot && !castleKey && !nation && !declarations?.length && <p>아직 국가 선포 소식이 없습니다.</p>}
           {nation && <p className="mb-2 text-lg">{nation.name} · {council.title}</p>}
+          {nation && <NationDiplomacy isKing={isKing} onChanged={council.refresh} />}
           {isKing && <>
+            <h4 className="mt-4 text-lg">국가 해체</h4>
             <p className="text-base">모두의 소속이 풀리고 지도에서 영토가 사라집니다.</p>
             <GameButton tone="red" className="mt-2 w-full" disabled={busy}
               onClick={() => void submit({ action: "dissolve", nationId: nation.id })}>해체하기</GameButton>

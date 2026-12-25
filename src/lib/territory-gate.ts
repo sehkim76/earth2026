@@ -66,9 +66,6 @@ export function territoryDisabledResponse(): NextResponse {
 /** 성 이벤트 prefix. 성 식별(EventKey가 castle-로 시작)에 사용한다. */
 export const CASTLE_EVENT_PREFIX = "castle-";
 
-/** 성 공성 쿨다운 (초). 1인 1성 기준. */
-export const SIEGE_COOLDOWN_SEC = 3600;
-
 export function isCastleEventKey(eventKey: string): boolean {
   return eventKey.trim().startsWith(CASTLE_EVENT_PREFIX);
 }

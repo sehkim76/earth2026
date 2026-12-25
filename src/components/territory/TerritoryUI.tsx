@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, Footprints, GraduationCap, HeartPulse, House, LocateFixed, LogOut, MapPin, Octagon, Shield, Swords, Telescope, Trophy, Wheat, X } from "lucide-react";
+import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, Footprints, GraduationCap, Handshake, HeartPulse, House, LocateFixed, LogOut, MapPin, Octagon, Shield, Telescope, Trophy, Wheat, X } from "lucide-react";
 
 import { FirstOrders } from "@/components/territory/first-orders";
 import { FORTRESS_IMAGE, FortressProgress, FortressSheet } from "@/components/territory/fortress-sheet";
@@ -217,7 +217,6 @@ interface CastleDetail {
   isOwner: boolean;
   myMemberCastle: string | null;
   myPending: boolean;
-  cooldownSec: number;
 }
 
 
@@ -314,8 +313,6 @@ const CODE_MESSAGE: Record<string, string> = {
   already_member: "이미 소속된 성이 있습니다.",
   join_pending: "승인 대기 중입니다.",
   transfer_cooldown: "이적 쿨다운 중입니다.",
-  cooldown: "공성 쿨다운 중입니다.",
-  daily_cap: "오늘의 공성 상한을 썼습니다.",
   recall: "파견 반경을 벗어났습니다. 자동 귀환했습니다.",
   recall_dest: "3km 안쪽만 갈 수 있습니다.",
   too_fast: "너무 빠릅니다. 천천히 이동하세요.",
@@ -680,10 +677,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const refreshUnits = useCallback(async () => {
     const request = Symbol();
     workerRequestRef.current = request;
+    const center = getMapCenter();
     try {
       const [own, others] = await Promise.all([
         callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null; pendingReturns?: unknown; lordReturnMs?: number }>("/api/units"),
-        callApi<{ units?: unknown; workers?: VisibleWorker[]; serverNow?: number }>("/api/units/visible")
+        callApi<{ units?: unknown; workers?: VisibleWorker[]; serverNow?: number }>(`/api/units/visible${center ? `?lat=${center.lat}&lon=${center.lon}` : ""}`)
           .then((snapshot) => {
             if (request === workerRequestRef.current && Array.isArray(snapshot.workers)) {
               noteServerTime(snapshot.serverNow, Date.now());
@@ -840,7 +838,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     } catch {
       // 조회 실패 시 기존 목록 유지
     }
-  }, [isDialogSelected, onArmyChange, onLordGarrisonChange, onUnitMarks, onVisibleWorkers]);
+  }, [getMapCenter, isDialogSelected, onArmyChange, onLordGarrisonChange, onUnitMarks, onVisibleWorkers]);
 
   interface NeutralUnitRow {
     id: number;
@@ -1434,7 +1432,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
 
   const doUnitAct = (
     unitId: string,
-    action: "move" | "scout" | "siege" | "defend" | "join",
+    action: "move" | "scout" | "defend" | "join",
     toLat: number,
     toLon: number,
     targetCastleKey: string | null = castleKey,
@@ -1455,16 +1453,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         castleKey: targetCastleKey ?? undefined,
       })) as Record<string, unknown>;
       await refreshUnits();
-      if (action === "siege" && typeof data.hp === "number") {
-        if (castleKey) {
-          await refreshDetail(castleKey);
-        }
-        return data.razed === true
-          ? "함락! 영주성이 무너졌습니다."
-          : data.conquered === true
-          ? "함락! 성을 차지했습니다."
-          : `적중! HP ${String(data.hp)}`;
-      }
       if (action === "scout" && Array.isArray(data.castles)) {
         const castles = (data.castles as unknown[]).flatMap((c) => {
           if (typeof c !== "object" || c === null) {
@@ -3846,6 +3834,11 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               <DashboardIcon kind="king" size={34} />
             </button>
           ) : null}
+          {props.council.snapshot?.proposals ? (
+            <button type="button" aria-label="외교 제안" onClick={() => openCity("keep")} className="gx-round gx-alert">
+              <Handshake aria-hidden="true" size={34} />
+            </button>
+          ) : null}
         </div>
       )}
       {notice ? (
@@ -4337,16 +4330,6 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                         };
                         return (
                           <>
-                            {nearby.some(c => !owned.has(c.eventKey)) ? (
-                              <button
-                                type="button"
-                                onClick={needCastle(() => doUnitAct(s.id, "siege", s.lat, s.lon))}
-                                disabled={off}
-                                className={buttonGhost}
-                              >
-                                <Swords aria-hidden="true" size={20} />공성
-                              </button>
-                            ) : null}
                             {nearby.some(c => owned.has(c.eventKey)) ? (
                               <button
                                 type="button"
@@ -4413,9 +4396,6 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               {!detail.owner ? <p className="text-base text-[#7a5a34]">주인 없는 성</p> : null}
               {detail.myMemberCastle === detail.castleKey ? (
                 <p className="flex items-center gap-1.5 text-base"><DashboardIcon kind="vassal" size={30} />내가 신하로 섬기는 성</p>
-              ) : null}
-              {detail.cooldownSec > 0 ? (
-                <p className="flex items-center gap-1 text-base text-[#7a5a34]"><Clock aria-hidden="true" size={20} />{Math.ceil(detail.cooldownSec / 60)}분 뒤 공격 가능</p>
               ) : null}
               {showMembershipActions && !detail.myMemberCastle ? (
                 <CastleActionButton

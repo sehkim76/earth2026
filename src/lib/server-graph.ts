@@ -144,7 +144,7 @@ const rdpThinWaterAware = async (
     keep.add(imax);
     stack.push([s, imax], [imax, e]);
   }
-  console.error(`[server-route] rdp eps=${epsM} in=${points.length} out=${keep.size} waterKept=${waterKept}`);
+  console.log(`[server-route] rdp eps=${epsM} in=${points.length} out=${keep.size} waterKept=${waterKept}`);
   return points.filter((_, i) => keep.has(i));
 };
 
@@ -656,7 +656,7 @@ export const findServerRoute = async (
   }
   if (blocks.length > 0 && castleOnPath([{ lat: fromLat, lon: fromLon }, ...full], blocks)) return finishFail("castle_blocked");
   const totalMs = Date.now() - startedAt;
-  console.error(
+  console.log(
     `[server-route] OK legs=${joints.length - 1} pts=${full.length} dongsMax=${dongsUsed} totalMs=${totalMs} refine(${refineInfo} after=${full.length})`,
   );
   return { ok: true, path: full, dongs: dongsUsed, legs: legReports, totalMs };

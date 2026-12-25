@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { approvedNation, ALLIANCE_CAP, allianceCount, getMyNation, parseTributePayload } from "@/lib/nations";
+import { approvedNation, ALLIANCE_CAP, allianceCount, expiryFor, getMyNation, parseTributePayload } from "@/lib/nations";
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import {
   clearSiegeGauges,
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
       if (!mine) throw new Error("forbidden");
       if (mine.myRole !== "leader") throw new Error("forbidden");
       const row = await tx.territoryDiplomacy.findFirst({
-        where: { id: diplomacyId, missionKey: ctx.missionKey, toNationId: mine.id, status: "pending" },
+        where: { id: diplomacyId, missionKey: ctx.missionKey, toNationId: mine.id, status: "pending", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
       });
       if (!row) throw new Error("not_found");
 
@@ -109,10 +109,10 @@ export async function POST(request: Request) {
         });
       }
 
-      // nap: 그대로 유효화.
+      // nap: 받아들인 때부터 48시간.
       return tx.territoryDiplomacy.update({
         where: { id: row.id },
-        data: { status: "active", decidedAt: new Date() },
+        data: { status: "active", decidedAt: new Date(), expiresAt: expiryFor("nap") },
       });
     });
     return NextResponse.json({ ok: true, diplomacy: result });

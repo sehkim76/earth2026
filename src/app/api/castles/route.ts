@@ -10,7 +10,6 @@ import {
   CASTLE_MEMBER_CAP,
   createCastle,
   ensureCastleSeason,
-  getSiegeCooldownRemainingSecTx,
   listReinforcements,
   lockCastleSites,
   requireSessionUserId,
@@ -99,13 +98,12 @@ export async function GET(request: Request) {
       if (!castle) {
         throw new Error("castle_not_found");
       }
-      const [members, liege, cooldownSec, reinforcements] = await Promise.all([
+      const [members, liege, reinforcements] = await Promise.all([
         tx.missionTeam.findMany({
           where: { teamId: castleKey },
           select: { userId: true, Features: true },
         }),
         liegeCastleKey(tx, userId, ctx.missionKey),
-        getSiegeCooldownRemainingSecTx(tx, userId, castleKey, ctx.missionKey),
         listReinforcements(tx, ctx.missionKey, castleKey),
       ]);
       const isOwner = castle.meta.owner === userId;
@@ -160,7 +158,6 @@ export async function GET(request: Request) {
         // 내가 신하로 섬기는 성 (이 성일 수도 있다)
         myMemberCastle: liege,
         myPending,
-        cooldownSec,
       };
     });
     return NextResponse.json({ ok: true, ...result });

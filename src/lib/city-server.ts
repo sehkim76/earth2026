@@ -903,10 +903,6 @@ export async function applyTroopLossesInTx(tx: Tx, userId: string, missionKey: s
 }
 
 /** 최근 본거지 공격을 전투 정산과 같은 성 잠금 아래 기록한다. */
-export async function recordSiegeOnHome(userId: string, missionKey: string, siege: CitySiege): Promise<void> {
-  await prisma.$transaction((tx) => recordSiegeOnHomeInTx(tx, userId, missionKey, siege), { maxWait: 10000, timeout: 20000 });
-}
-
 export async function recordSiegeOnHomeInTx(tx: Tx, userId: string, missionKey: string, siege: CitySiege): Promise<void> {
   await acquirePgLock(tx, `city:${userId}`);
   const now = Date.now();

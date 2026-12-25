@@ -6,6 +6,7 @@ import { storedUnitArray } from "@/lib/unit-query";
 import { loadUnits, positionAtMoveTarget } from "@/lib/units";
 import { hasArrivedReturn, settleReturnArrivalsFor } from "@/lib/unit-returns";
 import {
+  parseLatLon,
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
@@ -37,8 +38,8 @@ async function readVisibleWorkers(userId: string, missionKey: string, now: numbe
   });
 }
 
-/** 같은 미션에 배치된 다른 플레이어의 부대와 채집 일꾼. */
-export async function GET() {
+/** 같은 미션에 배치된 다른 플레이어의 부대(보는 곳 ?lat=&lon=에서 가까운 200개)와 채집 일꾼. */
+export async function GET(request: Request) {
   const userId = await requireSessionUserId();
   if (!userId) {
     return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
@@ -50,21 +51,26 @@ export async function GET() {
 
   try {
     const now = Date.now();
+    const params = new URL(request.url).searchParams;
+    const near = parseLatLon(`${params.get("lat")},${params.get("lon")}`) ?? { lat: 0, lon: 0 };
+    const lonScale = Math.cos((near.lat * Math.PI) / 180);
     const readUnits = () =>
       prisma.$queryRaw<{ userId: string; nickname: string; units: unknown }[]>`
-        SELECT owners."userId", owners.nickname,
+        SELECT "userId", nickname,
                jsonb_agg(jsonb_build_object(
                  'id', u->'id', 'name', u->'name', 'state', u->'state',
                  'lat', u->'lat', 'lon', u->'lon', 'hq', u->'hq',
                  'lastMoveAt', u->'lastMoveAt', 'moveTarget', u->'moveTarget',
                  'injuredUntil', u->'injuredUntil'
                ) ORDER BY slot) AS units
-        FROM (SELECT "userId", nickname, ${storedUnitArray} AS army
-              FROM "MissionUser" WHERE "ARMissionKey" = ${ctx.missionKey} AND "userId" <> ${userId}
-              ORDER BY "userId" LIMIT 200) owners
-        CROSS JOIN LATERAL jsonb_array_elements(owners.army) WITH ORDINALITY AS roster(u, slot)
-        WHERE u->>'state' = 'field'
-        GROUP BY owners."userId", owners.nickname ORDER BY owners."userId"
+        FROM (SELECT "userId", nickname, u, slot
+              FROM "MissionUser" CROSS JOIN LATERAL jsonb_array_elements(${storedUnitArray}) WITH ORDINALITY AS roster(u, slot)
+              WHERE "ARMissionKey" = ${ctx.missionKey} AND "userId" <> ${userId} AND u->>'state' = 'field'
+                AND jsonb_typeof(u->'lat') = 'number' AND jsonb_typeof(u->'lon') = 'number'
+              ORDER BY ((u->>'lat')::float8 - ${near.lat}::float8) ^ 2
+                + (((u->>'lon')::float8 - ${near.lon}::float8) * ${lonScale}::float8) ^ 2, "userId", slot
+              LIMIT 200) nearest
+        GROUP BY "userId", nickname ORDER BY "userId"
       `;
     const [firstRows, workers] = await Promise.all([readUnits(), readVisibleWorkers(userId, ctx.missionKey, now)]);
     let rows = firstRows;
@@ -103,7 +109,7 @@ export async function GET() {
             moveTarget: unit.moveTarget,
           };
         }),
-    ).slice(0, 200);
+    );
     return NextResponse.json({ ok: true, units, workers, serverNow: Date.now() });
   } catch (error) {
     console.error("[units/visible] failed", error);

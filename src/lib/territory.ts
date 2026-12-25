@@ -8,23 +8,19 @@ import prisma from "@/lib/prismadb";
 import { levelFromXp } from "@/lib/battle/commanders";
 import { recordConquest } from "@/lib/records";
 import {
-  UNIT_GARRISON_COOLDOWN_BONUS_SEC,
   CASTLE_DEFENDER_CAP,
-  castleDefenderIds,
-  stationedCommanderIds,
   lordGarrisonCastle,
   loadUnits,
   withUnits,
 } from "@/lib/units";
 import {
-  SIEGE_COOLDOWN_SEC,
   getUserMissionKey,
   isCastleEventKey,
   isTerritoryEnabled,
   territoryDisabledResponse,
 } from "@/lib/territory-gate";
 
-export { SIEGE_COOLDOWN_SEC, isCastleEventKey, territoryDisabledResponse };
+export { isCastleEventKey, territoryDisabledResponse };
 
 // ---------------------------------------------------------------------------
 // 상수 (기획 확정안)
@@ -676,78 +672,6 @@ export async function createCastle(
 }
 
 // ---------------------------------------------------------------------------
-// 공성 쿨다운/상한 (주둔 보너스 포함)
-// ---------------------------------------------------------------------------
-
-export const SIEGE_DAILY_CAP = 5;
-
-async function countCastleDefenders(
-  db: Tx | typeof prisma,
-  meta: CastleMeta,
-  castleKey: string,
-): Promise<number> {
-  const ownerId = meta.owner;
-  if (!ownerId) {
-    return 0;
-  }
-  const owner = await (db as typeof prisma).missionUser.findUnique({
-    where: { userId: ownerId },
-    select: { data: true },
-  });
-  const units = loadUnits(owner?.data);
-  return castleDefenderIds(stationedCommanderIds(units, lordGarrisonCastle(owner?.data), castleKey), meta.defenderIds).length;
-}
-
-/** 쿨다운 잔여(초) = 기본 1h + 주둔 1명당 15분. GPS·부대 합산 기준. */
-export async function getSiegeCooldownRemainingSecTx(
-  db: Tx | typeof prisma,
-  userId: string,
-  castleKey: string,
-  missionKey: string,
-): Promise<number> {
-  if (!userId || !castleKey.trim()) {
-    return 0;
-  }
-  const client = db as typeof prisma;
-  const last = await client.aRMissionUserScore.findFirst({
-    where: {
-      UserId: userId,
-      EventKey: castleKey.trim(),
-      answer: { startsWith: "siege:" },
-    },
-    orderBy: { scoredate: "desc" },
-    select: { scoredate: true },
-  });
-  if (!last?.scoredate) {
-    return 0;
-  }
-  const castle = await loadCastle(client, castleKey, missionKey);
-  const garrison = castle ? await countCastleDefenders(client, castle.meta, castleKey) : 0;
-  // 원군 1슬롯: 동맹 원군도 주둔 1명분 쿨다운 연장을 준다.
-  const reinforced = castle ? await countReinforced(client, missionKey, castleKey) : 0;
-  const total = SIEGE_COOLDOWN_SEC + Math.min(CASTLE_DEFENDER_CAP, garrison + reinforced) * UNIT_GARRISON_COOLDOWN_BONUS_SEC;
-  const elapsed = Math.floor((Date.now() - last.scoredate.getTime()) / 1000);
-  return Math.max(0, total - elapsed);
-}
-
-/** 24h 공성 시도 횟수 (hit/miss/touch/giveup 합산). */
-export async function getSiegeAttemptsLast24h(
-  tx: Tx | typeof prisma,
-  userId: string,
-  castleKey: string,
-): Promise<number> {
-  const since = new Date(Date.now() - 24 * 3600 * 1000);
-  return (tx as typeof prisma).aRMissionUserScore.count({
-    where: {
-      UserId: userId,
-      EventKey: castleKey.trim(),
-      answer: { startsWith: "siege:" },
-      scoredate: { gte: since },
-    },
-  });
-}
-
-// ---------------------------------------------------------------------------
 // 입성 공통 (join route + 부대 join action 공용)
 // ---------------------------------------------------------------------------
 
@@ -866,25 +790,6 @@ export async function returnGarrisonedUnitsHome(tx: Tx, ownerId: string, castleK
       data: { data: { ...withUnits(prev?.data, next), ...(releaseLord ? { lordGarrisonCastle: null } : {}) } },
     });
   }
-}
-
-/** HP 1 차감. 0 도달 시 정복 처리(주둔 부대 귀환 포함)까지 수행한다. 락 보유 상태에서 호출. */
-export async function applyCastleDamage(
-  tx: Tx,
-  missionKey: string,
-  castle: LoadedCastle,
-  attackerId: string,
-): Promise<CastleDamageResult> {
-  const nextHp = Math.max(0, castle.meta.hp - 1);
-  if (nextHp > 0) {
-    const meta = { ...castle.meta, hp: nextHp };
-    await tx.aRMissionEvent.updateMany({
-      where: { EventKey: castle.castleKey, ARMissionKey: missionKey },
-      data: { int_param1: nextHp, string_param1: serializeCastleMeta(meta) },
-    });
-    return { hp: nextHp, maxHp: meta.maxHp, conquered: false, prevOwner: castle.meta.owner };
-  }
-  return conquerCastle(tx, missionKey, castle, attackerId);
 }
 
 /** 원군 기록 파싱 (동맹 payload JSON). */
@@ -1164,71 +1069,6 @@ export async function conquerCastle(
   }
 
   return { hp: meta.maxHp, maxHp: meta.maxHp, conquered: true, prevOwner };
-}
-
-/**
- * 부대 공성 터치. 3타=1데미지. 호출당 최대 1데미지까지 적용하고
- * 나머지는 누적된다 (다음 touch에서 정산).
- */
-export async function applyUnitTouch(
-  tx: Tx,
-  missionKey: string,
-  castle: LoadedCastle,
-  attackerId: string,
-  unitId: string,
-): Promise<CastleDamageResult & { touches: number }> {
-  await tx.aRMissionUserScore.create({
-    data: {
-      UserId: attackerId,
-      EventKey: castle.castleKey,
-      ARMissionKey: missionKey,
-      answer: `siege:touch:${unitId}`.slice(0, 120),
-      score: 0,
-      scoredate: new Date(),
-      islastscore: 0,
-    },
-  });
-  const touches = await tx.aRMissionUserScore.count({
-    where: {
-      UserId: attackerId,
-      EventKey: castle.castleKey,
-      ARMissionKey: missionKey,
-      answer: { startsWith: "siege:touch:" },
-    },
-  });
-  const applied = await tx.prefabInstanceTable.count({
-    where: {
-      ARMissionKey: missionKey,
-      PrefabEventId: castle.castleKey,
-      userId: attackerId,
-      string_param1: "siege-touch-applied",
-    },
-  });
-  let result: CastleDamageResult = {
-    hp: castle.meta.hp,
-    maxHp: castle.meta.maxHp,
-    conquered: false,
-    prevOwner: castle.meta.owner,
-  };
-  if (Math.floor(touches / 3) > applied) {
-    result = await applyCastleDamage(tx, missionKey, castle, attackerId);
-    await tx.prefabInstanceTable.create({
-      data: {
-        ARMissionKey: missionKey,
-        PrefabEventId: castle.castleKey,
-        userId: attackerId,
-        InstanceId: `touch-${touches}`,
-        LastOpTime: new Date(),
-        string_param1: "siege-touch-applied",
-        string_param2: "",
-        string_param3: "",
-        string_param4: "",
-        string_param5: "",
-        string_param6: "",
-      },
-    });
-  }
-  return { ...result, touches };
 }
 
 // ---------------------------------------------------------------------------

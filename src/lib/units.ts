@@ -123,7 +123,6 @@ export const UNIT_POWER_BY_CLASS: Record<CastleClass, number> = {
 export const UNIT_GARRISON_CAP_PER_CASTLE = 6;
 export const CASTLE_DEFENDER_CAP = 3;
 export const UNIT_GARRISON_DEFENSE_EACH = 2;
-export const UNIT_GARRISON_COOLDOWN_BONUS_SEC = 900; // 주둔 1명당 공성 쿨다운 연장
 export const UNIT_REVIVE_HOURS = 24;
 export const UNIT_REVIVE_PAID_COST = 100;
 export const UNIT_TRAINING_DURATION_MS = 30 * 60 * 1000;
