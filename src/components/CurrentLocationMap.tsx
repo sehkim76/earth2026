@@ -552,6 +552,16 @@ const loadHarbors = (): Promise<HarborSite[]> =>
     throw error;
   }));
 
+let ferriesPromise: Promise<[number, number][][]> | null = null;
+const loadFerries = (): Promise<[number, number][][]> =>
+  (ferriesPromise ??= fetch("/map-assets/ferries.json").then(async (response) => {
+    if (!response.ok) throw new Error(`ferries.json ${response.status}`);
+    return ((await response.json()) as { lines: [number, number][][] }).lines;
+  }).catch((error: unknown) => {
+    ferriesPromise = null;
+    throw error;
+  }));
+
 const appendBuildingMarkerImage = (element: HTMLElement, src: string, size = BUILDING_MARKER_PX): void => {
   const image = document.createElement("img");
   image.src = src;
@@ -4799,6 +4809,23 @@ const isMapPerfEnabled = (): boolean => {
       markers.forEach((marker) => marker.remove());
     };
   }, [harborSize, isMapReady]);
+  const showFerries = harborSize > 0;
+  // 국내 여객선 뱃길: 보기만 하는 점선
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    if (!showFerries || !isMapReady || !map || !L) return;
+    let line: L.Polyline | null = null;
+    let closed = false;
+    loadFerries().then((lines) => {
+      if (closed) return;
+      line = L.polyline(lines, { color: "#ffffff", weight: 2, opacity: 0.75, dashArray: "5 7", interactive: false }).addTo(map);
+    }).catch((error: unknown) => console.error("[ferries] 여객선 노선을 불러오지 못했습니다", error));
+    return () => {
+      closed = true;
+      line?.remove();
+    };
+  }, [showFerries, isMapReady]);
   // Production ticks change the city snapshot without changing any resource marker.
   const resourceStockKey = JSON.stringify([
     cityForMap?.state.nodeUsed ?? {},
@@ -5972,6 +5999,7 @@ const isMapPerfEnabled = (): boolean => {
         <div className="absolute bottom-0 left-1 z-[1000] flex gap-1 rounded bg-black/70 px-1 text-[9px] text-white">
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a>
           <a href="/map-assets/harbors.json" download>항구 좌표</a>
+          <a href="/map-assets/ferries.json" download>여객선 노선</a>
           <a href="/map-assets/bank-mines.json" download>은행 좌표</a>
           <a href="/map-assets/wooded-roadsides.json" download>수림 도로변 자료</a>
         </div>
