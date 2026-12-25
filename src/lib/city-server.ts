@@ -599,7 +599,9 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
     }
     const gold = await getInfluence(tx, userId);
     const result = view(now, home, gold, state, commanders, events, damage);
-    if (home && action?.type === "assign" && action.commanderId === "lord") {
+    // 영주가 본거지에 주둔 중이면 성 안에서 바로 합류하므로 지도에 행군을 띄우지 않는다
+    const lordHome = home && commanders.some((c) => c.id === "lord" && c.garrisonCastle === home.castleKey);
+    if (home && !lordHome && action?.type === "assign" && action.commanderId === "lord") {
       const added = emptyTroops();
       for (const kind of TROOP_KINDS) {
         added[kind] = Math.max(0, (state.assigned.lord?.[kind] ?? 0) - (previousLordTroops?.[kind] ?? 0));
