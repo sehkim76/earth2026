@@ -6,7 +6,8 @@
 // 자료를 받지 못하면 그 부분만 평평하거나 비어 보인다.
 
 import * as T from "three";
-import { BALL, BOX, buildRidge, CONE, CYLINDER, merge, part } from "@/components/battle/mass/mass-models";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { BALL, BOX, CONE, CYLINDER, merge, part } from "@/components/battle/mass/mass-models";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { toonMaterial } from "@/lib/toon-lighting";
 
@@ -33,6 +34,9 @@ const CELLS = 144;
 const BLEND = 70;
 /** 공성전에서 성곽이 차지하는 깊이 (앞 성벽에서 뒤로) */
 const CASTLE_DEPTH = 92;
+/** 전장에서 가까운 순서로 Tripo 모델을 쓰는 수 (종류마다). 나머지는 단순한 모델. */
+const NEAR_HOUSES = 90;
+const NEAR_TREES = 160;
 
 const M_LAT = 110540;
 const mLon = (lat: number): number => 111320 * Math.cos((lat * Math.PI) / 180);
@@ -155,6 +159,25 @@ async function loadRoads(place: BattlePlace): Promise<Line[]> {
 }
 
 // ── 모델 ──────────────────────────────────────────────────────────────────
+// 전장 가까이는 Tripo 모델(scripts/bake-battle-props.mjs로 줄인 것), 먼 곳은 아래의 단순한 모델로 그린다.
+
+type PropName = "giwa-a" | "giwa-b" | "choga-a" | "choga-b" | "conifer" | "roundtree" | "pine" | "rock-a" | "rock-b" | "bush" | "rice-stack" | "sailboat";
+
+/** 못 받으면 null. 전투마다 새로 읽어 화면을 닫을 때 같이 정리된다. */
+async function loadProp(name: PropName, gradient: T.Texture): Promise<{ geometry: T.BufferGeometry; material: T.Material } | null> {
+  try {
+    const res = await fetch(`/models/battle/${name}.glb`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (!res.ok) throw new Error(`${name} ${res.status}`);
+    const { scene } = await new GLTFLoader().parseAsync(await res.arrayBuffer(), "");
+    const mesh = scene.getObjectByProperty("isMesh", true) as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>;
+    const material = toonMaterial({ map: mesh.material.map, gradientMap: gradient });
+    mesh.material.dispose();
+    return { geometry: mesh.geometry, material };
+  } catch (error: unknown) {
+    console.error("[battle] 배경 모델을 받지 못했습니다:", name, error);
+    return null;
+  }
+}
 
 /** part()는 색을 한 번 더 어둡게 바꾸므로 적은 색 그대로 보이게 미리 밝힌다 */
 const paint: typeof part = (geo, hex, ...at) => part(geo, new T.Color().setHex(hex, T.LinearSRGBColorSpace).getHex(), ...at);
@@ -191,18 +214,13 @@ const house = (roof: number, wall: number): T.BufferGeometry => {
   ]);
 };
 
-const boat = (): T.BufferGeometry => merge([
-  paint(BOX, 0x7a5335, 0, 0.6, 0, 9, 1.2, 3),
-  paint(BOX, 0x8f6441, 5, 1.1, 0, 2, 1.2, 2.2, 0, 0.4),
-  paint(CYLINDER, 0x5e4029, 0, 4.5, 0, 0.15, 8, 0.15),
-  paint(BOX, 0xe6d9b8, 0, 5, 0.2, 4.4, 5, 0.1),
-]);
-
 interface Spot {
   x: number;
   z: number;
   yaw: number;
   scale: number;
+  /** 적지 않으면 그 자리의 땅 높이 */
+  y?: number;
 }
 
 /** 0~1 사이 고정 난수 (같은 자리는 늘 같은 모습) */
@@ -276,7 +294,8 @@ export async function buildMassTerrain(
   const pos = geo.getAttribute("position");
   for (let k = 0; k < N * N; k += 1) pos.setY(k, heights[k]!);
   geo.computeVertexNormals();
-  const map = new T.CanvasTexture(paintGround(place, roads, heights, sea, N, outside));
+  const stacks: Spot[] = [];
+  const map = new T.CanvasTexture(paintGround(place, roads, heights, sea, N, outside, stacks));
   map.colorSpace = T.SRGBColorSpace;
   map.anisotropy = 4;
   group.add(new T.Mesh(geo, toonMaterial({ map, gradientMap: gradient })));
@@ -290,18 +309,37 @@ export async function buildMassTerrain(
     group.add(water);
   }
 
-  const put = (model: T.BufferGeometry, spots: Spot[], sink = 0): void => {
-    const mesh = new T.InstancedMesh(model, material, spots.length);
+  const jobs: Promise<void>[] = [];
+  // 화면 밖은 그리지 않게 전장 둘레를 방향별로 8조각 내어 세운다
+  const stand = (geometry: T.BufferGeometry, look: T.Material, spots: Spot[], sink: number): void => {
     const o = new T.Object3D();
-    spots.forEach((s, i) => {
-      o.position.set(s.x, heightAt(s.x, s.z) - sink, s.z);
-      o.rotation.y = s.yaw;
-      o.scale.setScalar(s.scale);
-      o.updateMatrix();
-      mesh.setMatrixAt(i, o.matrix);
+    for (let sector = 0; sector < 8; sector += 1) {
+      const mine = spots.filter((s) => Math.floor((Math.atan2(s.z, s.x) / Math.PI + 1) * 4) % 8 === sector);
+      if (!mine.length) continue;
+      const mesh = new T.InstancedMesh(geometry, look, mine.length);
+      mine.forEach((s, i) => {
+        o.position.set(s.x, (s.y ?? heightAt(s.x, s.z)) - sink, s.z);
+        o.rotation.y = s.yaw;
+        o.scale.setScalar(s.scale);
+        o.updateMatrix();
+        mesh.setMatrixAt(i, o.matrix);
+      });
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+    }
+  };
+  /** 가까운 순서로 온 자리 가운데 앞의 near곳은 Tripo 모델 names를 번갈아, 나머지는 단순한 모델 far로 세운다. */
+  const put = (names: PropName[], spots: Spot[], sink = 0, far?: { model: T.BufferGeometry; near: number }): void => {
+    const near = far ? spots.slice(0, far.near) : spots;
+    if (far) stand(far.model, material, spots.slice(far.near), sink);
+    names.forEach((name, k) => {
+      const mine = near.filter((_, i) => i % names.length === k);
+      if (!mine.length) return;
+      jobs.push(loadProp(name, gradient).then((prop) => {
+        if (prop) stand(prop.geometry, prop.material, mine, sink);
+        else if (far) stand(far.model, material, mine, sink);
+      }));
     });
-    mesh.computeBoundingSphere();
-    group.add(mesh);
   };
 
   // 길가의 집: 실제 길을 따라 고을은 촘촘히, 들판·바닷가는 드문드문
@@ -342,13 +380,21 @@ export async function buildMassTerrain(
     if (tiled.length + thatched.length >= 420) break;
     if (taken.has(slot(x, z, 4)) || taken.has(slot(x, z, 11)) || isSea(x, z) || steepAt(x, z) > 0.35) continue;
     taken.add(slot(x, z, 11));
-    (kindAt(place, x, z) === "t" && noise(x, z) < 0.45 ? tiled : thatched).push({ x, z, yaw, scale: 0.95 + noise(z, x) * 0.25 });
+    (kindAt(place, x, z) === "t" && noise(x, z) < 0.45 ? tiled : thatched).push({
+      x, z, yaw, scale: 0.95 + noise(z, x) * 0.25,
+      // 비탈에서 아래쪽이 뜨지 않게 가장 낮은 모서리에 맞춘다
+      y: Math.min(heightAt(x - 4, z - 4), heightAt(x + 4, z - 4), heightAt(x - 4, z + 4), heightAt(x + 4, z + 4)),
+    });
   }
-  put(house(0x4b5158, 0xe4d8bd), tiled);
-  put(house(0xc09a55, 0xcdb58a), thatched);
+  put(["giwa-a", "giwa-b"], tiled, 0.1, { model: house(0x4b5158, 0xe4d8bd), near: NEAR_HOUSES });
+  put(["choga-a", "choga-b"], thatched, 0.1, { model: house(0xc09a55, 0xcdb58a), near: NEAR_HOUSES });
+  put(["rice-stack"], stacks
+    .filter(({ x, z }) => !taken.has(slot(x, z, 4)) && !taken.has(slot(x, z, 11)))
+    .sort((p, q) => outside(p.x, p.z) - outside(q.x, q.z))
+    .slice(0, 80));
 
   // 나무: 숲과 가파른 산은 빽빽하게, 그 밖은 드문드문. 전장 가까이는 촘촘하고 멀수록 성기다.
-  const conifers: Spot[] = [], rounds: Spot[] = [], pines: Spot[] = [], rocks: Spot[] = [];
+  const conifers: Spot[] = [], rounds: Spot[] = [], pines: Spot[] = [], rocks: Spot[] = [], bushes: Spot[] = [];
   const TRIES = 2600;
   for (let i = 0; i < TRIES; i += 1) {
     const r = edge + 5 + Math.pow(i / TRIES, 1.5) * (half - edge);
@@ -357,15 +403,21 @@ export async function buildMassTerrain(
     if (Math.abs(x) > half - 6 || Math.abs(z) > half - 6 || outside(x, z) < 4 || isSea(x, z) || taken.has(slot(x, z, 4)) || taken.has(slot(x, z, 11))) continue;
     const kind = kindAt(place, x, z), steep = steepAt(x, z), roll = noise(i, 3);
     const wooded = kind === "w" || steep > 0.3;
-    if (roll > (wooded ? 0.75 : 0.09)) continue;
     const spot = { x, z, yaw: i, scale: 0.9 + noise(i, 7) * 0.6 };
-    if (kind === "c" && !wooded) (roll < 0.03 ? rocks : pines).push({ ...spot, scale: roll < 0.03 ? 0.5 : spot.scale });
+    if (roll > (wooded ? 0.75 : 0.09)) {
+      if (roll > 0.88 && bushes.length < 90) bushes.push(spot);
+      continue;
+    }
+    // 바위는 바닷가와 가파른 산에만, 전장에서 떨어진 곳에 둔다
+    if (roll < 0.03 && (kind === "c" || steep > 0.4) && outside(x, z) > 20) rocks.push(spot);
+    else if (kind === "c" && !wooded) pines.push(spot);
     else (wooded && noise(i, 11) < 0.7 ? conifers : rounds).push(spot);
   }
-  put(conifer(), conifers, 0.4);
-  put(roundTree(), rounds, 0.4);
-  put(pine(), pines, 0.4);
-  put(buildRidge(), rocks);
+  put(["conifer"], conifers, 0.4, { model: conifer(), near: NEAR_TREES });
+  put(["roundtree"], rounds, 0.4, { model: roundTree(), near: NEAR_TREES });
+  put(["pine"], pines, 0.4, { model: pine(), near: NEAR_TREES });
+  put(["rock-a", "rock-b"], rocks, 0.7);
+  put(["bush"], bushes, 0.1);
 
   // 바다 위 돛단배
   const boats: Spot[] = [];
@@ -373,26 +425,15 @@ export async function buildMassTerrain(
     const a = i * 2.39996, r = edge + 25 + i * 0.5;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const open = [[0, 0], [18, 0], [-18, 0], [0, 18], [0, -18]].every(([dx, dz]) => isSea(x + dx!, z + dz!));
-    if (open && boats.every((b) => Math.hypot(b.x - x, b.z - z) > 60)) boats.push({ x, z, yaw: i, scale: 1.4 });
+    if (open && boats.every((b) => Math.hypot(b.x - x, b.z - z) > 60)) boats.push({ x, z, y: Math.min(-0.5, seaY), yaw: i, scale: 1 });
   }
-  if (boats.length) {
-    const fleet = new T.InstancedMesh(boat(), material, boats.length);
-    const o = new T.Object3D();
-    boats.forEach((s, i) => {
-      o.position.set(s.x, Math.min(-0.5, seaY) - 0.3, s.z);
-      o.rotation.y = s.yaw;
-      o.scale.setScalar(s.scale);
-      o.updateMatrix();
-      fleet.setMatrixAt(i, o.matrix);
-    });
-    fleet.computeBoundingSphere();
-    group.add(fleet);
-  }
+  put(["sailboat"], boats, 0.5);
+  await Promise.all(jobs);
   return { group, heightAt };
 }
 
-/** 땅 그림 한 장: 바탕색(들판·숲·고을·모래·산) → 풀 얼룩 → 논 → 실제 길 */
-function paintGround(place: View | null, roads: Line[], heights: Float32Array, sea: Uint8Array, n: number, outside: (x: number, z: number) => number): HTMLCanvasElement {
+/** 거둔 논의 볏단 자리는 stacks에 담는다. 땅 그림 한 장: 바탕색(들판·숲·고을·모래·산) → 풀 얼룩 → 논 → 실제 길 */
+function paintGround(place: View | null, roads: Line[], heights: Float32Array, sea: Uint8Array, n: number, outside: (x: number, z: number) => number, stacks: Spot[]): HTMLCanvasElement {
   const half = SIZE / 2, step = SIZE / (n - 1);
   const small = document.createElement("canvas");
   small.width = small.height = n;
@@ -446,7 +487,9 @@ function paintGround(place: View | null, roads: Line[], heights: Float32Array, s
       if (lift > 3) continue;
       ctx.fillStyle = "#94804f";
       ctx.fillRect(x, z, 26, 18);
-      ctx.fillStyle = noise(z, x) < 0.35 ? "#9db64e" : "#cbb350";
+      const green = noise(z, x) < 0.35;
+      if (!green && noise(mx, mz) < 0.5) stacks.push({ x: mx - 6, z: mz, yaw: x, scale: 1 }, { x: mx - 2, z: mz + 2, yaw: z, scale: 0.9 });
+      ctx.fillStyle = green ? "#9db64e" : "#cbb350";
       ctx.fillRect(x + 1, z + 1, 24, 16);
     }
   }

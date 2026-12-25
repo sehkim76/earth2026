@@ -415,12 +415,3 @@ export function buildRubble(segW: number): T.BufferGeometry {
   }
   return merge(parts);
 }
-
-/** 전장 가장자리 바위 능선 (공성전에서 성벽 양 끝을 막는다) */
-export function buildRidge(): T.BufferGeometry {
-  return merge([
-    part(BALL, 0x7d7a70, 0, 2, 0, 5, 4, 5),
-    part(BALL, 0x6b685f, 2.5, 1.5, 2, 3.5, 3, 3.5),
-    part(BALL, 0x8d897e, -2, 1.2, -2.5, 3, 2.4, 3),
-  ]);
-}

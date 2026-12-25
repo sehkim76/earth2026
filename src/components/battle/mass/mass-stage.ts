@@ -12,7 +12,6 @@ import {
   buildMassBeast,
   buildMassGeneral,
   buildMassSoldier,
-  buildRidge,
   buildRubble,
   buildStone,
 } from "@/components/battle/mass/mass-models";
@@ -499,16 +498,6 @@ export class MassStage {
       r.visible = false;
       this.scene.add(r);
       this.wallParts.push({ seg: k, standing: [], rubble: r });
-    }
-    // 성곽 밖 앞쪽 양옆 바위 능선
-    const ridge = buildRidge();
-    for (const side of [-1, 1]) {
-      for (let z = w.z + 8; z <= 90; z += 9) {
-        const m = new T.Mesh(ridge, this.material);
-        m.position.set(side * (w.half + 4 + ((z * 7) % 3)), 0, z);
-        m.scale.setScalar(0.9 + ((z * 13) % 5) / 10);
-        this.scene.add(m);
-      }
     }
     // 성은 성 화면과 같은 모델로 세운다 (성 모습이 없으면 지방 성 기본값)
     this.castle = new MassCastle(w, this.opts.castleLook ?? defaultCastleLook("noble"), this.opts.wallLevel ?? 1, () => this.useCastleWalls());
