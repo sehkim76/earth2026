@@ -540,6 +540,18 @@ function buildingMarkerImage(neutral: boolean, kind: string | null, damaged: boo
 const BUILDING_MARKER_PX = 54;
 const buildingMarkerPx = (kind: string | null): number => (kind === "lord" ? 80 : kind === "noble" ? 72 : BUILDING_MARKER_PX);
 
+/** 항구 한 곳: 이름, 등급, 위도, 경도 (scripts/bake-harbors.py) */
+type HarborSite = [name: string, kind: string, lat: number, lon: number];
+let harborsPromise: Promise<HarborSite[]> | null = null;
+const loadHarbors = (): Promise<HarborSite[]> =>
+  (harborsPromise ??= fetch("/map-assets/harbors.json").then(async (response) => {
+    if (!response.ok) throw new Error(`harbors.json ${response.status}`);
+    return ((await response.json()) as { sites: HarborSite[] }).sites;
+  }).catch((error: unknown) => {
+    harborsPromise = null;
+    throw error;
+  }));
+
 const appendBuildingMarkerImage = (element: HTMLElement, src: string, size = BUILDING_MARKER_PX): void => {
   const image = document.createElement("img");
   image.src = src;
@@ -4742,6 +4754,51 @@ const isMapPerfEnabled = (): boolean => {
     };
   }, []);
   const showResourceNodes = territoryEnabled && zoomLevel >= 14;
+  const harborSize = !territoryEnabled || zoomLevel < 8 ? 0 : zoomLevel < 10 ? 26 : zoomLevel < 12 ? 34 : 80;
+  // 항구: 전국 고정 위치. 보기만 하는 그림이라 누르면 아래 지도로 넘어간다.
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    if (!harborSize || !isMapReady || !map || !L) return;
+    const markers = new Map<HarborSite, L.Marker>();
+    let sites: HarborSite[] = [];
+    let closed = false;
+    const update = (): void => {
+      const bounds = map.getBounds().pad(0.2);
+      for (const site of sites) {
+        const [name, , lat, lon] = site;
+        const marker = markers.get(site);
+        if (!bounds.contains([lat, lon])) {
+          marker?.remove();
+          markers.delete(site);
+        } else if (!marker) {
+          const shell = document.createElement("div");
+          shell.className = "map-harbor map-rotation-upright";
+          appendBuildingMarkerImage(shell, "/markers/harbor.webp", harborSize);
+          if (harborSize === 80) {
+            const caption = document.createElement("span");
+            caption.className = "map-poi-caption";
+            caption.textContent = name;
+            shell.append(caption);
+          }
+          const icon = L.divIcon({ className: "", html: shell, iconSize: [harborSize, harborSize] });
+          // 성·부대·자원지보다 아래
+          markers.set(site, L.marker([lat, lon], { icon, interactive: false, keyboard: false, zIndexOffset: -10_000 }).addTo(map));
+        }
+      }
+    };
+    loadHarbors().then((loaded) => {
+      if (closed) return;
+      sites = loaded;
+      update();
+    }).catch((error: unknown) => console.error("[harbors] 항구 자료를 불러오지 못했습니다", error));
+    map.on("moveend", update);
+    return () => {
+      closed = true;
+      map.off("moveend", update);
+      markers.forEach((marker) => marker.remove());
+    };
+  }, [harborSize, isMapReady]);
   // Production ticks change the city snapshot without changing any resource marker.
   const resourceStockKey = JSON.stringify([
     cityForMap?.state.nodeUsed ?? {},
@@ -5911,9 +5968,10 @@ const isMapPerfEnabled = (): boolean => {
       data-territory-map={territoryEnabled || undefined}
       aria-label="현재 위치 지도"
     >
-      {showResourceNodes && (
+      {(showResourceNodes || harborSize > 0) && (
         <div className="absolute bottom-0 left-1 z-[1000] flex gap-1 rounded bg-black/70 px-1 text-[9px] text-white">
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a>
+          <a href="/map-assets/harbors.json" download>항구 좌표</a>
           <a href="/map-assets/bank-mines.json" download>은행 좌표</a>
           <a href="/map-assets/wooded-roadsides.json" download>수림 도로변 자료</a>
         </div>

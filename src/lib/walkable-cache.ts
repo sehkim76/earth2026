@@ -6,8 +6,8 @@
  * IDB 불가(시크릿 모드 등)면 조용히 네트워크로 폴백한다.
  */
 
-/** 구움 포맷이 바뀌면 올린다 (bake 스크립트·디코더와 함께). */
-export const WALKABLE_DATA_VERSION = "o1";
+/** 구움 포맷이나 도로 자료가 바뀌면 올린다 (bake 스크립트·디코더와 함께). */
+export const WALKABLE_DATA_VERSION = "o2";
 
 const DB_NAME = "armission-walkable";
 const DB_VERSION = 1;

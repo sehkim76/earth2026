@@ -110,8 +110,8 @@ def split_crossings(polys):
     return out
 
 
-def main() -> None:
-    files = sorted(f for f in os.listdir(ROADS_DIR) if f.endswith(".json"))
+def main(only: set) -> None:
+    files = sorted(f for f in os.listdir(ROADS_DIR) if f.endswith(".json") and (not only or f[:-5] in only))
     os.makedirs(GRAPH_DIR, exist_ok=True)
     total_nodes = 0
     total_chains = 0
@@ -190,4 +190,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(set(sys.argv[1:])))

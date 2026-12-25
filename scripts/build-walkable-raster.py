@@ -109,11 +109,9 @@ def rasterize(lines, west, south, east, north, ref_lat):
 
 
 def pack_bits(filled) -> bytes:
-    import numpy as np
-
-    packed = np.packbits(np.asarray(filled, dtype=np.uint8))
+    packed = int(bytes(filled).translate(bytes.maketrans(b"\x00\x01", b"01")), 2).to_bytes(len(filled) // 8, "big")
     # DecompressionStream("deflate") 규격 = zlib 래퍼
-    return zlib.compress(packed.tobytes(), 9)
+    return zlib.compress(packed, 9)
 
 
 def build_one(dong_id, roads, bbox) -> dict:

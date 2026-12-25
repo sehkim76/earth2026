@@ -1,0 +1,188 @@
+"""항구를 도로 옆으로 옮기고, 가까운 도로가 없으면 도로를 항구까지 늘린다.
+
+bake-harbors.py 다음에 실행한다. harbors.json, walkable/roads, walkable/index.json을 고치고
+다시 구워야 할 동 번호를 출력한다. 이미 붙은 항구는 그대로 두므로 여러 번 실행해도 된다.
+  python3 scripts/connect-harbors.py > dongs.txt
+  python3 scripts/build-walkable-graph.py $(cat dongs.txt)
+  python3 scripts/build-walkable-raster.py $(cat dongs.txt)
+서버 길찾기는 DB의 route_dong_graphs를 먼저 읽으므로 바뀐 동의 graph를 DB에도 올려야 한다.
+"""
+from __future__ import annotations
+
+import json
+import math
+import sys
+from pathlib import Path
+
+PUBLIC = Path(__file__).resolve().parents[1] / "public"
+ROADS = PUBLIC / "walkable/roads"
+BESIDE_M = 15  # 이동 가능 폭(도로 양옆 15m)의 가장자리
+NEAR_M = 100  # 이보다 가까우면 항구를 옮기고, 멀면 도로를 늘린다
+BRIDGE_M, REACH_M = 800, 1200  # 바다를 이만큼까지만 다리로 잇는다. 더 멀면 섬 안에만 길을 낸다
+STEP_M = 10
+
+Point = tuple  # (lon, lat)
+index: dict[str, list[float]] = json.loads((PUBLIC / "walkable/index.json").read_text())
+roads: dict[str, list] = {}
+changed: set[str] = set()
+
+
+def load(dong: str) -> list:
+    if dong not in roads:
+        roads[dong] = json.loads((ROADS / f"{dong}.json").read_text())["roads"]
+    return roads[dong]
+
+
+def flat(p: Point, o: Point) -> tuple[float, float]:
+    return (p[0] - o[0]) * 111320 * math.cos(math.radians(o[1])), (p[1] - o[1]) * 110540
+
+
+def dist(a: Point, b: Point) -> float:
+    return math.hypot(*flat(a, b))
+
+
+def toward(a: Point, b: Point, meters: float) -> Point:
+    t = min(1.0, meters / max(dist(a, b), 1e-9))
+    return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+
+
+def read_land() -> list:
+    topo = json.loads((PUBLIC / "boundaries/kor_dong_hd.topojson").read_text())
+    (sx, sy), (tx, ty) = topo["transform"]["scale"], topo["transform"]["translate"]
+    arcs = []
+    for arc in topo["arcs"]:
+        x = y = 0
+        line = []
+        for dx, dy in arc:
+            x, y = x + dx, y + dy
+            line.append((x * sx + tx, y * sy + ty))
+        arcs.append(line)
+    out = []
+    for g in next(iter(topo["objects"].values()))["geometries"]:
+        if not g.get("arcs"):
+            continue
+        for polygon in [g["arcs"]] if g["type"] == "Polygon" else g["arcs"]:
+            ring = [p for i in polygon[0] for p in (arcs[i] if i >= 0 else arcs[~i][::-1])]
+            xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+            out.append((min(xs), min(ys), max(xs), max(ys), ring, g["properties"]["shapeID"]))
+    return out
+
+
+LAND = read_land()
+
+
+def dong_at(p: Point) -> str | None:
+    x, y = p
+    for x0, y0, x1, y1, ring, dong in LAND:
+        if not (x0 <= x <= x1 and y0 <= y <= y1):
+            continue
+        inside, b = False, ring[-1]
+        for a in ring:
+            if (a[1] > y) != (b[1] > y) and x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]:
+                inside = not inside
+            b = a
+        if inside:
+            return dong
+    return None
+
+
+def nearest_road(p: Point) -> tuple[float, str, int, int, Point]:
+    """(거리, 동, 도로 번호, 점 번호, 도로 위 지점). 점 번호는 그 지점이 놓인 구간의 뒤쪽 점이다."""
+    best = (math.inf, "", 0, 0, p)
+    boxes = []
+    for dong, (w, s, e, n) in index.items():
+        if (ROADS / f"{dong}.json").exists():
+            boxes.append((dist((min(max(p[0], w), e), min(max(p[1], s), n)), p), dong))
+    for gap, dong in sorted(boxes):
+        if gap >= best[0]:
+            break
+        for li, line in enumerate(load(dong)):
+            for i in range(1, len(line)):
+                (ax, ay), (bx, by) = flat(line[i - 1], p), flat(line[i], p)
+                dx, dy = bx - ax, by - ay
+                size = dx * dx + dy * dy
+                t = max(0.0, min(1.0, -(ax * dx + ay * dy) / size)) if size else 0.0
+                d = math.hypot(ax + t * dx, ay + t * dy)
+                if d < best[0]:
+                    a, b = line[i - 1], line[i]
+                    best = (d, dong, li, i, (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+    return best
+
+
+def add_road(line: list[Point], home: str) -> None:
+    """지나는 동마다 같은 도로를 넣고, 동 범위도 도로가 들어가게 넓힌다."""
+    rounded = [[round(x, 5), round(y, 5)] for x, y in line]
+    n = max(1, int(dist(line[0], line[-1]) / STEP_M))
+    crossed = {dong_at(toward(line[0], line[-1], i * STEP_M)) for i in range(n + 1)}
+    for dong in {home, *crossed} - {None}:
+        if dong not in index or not (ROADS / f"{dong}.json").exists():
+            continue
+        load(dong).append(rounded)
+        w, s, e, north = index[dong]
+        xs, ys = [p[0] for p in rounded], [p[1] for p in rounded]
+        index[dong] = [min(w, *xs), min(s, *ys), max(e, *xs), max(north, *ys)]
+        changed.add(dong)
+
+
+def connect(p: Point) -> tuple[str, Point]:
+    d, home, li, i, road = nearest_road(p)
+    if d <= BESIDE_M + 5:
+        return "그대로", p
+    if d <= NEAR_M:
+        return "옮김", toward(road, p, BESIDE_M)
+    # 항구에서 도로까지 훑어 첫 땅(60m 이상)을 찾는다. 앞바다에 찍힌 좌표는 그 해안으로 온다
+    n = int(d / STEP_M)
+    on_land = [dong_at(toward(p, road, k * STEP_M)) is not None for k in range(n + 1)]
+    run = max(1, 60 // STEP_M)
+    first = next((k for k in range(n + 1) if all(on_land[k:k + run])), n)
+    if first * STEP_M > REACH_M:  # 작은 섬 끝에 찍힌 좌표. 건너편 육지로 끌려가지 않게 섬에 남긴다
+        first = next(k for k in range(n + 1) if on_land[k])
+    shore = toward(p, road, first * STEP_M)
+    left = dist(shore, road)
+    if left <= NEAR_M:
+        return "옮김", toward(road, p, BESIDE_M)
+    water = on_land[first:].count(False) * STEP_M
+    if left <= REACH_M and water <= BRIDGE_M:
+        line = load(home)[li]
+        joint = [round(road[0], 5), round(road[1], 5)]
+        if joint not in line:
+            line.insert(i, joint)  # 길찾기 그래프는 점이 똑같아야 이어진다
+        add_road([joint, shore], home)
+        return "도로 연장", shore
+    # 외딴 섬: 땅이 가장 길게 이어지는 쪽으로 250m까지 길을 낸다
+    best: list[Point] = []
+    for turn in range(24):
+        a = math.radians(turn * 15)
+        aim = (shore[0] + math.cos(a) * 0.01, shore[1] + math.sin(a) * 0.01)
+        path = [shore]
+        while len(path) <= 25 and dong_at(toward(shore, aim, len(path) * STEP_M)):
+            path.append(toward(shore, aim, len(path) * STEP_M))
+        if len(path) > len(best):
+            best = path
+    if len(best) < 4:
+        raise ValueError(f"섬에 길을 낼 땅이 없습니다: {p}")
+    add_road([best[0], best[-1]], dong_at(best[1]) or home)
+    return "섬 안 도로", shore
+
+
+path = PUBLIC / "map-assets/harbors.json"
+data = json.loads(path.read_text())
+for site in data["sites"]:
+    name, _, lat, lon = site
+    how, (x, y) = connect((lon, lat))
+    moved = dist((x, y), (lon, lat))
+    site[2], site[3] = round(y, 5), round(x, 5)
+    if how != "그대로" and (how != "옮김" or moved > 300):
+        print(f"{how}: {name} (항구 이동 {moved:.0f}m)", file=sys.stderr)
+for name, _, lat, lon in data["sites"]:
+    gap = nearest_road((lon, lat))[0]
+    if gap > BESIDE_M + 6:
+        raise ValueError(f"도로에 붙지 않았습니다: {name} {gap:.0f}m")
+
+rows = ",\n".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) for s in data.pop("sites"))
+path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"sites":[\n' + rows + "\n]}\n")
+for dong in changed:
+    (ROADS / f"{dong}.json").write_text(json.dumps({"v": 1, "roads": roads[dong]}, separators=(",", ":")))
+if changed:
+    (PUBLIC / "walkable/index.json").write_text(json.dumps(index, separators=(",", ":")))
+print(" ".join(sorted(changed)))
