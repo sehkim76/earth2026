@@ -349,7 +349,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
           </div>
           <HelpTip>
             첫 번째로 고른 지휘관이 선두입니다. 보병 ▶ 궁병 ▶ 기병 ▶ 투석기 ▶ 보병 순서로 강합니다.{" "}
-            {target.type === "castle" ? "투석기로 성벽을 부수세요. 점령 게이지가 100%가 되면 성을 차지합니다." :
+            {target.type === "castle" ? "투석기로 성벽을 부수세요. 점령 게이지가 100%가 되면 성을 차지합니다. 주인 없는 항구는 한 번만 이기면 차지합니다." :
               target.type === "outlaw" ? `추천: ${OUTLAW_AUTO_ADVICE[baseTier]}. 지면 선두가 30분 동안 다칩니다.` : `선두가 ${ATTACK_RANGE_M}m 안에 있어야 합니다.`}
           </HelpTip>
           <CloseButton disabled={starting} onClick={onCancel} className="self-start" />

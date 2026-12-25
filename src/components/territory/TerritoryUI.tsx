@@ -4456,7 +4456,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               {detail.status !== "active" && detail.readyAt !== null ? (
                 <FortressProgress startedAt={detail.createdAt} readyAt={detail.readyAt} onDone={() => void refreshDetail(detail.castleKey)} />
               ) : null}
-              {!detail.owner ? <p className="text-base text-[#7a5a34]">{detail.kind === "harbor" ? "주인 없는 항구" : "주인 없는 성"}</p> : null}
+              {!detail.owner ? <p className="text-base text-[#7a5a34]">{detail.kind === "harbor" ? "주인 없는 항구 · 한 번 이기면 점령합니다" : "주인 없는 성"}</p> : null}
               {detail.myMemberCastle === detail.castleKey ? (
                 <p className="flex items-center gap-1.5 text-base"><DashboardIcon kind="vassal" size={30} />내가 신하로 섬기는 성</p>
               ) : null}
