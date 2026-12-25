@@ -495,7 +495,7 @@ export class MassStage {
     this.castle = new MassCastle(w, this.opts.castleLook ?? defaultCastleLook("noble"), this.opts.wallLevel ?? 1, () => this.useCastleWalls());
     this.scene.add(this.castle.group);
     // 무너진 구간의 잔해 (서 있는 성벽은 성 화면 모델 조각으로 세운다)
-    const rubble = buildRubble(w.segW, this.castle.tier === 1);
+    const rubble = buildRubble(w.segW, this.castle.tier);
     for (let k = 0; k < w.hp.length; k += 1) {
       const r = new T.Mesh(rubble, this.material);
       r.position.set(segmentCenter(w, k), 0, w.z);
@@ -1126,6 +1126,11 @@ export class MassStage {
         o.scale.y = Math.max(0.02, left);
       }
       part.rubble.visible = !up;
+    }
+    for (const { seg, next, mesh } of this.castle?.cores ?? []) {
+      const wall = this.castle!.front.get(seg)![0]!;
+      mesh.visible = wall.visible && w.hp[next]! <= 0;
+      mesh.scale.y = wall.scale.y;
     }
   }
 

@@ -393,8 +393,6 @@ export function buildBanner(enemy: boolean, lead: boolean): T.BufferGeometry {
   return merge(parts);
 }
 
-const STONE = 0xb8b1a2;
-const STONE_DARK = 0x857e72;
 
 /** 공성 사다리 (높이 1, 원점 = 밑동, +Y로 선다). 그릴 때 성벽 높이만큼 늘인다. */
 export function buildLadder(): T.BufferGeometry {
@@ -405,14 +403,15 @@ export function buildLadder(): T.BufferGeometry {
 }
 
 /** 무너진 성벽 잔해 */
-export function buildRubble(segW: number, wood: boolean): T.BufferGeometry {
+export function buildRubble(segW: number, tier: 1 | 2 | 3 | 4): T.BufferGeometry {
+  const [light, dark] = tier === 2 ? [0xddb69c, 0xcda185] : [0xd0d0ca, 0xb6b7b2];
   const parts: T.BufferGeometry[] = [];
   for (let k = 0; k < 9; k += 1) {
     const x = -segW / 2 + ((k * 37) % 10) / 10 * segW;
     const z = -2.5 + ((k * 53) % 10) / 10 * 3.5;
     const s = 0.5 + ((k * 29) % 7) / 10;
-    if (wood) parts.push(part(BOX, k % 2 ? 0xd9a873 : 0xc08a58, x, 0.2 + (k % 3) * 0.15, z, 1.6 + s * 1.4, 0.18, 0.4, k * 0.7, ((k % 5) - 2) * 0.16));
-    else parts.push(part(BALL, k % 2 ? STONE : STONE_DARK, x, s * 0.3, z, s, s * 0.6, s));
+    if (tier === 1) parts.push(part(BOX, k % 2 ? 0xd6b48e : 0xc19d78, x, 0.2 + (k % 3) * 0.15, z, 1.6 + s * 1.4, 0.18, 0.4, k * 0.7, ((k % 5) - 2) * 0.16));
+    else parts.push(part(BALL, k % 2 ? light : dark, x, s * 0.3, z, s, s * 0.6, s));
   }
   return merge(parts);
 }

@@ -11,6 +11,7 @@ import {
   buildChi,
   openWallToChi,
   buildLot,
+  clipGeometry,
   cornerYaw,
   createMaterials,
   LOTS,
@@ -37,6 +38,8 @@ export class MassCastle {
   readonly group = new T.Group();
   /** 앞 성벽 구간별 Tripo 조각 (받기 전에는 비어 있다) */
   readonly front = new Map<number, T.Object3D[]>();
+  /** 무너진 이웃 next 쪽에 드러나는 구간 seg의 속 (이웃이 무너졌을 때만 보인다) */
+  readonly cores: Array<{ seg: number; next: number; mesh: T.Object3D }> = [];
   /** 성벽 위 걷는 길 높이 (Tripo 성벽을 세운 뒤에 바뀐다) */
   walkY: number | null = null;
   private readonly mats: Mats;
@@ -167,6 +170,7 @@ export class MassCastle {
       }
       this.front.set(k, list);
     }
+    this.buildCores(deckDepth > 0.2 ? backZ - deckDepth : Infinity);
     // 옆·뒤 성곽 (부서지지 않는 배경): 성 화면 좌표를 dz만큼 옮긴다
     const half = size.corner / 2;
     const z0 = WALL.z0 + this.dz, z1 = WALL.z1 + this.dz;
@@ -190,6 +194,40 @@ export class MassCastle {
     this.onWallsReady();
   }
 
+  /**
+   * 이웃 구간이 무너졌을 때 드러나는 끝. 성벽 조각은 겉면만 있고 양 끝이 뚫려 있어, 같은 조각을 잘라 만든 모양으로 막는다.
+   * deckBack: 뒤에 댄 발판의 안쪽 끝 (발판 밑도 막는다)
+   */
+  private buildCores(deckBack: number): void {
+    const w = this.wall;
+    // 치에 여장을 열어 준 조각은 재질이 달라서 피한다
+    const sample = [...this.front].find(([k]) => k !== w.gate && w.chi.every((c) => Math.abs(c - k) > 1));
+    if (!sample) return;
+    const wall = sample[1][0]!;
+    wall.updateMatrixWorld(true);
+    // 구간 가운데가 x = 0, 전투 성벽 선이 z = 0
+    const toLocal = new T.Matrix4().makeTranslation(-segmentCenter(w, sample[0]), 0, -w.z);
+    const sources: Array<{ geometry: T.BufferGeometry; matrix: T.Matrix4; material: T.Material }> = [];
+    wall.traverse((o) => {
+      if (o instanceof T.Mesh) sources.push({ geometry: o.geometry, matrix: toLocal.clone().multiply(o.matrixWorld), material: o.material });
+    });
+    const build = this.tier === 1 ? brokenFence : brokenFace;
+    for (const side of [1, -1] as const) {
+      const pieces = sources.flatMap(({ geometry, matrix, material }) =>
+        build(geometry, matrix, side, WALK_Y[this.tier], deckBack - w.z).map((g) => ({ geometry: g, material })));
+      for (const seg of this.front.keys()) {
+        const next = seg + side;
+        if (seg === w.gate || next < 0 || next >= w.hp.length) continue;
+        const mesh = new T.Group();
+        for (const p of pieces) mesh.add(new T.Mesh(p.geometry, p.material));
+        mesh.position.set(segmentCenter(w, seg) + (side * w.segW) / 2, 0, w.z);
+        mesh.visible = false;
+        this.group.add(mesh);
+        this.cores.push({ seg, next, mesh });
+      }
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
     this.group.traverse((o) => {
@@ -198,4 +236,103 @@ export class MassCastle {
     Object.values(this.mats).forEach((m) => m.dispose());
     this.tex.all.forEach((t) => t.dispose());
   }
+}
+
+const axisPlane = (x: number, y: number, z: number, d: number): T.Plane => new T.Plane(new T.Vector3(x, y, z), d);
+const noWarp = (): void => {};
+/** 칸마다 정해진 0~1 값 */
+const noise = (a: number, b: number): number => {
+  const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return v - Math.floor(v);
+};
+
+/**
+ * 흙·돌 성벽의 부서진 끝 (x = 0이 이음매, side 쪽이 무너진 자리).
+ * 성벽 가운데 토막으로 뚫린 끝을 두르고, 그 끝에는 성벽 바깥 면을 돌려 붙인다. 두 도형을 같은 식으로 울퉁불퉁하게 밀어 이음매가 맞는다.
+ */
+function brokenFace(source: T.BufferGeometry, matrix: T.Matrix4, side: 1 | -1, walk: number, deckBack: number): T.BufferGeometry[] {
+  const LENGTH = 2.4, ROWS = 6, COLS = 12;
+  const v = new T.Vector3();
+  // 높이 줄마다 [안쪽, 바깥쪽] 면. 튀어나온 돌 하나에 끌려가지 않게 칸들의 가운데 값을 쓴다
+  const grid = Array.from({ length: ROWS }, () => Array.from({ length: COLS }, () => [Infinity, -Infinity] as [number, number]));
+  const pos = source.getAttribute("position");
+  for (let i = 0; i < pos.count; i += 1) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(matrix);
+    const cell = grid[Math.floor((v.y / walk) * ROWS)]?.[Math.floor((v.x / 6 + 0.5) * COLS)];
+    if (!cell) continue;
+    cell[0] = Math.min(cell[0], v.z);
+    cell[1] = Math.max(cell[1], v.z);
+  }
+  const middle = (values: number[]): number => values.sort((p, q) => p - q)[values.length >> 1] ?? 0;
+  const faces = grid.map((cells) => {
+    const seen = cells.filter((c) => c[1] > c[0]);
+    return [middle(seen.map((c) => c[0])), middle(seen.map((c) => c[1]))] as const;
+  });
+  const faceAt = (y: number, k: 0 | 1): number => {
+    const f = Math.min(ROWS - 1, Math.max(0, (y / walk) * ROWS - 0.5)), i = Math.floor(f);
+    return T.MathUtils.lerp(faces[i]![k], faces[Math.min(ROWS - 1, i + 1)]![k], f - i);
+  };
+  const backAt = (y: number): number => Math.min(deckBack, faceAt(y, 0));
+  // 아래로 갈수록 더 튀어나와 비스듬히 무너진 모양
+  const jag = (y: number, z: number): number => {
+    const row = Math.floor(y / 0.6);
+    return 0.35 + 0.7 * (1 - y / walk) + 0.4 * noise(row, Math.floor(z / 0.8 + (row % 2) / 2));
+  };
+  const top = walk + 0.08;
+
+  const body = clipGeometry(source, matrix, [axisPlane(1, 0, 0, LENGTH / 2), axisPlane(-1, 0, 0, LENGTH / 2)], noWarp);
+  const p = body.getAttribute("position"), n = body.getAttribute("normal");
+  for (let i = 0; i < p.count; i += 1) {
+    v.fromBufferAttribute(p, i);
+    // 여장은 걷는 길 높이로 눌러 윗면을 막는다
+    if (v.y > top) {
+      v.y = top;
+      n.setXYZ(i, 0, 1, 0);
+    }
+    const inner = faceAt(v.y, 0), center = (inner + faceAt(v.y, 1)) / 2;
+    if (v.z < center) v.z = center + ((v.z - center) * (center - backAt(v.y))) / (center - inner);
+    else v.z -= 0.04; // 원래 벽면과 겹쳐 깜빡이지 않게
+    const toEnd = (side * v.x) / LENGTH + 0.5;
+    v.x = side * ((toEnd - 1) * LENGTH + toEnd * jag(v.y, v.z));
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+
+  const WIDE = 5;
+  const end = clipGeometry(source, matrix, [axisPlane(1, 0, 0, WIDE / 2), axisPlane(-1, 0, 0, WIDE / 2), axisPlane(0, -1, 0, top), axisPlane(0, 0, 1, -(faceAt(walk / 2, 0) + faceAt(walk / 2, 1)) / 2)], noWarp);
+  const q = end.getAttribute("position");
+  for (let i = 0; i < q.count; i += 1) {
+    v.fromBufferAttribute(q, i);
+    const outer = faceAt(v.y, 1);
+    const z = T.MathUtils.lerp(backAt(v.y), outer, 0.5 - (side * v.x) / WIDE);
+    // 처마처럼 나온 띠는 눌러 단면 밖으로 튀어나오지 않게
+    q.setXYZ(i, side * (Math.min(0.12, v.z - outer) + jag(v.y, z)), v.y, z);
+  }
+  end.computeVertexNormals();
+  return [body, end];
+}
+
+/** 목책의 부서진 끝: 판자벽 토막을 이음매 밖으로 이어 붙이고, 판자마다 높이를 다르게 꺾는다. 발판 끝은 기둥으로 받친다. */
+function brokenFence(source: T.BufferGeometry, matrix: T.Matrix4, side: 1 | -1, walk: number, deckBack: number): T.BufferGeometry[] {
+  // 판자 17장이 구간 8m에 선다 (wood-wall.ts)
+  const PLANK = 8 / 17, FROM = PLANK / 2, COUNT = 4;
+  const v = new T.Vector3();
+  const reach = FROM + PLANK * COUNT;
+  const planks = clipGeometry(source, matrix, [axisPlane(side, 0, 0, -FROM), axisPlane(-side, 0, 0, reach), axisPlane(0, -1, 0, 3)], noWarp);
+  const p = planks.getAttribute("position");
+  for (let i = 0; i < p.count; i += 1) {
+    v.fromBufferAttribute(p, i);
+    const out = side * v.x - FROM;
+    const plank = Math.min(COUNT - 1, Math.floor(out / PLANK));
+    p.setXYZ(i, side * (out + 0.15), v.y * (0.85 - plank * 0.2 + 0.12 * noise(plank, side)), v.z);
+  }
+  planks.computeVertexNormals();
+  const post = clipGeometry(source, matrix, [axisPlane(1, 0, 0, 0.21), axisPlane(-1, 0, 0, 0.21), axisPlane(0, -1, 0, 3)], noWarp);
+  post.scale(1, (walk - 0.25) / 3, 1).translate(-side * 0.3, 0, deckBack + 0.35);
+  // 목재 재질은 꼭짓점 색을 곱하는데, 자를 때 색이 빠지므로 판자 색으로 다시 칠한다
+  const tint = new T.Color(0xc48b54);
+  for (const g of [planks, post]) {
+    const count = g.getAttribute("position").count;
+    g.setAttribute("color", new T.Float32BufferAttribute(Array.from({ length: count }, () => [tint.r, tint.g, tint.b]).flat(), 3));
+  }
+  return [planks, post];
 }

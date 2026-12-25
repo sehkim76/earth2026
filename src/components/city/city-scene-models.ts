@@ -1206,7 +1206,7 @@ export function wallPieceClone(src: THREE.Object3D): { model: THREE.Object3D; si
 }
 
 /** 삼각형들을 평면(법선 쪽이 남는 쪽)들로 잘라, 위치·법선·UV만 가진 새 도형을 만든다. */
-function clipGeometry(source: THREE.BufferGeometry, matrix: THREE.Matrix4, planes: readonly THREE.Plane[], warp: (p: THREE.Vector3) => void): THREE.BufferGeometry {
+export function clipGeometry(source: THREE.BufferGeometry, matrix: THREE.Matrix4, planes: readonly THREE.Plane[], warp: (p: THREE.Vector3) => void): THREE.BufferGeometry {
   interface Corner { p: THREE.Vector3; n: THREE.Vector3; uv: THREE.Vector2 }
   const pos = source.getAttribute("position"), nor = source.getAttribute("normal"), tex = source.getAttribute("uv");
   const normalMatrix = new THREE.Matrix3().getNormalMatrix(matrix);
