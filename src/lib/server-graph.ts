@@ -8,144 +8,116 @@
 import { gunzipSync } from "zlib";
 
 import { Prisma } from "@/generated/prisma/client";
-import { castleOnPath, pointBlocked, routeBlocks, segmentBlocked, type CastleBlock } from "@/lib/castle-blocks";
-import { createComponentSnapper, parseGraphData, searchGraphs, type ComponentSnapper, type GraphData } from "@/lib/walkable-graph";
-import { ensureDongRaster, isWalkableServer } from "@/lib/server-walkable";
+import { castleOnPath, pointBlocked, routeBlocks, type CastleBlock } from "@/lib/castle-blocks";
+import { clearStitchedCache, parseGraphData, searchGraphs, type GraphData } from "@/lib/walkable-graph";
 import prisma from "@/lib/prismadb";
 
 let graphBaseUrl = "";
 const graphMemCache = new Map<string, GraphData | null>();
-const GRAPH_MEM_LIMIT = 400;
+const GRAPH_MEM_LIMIT = 800;
 
 let indexCache: Record<string, [number, number, number, number]> | null = null;
-let adjacencyCache: Record<string, string[]> | null = null;
+/** 전국 길목 [lat, lon, [이웃 번호, 도로 거리(m), …]] (scripts/bake-route-hubs.mjs) */
+type RouteHub = [lat: number, lon: number, links: number[]];
+let hubCache: RouteHub[] | null = null;
+/** 0.1도 칸 → 그 칸에 걸친 동. 경로 점마다 전국 3,500개 동을 훑지 않게 한다. */
+const dongCells = new Map<number, Array<[dong: string, minLon: number, minLat: number, maxLon: number, maxLat: number]>>();
+const cellOf = (deg: number): number => Math.floor(deg * 10);
 
 const distM = (aLat: number, aLon: number, bLat: number, bLon: number): number => {
   const kx = 111320 * Math.cos((((aLat + bLat) / 2) * Math.PI) / 180);
   return Math.hypot((bLon - aLon) * kx, (bLat - aLat) * 110540);
 };
 
-/** 현 bbox와 겹치는 동 id 목록 (물 횡단 검사용). */
+/** 사각형과 겹치는 동 id 목록. */
 const dongsInBbox = (minLat: number, minLon: number, maxLat: number, maxLon: number): string[] => {
-  if (!indexCache) {
-    return [];
-  }
-  const out: string[] = [];
-  for (const [dong, bbox] of Object.entries(indexCache)) {
-    if (!Array.isArray(bbox) || bbox.length !== 4) {
-      continue;
-    }
-    const [dMinLon, dMinLat, dMaxLon, dMaxLat] = bbox as [number, number, number, number];
-    if (dMaxLon < minLon || dMinLon > maxLon || dMaxLat < minLat || dMinLat > maxLat) {
-      continue;
-    }
-    out.push(dong);
-  }
-  return out;
-};
-
-/** 현 판정: "water" = 확정 비도로, "unknown" = 전부 미로드, "ok" = 통과. */
-const chordWaterCheck = (
-  a: { lat: number; lon: number },
-  b: { lat: number; lon: number },
-  dongs: string[]
-): "water" | "unknown" | "ok" => {
-  const kx = 111320 * Math.cos((a.lat * Math.PI) / 180);
-  const total = Math.hypot((b.lon - a.lon) * kx, (b.lat - a.lat) * 110540);
-  const steps = Math.max(1, Math.ceil(total / 10));
-  let seen = false;
-  for (let s = 0; s <= steps; s += 1) {
-    const lat = a.lat + ((b.lat - a.lat) * s) / steps;
-    const lon = a.lon + ((b.lon - a.lon) * s) / steps;
-    for (const dong of dongs) {
-      const v = isWalkableServer(dong, lat, lon);
-      if (v === false) {
-        return "water";
-      }
-      if (v === true) {
-        seen = true;
+  const out = new Set<string>();
+  for (let y = cellOf(minLat); y <= cellOf(maxLat); y += 1) {
+    for (let x = cellOf(minLon); x <= cellOf(maxLon); x += 1) {
+      for (const [dong, dMinLon, dMinLat, dMaxLon, dMaxLat] of dongCells.get(y * 10_000 + x) ?? []) {
+        if (dMaxLon >= minLon && dMinLon <= maxLon && dMaxLat >= minLat && dMinLat <= maxLat) out.add(dong);
       }
     }
   }
-  return seen ? "ok" : "unknown";
+  return [...out];
 };
 
-/**
- * 물 인식 RDP 솎음. 기하 오차 내 점도 제거 후 현이 물을 밟으면 유지한다.
- * 래스터가 필요하므로 호출 전 setRasterBaseUrl이 주입돼 있어야 한다.
- */
-const rdpThinWaterAware = async (
-  points: Array<{ lat: number; lon: number }>,
-  epsM: number,
-): Promise<Array<{ lat: number; lon: number }>> => {
-  if (points.length <= 2) {
-    return points;
-  }
-  const kx = 111320 * Math.cos((points[0]?.lat ?? 36) * Math.PI / 180);
-  const perpM = (p: { lat: number; lon: number }, a: { lat: number; lon: number }, b: { lat: number; lon: number }): number => {
-    const bx = (b.lon - a.lon) * kx;
-    const by = (b.lat - a.lat) * 110540;
-    const len2 = bx * bx + by * by;
-    if (len2 === 0) {
-      return Math.hypot((p.lon - a.lon) * kx, (p.lat - a.lat) * 110540);
-    }
-    const t = Math.max(0, Math.min(1, ((p.lon - a.lon) * kx * bx + (p.lat - a.lat) * 110540 * by) / len2));
-    return Math.hypot((p.lon - a.lon) * kx - bx * t, (p.lat - a.lat) * 110540 - by * t);
-  };
-  // RDP 대상 구간의 동 래스터를 미리 로드한다.
-  let minLat = 90;
-  let minLon = 180;
-  let maxLat = -90;
-  let maxLon = -180;
-  for (const p of points) {
-    if (p.lat < minLat) minLat = p.lat;
-    if (p.lon < minLon) minLon = p.lon;
-    if (p.lat > maxLat) maxLat = p.lat;
-    if (p.lon > maxLon) maxLon = p.lon;
-  }
-  const rasterDongs = dongsInBbox(minLat, minLon, maxLat, maxLon).slice(0, 400);
-  await Promise.all(rasterDongs.map((d) => ensureDongRaster(d)));
+/** 곧은 구간의 가운데 점을 뺀다. 도로는 양옆 15m까지 지나갈 수 있어 epsM가 그보다 작으면 길을 벗어나지 않는다. */
+const thinPath = (points: Array<{ lat: number; lon: number }>, epsM: number): Array<{ lat: number; lon: number }> => {
   const keep = new Set<number>([0, points.length - 1]);
-  let waterKept = 0;
   const stack: Array<[number, number]> = [[0, points.length - 1]];
   while (stack.length > 0) {
     const [s, e] = stack.pop() as [number, number];
     const a = points[s] as { lat: number; lon: number };
     const b = points[e] as { lat: number; lon: number };
+    const kx = 111320 * Math.cos((a.lat * Math.PI) / 180);
+    const bx = (b.lon - a.lon) * kx;
+    const by = (b.lat - a.lat) * 110540;
+    const len2 = bx * bx + by * by;
     let dmax = 0;
     let imax = -1;
     for (let i = s + 1; i < e; i += 1) {
-      const d = perpM(points[i] as { lat: number; lon: number }, a, b);
+      const p = points[i] as { lat: number; lon: number };
+      const px = (p.lon - a.lon) * kx;
+      const py = (p.lat - a.lat) * 110540;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / len2)) : 0;
+      const d = Math.hypot(px - bx * t, py - by * t);
       if (d > dmax) {
         dmax = d;
         imax = i;
       }
     }
-    if (imax === -1 || dmax <= epsM) {
-      // 기하 오차 내 — 제거해도 되는 후보. 물 밟으면 유지한다.
-      const segDongs = dongsInBbox(
-        Math.min(a.lat, b.lat),
-        Math.min(a.lon, b.lon),
-        Math.max(a.lat, b.lat),
-        Math.max(a.lon, b.lon),
-      ).slice(0, 50);
-      await Promise.all(segDongs.map((d) => ensureDongRaster(d)));
-      const check = chordWaterCheck(a, b, segDongs);
-      if (check !== "ok") {
-        waterKept += 1;
-        keep.add(imax === -1 ? s : imax);
-        if (imax !== -1) {
-          stack.push([s, imax], [imax, e]);
-        }
-        continue;
-      }
-      continue;
+    if (dmax > epsM) {
+      keep.add(imax);
+      stack.push([s, imax], [imax, e]);
     }
-    keep.add(imax);
-    stack.push([s, imax], [imax, e]);
   }
-  console.log(`[server-route] rdp eps=${epsM} in=${points.length} out=${keep.size} waterKept=${waterKept}`);
   return points.filter((_, i) => keep.has(i));
+};
+
+/** 길목을 찍으러 들어갔다 되돌아 나온 구간을 잘라낸다. 15m는 길찾기가 끊긴 도로를 잇는 거리와 같다. */
+const cutBacktracks = (points: Array<{ lat: number; lon: number }>): Array<{ lat: number; lon: number }> => {
+  const JOIN_M = 15;
+  const MIN_LOOP_M = 60;
+  const kx = 111320 * Math.cos(((points[0]?.lat ?? 0) * Math.PI) / 180);
+  const dense = points.slice(0, 1);
+  const walked = [0];
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1] as { lat: number; lon: number };
+    const b = points[i] as { lat: number; lon: number };
+    const m = distM(a.lat, a.lon, b.lat, b.lon);
+    const n = Math.max(1, Math.ceil(m / 10));
+    const base = walked[walked.length - 1] as number;
+    for (let k = 1; k <= n; k += 1) {
+      dense.push(k === n ? b : { lat: a.lat + ((b.lat - a.lat) * k) / n, lon: a.lon + ((b.lon - a.lon) * k) / n });
+      walked.push(base + (m * k) / n);
+    }
+  }
+  const cellKey = (p: { lat: number; lon: number }, dy: number, dx: number): number =>
+    (Math.floor((p.lat * 110540) / JOIN_M) + dy) * 10_000_000 + Math.floor((p.lon * kx) / JOIN_M) + dx;
+  const cells = new Map<number, number[]>();
+  dense.forEach((p, i) => {
+    const key = cellKey(p, 0, 0);
+    const cell = cells.get(key);
+    if (cell) cell.push(i);
+    else cells.set(key, [i]);
+  });
+  const out: Array<{ lat: number; lon: number }> = [];
+  for (let i = 0; i < dense.length; i += 1) {
+    const p = dense[i] as { lat: number; lon: number };
+    out.push(p);
+    let back = i;
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (const j of cells.get(cellKey(p, dy, dx)) ?? []) {
+          const q = dense[j] as { lat: number; lon: number };
+          if (j > back && (walked[j] as number) - (walked[i] as number) > MIN_LOOP_M && distM(p.lat, p.lon, q.lat, q.lon) < JOIN_M) back = j;
+        }
+      }
+    }
+    if (back > i) i = back - 1;
+  }
+  return out;
 };
 
 /** 라우트 핸들러에서 origin을 주입한다. */
@@ -166,31 +138,35 @@ const fetchJson = async (url: string): Promise<unknown | null> => {
 };
 
 const ensureIndex = async (): Promise<boolean> => {
-  if (indexCache && adjacencyCache) {
+  if (indexCache && hubCache) {
     return true;
   }
   if (!graphBaseUrl) {
     return false;
   }
-  const [indexData, adjacencyData] = await Promise.all([
+  const [indexData, hubData] = await Promise.all([
     fetchJson(`${graphBaseUrl}/walkable/index.json`),
-    fetchJson(`${graphBaseUrl}/walkable/adjacency.json`),
+    fetchJson(`${graphBaseUrl}/walkable/hubs.json`),
   ]);
-  if (!indexData || typeof indexData !== "object" || !adjacencyData || typeof adjacencyData !== "object") {
+  if (!indexData || typeof indexData !== "object" || !Array.isArray(hubData)) {
     return false;
   }
   indexCache = indexData as Record<string, [number, number, number, number]>;
-  adjacencyCache = adjacencyData as Record<string, string[]>;
-  return true;
-};
-
-const loadServerGraphDong = async (dongId: string): Promise<GraphData | null> => {
-  const hit = graphMemCache.get(dongId);
-  if (hit !== undefined) {
-    return hit;
+  hubCache = hubData as RouteHub[];
+  dongCells.clear();
+  for (const [dong, bbox] of Object.entries(indexCache)) {
+    if (!Array.isArray(bbox) || bbox.length !== 4) continue;
+    const [minLon, minLat, maxLon, maxLat] = bbox;
+    for (let y = cellOf(minLat); y <= cellOf(maxLat); y += 1) {
+      for (let x = cellOf(minLon); x <= cellOf(maxLon); x += 1) {
+        const key = y * 10_000 + x;
+        const cell = dongCells.get(key);
+        if (cell) cell.push([dong, minLon, minLat, maxLon, maxLat]);
+        else dongCells.set(key, [[dong, minLon, minLat, maxLon, maxLat]]);
+      }
+    }
   }
-  const found = await loadServerGraphMany([dongId]);
-  return found.get(dongId) ?? null;
+  return true;
 };
 
 // 동시 라우팅(무법자 계획 병렬화)에서 같은 동 그래프를 중복 조회하지 않도록 진행 중 로드를 공유한다.
@@ -297,28 +273,6 @@ const fetchServerGraphBatch = async (missing: string[]): Promise<Map<string, Gra
   return out;
 };
 
-/** 점 주변 반경과 겹치는 동 id 목록. */
-const dongsNear = (lat: number, lon: number, radiusM: number): string[] => {
-  if (!indexCache) {
-    return [];
-  }
-  const kx = 111320 * Math.cos((lat * Math.PI) / 180);
-  const dLon = radiusM / Math.max(1, kx);
-  const dLat = radiusM / 110540;
-  const out: string[] = [];
-  for (const [dong, bbox] of Object.entries(indexCache)) {
-    if (!Array.isArray(bbox) || bbox.length !== 4) {
-      continue;
-    }
-    const [dMinLon, dMinLat, dMaxLon, dMaxLat] = bbox as [number, number, number, number];
-    if (dMaxLon < lon - dLon || dMinLon > lon + dLon || dMaxLat < lat - dLat || dMinLat > lat + dLat) {
-      continue;
-    }
-    out.push(dong);
-  }
-  return out;
-};
-
 /** 경로 직선 주변(여유 버퍼) bbox와 겹치는 동 id 목록. */
 const corridorDongs = (
   fromLat: number,
@@ -327,9 +281,6 @@ const corridorDongs = (
   toLon: number,
   bufferM: number,
 ): string[] => {
-  if (!indexCache) {
-    return [];
-  }
   const meanLat = (fromLat + toLat) / 2;
   const kx = 111320 * Math.cos((meanLat * Math.PI) / 180);
   const bufLon = bufferM / Math.max(1, kx);
@@ -338,19 +289,51 @@ const corridorDongs = (
   const maxLon = Math.max(fromLon, toLon) + bufLon;
   const minLat = Math.min(fromLat, toLat) - bufLat;
   const maxLat = Math.max(fromLat, toLat) + bufLat;
-  const out: string[] = [];
-  for (const [dong, bbox] of Object.entries(indexCache)) {
-    if (!Array.isArray(bbox) || bbox.length !== 4) {
-      continue;
+  return dongsInBbox(minLat, minLon, maxLat, maxLon);
+};
+
+/** 출발지에서 목적지까지 도로로 이어진 길목들. 이어지지 않으면 null (바다 건너 등). */
+const hubsBetween = (from: { lat: number; lon: number }, to: { lat: number; lon: number }): Array<{ lat: number; lon: number }> | null => {
+  const hubs = hubCache ?? [];
+  // 양 끝에서는 가까운 길목 여럿으로 나갈 수 있다. 도로는 직선보다 돌아가므로 넉넉히 센다.
+  const near = (p: { lat: number; lon: number }): Map<number, number> => new Map(hubs
+    .map((hub, i): [number, number] => [i, distM(p.lat, p.lon, hub[0], hub[1]) * 1.5])
+    .filter(([, d]) => d < 15_000).sort((a, b) => a[1] - b[1]).slice(0, 8));
+  const cost = near(from);
+  const goals = near(to);
+  const came = new Map<number, number>();
+  const open = new Set(cost.keys());
+  let best = { hub: -1, cost: Number.POSITIVE_INFINITY };
+  while (open.size > 0) {
+    let current = -1;
+    for (const i of open) if (current < 0 || (cost.get(i) as number) < (cost.get(current) as number)) current = i;
+    open.delete(current);
+    const at = cost.get(current) as number;
+    if (at >= best.cost) break;
+    const goal = goals.get(current);
+    if (goal !== undefined && at + goal < best.cost) best = { hub: current, cost: at + goal };
+    const links = hubs[current]?.[2] ?? [];
+    for (let k = 0; k < links.length; k += 2) {
+      const next = links[k] as number;
+      const total = at + (links[k + 1] as number);
+      if (total < (cost.get(next) ?? Number.POSITIVE_INFINITY)) {
+        cost.set(next, total);
+        came.set(next, current);
+        open.add(next);
+      }
     }
-    const [dMinLon, dMinLat, dMaxLon, dMaxLat] = bbox as [number, number, number, number];
-    if (dMaxLon < minLon || dMinLon > maxLon || dMaxLat < minLat || dMinLat > maxLat) {
-      continue;
-    }
-    out.push(dong);
+  }
+  if (best.hub < 0) return null;
+  const out: Array<{ lat: number; lon: number }> = [];
+  for (let i: number | undefined = best.hub; i !== undefined; i = came.get(i)) {
+    const hub = hubs[i] as RouteHub;
+    out.unshift({ lat: hub[0], lon: hub[1] });
   }
   return out;
 };
+
+/** 길찾기 전체 제한 시간 (ms). 화면은 이보다 조금 더 기다린다. */
+const ROUTE_DEADLINE_MS = 14_000;
 
 export type ServerRouteResult =
   | { ok: true; path: Array<{ lat: number; lon: number }>; dongs: number; legs: LegReport[]; totalMs: number }
@@ -388,59 +371,18 @@ export const findServerRoute = async (
     return { ok: false, reason: "index_load_failed", legs: [], totalMs: 0 };
   }
   // 다리별 탐색: 전 구간 한 번에 A*를 돌리면 확장 상한(20만)에 걸려 실패한다.
-  // 5km 다리로 나눠 풀고 잇는다 (클라이언트 다구간 체인과 같은 방식).
-  const straightM = distM(fromLat, fromLon, toLat, toLon);
-  const legCount = Math.min(120, Math.max(1, Math.ceil(straightM / 5000)));
-  const legs: Array<{ lat: number; lon: number }> = [];
-  for (let i = 1; i < legCount; i += 1) {
-    legs.push({
-      lat: fromLat + ((toLat - fromLat) * i) / legCount,
-      lon: fromLon + ((toLon - fromLon) * i) / legCount,
-    });
+  // 전국 길목으로 나눠 풀고 잇는다. 짧은 길은 바로 푼다.
+  const startedAt = Date.now();
+  const from = { lat: fromLat, lon: fromLon };
+  const to = { lat: toLat, lon: toLon };
+  const hubs = distM(fromLat, fromLon, toLat, toLon) > 8000 ? hubsBetween(from, to) : [];
+  if (!hubs) {
+    return { ok: false, reason: "no_road", legs: [], totalMs: Date.now() - startedAt };
   }
-  // 중간 분할점을 거대 도로망 위로 스냅한다 (산속 직선점 방지, 1km 이내).
-  // 최종 목적지는 원본 유지, 중간점만 스냅 실패 시 원본 유지.
-  let jointSnapper: ComponentSnapper | null = null;
-  let snapperDongs = 0;
-  try {
-    const snapDongSet = new Set<string>();
-    for (const leg of legs) {
-      const cur = leg as { lat: number; lon: number };
-      for (const d of dongsNear(cur.lat, cur.lon, 1500)) {
-        snapDongSet.add(d);
-        if (snapDongSet.size >= 600) {
-          break;
-        }
-      }
-      if (snapDongSet.size >= 600) {
-        break;
-      }
-    }
-    const snapDongs = [...snapDongSet];
-    if (snapDongs.length > 0) {
-      const snapLoaded = await loadServerGraphMany(snapDongs);
-      const snapGraphs = snapDongs.map((d) => snapLoaded.get(d) ?? null);
-      // 스티칭 1회로 스내퍼 생성 후 모든 중간점에 재사용한다.
-      snapperDongs = snapDongs.length;
-      jointSnapper = createComponentSnapper(snapGraphs);
-      if (jointSnapper) {
-        for (let i = 0; i < legs.length; i += 1) {
-          const cur = legs[i] as { lat: number; lon: number };
-          const snapped = jointSnapper.snap(cur.lat, cur.lon, 1000);
-          if (snapped) {
-            legs[i] = snapped;
-          }
-        }
-      }
-    }
-  } catch {
-    // 스냅 실패해도 원본 직선점으로 계속한다.
-  }
-  // 막힌 성 위의 중간점은 버린다 (경유지가 되면 그 다리가 풀리지 않는다).
-  const joints = [{ lat: fromLat, lon: fromLon }, ...legs.filter((p) => !pointBlocked(blocks, p)), { lat: toLat, lon: toLon }];
+  // 양 끝 길목은 어림 거리로 골라 길에서 비켜나 있을 수 있다. 거치게 하면 들어갔다 되돌아 나온다
+  let joints = [from, ...hubs.slice(1, -1).filter((p) => !pointBlocked(blocks, p)), to];
   let full: Array<{ lat: number; lon: number }> = [];
   let dongsUsed = 0;
-  const startedAt = Date.now();
   const legReports: LegReport[] = [];
   const finishFail = (reason: string): ServerRouteResult => {
     const totalMs = Date.now() - startedAt;
@@ -450,18 +392,36 @@ export const findServerRoute = async (
     );
     return { ok: false, reason, legs: legReports, totalMs };
   };
-  // 전체 데드라인 25초 — 초과 시 실패로 돌려 클라이언트 폴백으로 넘긴다.
-  const deadline = Date.now() + 25000;
+  // 전체 데드라인 — 초과 시 실패로 돌려 클라이언트 폴백으로 넘긴다.
+  const deadline = startedAt + ROUTE_DEADLINE_MS;
+  const LEG_BATCH = 4;
+  // 이웃한 다리는 거의 같은 동을 지난다: 한 묶음이 합친 그래프 하나를 나눠 쓴다.
+  const batchDongs: string[][] = [];
+  for (let bi = 1; bi < joints.length; bi += LEG_BATCH) {
+    const dongs = new Set<string>();
+    for (let li = bi; li < Math.min(joints.length, bi + LEG_BATCH); li += 1) {
+      const a = joints[li - 1] as { lat: number; lon: number };
+      const b = joints[li] as { lat: number; lon: number };
+      for (const d of corridorDongs(a.lat, a.lon, b.lat, b.lon, 2000)) dongs.add(d);
+    }
+    batchDongs.push([...dongs]);
+  }
+  // 전 구간 그래프를 미리 한꺼번에 읽기 시작한다 (묶음마다 DB를 기다리지 않게).
+  const allDongs = [...new Set(batchDongs.flat())].slice(0, GRAPH_MEM_LIMIT - 200);
+  for (let i = 0; i < allDongs.length; i += 100) void loadServerGraphMany(allDongs.slice(i, i + 100));
   const searchOnce = async (
     a: { lat: number; lon: number },
     b: { lat: number; lon: number },
     steps: string[],
+    shared: string[],
+    buffers: readonly number[],
   ): Promise<Array<{ lat: number; lon: number }> | null> => {
-    for (const bufferM of [2000, 5000, 12000]) {
+    for (const bufferM of buffers) {
       if (Date.now() > deadline) {
         break;
       }
-      const candidates = corridorDongs(a.lat, a.lon, b.lat, b.lon, bufferM);
+      const useShared = shared.length > 0 && shared.length <= 200;
+      const candidates = useShared ? shared : corridorDongs(a.lat, a.lon, b.lat, b.lon, bufferM);
       if (candidates.length === 0) {
         steps.push(`${bufferM}:0dong`);
         continue;
@@ -479,7 +439,7 @@ export const findServerRoute = async (
         b.lat,
         b.lon,
         500,
-        undefined,
+        useShared ? targets.join() : undefined,
         undefined,
         blocks,
       );
@@ -491,44 +451,17 @@ export const findServerRoute = async (
     }
     return null;
   };
-  // 재귀 분할: 긴 다리가 안 풀리면 중점을 찍어 양분 탐색한다 (깊이 2까지).
-  const searchSplit = async (
-    a: { lat: number; lon: number },
-    b: { lat: number; lon: number },
-    depth: number,
-    steps: string[]
-  ): Promise<Array<{ lat: number; lon: number }> | null> => {
-    const direct = await searchOnce(a, b, steps);
-    if (direct || depth <= 0 || Date.now() > deadline) {
-      return direct;
-    }
-    const mid = { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 };
-    const first = await searchSplit(a, mid, depth - 1, steps);
-    if (!first) {
-      return null;
-    }
-    const second = await searchSplit(mid, b, depth - 1, steps);
-    if (!second) {
-      return null;
-    }
-    const joined = [...first];
-    for (const pt of second.slice(1)) {
-      const last = joined[joined.length - 1];
-      if (!last || last.lat !== pt.lat || last.lon !== pt.lon) {
-        joined.push(pt);
-      }
-    }
-    return joined;
-  };
   const solveLeg = async (
     li: number,
     a: { lat: number; lon: number },
     b: { lat: number; lon: number },
+    shared: string[],
+    buffers: readonly number[],
   ): Promise<Array<{ lat: number; lon: number }> | null> => {
     const legStart = Date.now();
     const dongs = 0;
     const steps: string[] = [];
-    const found = await searchSplit(a, b, 2, steps);
+    const found = await searchOnce(a, b, steps, shared, buffers);
     if (found && found.length >= 2) {
       legReports.push({ li, aLat: a.lat, aLon: a.lon, bLat: b.lat, bLon: b.lon, dongs, ms: Date.now() - legStart, hit: true });
       return found;
@@ -537,127 +470,48 @@ export const findServerRoute = async (
     legReports.push({ li, aLat: a.lat, aLon: a.lon, bLat: b.lat, bLon: b.lon, dongs, ms: Date.now() - legStart, hit: false });
     return null;
   };
-  const LEG_BATCH = 16;
+  const segs: Array<Array<{ lat: number; lon: number }> | null> = [];
   for (let bi = 1; bi < joints.length; bi += LEG_BATCH) {
     if (Date.now() > deadline) {
       return finishFail("timeout");
     }
-    const batchEnd = Math.min(joints.length, bi + LEG_BATCH);
-    const segs = await Promise.all(
-      joints.slice(bi, batchEnd).map((b, offset) => {
-        const a = joints[bi - 1 + offset] as { lat: number; lon: number };
-        return solveLeg(bi + offset, a, b as { lat: number; lon: number });
-      }),
-    );
-    for (const seg of segs) {
-      if (!seg) {
-        return finishFail("no_path_leg");
-      }
-      for (const pt of seg) {
-        const last = full[full.length - 1];
-        if (!last || last.lat !== pt.lat || last.lon !== pt.lon) {
-          full.push(pt);
-        }
+    segs.push(...await Promise.all(
+      joints.slice(bi, bi + LEG_BATCH).map((b, offset) =>
+        solveLeg(bi + offset, joints[bi - 1 + offset] as { lat: number; lon: number }, b, batchDongs[(bi - 1) / LEG_BATCH] ?? [], [2000])),
+    ));
+    clearStitchedCache();
+  }
+  // 막힌 다리는 중간점 하나를 버리고 이웃 다리와 합쳐 다시 푼다.
+  for (let li = segs.findIndex((seg) => !seg); li >= 0; li = segs.findIndex((seg) => !seg)) {
+    if (joints.length <= 2) return finishFail("no_path_leg");
+    if (Date.now() > deadline) return finishFail("timeout");
+    const drop = li + 1 < segs.length ? li + 1 : li;
+    joints = joints.filter((_, i) => i !== drop);
+    const a = joints[drop - 1] as { lat: number; lon: number };
+    const b = joints[drop] as { lat: number; lon: number };
+    segs.splice(drop - 1, 2, await solveLeg(drop, a, b, [], joints.length > 2 ? [5000] : [5000, 12000]));
+    clearStitchedCache();
+  }
+  for (const seg of segs) {
+    for (const pt of seg ?? []) {
+      const last = full[full.length - 1];
+      if (!last || last.lat !== pt.lat || last.lon !== pt.lon) {
+        full.push(pt);
       }
     }
   }
   if (full.length < 2) {
     return finishFail("no_path");
   }
-  // 긴 현 세분화: 노드 간격이 넓으면 직선 표시·행군이 래스터 밖으로 벗어난다.
-  // 현 중점을 도로망에 스냅해 쪼갠다 (150m 초과 현, 최대 4회 반복, 총 5000점 상한).
-  let refineInfo = `snapper=${jointSnapper ? `ok/${snapperDongs}d` : "null"}`;
-  // 세분화용 스내퍼: 긴 현 중점 주변 동으로 별도 구축한다.
-  // joints 스내퍼는 중간점 주변만 커버해서 현 중점이 빗나가면 스냅 실패한다.
-  let refineSnapper: ComponentSnapper | null = jointSnapper;
-  try {
-    const need = new Set<string>();
-    for (let i = 1; i < full.length && need.size < 300; i += 1) {
-      const a = full[i - 1] as { lat: number; lon: number };
-      const b = full[i] as { lat: number; lon: number };
-      if (distM(a.lat, a.lon, b.lat, b.lon) > 150) {
-        const mid = { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 };
-        for (const d of dongsNear(mid.lat, mid.lon, 1500)) {
-          need.add(d);
-          if (need.size >= 300) {
-            break;
-          }
-        }
-      }
-    }
-    const needList = [...need].filter((d) => graphMemCache.get(d) === undefined);
-    if (needList.length > 0) {
-      const loaded = await loadServerGraphMany(needList);
-      const graphs = [...need].map((d) => loaded.get(d) ?? graphMemCache.get(d) ?? null);
-      refineSnapper = createComponentSnapper(graphs);
-      refineInfo += ` refineGraphs=${graphs.length}`;
-    }
-  } catch {
-    // 실패 시 joints 스내퍼로 계속한다.
-  }
-  if (refineSnapper) {
-    const snapper = refineSnapper;
-    for (let pass = 0; pass < 4; pass += 1) {
-      if (full.length >= 5000) {
-        break;
-      }
-      let split = false;
-      const refined: Array<{ lat: number; lon: number }> = [full[0] as { lat: number; lon: number }];
-      for (let i = 1; i < full.length; i += 1) {
-        const a = refined[refined.length - 1] as { lat: number; lon: number };
-        const b = full[i] as { lat: number; lon: number };
-        const len = distM(a.lat, a.lon, b.lat, b.lon);
-        if (len > 150 && full.length + refined.length < 9000) {
-          const mid = { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 };
-          const s = snapper.snap(mid.lat, mid.lon, Math.min(500, len / 2));
-          if (s && !segmentBlocked(blocks, a, s) && !segmentBlocked(blocks, s, b) && distM(a.lat, a.lon, s.lat, s.lon) + distM(s.lat, s.lon, b.lat, b.lon) < len * 1.5) {
-            // 스냅 현(a→s, s→b)이 확정 비도로를 밟으면 기각한다.
-            const segDongs = dongsInBbox(
-              Math.min(a.lat, s.lat, b.lat),
-              Math.min(a.lon, s.lon, b.lon),
-              Math.max(a.lat, s.lat, b.lat),
-              Math.max(a.lon, s.lon, b.lon),
-            ).slice(0, 50);
-            await Promise.all(segDongs.map((d) => ensureDongRaster(d)));
-            if (
-              chordWaterCheck(a, s, segDongs) !== "water" &&
-              chordWaterCheck(s, b, segDongs) !== "water"
-            ) {
-              refined.push(s);
-              split = true;
-            }
-          }
-        }
-        refined.push(b);
-      }
-      full = refined;
-      if (!split) {
-        break;
-      }
-    }
-    refineInfo += ` before=${full.length}`;
-    if (full.length > 5000) {
-      // 물 인식 RDP로 줄인다 — 물 밟는 현은 제거하지 않는다.
-      // 양끝(출발·도착)은 반드시 유지한다 — 잘리면 끝점 검증에 탈락한다.
-      for (const eps of [30, 50, 100]) {
-        if (full.length <= 5000) {
-          break;
-        }
-        full = await rdpThinWaterAware(full, eps);
-      }
-      if (full.length > 5000) {
-        const step = Math.ceil(full.length / 5000);
-        const cut = full.filter((_, i) => i === 0 || i === full.length - 1 || i % step === 0);
-        if (cut.length >= 2) {
-          full = cut;
-        }
-      }
-    }
-  }
+  const direct = cutBacktracks(full);
+  if (blocks.length === 0 || !castleOnPath([from, ...direct], blocks)) full = direct;
+  full = thinPath(full, 5);
+  // 5m로도 남는 점이 많으면 도로 폭 안에서 조금 더 줄인다
+  if (full.length > 5000) full = thinPath(full, 12);
   if (blocks.length > 0 && castleOnPath([{ lat: fromLat, lon: fromLon }, ...full], blocks)) return finishFail("castle_blocked");
   const totalMs = Date.now() - startedAt;
   console.log(
-    `[server-route] OK legs=${joints.length - 1} pts=${full.length} dongsMax=${dongsUsed} totalMs=${totalMs} refine(${refineInfo} after=${full.length})`,
+    `[server-route] OK legs=${joints.length - 1} pts=${full.length} dongsMax=${dongsUsed} totalMs=${totalMs}`,
   );
   return { ok: true, path: full, dongs: dongsUsed, legs: legReports, totalMs };
 };

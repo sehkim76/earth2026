@@ -774,7 +774,7 @@ const buildStitchedGraph = (loaded: GraphData[], isWalkable?: WalkableCheck): St
     const repCount = repCoords.length / 2;
     const adj: Array<Array<{ to: number; w: number }>> = Array.from({ length: repCount }, () => []);
     let offset = 0;
-    const seenEdge = new Set<string>();
+    const seenEdge = new Set<number>();
     for (const g of loaded) {
       const base = offset;
       offset += g.nodes.length / 2;
@@ -785,7 +785,7 @@ const buildStitchedGraph = (loaded: GraphData[], isWalkable?: WalkableCheck): St
           if (aRep === undefined || bRep === undefined || aRep === bRep) {
             continue;
           }
-          const key = aRep < bRep ? `${aRep}:${bRep}` : `${bRep}:${aRep}`;
+          const key = aRep < bRep ? aRep * repCount + bRep : bRep * repCount + aRep;
           if (seenEdge.has(key)) {
             continue;
           }
@@ -815,97 +815,12 @@ const buildStitchedGraph = (loaded: GraphData[], isWalkable?: WalkableCheck): St
   return { repCoords, adj };
 };
 
-/**
- * 컴포넌트 스내퍼 (스티칭 + BFS 1회, 여러 점 스냅에 재사용).
- * 중간점마다 buildStitchedGraph를 반복하면 수십 초가 걸리므로 반드시 이걸 쓴다.
- */
-export type ComponentSnapper = {
-  snap(lat: number, lon: number, maxM: number): GraphPoint | null;
-};
-
-export const createComponentSnapper = (
-  graphs: Array<GraphData | null>
-): ComponentSnapper | null => {
-  const loaded = graphs.filter((g): g is GraphData => g !== null);
-  if (loaded.length === 0) {
-    return null;
-  }
-  const stitched = buildStitchedGraph(loaded);
-  if (!stitched) {
-    return null;
-  }
-  const { repCoords, adj } = stitched;
-  const n = repCoords.length / 2;
-  if (n === 0) {
-    return null;
-  }
-  // BFS로 컴포넌트 크기 계산.
-  const comp = new Int32Array(n).fill(-1);
-  const sizes: number[] = [];
-  let compCount = 0;
-  const queue: number[] = [];
-  for (let i = 0; i < n; i += 1) {
-    if (comp[i] !== -1) {
-      continue;
-    }
-    comp[i] = compCount;
-    queue.length = 0;
-    queue.push(i);
-    let size = 0;
-    for (let q = 0; q < queue.length; q += 1) {
-      const v = queue[q] as number;
-      size += 1;
-      const edges = adj[v];
-      if (!edges) {
-        continue;
-      }
-      for (const e of edges) {
-        if (comp[e.to] === -1) {
-          comp[e.to] = compCount;
-          queue.push(e.to);
-        }
-      }
-    }
-    sizes.push(size);
-    compCount += 1;
-  }
-  return {
-    snap(lat: number, lon: number, maxM: number): GraphPoint | null {
-      const kx = 111320 * Math.cos((lat * Math.PI) / 180);
-      const limit2 = maxM * maxM;
-      let best: { lat: number; lon: number; size: number; d2: number } | null = null;
-      for (let i = 0; i < n; i += 1) {
-        const nlon = repCoords[i * 2] as number;
-        const nlat = repCoords[i * 2 + 1] as number;
-        const dx = (nlon - lon) * kx;
-        const dy = (nlat - lat) * 110540;
-        const d2 = dx * dx + dy * dy;
-        if (d2 > limit2) {
-          continue;
-        }
-        const size = sizes[comp[i] as number] ?? 0;
-        if (!best || size > best.size || (size === best.size && d2 < best.d2)) {
-          best = { lat: nlat, lon: nlon, size, d2 };
-        }
-      }
-      return best ? { lat: best.lat, lon: best.lon } : null;
-    },
-  };
-};
-
-/**
- * 최대 컴포넌트 기준 스냅 (1회용 — 반복 스냅에는 createComponentSnapper 사용).
- */
-export const snapToLargestComponent = (
-  graphs: Array<GraphData | null>,
-  lat: number,
-  lon: number,
-  maxM: number
-): GraphPoint | null => createComponentSnapper(graphs)?.snap(lat, lon, maxM) ?? null;
-
 /** 스티칭 결과 캐시 (동 집합 서명 기준 — 다리마다 같은 합치기 반복 방지, 상한 24). */
 const stitchedCache = new Map<string, StitchedGraph | null>();
 const STITCHED_CACHE_LIMIT = 24;
+
+/** 서버는 묶음마다 비운다: 전국 경로의 합친 그래프를 다 들고 있으면 메모리가 모자란다. */
+export const clearStitchedCache = (): void => stitchedCache.clear();
 
 export const searchGraphs = (
   graphs: Array<GraphData | null>,
@@ -985,7 +900,7 @@ export const searchGraphs = (
       }
     }
   }
-  // 성에 막혀 끝까지 못 간 출발 조각: 같은 조각에서 같은 밖으로 다시 찾지 않는다.
+  // 끝까지 못 간 출발 조각: 같은 조각에서 같은 밖으로 다시 찾지 않는다.
   const sealed: Uint8Array[] = [];
   // 출발/도착 스냅 (최근접 N개 — 고립 조각에 붙으면 다음 후보로).
   // 작은 조각에 스냅돼도 본망에 닿는 후보가 있으면 길을 찾는다.
@@ -1103,7 +1018,7 @@ export const searchGraphs = (
       }
     }
     if (cameFrom[goalIdx] === -1) {
-      if (blocks.length > 0) sealed.push(closed);
+      sealed.push(closed);
       return null;
     }
     const path: GraphPoint[] = [];
