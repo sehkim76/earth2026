@@ -10,6 +10,8 @@ import { unitTravelMs } from "@/lib/map-movement";
 import prisma from "@/lib/prismadb";
 import { HARBOR_BY_KEY } from "@/lib/harbors";
 import { findSeaPath } from "@/lib/sea-route";
+import { voyageTimeFactor } from "@/lib/sea-weather";
+import { loadSeaWeather } from "@/lib/sea-weather-server";
 import { findServerRoute } from "@/lib/server-graph";
 import { ownedHarbors, withNamedLock } from "@/lib/territory";
 import { settleReturnArrivals } from "@/lib/unit-returns";
@@ -78,6 +80,7 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
     }
     routes.set(unit.id, { from, path: await routeHome(from, home, castles) });
   }
+  const seaWeather = [...routes.values()].some((plan) => plan.harborKey) ? await loadSeaWeather() : null;
   await withNamedLock(`unit:${ownerId}`, async (tx) => {
     const fresh = await tx.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true } });
     const at = Date.now();
@@ -100,7 +103,7 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
       };
       // 성 바로 앞(30m 안)이면 행군 없이 바로 주둔한다
       const length = movePathLengthM(target);
-      target.endsAt = length < 30 ? at : at + unitTravelMs(length, true, !!plan.harborKey);
+      target.endsAt = length < 30 ? at : at + unitTravelMs(length, true, !!plan.harborKey) * (plan.harborKey ? voyageTimeFactor(seaWeather, [plan.from, ...plan.path!]) : 1);
       changed = true;
       return { ...unit, ship: plan.harborKey ? unit.ship : null, lat: plan.from.lat, lon: plan.from.lon, lastMoveAt: at, moveTarget: target };
     });

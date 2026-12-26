@@ -1,6 +1,6 @@
 // 전장 둘레 모델 줄이기: Tripo GLB → public/models/battle/*.glb
-//   node scripts/bake-battle-props.mjs <새로 받은 Tripo GLB 폴더>
-// 전장에는 수백 개를 세우므로 면 수를 줄이고, 그림은 512px 한 장만 남긴다.
+//   node scripts/bake-battle-props.mjs <새로 받은 Tripo GLB 폴더> [모델 이름…]
+// 전장에는 수백 개를 세우므로 면 수를 줄이고, 그림은 한 장(기본 512px)만 남긴다.
 // 크기(전장 단위)·정면(+Z)·발밑(y=0)도 여기서 맞춰, 화면은 그대로 세우기만 한다.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,7 +13,8 @@ const OUT = "public/models/battle";
 const fresh = process.argv[2];
 if (!fresh) throw new Error("Tripo GLB 폴더를 적어 주세요");
 
-/** tris: 목표 면 수, size: [맞출 축, 길이], yaw: 정면을 +Z로 돌리는 각도, far: 먼 곳에 세울 -far.glb의 면 수 */
+/** tris: 목표 면 수, size: [맞출 축, 길이], yaw: 정면을 +Z로 돌리는 각도, far: 먼 곳에 세울 -far.glb의 면 수, px: 그림 크기,
+    beam: 배의 뱃전 절반 폭. 갑판이 놓이는 |x| ≤ 22에서 뱃전이 모두 이 폭이 되게 편다 */
 const MODELS = {
   "giwa-a": { dir: fresh, tris: 2000, size: ["x", 10], yaw: -Math.PI / 2, far: 500 },
   "giwa-b": { dir: fresh, tris: 2000, size: ["x", 10], yaw: 0, far: 500 },
@@ -27,6 +28,9 @@ const MODELS = {
   bush: { dir: fresh, tris: 400, size: ["x", 2.6], yaw: 0 },
   "rice-stack": { dir: fresh, tris: 500, size: ["y", 2.4], yaw: 0 },
   sailboat: { dir: fresh, tris: 2000, size: ["y", 13], yaw: 0 },
+  // 해상전의 군선: 가까이서 크게 보여 자세히 남긴다 (뱃머리 +X, 돛은 X를 바라본다)
+  "warship-hull": { dir: fresh, tris: 12000, size: ["x", 54], yaw: 0, px: 1024, beam: 7.3 },
+  "warship-mast": { dir: fresh, tris: 4000, size: ["y", 17], yaw: Math.PI / 2, px: 1024 },
 };
 
 const COMPONENT = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
@@ -159,7 +163,7 @@ async function bakeFar(name, tris, { pos, uv, index, place, texture }) {
   console.log(`${name}-far: ${kept.length / 3}면, ${kb}KB`);
 }
 
-async function bake(name, { dir, tris, size, yaw, far }) {
+async function bake(name, { dir, tris, size, yaw, far, px = 512, beam }) {
   const { json, view, accessor } = readGlb(path.join(dir, `${name}.glb`));
   // Tripo 내보내기는 늘 메시 하나·재질 하나다
   const node = json.nodes.find((n) => n.mesh !== undefined);
@@ -190,9 +194,22 @@ async function bake(name, { dir, tris, size, yaw, far }) {
     outUv.set([uv[v * 2], uv[v * 2 + 1]], i * 2);
   });
 
+  if (beam) {
+    const rail = Array.from({ length: 23 }, (_, k) => {
+      const x = k * 2 - 22;
+      let half = 0;
+      for (let i = 0; i < outPos.length; i += 3) if (Math.abs(outPos[i] - x) <= 1.5 && outPos[i + 1] > 8) half = Math.max(half, Math.abs(outPos[i + 2]));
+      return half;
+    });
+    for (let i = 0; i < outPos.length; i += 3) {
+      const at = Math.min(21.999, Math.max(0, (outPos[i] + 22) / 2)), k = Math.floor(at);
+      outPos[i + 2] *= beam / (rail[k] + (rail[k + 1] - rail[k]) * (at - k));
+    }
+  }
+
   const texture = json.textures[json.materials[prim.material ?? 0].pbrMetallicRoughness.baseColorTexture.index];
   const source = texture.source ?? Object.values(texture.extensions)[0].source;
-  const image = await sharp(view(json.images[source].bufferView).data).resize(512, 512).jpeg({ quality: 82 }).toBuffer();
+  const image = await sharp(view(json.images[source].bufferView).data).resize(px, px).jpeg({ quality: 82 }).toBuffer();
 
   const kb = writeGlb(name, [
     ["POSITION", outPos, 5126, "VEC3", 12],
@@ -206,4 +223,4 @@ async function bake(name, { dir, tris, size, yaw, far }) {
 
 await Promise.all([MeshoptDecoder.ready, MeshoptSimplifier.ready]);
 mkdirSync(OUT, { recursive: true });
-for (const [name, spec] of Object.entries(MODELS)) await bake(name, spec);
+for (const [name, spec] of Object.entries(MODELS)) if (process.argv.length < 4 || process.argv.includes(name, 3)) await bake(name, spec);

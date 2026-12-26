@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { SHIP_SPEED_MPS, unitTravelMs } from "@/lib/map-movement";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import prisma from "@/lib/prismadb";
 
 import { castleOnPath } from "@/lib/castle-blocks";
 import { loadFerryNetwork, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
 import { liegeCastleKey, loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { isSeaPath } from "@/lib/sea-route";
+import { FASTEST_SAIL, voyageTimeFactor } from "@/lib/sea-weather";
+import { loadSeaWeather } from "@/lib/sea-weather-server";
 import {
   UNIT_SPEED_MPS,
   isAboardFerry,
@@ -161,9 +164,14 @@ export async function POST(request: Request) {
   }
 
   // 새 이동 명령만 성 막힘을 검사한다 (도착·중지 확정은 to==dest). 잠금 밖에서 읽는다.
-  const castles = action === "move" && haversineM(toLat, toLon, destLat, destLon) >= 1
-    ? await loadCastleBlocks(userId, ctx.missionKey).catch(() => null) : [];
+  const newOrder = action === "move" && haversineM(toLat, toLon, destLat, destLon) >= 1;
+  const castles = newOrder ? await loadCastleBlocks(userId, ctx.missionKey).catch(() => null) : [];
   if (!castles) return NextResponse.json({ ok: false, code: "act_failed" }, { status: 500 });
+
+  // 배의 빠르기는 떠날 때의 조류와 날씨로 정한다. 자료를 받는 데 시간이 걸릴 수 있어 이것도 잠금 밖에서 받는다.
+  const byShip = newOrder && (isWarshipId(unitId) ||
+    loadUnits((await prisma.missionUser.findUnique({ where: { userId }, select: { data: true } }).catch(() => null))?.data).some((u) => u.id === unitId && u.ship));
+  const seaWeather = byShip ? await loadSeaWeather() : null;
 
   const voyage = parseVoyage(body.voyage);
   const ferries = voyage ? await loadFerryNetwork(new URL(request.url).origin).catch(() => null) : null;
@@ -244,7 +252,7 @@ export async function POST(request: Request) {
       const arrivedNoMove =
         action === "move" && haversineM(toLat, toLon, destLat, destLon) < 1 && dist <= 300;
       // 30m 이내 미세 이동은 허용 (파견 직후·GPS 지터). 그 이상은 행군 속도 검증.
-      if (!hasActiveMove && !arrivedNoMove && dist > 30 && dist / dtSec > (unit.ship ? SHIP_SPEED_MPS : UNIT_SPEED_MPS)) {
+      if (!hasActiveMove && !arrivedNoMove && dist > 30 && dist / dtSec > (unit.ship ? SHIP_SPEED_MPS * FASTEST_SAIL : UNIT_SPEED_MPS)) {
         console.error(`[unit-act] too_fast unit=${unitId} action=${action} dist=${Math.round(dist)} dtSec=${Math.round(dtSec)}`);
         throw new Error("too_fast");
       }
@@ -393,7 +401,10 @@ export async function POST(request: Request) {
           hasRealPath && orderPath
             ? (clientDurationMs ?? 0)
             : Math.min(clientDurationMs ?? 0, 3 * straightFloorMs);
-        const durationMs = Math.max(straightFloorMs, pathFloorMs, clientCappedMs);
+        // 배는 조류를 타면 하한보다 빠를 수도 있어, 서버가 잰 뱃길과 날씨로만 정한다
+        const durationMs = unit.ship
+          ? (pathFloorMs || straightFloorMs) * voyageTimeFactor(seaWeather, [{ lat: fromLat, lon: fromLon }, ...(orderPath ?? []), { lat: destLat, lon: destLon }])
+          : Math.max(straightFloorMs, pathFloorMs, clientCappedMs);
         const startedAt = now;
         const endsAt = sailing ? sailing.endsAt : now + durationMs;
         const newTarget = {

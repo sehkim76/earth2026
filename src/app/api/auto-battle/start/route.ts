@@ -34,16 +34,21 @@ import {
   militiaCommanders,
   outlawArmy,
   outlawTroops,
+  seaScale,
   wallSpec,
   type ArmyCommander,
   type CommanderKind,
 } from "@/lib/mass-battle/armies";
 import { beginMassEncounter, resumeMassEncounter, type MassSetup } from "@/lib/mass-battle/server";
+import type { SeaCrew } from "@/lib/mass-battle/sea-settle";
+import { shipSpecs } from "@/lib/mass-battle/ships";
 import { SIEGE_SAFETY_SECONDS, type MassBattleSpec } from "@/lib/mass-battle/sim";
+import { weatherAt } from "@/lib/sea-weather";
+import { loadSeaWeather } from "@/lib/sea-weather-server";
 import { approvedNation, canAttack, siegeFaction } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
-import { CASTLE_DEFENDER_CAP, castleDefenderIds, loadUnits, lordGarrisonCastle, stationedCommanderIds } from "@/lib/units";
+import { CASTLE_DEFENDER_CAP, castleDefenderIds, loadUnits, lordGarrisonCastle, positionAtMoveTarget, stationedCommanderIds, type Unit } from "@/lib/units";
 import {
   ensureCastleSeason,
   ensureHarborRow,
@@ -54,6 +59,9 @@ import {
   withNamedLock,
   type Tx,
 } from "@/lib/territory";
+
+/** 이 거리 안의 군선은 해상전에 함께 싸운다 */
+const SEA_FLEET_M = 1000;
 
 type TargetInput =
   | { type: "outlaw"; wildId: number }
@@ -163,6 +171,9 @@ export async function POST(request: Request) {
   try {
     // 영주성 귀환을 마친 상대 부대는 먼저 주둔시킨다 (성에 들어간 부대는 들판에서 공격할 수 없다)
     if (target.type === "unit") await settleReturnArrivalOf(target.targetOwnerId, ctx.missionKey, target.targetId);
+    // 바다 위의 싸움이면 그 바다의 날씨를 잠금 밖에서 먼저 받아 둔다
+    const foe = target.type === "unit" ? await prisma.missionUser.findUnique({ where: { userId: target.targetOwnerId }, select: { data: true } }) : null;
+    const seaWeather = foe && target.type === "unit" && loadUnits(foe.data).some((u) => u.id === target.targetId && u.ship) ? await loadSeaWeather() : null;
     const battleId = await withNamedLock(`autobattle:${userId}`, async (tx: Tx) => {
       const now = Date.now();
       const requestId = typeof body.requestId === "string" ? body.requestId.slice(0, 64) : "";
@@ -212,10 +223,12 @@ export async function POST(request: Request) {
         meta: Omit<MassSetup, "target" | "resolved" | "sources" | "atkTroops">,
       ): Promise<{ battleId: string }> => {
         const foeTotal = "tier" in defenders ? outlawTroops(defenders.tier) : commandersTroops(defenders);
-        const scale = battleScale(commandersTroops(attackers), foeTotal);
+        const sea = meta.sea && !("tier" in defenders) ? defenders : null;
+        const weather = sea && meta.at && seaWeather ? weatherAt(seaWeather, meta.at.lat, meta.at.lon) : null;
+        const scale = sea ? seaScale(attackers, sea) : battleScale(commandersTroops(attackers), foeTotal);
         const mine = buildArmy(attackers, scale);
         const foe = "tier" in defenders ? outlawArmy(defenders.tier, scale) : buildArmy(defenders, scale);
-        const spec: MassBattleSpec = { seed, walls, armies: [mine.army, foe.army] };
+        const spec: MassBattleSpec = { seed, walls, armies: [mine.army, foe.army], ...(sea ? { ships: shipSpecs([attackers.map((c) => c.name), sea.map((c) => c.name)]), ...(weather ? { weather } : {}) } : {}) };
         return beginMassEncounter(tx, userId, ctx.missionKey, id, requestId, now, {
           target,
           resolved: atk.resolved,
@@ -288,20 +301,37 @@ export async function POST(request: Request) {
         const ownerTroops = await readTroopBonuses(tx, target.targetOwnerId, ctx.missionKey);
         const hasLordArmy = troopTotal(ownerTroops.troops.lord) > 0;
         if (target.type === "lord" && !hasLordArmy) throw new BattleError("target_unavailable", 409, "상대 영주에게 출전 병력이 없습니다.");
+        // 해상전에는 싸움터 가까이 있는 군선만 함께한다 (먼 바다의 배가 가라앉거나 빼앗기지 않게)
+        const mineAfloat = loadUnits(data), theirs = loadUnits(snap.ownerData);
+        const nearFight = (units: Unit[], id: string | null): boolean => {
+          const unit = units.find((u) => u.id === id);
+          if (!unit) return false;
+          const at = unit.moveTarget ? positionAtMoveTarget(unit.moveTarget, now) : unit;
+          return distM(at.lat, at.lon, snap.defender.lat, snap.defender.lon) <= SEA_FLEET_M;
+        };
+        if (sea) {
+          const far = new Set(attackers.filter((c) => !nearFight(mineAfloat, c.commanderId)).map((c) => c.commanderId));
+          attackers.splice(0, attackers.length, ...attackers.filter((c) => !far.has(c.commanderId)));
+          atk.resolved.splice(0, atk.resolved.length, ...atk.resolved.filter((r) => !far.has(r.commanderId)));
+        }
         const built = formationFromList(
           listCommanders(snap.ownerData, snap.ownerNickname, now)
             // 공격받은 지휘관은 귀환 중이어도 싸우지만, 귀환 중인 다른 지휘관은 도우러 오지 않는다
-            .filter((c) => !!c.ship === sea && (c.id !== "lord" || hasLordArmy) && (c.id === target.targetId || !c.returning)),
+            .filter((c) => !!c.ship === sea && (!sea || nearFight(theirs, c.id)) && (c.id !== "lord" || hasLordArmy) && (c.id === target.targetId || !c.returning)),
           target.targetId,
         );
         if (!built.leadId) throw new BattleError("target_unavailable", 409, "상대 편성을 구성할 수 없습니다.");
         const defenders = commandersFrom(built, ownerTroops, snap.ownerData);
         const isLord = target.type === "lord";
+        const crew = (side: 0 | 1, list: ArmyCommander[], units: Unit[]): SeaCrew[] => list.flatMap((c) => {
+          const ship = units.find((u) => u.id === c.commanderId)?.ship;
+          return ship ? [{ side, unitId: c.commanderId!, harborKey: ship }] : [];
+        });
         return (await begin(defenders, null, {
           defenderName: isLord || !snap.ownerName ? snap.defender.name : `${snap.ownerName}의 ${snap.defender.name}`,
           tier: null,
           at: { lat: snap.defender.lat, lon: snap.defender.lon },
-          ...(sea ? { sea: true as const } : {}),
+          ...(sea ? { sea: true as const, crews: [...crew(0, attackers, mineAfloat), ...crew(1, defenders, theirs)] } : {}),
           defTroops: ownerTroops.troops,
           defOwner: target.targetOwnerId,
           defLead: built.leadId,

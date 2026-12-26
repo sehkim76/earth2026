@@ -7,7 +7,6 @@
 
 import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { BALL, BOX, CONE, CYLINDER, merge, paint } from "@/components/battle/mass/mass-models";
 import { HARBOR_SEA, HARBOR_WATER_Y, QUAY_X } from "@/components/city/harbor-dock";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
@@ -39,10 +38,12 @@ const CASTLE_DEPTH = 92;
 /** 전장에서 가까운 순서로 자세한 모델을 쓰는 수 (종류마다). 나머지 집은 가벼운 Tripo 모델, 나무는 단순한 모델. */
 const NEAR_HOUSES = 90;
 const NEAR_TREES = 160;
-/** 바다 전투의 갑판: 한가운데 배에서 양옆으로 이은 배의 수, 앞뒤 절반 길이(m), 물 높이 */
-const DECK_HULLS = 6;
-const DECK_HALF_Z = 105;
-const DECK_WATER_Y = -5;
+
+/** 해상전의 물 높이 (갑판이 0) */
+export const SEA_Y = -4.2;
+/** 해상전에서 배가 다니도록 늘 바다로 비워 두는 절반 너비·깊이 (ships.ts의 이동 한계보다 넓다) */
+const CLEAR_X = 205;
+const CLEAR_Z = 152;
 
 const M_LAT = 110540;
 const mLon = (lat: number): number => 111320 * Math.cos((lat * Math.PI) / 180);
@@ -166,6 +167,34 @@ function harborTurn(place: BattlePlace, elevation: (lat: number, lon: number) =>
   return best;
 }
 
+/** 해상전: 가까운 뭍이 화면 뒤편에 오고 카메라 쪽은 트이게 하는 각도 */
+function shoreTurn(place: BattlePlace, elevation: (lat: number, lon: number) => number): number {
+  let best = 0, bestScore = -Infinity;
+  for (let k = 0; k < 32; k += 1) {
+    const turn = (k / 32) * Math.PI * 2;
+    let score = 0;
+    for (let spread = -0.6; spread <= 0.6; spread += 0.2) {
+      for (let r = 170; r <= 350; r += 20) {
+        // 카메라는 비스듬히 본다 (mass-stage의 camYaw)
+        const x = Math.sin(spread + 0.45) * r, z = Math.cos(spread + 0.45) * r;
+        const back = elevation(...toLatLon({ ...place, turn }, -x, -z)), front = elevation(...toLatLon({ ...place, turn }, x, z));
+        score += (back > SEA_M ? 30 + Math.min(60, back) : 0) - (front > SEA_M ? 20 + Math.min(40, front) : 0);
+      }
+    }
+    if (score > bestScore) [best, bestScore] = [turn, score];
+  }
+  return best;
+}
+
+/** 배가 다니는 바다 바깥의 둘레에 섬이나 뭍이 있나 */
+function landInSight(place: BattlePlace, turn: number, elevation: (lat: number, lon: number) => number): boolean {
+  let land = 0;
+  for (let x = -340; x <= 340; x += 20)
+    for (let z = -340; z <= 340; z += 20)
+      if (Math.hypot(x, z) <= 340 && (Math.abs(x) > CLEAR_X || Math.abs(z) > CLEAR_Z) && elevation(...toLatLon({ ...place, turn }, x, z)) > 2) land += 1;
+  return land >= 4;
+}
+
 /** 둘레의 길 [동쪽 m, 남쪽 m] */
 async function loadRoads(place: BattlePlace): Promise<Line[]> {
   const get = async (path: string): Promise<unknown> => {
@@ -188,10 +217,10 @@ async function loadRoads(place: BattlePlace): Promise<Line[]> {
 // 전장 가까이는 Tripo 모델(scripts/bake-battle-props.mjs로 줄인 것), 먼 집은 더 줄인 -far 모델, 먼 나무와 못 받은 모델은 아래의 단순한 모델로 그린다.
 
 type HouseName = "giwa-a" | "giwa-b" | "choga-a" | "choga-b";
-type PropName = HouseName | `${HouseName}-far` | "conifer" | "roundtree" | "pine" | "rock-a" | "rock-b" | "bush" | "rice-stack" | "sailboat";
+type PropName = HouseName | `${HouseName}-far` | "conifer" | "roundtree" | "pine" | "rock-a" | "rock-b" | "bush" | "rice-stack" | "sailboat" | "warship-hull" | "warship-mast";
 
 /** 못 받으면 null. 전투마다 새로 읽어 화면을 닫을 때 같이 정리된다. */
-async function loadProp(name: PropName, gradient: T.Texture, painted: T.Material): Promise<{ geometry: T.BufferGeometry; material: T.Material } | null> {
+export async function loadProp(name: PropName, gradient: T.Texture, painted: T.Material): Promise<{ geometry: T.BufferGeometry; material: T.Material } | null> {
   try {
     const res = await fetch(`/models/battle/${name}.glb`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok) throw new Error(`${name} ${res.status}`);
@@ -256,44 +285,20 @@ const noise = (a: number, b: number): number => {
 
 // ── 짓기 ──────────────────────────────────────────────────────────────────
 
-/** harbor면 성의 +x 쪽을 실제 바다로 연다. soldiers가 0이면 싸울 마당 없이 성곽 둘레만 평평하다 (성 화면). */
-/** 바다 전투: 쇠사슬로 이어 붙인 넓은 갑판 위에서 싸우고, 둘레에 군선이 떠 있다. */
-async function openSea(gradient: T.Texture): Promise<MassTerrain> {
+/** 해상전의 바다: 배가 움직이는 것이 보이게 잔물결을 흩뿌린다 (배는 mass-ships.ts) */
+function openSea(): MassTerrain {
   const group = new T.Group();
   const water = new T.Mesh(new T.PlaneGeometry(SIZE * 2, SIZE * 2), new T.MeshBasicMaterial({ color: HARBOR_SEA }));
   water.rotation.x = -Math.PI / 2;
-  water.position.y = DECK_WATER_Y;
-  const parts: T.BufferGeometry[] = [];
-  const planks = [0xb98350, 0xae7845, 0xc48f5b];
-  // 갑판: 배 폭(20m)마다 뱃전이 나뉘고, 널빤지는 앞뒤로 깔린다
-  for (let hull = -DECK_HULLS; hull <= DECK_HULLS; hull += 1) {
-    const x = hull * 20, half = DECK_HALF_Z - Math.abs(hull) * 1.5;
-    parts.push(paint(BOX, 0x6b4226, x, DECK_WATER_Y / 2 - 0.1, 0, 19.4, -DECK_WATER_Y, half * 2));
-    for (let i = 0; i < 8; i += 1) parts.push(paint(BOX, planks[(i + hull + 30) % 3]!, x - 8.4 + i * 2.4, -0.08, 0, 2.3, 0.12, half * 2));
-    for (const end of [-1, 1]) {
-      parts.push(paint(BOX, 0x8b5a34, x, 0.55, end * half, 19.6, 1.3, 0.6));
-      parts.push(paint(BOX, 0xe0c48c, x, 1.3, end * half, 19.8, 0.25, 0.8));
-    }
-  }
-  for (const side of [-1, 1]) parts.push(paint(BOX, 0x8b5a34, side * (DECK_HULLS * 20 + 10), 0.55, 0, 0.6, 1.3, (DECK_HALF_Z - DECK_HULLS * 1.5) * 2));
-  const deck = new T.Mesh(merge(parts), toonMaterial({ vertexColors: true, gradientMap: gradient }));
-  group.add(water, deck);
-  const warship = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("/models/city/warship.glb").catch(() => null);
-  if (warship) {
-    const bottom = new T.Box3().setFromObject(warship.scene).min.y;
-    for (const side of [-1, 1]) {
-      for (let i = -2; i <= 2; i += 1) {
-        const ship = warship.scene.clone(true);
-        ship.scale.setScalar(44);
-        ship.position.set(i * 52, DECK_WATER_Y - bottom * 44 - 3, side * (DECK_HALF_Z + 34 + Math.abs(i) * 5));
-        ship.rotation.y = side * (Math.PI / 2) + i * 0.12;
-        group.add(ship);
-      }
-    }
-  }
-  return { group, heightAt: () => 0 };
+  water.position.y = SEA_Y;
+  const waves = Array.from({ length: 900 }, (_, i) => paint(BOX, i % 3 ? 0x8fd0dc : 0xd6f1f2, (noise(i, 1) - 0.5) * 760, 0, (noise(i, 2) - 0.5) * 760, 2 + noise(i, 3) * 5, 0.04, 0.22));
+  const foam = new T.Mesh(merge(waves), new T.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }));
+  foam.position.y = SEA_Y + 0.05;
+  group.add(water, foam);
+  return { group, heightAt: () => SEA_Y };
 }
 
+/** harbor면 성의 +x 쪽을 실제 바다로 연다. at.sea면 해상전이라 한가운데를 바다로 비우고 둘레의 실제 해안을 세운다 (뭍이 안 보이면 바다만). soldiers가 0이면 싸울 마당 없이 성곽 둘레만 평평하다 (성 화면). */
 export async function buildMassTerrain(
   at: BattlePlace | null,
   material: T.Material,
@@ -302,19 +307,24 @@ export async function buildMassTerrain(
   wall: { z: number; half: number } | null,
   harbor = false,
 ): Promise<MassTerrain> {
-  if (at?.sea) return openSea(gradient);
+  const afloat = !!at?.sea;
   const [metresAt, mapRoads] = await Promise.all([
     at ? loadElevation(at).catch(() => null) : null,
     at ? loadRoads(at).catch((): Line[] => []) : [],
   ]);
-  const place: View | null = at && { ...at, turn: metresAt ? (harbor ? harborTurn : scenicTurn)(at, metresAt) : 0 };
+  if (at && afloat && (!metresAt || !landInSight(at, shoreTurn(at, metresAt), metresAt))) return openSea();
+  const place: View | null = at && { ...at, turn: metresAt ? (afloat ? shoreTurn : harbor ? harborTurn : scenicTurn)(at, metresAt) : 0 };
   const elevation = place && metresAt ? (x: number, z: number): number => metresAt(...toLatLon(place, x, z)) : null;
   const cosT = Math.cos(place?.turn ?? 0), sinT = Math.sin(place?.turn ?? 0);
   const roads = mapRoads.map((line) => line.map(([e, s]): [number, number] => [e * cosT + s * sinT, s * cosT - e * sinT]));
   // 병사가 많을수록 넓게 서므로 평평한 곳도 넓힌다
-  const edge = soldiers ? Math.min(128, 74 + soldiers * 0.018) : 44;
+  const edge = afloat ? CLEAR_Z : soldiers ? Math.min(128, 74 + soldiers * 0.018) : 44;
   /** 평평한 전장(공성전은 성곽도)에서 떨어진 거리. 0 이하는 전장 안. */
   const outside = (x: number, z: number): number => {
+    if (afloat) {
+      const ox = Math.abs(x) - CLEAR_X, oz = Math.abs(z) - CLEAR_Z;
+      return Math.max(ox, oz) > 0 ? Math.hypot(Math.max(ox, 0), Math.max(oz, 0)) : Math.max(ox, oz);
+    }
     const field = Math.hypot(x / 1.2, z) - edge;
     if (!wall) return field;
     const middle = wall.z + 12 - CASTLE_DEPTH / 2;
@@ -326,7 +336,7 @@ export async function buildMassTerrain(
   const basin = (x: number, z: number): boolean =>
     harbor && !!wall && x > QUAY_X && x < QUAY_X + 130 && (!soldiers || z < wall.z - 2) && Math.abs(z - wall.z + 36) < 42 + (x - QUAY_X) * 0.7;
   // 항구는 안벽 위(0)와 바다의 높이 차가 선착장 모델과 맞아야 한다: scaleUp(0) = HARBOR_WATER_Y
-  const base = harbor ? (-HARBOR_WATER_Y * SHRINK) / LIFT : Math.max(1, elevation?.(0, 0) ?? 1);
+  const base = harbor || afloat ? (-(afloat ? SEA_Y : HARBOR_WATER_Y) * SHRINK) / LIFT : Math.max(1, elevation?.(0, 0) ?? 1);
   const scaleUp = (metres: number): number => PEAK * Math.tanh(((metres - base) * LIFT) / SHRINK / PEAK);
   const seaY = scaleUp(0);
 
@@ -334,28 +344,28 @@ export async function buildMassTerrain(
   const N = CELLS + 1, step = SIZE / CELLS, half = SIZE / 2;
   const heights = new Float32Array(N * N);
   const sea = new Uint8Array(N * N);
-  const coast = harbor || (!!place && hasCoast(place));
+  const coast = harbor || afloat || (!!place && hasCoast(place));
   for (let j = 0; j < N; j += 1) {
     for (let i = 0; i < N; i += 1) {
       const x = i * step - half, z = j * step - half, d = outside(x, z);
-      if (basin(x, z)) {
+      // 성곽이나 배 가까이의 해안선이 반듯하게 잘리지 않게 물결 모양으로 만든다
+      const wave = 12 + 6 * Math.sin(x / 13) + 5 * Math.cos(z / 11);
+      if (basin(x, z) || (afloat && d <= wave)) {
         sea[j * N + i] = 1;
         heights[j * N + i] = seaY - 1.5;
         continue;
       }
       if (!elevation || d <= 0) continue;
       const metres = elevation(x, z);
-      const t = Math.min(1, d / (harbor ? BLEND / 2 : BLEND)), ease = t * t * (3 - 2 * t);
-      // 항구 성곽 가까이는 해안선이 성벽을 따라 반듯하게 잘리지 않게 물결 모양으로 땅을 남긴다
-      const beach = harbor ? 12 + 6 * Math.sin(x / 13) + 5 * Math.cos(z / 11) : 0;
-      if (coast && metres <= SEA_M && d > beach) {
+      const t = Math.min(1, (afloat ? d - wave : d) / (harbor || afloat ? BLEND / 2 : BLEND)), ease = t * t * (3 - 2 * t);
+      if (coast && metres <= SEA_M && d > (harbor ? wave : 0)) {
         sea[j * N + i] = 1;
         heights[j * N + i] = Math.min(seaY - 1.5, 0);
-      } else heights[j * N + i] = scaleUp(metres) * ease;
+      } else heights[j * N + i] = afloat ? seaY + 0.7 + (Math.max(seaY + 0.7, scaleUp(metres)) - seaY - 0.7) * ease : scaleUp(metres) * ease;
     }
   }
   // 가까이서 보는 항구의 해안선은 톱니가 보이지 않게 이웃 높이와 섞는다
-  for (let pass = 0; harbor && pass < 3; pass += 1) {
+  for (let pass = 0; (harbor || afloat) && pass < 3; pass += 1) {
     const before = heights.slice();
     for (let j = 1; j < N - 1; j += 1) {
       for (let i = 1; i < N - 1; i += 1) {
@@ -393,7 +403,8 @@ export async function buildMassTerrain(
   group.add(new T.Mesh(geo, toonMaterial({ map, gradientMap: gradient })));
 
   const isSea = (x: number, z: number): boolean => sea[near(x, z)] === 1;
-  if (sea.some(Boolean)) {
+  if (afloat) group.add(openSea().group);
+  else if (sea.some(Boolean)) {
     const water = new T.Mesh(new T.PlaneGeometry(1400, 1400), new T.MeshBasicMaterial({ color: harbor ? HARBOR_SEA : 0x4a9fb8 }));
     water.rotation.x = -Math.PI / 2;
     // 전장이 바다보다 낮아 보이는 일이 없게 땅보다 조금 아래에 둔다
@@ -488,7 +499,7 @@ export async function buildMassTerrain(
   putHouses(["giwa-a", "giwa-b"], tiled, house(0x4b5158, 0xe4d8bd));
   putHouses(["choga-a", "choga-b"], thatched, house(0xc09a55, 0xcdb58a));
   put(["rice-stack"], stacks
-    .filter(({ x, z }) => !taken.has(slot(x, z, 4)) && !taken.has(slot(x, z, 11)))
+    .filter(({ x, z }) => !isSea(x, z) && !taken.has(slot(x, z, 4)) && !taken.has(slot(x, z, 11)))
     .sort((p, q) => outside(p.x, p.z) - outside(q.x, q.z))
     .slice(0, 80));
 
@@ -523,7 +534,7 @@ export async function buildMassTerrain(
   for (let i = 0; i < 400 && boats.length < 5; i += 1) {
     const a = i * 2.39996, r = Math.max(edge + 25, harbor ? 120 : 0) + i * 0.5;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    const open = [[0, 0], [18, 0], [-18, 0], [0, 18], [0, -18]].every(([dx, dz]) => isSea(x + dx!, z + dz!));
+    const open = (!afloat || outside(x, z) > 20) && [[0, 0], [18, 0], [-18, 0], [0, 18], [0, -18]].every(([dx, dz]) => isSea(x + dx!, z + dz!));
     if (open && boats.every((b) => Math.hypot(b.x - x, b.z - z) > 60)) boats.push({ x, z, y: Math.min(-0.5, seaY), yaw: i, scale: 1 });
   }
   put(["sailboat"], boats, 0.5);

@@ -20,6 +20,7 @@ import {
   type MassSquadSpec,
   type MassWallSpec,
 } from "@/lib/mass-battle/sim";
+import { SHIP_CAP } from "@/lib/mass-battle/ships";
 import type { CastleKind } from "@/lib/territory";
 
 export type CommanderKind = "lord" | "infantry" | "archer" | "cavalry" | "mage" | "cannon";
@@ -77,6 +78,11 @@ export function commandersTroops(list: ArmyCommander[]): number {
 
 export function battleScale(...totals: number[]): number {
   return Math.max(1, Math.ceil(Math.max(0, ...totals) / SIDE_CAP));
+}
+
+/** 해상전 배율: 배마다 갑판에 설 수 있는 병사 수도 넘지 않게 한다 */
+export function seaScale(...fleets: ArmyCommander[][]): number {
+  return Math.max(battleScale(...fleets.map(commandersTroops)), Math.ceil(Math.max(0, ...fleets.flat().map((c) => commandersTroops([c]))) / SHIP_CAP));
 }
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;

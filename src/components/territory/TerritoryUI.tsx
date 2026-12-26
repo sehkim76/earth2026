@@ -22,6 +22,7 @@ import { HARBOR_BY_KEY, HARBORS, isHarborKey, type HarborSite } from "@/lib/harb
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
+import { FASTEST_SAIL, fetchSeaWeather, voyageTimeFactor } from "@/lib/sea-weather";
 import { loadFerryNetwork, needsFerry, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
 import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, activeUnits, armyCount, isAboardFerry, isFerryRide, isWarshipId, movePolyline, positionAtMoveTarget } from "@/lib/units";
 import type { ArmyCount, FerryRide, HomeSite, UnitMoveTarget } from "@/lib/units";
@@ -2912,7 +2913,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         console.debug("[walkable] water chords", waters.join(" "));
       }
     }
-    totalEst = unitTravelMs(totalLen, false, sailing);
+    totalEst = unitTravelMs(totalLen, false, sailing) * (sailing ? voyageTimeFactor(await fetchSeaWeather(), finalPath) : 1);
     setMoveProgressMap((prev) => ({
       ...prev,
       [unitId]: {
@@ -3721,7 +3722,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       Math.hypot((progress.destLon - unit.lon) * kx, (progress.destLat - unit.lat) * 110540),
       unit.moveTarget?.defeated === true,
       !!unit.ship,
-    );
+    ) / (unit.ship ? FASTEST_SAIL : 1);
     return Math.max(progress.durationMs, elapsed + straightRemainMs);
   };
   const moveElapsedMs =

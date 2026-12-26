@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, BrickWall, DoorClosed, Eye, Flag, Footprints, Map as MapIcon, RefreshCw, Shield, Swords, Undo2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, ArrowUp, BrickWall, Compass, DoorClosed, Eye, Flag, Footprints, Grab, Map as MapIcon, RefreshCw, RotateCcw, RotateCw, Shield, Ship, Swords, Undo2, Users, Volume2, VolumeX } from "lucide-react";
 import { UnitImage } from "@/components/city/CityIcons";
 import { FORMATION_PERKS, FormationPicture } from "@/components/battle/mass/formation-picture";
 import { GameBar, GameButton, HelpTip } from "@/components/ui/game-ui";
@@ -12,18 +12,24 @@ import { MassStage } from "@/components/battle/mass/mass-stage";
 import { availableGatherWorkers } from "@/lib/city";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import type { MassEncounterView } from "@/lib/mass-battle/server";
+import { compassOf, skyOf, strengthOf } from "@/lib/sea-weather";
+import { calmSea, shipAt, shipNews, SHIP_SPEED } from "@/lib/mass-battle/ships";
 import {
   applyOrder,
   createMassBattle,
   DT,
   FORMATION_KEYS,
   FORMATIONS,
+  MAX_ORDERS,
   ORDER_ATTACK,
+  ORDER_AUTO,
   ORDER_CHARGE,
   ORDER_FORFEIT,
+  ORDER_HELM,
   ORDER_HOLD,
   ORDER_MOVE,
   ORDER_RETREAT,
+  outcomeOf,
   stepMassBattle,
   TICKS_PER_SECOND,
   type FormationKey,
@@ -61,6 +67,10 @@ interface Hud {
   squads: SquadHud[];
   gate: number | null;
   wall: number | null;
+  /** 해상전: 배마다 지금 주인·선체(0이면 침몰)·타고 있는 주인 병사·속력(최고의 %)·돛·하는 일 */
+  ships: Array<{ side: 0 | 1; hull: number; crew: number; speed: number; sail: number; doing: string }>;
+  /** 방금 일어난 배 소식 */
+  news: string;
 }
 
 const KIND_LABEL = ["보병", "궁병", "기병", "투석기", "대포"] as const;
@@ -68,10 +78,33 @@ const KIND_IMAGE = ["soldier", "archer", "horse", "siege", "cannon"] as const;
 const LOOK_LABEL = ["", "멧돼지", "곰", "호랑이"] as const;
 const MODE_LABEL: Record<number, string> = { 0: "자동", 1: "이동", 2: "대기", 3: "후퇴" };
 const SPEEDS = [1, 2, 3] as const;
+/** 돛 단계 (정지·반속·전속) */
+const SAILS = [0, 0.5, 1] as const;
+const SAIL_LABEL = ["정지", "반속", "전속"] as const;
 
 function formatTime(s: number): string {
   const v = Math.max(0, Math.floor(s));
   return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`;
+}
+
+/** 최근 3초 안의 배 소식 한 줄 */
+function latestNews(b: MassBattle): string {
+  const last = b.shipEvents.at(-1);
+  if (!last || b.time - last.at > 3) return "";
+  if (last.kind === "hook") return "배가 맞닿았다! 보병이 건너간다";
+  const ship = b.ships![last.ship]!;
+  if (last.kind === "ram") return ship.side === 1 ? "적 배를 들이받았다!" : "적이 들이받았다!";
+  if (last.kind === "rake") return ship.side === 1 ? "종사 명중! 선체 피해 1.7배" : "이물·고물을 꿰뚫렸다! 뱃전을 돌려라";
+  // 점령 소식은 지금 주인이 빼앗은 쪽이다
+  const ours = last.kind === "taken" ? ship.side === 1 : ship.side === 0;
+  return `${ours ? "우리" : "적"} 군선 ${last.kind === "sunk" ? "침몰!" : ours ? "빼앗김!" : "점령!"}`;
+}
+
+function shipDoing(b: MassBattle, k: number): string {
+  const ship = b.ships![k]!;
+  if (ship.hook >= 0) return "접현";
+  if (ship.mode === 1) return ship.manual ? "조종" : "항해";
+  return ship.mode === 0 ? (ship.charge ? "돌진" : "자동") : MODE_LABEL[ship.mode]!;
 }
 
 export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = true }: MassBattleScreenProps) {
@@ -80,6 +113,8 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   const battle = useRef<MassBattle | null>(null);
   const orders = useRef<MassOrder[]>([]);
   const labels = useRef<Array<HTMLButtonElement | null>>([]);
+  const wind = useRef<HTMLSpanElement>(null);
+  const current = useRef<HTMLSpanElement>(null);
   const [view, setView] = useState<MassBattleView | null>(practice ?? null);
   const [phase, setPhase] = useState<Phase>(practice ? (practice.result ? "result" : "deploy") : "loading");
   const phaseRef = useRef<Phase>(phase);
@@ -147,6 +182,8 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   const spec = view?.spec;
   const castleLook = view?.castleLook ?? null;
   const place = view?.place ?? null;
+  const sea = !!spec?.ships?.length;
+  const weather = spec && sea ? spec.weather ?? calmSea(spec.seed) : null;
   useEffect(() => {
     const el = host.current;
     if (!hasView || !spec || !el) return;
@@ -161,7 +198,9 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
       fine,
       onGroundTap: (x, z) => groundTap.current(x, z),
       onSquadTap: (si) => {
-        if (phaseRef.current === "fight") setSelected(si);
+        // 해상전에서는 부대 대신 그 부대가 탄 배를 고른다
+        const ship = b.ships ? battle.current?.squads[si]?.ship : si;
+        if (phaseRef.current === "fight" && ship !== undefined && battle.current?.ships?.[ship]?.side !== 1) setSelected(ship);
       },
       onPovChange: (i) => setPov(i),
       castleLook,
@@ -215,6 +254,8 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
         stoneSeen = flying;
       }
       s.render(ph === "fight" || ph === "ending" ? acc / DT : 1);
+      if (wind.current) wind.current.style.transform = `rotate(${s.flowAngle(b.weather.wind)}rad)`;
+      if (current.current) current.current.style.transform = `rotate(${s.flowAngle(b.weather.current)}rad)`;
       if (now - hudAt > 250) {
         hudAt = now;
         const total: [number, number] = [0, 0];
@@ -240,6 +281,15 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
           })),
           gate,
           wall,
+          ships: (b.ships ?? []).map((ship, k) => ({
+            side: ship.side,
+            hull: ship.sunkAt !== null ? 0 : Math.max(1, Math.round((ship.hp / ship.maxHp) * 100)),
+            crew: ship.crew[ship.side],
+            speed: Math.round((ship.speed / SHIP_SPEED) * 100),
+            sail: ship.sail,
+            doing: shipDoing(b, k),
+          })),
+          news: latestNews(b),
         });
       }
     };
@@ -253,6 +303,8 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
       const sel = target === undefined ? selectedRef.current : target;
       if (!b || phaseRef.current !== "fight" || b.winner !== null) return;
       if (c !== ORDER_FORFEIT && sel === null) return;
+      // 서버는 MAX_ORDERS개까지만 읽는다. 퇴각 한 자리는 남겨 둔다.
+      if (orders.current.length >= MAX_ORDERS - (c === ORDER_FORFEIT ? 0 : 1)) return;
       const order: MassOrder = { t: b.tick, s: c === ORDER_FORFEIT ? -1 : sel === "all" ? -1 : (sel as number), c, ...extra };
       if (typeof order.x === "number") order.x = Math.round(order.x * 10) / 10;
       if (typeof order.z === "number") order.z = Math.round(order.z * 10) / 10;
@@ -262,7 +314,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
         ordered.current = true;
         milestone(drill ? "drill_command" : "command");
       }
-      playSfx(c === ORDER_CHARGE || c === ORDER_ATTACK ? "skill" : "hit");
+      if (c !== ORDER_HELM) playSfx(c === ORDER_CHARGE || c === ORDER_ATTACK ? "skill" : "hit");
     },
     [practice, drill],
   );
@@ -270,17 +322,68 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   const groundTap = useRef<(x: number, z: number) => void>(() => undefined);
   useEffect(() => {
     groundTap.current = (x: number, z: number): void => {
-      if (phaseRef.current !== "fight" || selectedRef.current === null) return;
+      if (phaseRef.current !== "fight") return;
+      const b = battle.current;
+      const ship = b ? shipAt(b, x, z) : -1;
+      if (b?.ships && ship >= 0) {
+        if (b.ships[ship]!.side === 0) setSelected(ship);
+        else if (selectedRef.current !== null) issue(ORDER_ATTACK, { x: ship });
+        return;
+      }
+      if (selectedRef.current === null) return;
       issue(ORDER_MOVE, { x, z });
       stage.current?.setMarker({ x, z });
       window.setTimeout(() => stage.current?.setMarker(null), 1600);
     };
   }, [issue]);
 
+  /** 키·돛 잡기. 적지 않은 쪽은 지금 그대로 둔다. */
+  const helm = useCallback((next: { rudder?: number; sail?: number }): void => {
+    const b = battle.current, sel = selectedRef.current;
+    const ship = sel === "all" ? b?.ships?.find((q) => q.side === 0 && q.sunkAt === null) : sel === null ? undefined : b?.ships?.[sel];
+    if (!ship || ship.side !== 0) return;
+    // 선장에게서 키를 넘겨받을 때는 멈추지 않게 가까운 돛 단계로 맞춘다
+    issue(ORDER_HELM, { x: next.rudder ?? (ship.manual ? ship.rudder : 0), z: next.sail ?? (ship.manual ? ship.sail : ship.sail > 0.7 ? 1 : 0.5) });
+  }, [issue]);
+
+  // 자판: ←→(A·D)로 키, ↑↓(W·S)로 돛
+  useEffect(() => {
+    if (!sea) return;
+    const RUDDER: Record<string, number> = { ArrowLeft: 1, KeyA: 1, ArrowRight: -1, KeyD: -1 };
+    const SAIL: Record<string, number> = { ArrowUp: 1, KeyW: 1, ArrowDown: -1, KeyS: -1 };
+    const down = (e: KeyboardEvent): void => {
+      if (phaseRef.current !== "fight" || selectedRef.current === null || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!(e.code in RUDDER) && !(e.code in SAIL)) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      if (e.code in RUDDER) return helm({ rudder: RUDDER[e.code]! });
+      const sel = selectedRef.current, ship = battle.current?.ships?.[sel === "all" ? 0 : sel];
+      const at = ship ? Math.round(ship.sail * 2) : 1;
+      helm({ sail: SAILS[Math.max(0, Math.min(2, at + SAIL[e.code]!))]! });
+    };
+    const up = (e: KeyboardEvent): void => {
+      if (e.code in RUDDER) helm({ rudder: 0 });
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, [sea, helm]);
+
+  // 배 시점에서 다른 배를 고르면 그 배로 옮겨 탄다
+  useEffect(() => {
+    const s = stage.current;
+    if (!sea || !s || s.getPov() < 0 || typeof selected !== "number") return;
+    s.setPov(selected);
+    setPov(selected);
+  }, [sea, selected]);
+
   const tapLabel = (si: number): void => {
     const b = battle.current;
     if (!b || phaseRef.current !== "fight") return;
-    const s = b.squads[si];
+    const s = b.ships ? b.ships[si] : b.squads[si];
     if (!s) return;
     if (s.side === 0) {
       setSelected((prev) => (prev === si ? null : si));
@@ -300,6 +403,15 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   const watchSquad = (next = false): void => {
     const b = battle.current, s = stage.current;
     if (!b || !s) return;
+    if (b.ships) {
+      const sel = selectedRef.current;
+      const pick = typeof sel === "number" ? sel : b.ships.findIndex((q) => q.side === 0 && q.sunkAt === null && q.crew[0] > 0);
+      if (pick < 0) return;
+      setSelected(pick);
+      s.setPov(pick);
+      setPov(pick);
+      return;
+    }
     const own = b.squads.map((q, i) => ({ q, i })).filter(({ q }) => q.side === 0 && q.alive > 0);
     if (!own.length) return;
     const sel = selectedRef.current;
@@ -337,7 +449,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
           formation,
           ticks: b.tick,
           kills: [b.kills[0], b.kills[1]],
-          reward: [`적 ${b.kills[0]}명 격파`, drill ? "모의 훈련" : "모의 전투"],
+          reward: [`적 ${b.kills[0]}명 격파`, ...shipNews(view.spec.ships ?? [], outcomeOf(b).ships ?? []), drill ? "모의 훈련" : "모의 전투"],
           auto: false,
         },
       });
@@ -364,7 +476,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   useEffect(() => {
     if (phase !== "ending" || submitted.current) return;
     submitted.current = true;
-    const id = window.setTimeout(() => void submit(), 2600);
+    const id = window.setTimeout(() => void submit(), battle.current?.ships ? 4500 : 2600); // 배가 가라앉는 모습까지 보여 준다
     return () => window.clearTimeout(id);
   }, [phase, submit]);
 
@@ -389,6 +501,17 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   const squads = battle.current?.squads ?? [];
   const ownSquads = squads.map((q, i) => ({ q, i })).filter(({ q }) => q.side === 0);
   const sel = selected;
+  const ships = battle.current?.ships ?? [];
+  const selShip = sea ? hud?.ships[sel === "all" ? ships.findIndex((q) => q.side === 0 && q.sunkAt === null) : (sel ?? -1)] : undefined;
+  const steer = (rudder: number) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>): void => {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      helm({ rudder });
+    },
+    onPointerUp: (): void => helm({ rudder: 0 }),
+    onPointerCancel: (): void => helm({ rudder: 0 }),
+    onContextMenu: (e: React.MouseEvent): void => e.preventDefault(),
+  });
   const fighting = phase === "fight";
   const ratio = hud ? hud.alive[0] / Math.max(1, hud.alive[0] + hud.alive[1]) : 0.5;
   const mapHref = practice && !drill ? "/" : "/map";
@@ -411,7 +534,22 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
 
       {/* 부대 이름표 (깃발 위) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {squads.map((q, i) => {
+        {ships.map((ship, i) => {
+          const h = hud?.ships[i];
+          const own = (h?.side ?? ship.side) === 0;
+          const isSel = own && (sel === i || sel === "all");
+          return (
+            <button key={i} ref={(el) => { labels.current[i] = el; }} type="button" onClick={() => tapLabel(i)}
+              aria-label={`${own ? "우리" : "적"} 군선 ${ship.name} 선체 ${h?.hull ?? 100}% 병력 ${h?.crew ?? 0}`}
+              className={`pointer-events-auto absolute left-0 top-0 grid min-w-20 gap-0.5 rounded-lg border-2 px-1.5 py-1 text-[13px] leading-none whitespace-nowrap text-white shadow ${
+                own ? (isSel ? "border-white bg-[#c98a12]" : "border-[#0f3350] bg-[#2477b8e6]") : "border-[#4a110a] bg-[#b93523e6]"}`}
+              style={{ display: "none" }}>
+              <span className="flex items-center justify-between gap-1.5 tabular-nums"><Ship aria-hidden="true" size={14} />{h?.crew ?? ""}<span className="opacity-85">{h?.crew === 0 ? "빈 배" : h?.doing}</span></span>
+              <span className="h-1.5 overflow-hidden rounded-full bg-black/45"><span className="block h-full rounded-full bg-[#9be07a]" style={{ width: `${h?.hull ?? 100}%` }} /></span>
+            </button>
+          );
+        })}
+        {!sea && squads.map((q, i) => {
           const own = q.side === 0;
           const isSel = sel === i || (sel === "all" && own);
           const h = hud?.squads[i];
@@ -470,6 +608,15 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
                 <span className="flex items-center gap-1"><BrickWall aria-label="성벽" size={17} />{hud.wall}%</span>
               </p>
             ) : null}
+            {sea && phase === "deploy" ? null : hud?.ships.length ? (
+              <p className="mt-1 flex flex-wrap justify-center gap-x-2 gap-y-0.5 text-[13px] leading-tight tabular-nums">
+                {hud.ships.map((ship, i) => (
+                  <span key={i} className={`flex items-center gap-0.5 ${ship.side === 0 ? "text-[#93dcff]" : "text-[#ffb3a1]"} ${ship.hull ? "" : "line-through opacity-60"}`}>
+                    <Ship aria-label={ship.side === 0 ? "우리 군선" : "적 군선"} size={14} />{ship.hull ? `${ship.hull}%` : "침몰"}
+                  </span>
+                ))}
+              </p>
+            ) : null}
           </div>
           <button type="button" aria-label={`속도 ${speed}배`} className="gx-round size-11 text-lg"
             onClick={() => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]!)}>{speed}x</button>
@@ -485,8 +632,25 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
         </div>
       </header>
 
+      {sea && (fighting || phase === "deploy") ? (
+        <div className="gx-panel-dark pointer-events-none absolute top-[calc(env(safe-area-inset-top)+8.75rem)] left-2 grid justify-items-center px-2.5 py-1.5 text-[13px] leading-tight text-[#ffd9a0]">
+          {weather ? (
+            <>
+              <span>{skyOf(weather)}</span>
+              {([["바람", weather.wind, wind], ["조류", weather.current, current]] as const).map(([name, flow, ref]) => (
+                <span key={name} className="mt-1 grid justify-items-center" aria-label={`${name} ${compassOf(flow)}쪽으로 초속 ${strengthOf(flow).toFixed(1)}m`}>
+                  <span ref={ref} className="grid"><ArrowUp aria-hidden="true" size={28} strokeWidth={3} className={`${name === "바람" ? "text-[#e8f6ff]" : "text-[#5fd0ff]"} ${strengthOf(flow) < 0.05 ? "opacity-25" : ""}`} /></span>
+                  <span className="tabular-nums">{name} {strengthOf(flow).toFixed(1)}</span>
+                </span>
+              ))}
+              <span className="mt-1 tabular-nums">파도 {weather.wave.toFixed(1)}m</span>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* 부대 시점 */}
-      {pov >= 0 && (fighting || phase === "ending") ? (
+      {!sea && pov >= 0 && (fighting || phase === "ending") ? (
         <div className="absolute inset-x-0 bottom-0 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
           <div className="gx-panel-dark mx-auto flex max-w-md items-center gap-2 p-2">
             {battle.current?.squads[pov] ? <UnitImage kind={KIND_IMAGE[battle.current.squads[pov]!.kind]} size={50} /> : null}
@@ -505,6 +669,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
               <h2>진형을 고르세요</h2>
               <HelpTip>{view.castle
                 ? "투석기는 성벽을, 보병은 성문을 부숩니다. 명령하지 않은 부대는 알아서 싸웁니다."
+                : sea ? "대포는 배 옆구리로만 쏩니다. 적의 앞뒤를 노리면 피해가 1.7배입니다. 바람을 등지고 조류를 타면 빠르고, 빠른 배는 맞히기 어렵습니다. 비가 오면 사거리가 줄고 장전이 느려지며, 파도가 높으면 느리고 빗나갑니다. 뱃머리로 들이받으면 적이 멈추고, 붙으면 보병이 건너갑니다. 배는 대포로만 가라앉습니다."
                 : "명령하지 않은 부대는 알아서 싸웁니다. 전투 중에 부대를 골라 움직일 수 있습니다."}</HelpTip>
               <span className="ml-auto text-base text-[#b3301d]">적 {FORMATIONS[view.spec.armies[1].formation].name}{view.spec.walls ? ` · 성벽 Lv.${view.spec.walls.level}` : ""}</span>
             </header>
@@ -528,7 +693,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
       ) : null}
 
       {/* 전투 중 명령 */}
-      {fighting && pov < 0 ? (
+      {fighting && (sea || pov < 0) ? (
         <div className="absolute inset-x-0 bottom-0 p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]">
           <div className="gx-panel-dark mx-auto max-w-xl p-2">
             <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
@@ -536,7 +701,19 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
                 className="gx-card grid min-w-16 shrink-0 place-items-center px-2 py-1 text-base">
                 <Users aria-hidden="true" size={30} className="text-[#8a5a1c]" />전군
               </button>
-              {ownSquads.map(({ q, i }) => {
+              {sea && ships.map((ship, i) => {
+                const h = hud?.ships[i];
+                if ((h?.side ?? ship.side) !== 0 || (h && (!h.hull || !h.crew))) return null;
+                return (
+                  <button key={i} type="button" aria-pressed={sel === i} onClick={() => setSelected((p) => (p === i ? null : i))} aria-label={`${ship.name} 선체 ${h?.hull ?? 100}%`}
+                    className="gx-card relative grid w-24 shrink-0 gap-0.5 px-1.5 pt-1 pb-1">
+                    <span className="flex items-center gap-1 text-[13px] leading-tight"><Ship aria-hidden="true" size={18} className="shrink-0 text-[#8a5a1c]" /><span className="truncate">{ship.name}</span></span>
+                    <span className="flex justify-between text-[13px] leading-tight tabular-nums"><span>{h?.doing}</span><span className="flex items-center gap-0.5"><Users aria-label="병력" size={13} />{h?.crew ?? ""}</span></span>
+                    <GameBar value={h?.hull ?? 100} label="선체" className="h-[19px] w-full">{h?.hull ?? 100}%</GameBar>
+                  </button>
+                );
+              })}
+              {!sea && ownSquads.map(({ q, i }) => {
                 const h = hud?.squads[i];
                 const alive = h?.alive ?? q.alive;
                 return (
@@ -556,7 +733,29 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
                 );
               })}
             </div>
-            {sel !== null ? (
+            {sea && sel !== null ? (
+              <>
+                <div className="mt-1.5 flex items-stretch gap-1.5">
+                  <GameButton tone="blue" aria-label="왼쪽으로 돌기" {...steer(1)} className="w-20 shrink-0 touch-none flex-col gap-0 px-1"><RotateCcw aria-hidden="true" size={26} />왼쪽</GameButton>
+                  <div className="grid min-w-0 flex-1 gap-1">
+                    <GameBar value={selShip?.speed ?? 0} label="속력" className="h-[19px] w-full">속력 {selShip?.speed ?? 0}%</GameBar>
+                    <div role="group" aria-label="돛" className="grid grid-cols-3 gap-1">
+                      {SAILS.map((sail, i) => (
+                        <button key={sail} type="button" aria-pressed={selShip?.doing === "조종" && selShip.sail === sail} onClick={() => helm({ sail })} className="gx-card py-1.5 text-center text-base leading-tight">{SAIL_LABEL[i]}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <GameButton tone="blue" aria-label="오른쪽으로 돌기" {...steer(-1)} className="w-20 shrink-0 touch-none flex-col gap-0 px-1"><RotateCw aria-hidden="true" size={26} />오른쪽</GameButton>
+                </div>
+                <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                  {([["접현", "red", Grab, () => issue(ORDER_CHARGE)], ["자동", "gold", Compass, () => issue(ORDER_AUTO)], ["후퇴", "paper", Undo2, () => issue(ORDER_RETREAT)],
+                    pov >= 0 ? (["전장", "blue", MapIcon, leavePov] as const) : (["배 시점", "blue", Eye, () => watchSquad()] as const)] as const).map(([label, tone, Icon, run]) => (
+                    <GameButton key={label} tone={tone} onClick={run} className="flex-col gap-0 px-1"><Icon aria-hidden="true" size={24} />{label}</GameButton>
+                  ))}
+                </div>
+              </>
+            ) : null}
+            {!sea && sel !== null ? (
               <div className="mt-1.5 grid grid-cols-4 gap-1.5">
                 {([["돌격", "red", Swords, () => issue(ORDER_CHARGE)], ["대기", "gold", Shield, () => issue(ORDER_HOLD)],
                   ["후퇴", "paper", Undo2, () => issue(ORDER_RETREAT)], ["보기", "blue", Eye, () => watchSquad()]] as const).map(([label, tone, Icon, run]) => (
@@ -565,7 +764,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
               </div>
             ) : null}
             <div className="mt-1.5 flex items-center gap-1.5">
-              <p className="min-w-0 flex-1 text-center text-[15px] text-[#ffd9a0]">{sel !== null ? "땅 = 이동 · 적 = 공격" : "부대를 눌러 명령하세요"}</p>
+              <p className="min-w-0 flex-1 text-center text-[15px] text-[#ffd9a0]">{sea ? (sel !== null ? "바다 = 항해 · 적 배 = 공격 · 화살표 키로도 몰 수 있어요" : "배를 눌러 직접 몰아 보세요") : sel !== null ? "땅 = 이동 · 적 = 공격" : "부대를 눌러 명령하세요"}</p>
               {sel === null ? (
                 <>
                   <button type="button" aria-label="부대 시점" onClick={() => watchSquad()} data-tone="blue" className="gx-round"><Eye aria-hidden="true" size={27} /></button>
@@ -574,6 +773,12 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
               ) : null}
             </div>
           </div>
+        </div>
+      ) : null}
+
+      {hud?.news && (fighting || phase === "ending") ? (
+        <div role="status" className="pointer-events-none absolute inset-x-0 top-32 text-center">
+          <p key={hud.news} className="gx-toast inline-block text-xl">{hud.news}</p>
         </div>
       ) : null}
 

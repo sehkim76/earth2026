@@ -10,7 +10,7 @@ const COAST_COST = 4;
 /** 육지를 누르면 이만큼(칸, 약 170m) 안의 바다로 맞춘다 */
 const SNAP_CELLS = 12;
 
-interface Sea {
+export interface Sea {
   south: number;
   west: number;
   dLat: number;
@@ -99,6 +99,9 @@ export async function isSeaPath(points: readonly Point[]): Promise<boolean> {
   const line = points.map((p, i) => (i === 0 ? snap(sea, p) ?? p : p));
   return line.every((p, i) => i === 0 || lineCost(sea, line[i - 1]!, p) < Infinity);
 }
+
+/** 바다 위인지 (바다 지도를 이미 받아 둔 화면에서 쓴다) */
+export const seaAt = (sea: Sea, p: Point): boolean => kindOf(sea, p) !== LAND;
 
 /** 해안에서 떨어진 바다 위인지 (바다를 건너는 다리를 걸러낼 때) */
 export const isOpenSea = async (p: Point): Promise<boolean> => kindOf(await loadSea(), p) === 0;

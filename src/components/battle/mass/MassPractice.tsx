@@ -3,9 +3,19 @@
 import { useEffect, useState } from "react";
 import { MassBattleScreen, type MassBattleView } from "@/components/battle/mass/MassBattleScreen";
 import { emptyTroops, newCityState, troopMultipliers } from "@/lib/city";
-import { battleScale, buildArmy, defaultCastleLook, outlawArmy, outlawTroops, type ArmyCommander } from "@/lib/mass-battle/armies";
+import { battleScale, buildArmy, defaultCastleLook, outlawArmy, outlawTroops, seaScale, type ArmyCommander } from "@/lib/mass-battle/armies";
+import { shipSpecs } from "@/lib/mass-battle/ships";
+import type { SeaWeather } from "@/lib/sea-weather";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { KIND_ARCHER, KIND_CAVALRY, KIND_INFANTRY, KIND_SIEGE, type MassBattleSpec, type MassSquadSpec } from "@/lib/mass-battle/sim";
+
+export type SeaPracticeKind = "infantry" | "archer" | "cannon" | "mix";
+
+/** 모의 해상전의 배 한 척: 부대 하나 (병력 100) */
+const seaCrew = (kind: SeaPracticeKind, name: string): ArmyCommander => ({
+  commanderId: null, name, kind: kind === "mix" ? "infantry" : kind, level: 1, mult: null,
+  troops: kind === "mix" ? { ...emptyTroops(), infantry: 50, archer: 30, cannon: 20 } : { ...emptyTroops(), [kind]: 100 },
+});
 
 interface MassPracticeProps {
   /** 싸우는 지도 위치 */
@@ -20,6 +30,10 @@ interface MassPracticeProps {
   harbor?: boolean;
   /** 성벽 전장의 치 수 */
   chi?: number;
+  /** 해상전: 한쪽 배마다 태울 병종. 예) ["infantry", "cannon"] */
+  sea?: { mine: SeaPracticeKind[]; enemy: SeaPracticeKind[] };
+  /** 해상전의 조류와 날씨 */
+  weather?: SeaWeather;
   dpr?: number;
   /** false면 가벼운 예전 병사로 본다 */
   fine?: boolean;
@@ -80,6 +94,12 @@ function practiceView(props: MassPracticeProps, lordId?: string): MassBattleView
     spec = { seed: 1, walls: null, armies: [buildArmy([lord], scale).army, outlawArmy(1, scale).army] };
     defenderName = "멧돼지 무리";
     tier = 1;
+  } else if (props.sea) {
+    const mine = props.sea.mine.map((kind, i) => seaCrew(kind, `아군 ${i + 1}함`));
+    const enemy = props.sea.enemy.map((kind, i) => seaCrew(kind, `적 ${i + 1}함`));
+    const scale = seaScale(mine, enemy);
+    spec = { seed: 20261227, walls: null, armies: [buildArmy(mine, scale).army, buildArmy(enemy, scale).army], ships: shipSpecs([mine.map((c) => c.name), enemy.map((c) => c.name)]), weather: props.weather };
+    defenderName = "모의 해전";
   } else {
     const total = Math.max(100, Math.min(4000, props.total ?? 1000));
     const half = Math.round(total / 2);

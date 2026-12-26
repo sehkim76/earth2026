@@ -9,6 +9,7 @@ import type { LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileErro
 import type * as ThreeTypes from "three";
 
 import { adminFeaturesInBounds, getAdminFeatureBbox } from "@/lib/admin-feature-index";
+import { addSeaWeather } from "@/components/territory/sea-weather-layer";
 import { bufferLeafletRenderer } from "@/lib/leaflet-buffered-renderer";
 import { fillFromWiderTile } from "@/lib/map-tile-fallback";
 
@@ -5120,6 +5121,11 @@ const isMapPerfEnabled = (): boolean => {
       layer.remove();
     };
   }, [voyageRouteId, voyageTurnAt, voyageReturnAt, isMapReady]);
+  // 바다의 실제 구름·비·조류
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (territoryEnabled && isMapReady && map) return addSeaWeather(map);
+  }, [territoryEnabled, isMapReady]);
   const voyageKey = JSON.stringify(fleets.flatMap((fleet) => fleet.voyages));
   const voyageSize = zoomLevel < 11 ? 0 : zoomLevel < 13 ? 44 : 72;
   useEffect(() => {
@@ -6252,9 +6258,10 @@ const isMapPerfEnabled = (): boolean => {
       data-territory-map={territoryEnabled || undefined}
       aria-label="현재 위치 지도"
     >
-      {(showResourceNodes || harborSize > 0) && (
+      {(territoryEnabled || showResourceNodes || harborSize > 0) && (
         <div className="absolute bottom-0 left-1 z-[1000] flex gap-1 rounded bg-black/70 px-1 text-[9px] text-white">
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a>
+          {territoryEnabled && <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">바다 날씨 Open-Meteo · CC BY 4.0</a>}
           <a href="/map-assets/harbors.json" download>항구 좌표</a>
           <a href="/map-assets/ferries.json" download>여객선 노선</a>
           <a href="/map-assets/ferry-schedule.json" download>여객선 시간표</a>

@@ -12,6 +12,8 @@ import { isForeignLand, loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { HARBOR_BY_KEY } from "@/lib/harbors";
 import { SHIP_SPEED_MPS } from "@/lib/map-movement";
 import { findFishingSpot, findSeaPath } from "@/lib/sea-route";
+import { voyageTimeFactor } from "@/lib/sea-weather";
+import { loadSeaWeather } from "@/lib/sea-weather-server";
 import { findServerRoute } from "@/lib/server-graph";
 import { confirmDong } from "@/lib/server-walkable";
 import { listCommanders, readCommanders, toJsonObject } from "@/lib/battle-server";
@@ -549,14 +551,19 @@ type CityDebugAction = Exclude<CityTestAction, { type: "finishRecruit" }>;
 /** 항구에서 할 수 있는 일. 연구·병력 배치·일꾼은 영주성에서 한다. */
 const HARBOR_ACTIONS: ReadonlySet<string> = new Set(["upgrade", "chi", "repair", "train", "ship", "voyage", "grantResources", "finishTask"]);
 
+/** 뱃길과, 떠날 때의 조류·날씨로 잰 가는 시간과 오는 시간 */
+interface VoyagePlan { path: Array<[number, number]>; distance: number; outMs: number; backMs: number }
+
 /** 어선은 가까운 바다의 어장까지, 무역선은 상대 항구까지 가는 뱃길 */
-async function planVoyage(castleKey: string, action: VoyageAction): Promise<Array<[number, number]>> {
+async function planVoyage(castleKey: string, action: VoyageAction): Promise<VoyagePlan> {
   const from = HARBOR_BY_KEY.get(castleKey)?.berth;
   const to = action.ship === "trade" ? HARBOR_BY_KEY.get(action.to)?.berth : null;
   if (!from || to === undefined || (action.ship === "trade" && action.to === castleKey)) throw new CityError("no_sea", 409, "뱃길이 없는 항구입니다.");
   const path = to ? await findSeaPath(from, to) : await findFishingSpot(from);
   if (!path || path.length < 2) throw new CityError("no_sea", 409, "뱃길을 찾지 못했습니다.");
-  return path.map((p) => [Math.round(p.lat * 1e6) / 1e6, Math.round(p.lon * 1e6) / 1e6]);
+  const line = path.map((p): [number, number] => [Math.round(p.lat * 1e6) / 1e6, Math.round(p.lon * 1e6) / 1e6]);
+  const weather = await loadSeaWeather(), distance = pathLengthM(line), plain = (distance / SHIP_SPEED_MPS) * 1000;
+  return { path: line, distance, outMs: Math.round(plain * voyageTimeFactor(weather, path)), backMs: Math.round(plain * voyageTimeFactor(weather, [...path].reverse())) };
 }
 
 /**
@@ -566,7 +573,7 @@ async function planVoyage(castleKey: string, action: VoyageAction): Promise<Arra
 export async function runHarbor(userId: string, missionKey: string, castleKey: string, action: CityAction | CityDebugAction | null): Promise<CityView> {
   if (action && !HARBOR_ACTIONS.has(action.type)) throw new CityError("invalid", 400, "영주성에서만 할 수 있습니다.");
   // 뱃길은 잠금 밖에서 먼저 찾는다
-  const seaPath = action?.type === "voyage" ? await planVoyage(castleKey, action) : null;
+  const voyagePlan = action?.type === "voyage" ? await planVoyage(castleKey, action) : null;
   return withNamedLock(`castle:${castleKey}`, async (tx) => {
     const castle = await ensureCastleSeason(tx, castleKey, missionKey);
     if (castle?.meta.kind !== "harbor" || castle.meta.owner !== userId) throw new CityError("not_owner", 403, "내가 점령한 항구가 아닙니다.");
@@ -604,7 +611,7 @@ export async function runHarbor(userId: string, missionKey: string, castleKey: s
     } else if (action?.type === "finishTask") {
       if (events.length === 0) events.push(task ? `${task.label} 완료` : "이미 종료되었거나 변경된 작업입니다.");
     } else if (action && action.type !== "fortress") {
-      const goldCost = applyAction(state, action, now, home, commanders, events, null, null, null, damage, seaPath);
+      const goldCost = applyAction(state, action, now, home, commanders, events, null, null, null, damage, voyagePlan);
       if (action.type === "repair") {
         await repairCastle(tx, missionKey, castleKey);
         damage = await castleDamage(tx, missionKey, castleKey);
@@ -750,7 +757,7 @@ function applyAction(
   workerRoute: WorkerRoute | null,
   gatherRoute: GatherRoute | null,
   damage: CastleDamage | null,
-  seaPath: Array<[number, number]> | null = null,
+  voyagePlan: VoyagePlan | null = null,
 ): number {
   switch (action.type) {
     case "upgrade": {
@@ -821,13 +828,12 @@ function applyAction(
       return gold;
     }
     case "voyage": {
-      if (!state.ships || !state.voyages || !seaPath) throw new CityError("invalid", 400, "배는 점령한 항구에서 보냅니다.");
+      if (!state.ships || !state.voyages || !voyagePlan) throw new CityError("invalid", 400, "배는 점령한 항구에서 보냅니다.");
       const level = state.buildings.camp;
       if (state.voyages.filter((v) => v.ship === action.ship).length >= state.ships[action.ship]) {
         throw new CityError("busy", 409, `항구에 있는 ${SHIP_LABEL[action.ship]}이 없습니다.`);
       }
-      const distance = pathLengthM(seaPath);
-      const travel = Math.round((distance / SHIP_SPEED_MPS) * 1000);
+      const { path: seaPath, distance, outMs, backMs } = voyagePlan;
       const [[fromLat, fromLon], [lat, lon]] = [seaPath[0]!, seaPath[seaPath.length - 1]!];
       let trip: Pick<Voyage, "kind" | "amount" | "to" | "sold">, stay: number;
       if (action.ship === "fishing") {
@@ -841,10 +847,10 @@ function applyAction(
         trip = { kind: "gold", amount: tradeGold(action.resource, amount, distance), to: HARBOR_BY_KEY.get(action.to)?.name, sold: { kind: action.resource, amount } };
         stay = TRADE_STAY_MS;
       }
-      const arriveAt = now + travel;
+      const arriveAt = now + outMs;
       state.voyages.push({
         id: crypto.randomUUID(), ship: action.ship, ...trip, lat, lon, fromLat, fromLon, path: seaPath,
-        startedAt: now, arriveAt, doneAt: arriveAt + stay, returnAt: arriveAt + stay + travel,
+        startedAt: now, arriveAt, doneAt: arriveAt + stay, returnAt: arriveAt + stay + backMs,
       });
       events.push(`${SHIP_LABEL[action.ship]} 출항`);
       return 0;

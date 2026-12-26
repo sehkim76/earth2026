@@ -638,6 +638,19 @@ export function capturedHarborCity(raw: string | null | undefined, now: number):
   return serializeHarborCity({ ...state, ships, build: null, shipJob: null, voyages: [], training: {}, settledAt: now, goldAcc: 0 }, { stone: 0, wood: 0, iron: 0 });
 }
 
+/** 해상전에서 잃거나 빼앗은 군선을 항구의 군선 수에 반영한다. 다 지었지만 아직 정산하지 않은 배도 센다. */
+export function adjustHarborWarships(raw: string | null | undefined, delta: number, now: number): string {
+  const state = parseHarborCity(raw, now);
+  const ships = { fishing: 0, trade: 0, war: 0, ...state.ships };
+  let shipJob = state.shipJob;
+  if (shipJob && shipJob.endsAt <= now) {
+    ships[shipJob.kind] += 1;
+    shipJob = null;
+  }
+  ships.war = Math.max(0, ships.war + delta);
+  return serializeHarborCity({ ...state, ships, shipJob }, state.res);
+}
+
 /** 창고 상한 (금·석재·나무·철광석 각각). 금 적립 SQL(grantInfluence)도 이 값을 쓴다. */
 export const STORAGE_BASE = 2000;
 export const STORAGE_PER_LEVEL = 3000;

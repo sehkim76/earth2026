@@ -27,6 +27,7 @@ import {
   KIND_SIEGE,
   onWall,
   segmentCenter,
+  SQUAD_MODE_MOVE,
   STATE_DYING,
   STATE_FIGHT,
   STATE_GONE,
@@ -36,7 +37,10 @@ import {
   type MassKind,
 } from "@/lib/mass-battle/sim";
 import { LADDER_FOOT, LadderQueues } from "@/components/battle/mass/mass-ladders";
-import { buildMassTerrain, terrainColors } from "@/components/battle/mass/mass-terrain";
+import { buildMassTerrain, SEA_Y, terrainColors } from "@/components/battle/mass/mass-terrain";
+import { MassFleet } from "@/components/battle/mass/mass-ships";
+import { MassWeather } from "@/components/battle/mass/mass-weather";
+import { toWorld } from "@/lib/mass-battle/ships";
 import { MassCastle } from "@/components/battle/mass/mass-castle";
 import { makeLord, type LordModel } from "@/components/battle/lord-model";
 import { lordDesign } from "@/lib/lord-roster";
@@ -139,6 +143,8 @@ export class MassStage {
   /** fellAt: 무너지기 시작한 전투 시각 (서 있으면 null) */
   private wallParts: Array<{ seg: number; standing: T.Object3D[]; rubble: T.Object3D; fellAt: number | null }> = [];
   private castle: MassCastle | null = null;
+  private fleet: MassFleet | null = null;
+  private weather: MassWeather | null = null;
   /** 성벽 위 걷는 길 높이 (성 모델 단계에 따라 바뀐다) */
   private walkY = WALL_WALK_Y;
   private prevX = new Float32Array(0);
@@ -161,7 +167,7 @@ export class MassStage {
   private followTo = new T.Vector3();
   private distance = 95;
   private camYaw = 0.45;
-  private readonly pitch = 0.52;
+  private readonly pitch: number;
   private follow = true;
   private pointers = new Map<number, { x: number; y: number; sx: number; sy: number; at: number }>();
   private pinch = 0;
@@ -179,6 +185,8 @@ export class MassStage {
     this.host = host;
     this.opts = opts;
     this.battle = battle;
+    // 바다에서는 뱃머리와 물살이 보이게 더 위에서 내려다본다
+    this.pitch = battle.ships ? 0.72 : 0.52;
     this.fine = (opts.fine ?? true) && !slowDevice;
     const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     renderer.localClippingEnabled = true; // 치 입구의 여장을 걷어 낼 때 쓴다
@@ -192,9 +200,10 @@ export class MassStage {
     const colors = terrainColors(opts.place);
     scene.background = new T.Color(colors.sky);
     scene.fog = new T.Fog(colors.sky, 150, 280);
-    this.camera = new T.PerspectiveCamera(38, host.clientWidth / Math.max(1, host.clientHeight), 0.3, 700);
+    this.camera = new T.PerspectiveCamera(38, host.clientWidth / Math.max(1, host.clientHeight), 0.3, battle.ships ? 1100 : 700);
     this.gradient = createToonGradient();
-    scene.add(new T.HemisphereLight(0xeaf4ff, 0x5d6b3c, 1.6));
+    const skylight = new T.HemisphereLight(0xeaf4ff, 0x5d6b3c, 1.6);
+    scene.add(skylight);
     const sun = new T.DirectionalLight(0xfff1d6, 2.2);
     sun.position.set(-40, 80, 30);
     scene.add(sun);
@@ -205,13 +214,22 @@ export class MassStage {
     const harbor = !!opts.castleLook?.harbor;
     if (harbor) ground.position.y = -0.4; // 항구의 돌마당과 겹치지 않게
     scene.add(ground);
+    const fleet = battle.ships ? new MassFleet(battle, this.material, this.gradient) : null;
+    if (fleet) {
+      this.fleet = fleet;
+      this.weather = new MassWeather(battle.weather, scene, [skylight, sun]);
+      scene.add(this.weather.group);
+      scene.remove(ground);
+      scene.add(fleet.group);
+      this.groundY = (x, z) => fleet.heightAt(x, z);
+    }
     void buildMassTerrain(opts.place, this.material, this.gradient, battle.count, battle.wall, harbor).then((terrain) => {
       if (this.disposed) return;
       scene.remove(ground);
       ground.geometry.dispose();
       ground.material.dispose();
       scene.add(terrain.group);
-      this.groundY = terrain.heightAt;
+      this.groundY = fleet ? (x, z) => Math.max(fleet.heightAt(x, z), terrain.heightAt(x, z)) : terrain.heightAt;
     });
 
     const make = (geo: T.BufferGeometry, max: number): T.InstancedMesh => {
@@ -238,7 +256,7 @@ export class MassStage {
 
     const ringGeo = new T.RingGeometry(0.92, 1, 48);
     ringGeo.rotateX(-Math.PI / 2);
-    this.ring = new T.Mesh(ringGeo, new T.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.ring = new T.Mesh(ringGeo, new T.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: battle.ships ? 0.4 : 0.85, depthWrite: false }));
     this.ring.position.y = 0.06;
     this.ring.visible = false;
     scene.add(this.ring);
@@ -267,6 +285,7 @@ export class MassStage {
     this.prevZ = new Float32Array(b.z);
     this.prevYaw = new Float32Array(b.yaw);
     this.prevPhase = new Float32Array(b.phase);
+    this.fleet?.snapshot(b);
     this.queues = b.wall ? new LadderQueues(b, b.wall.z + 0.9, (x) => this.chiPush(x), CHI_DEPTH) : null;
   }
 
@@ -461,13 +480,14 @@ export class MassStage {
       // 성벽 위 수비대의 장수는 성벽 안쪽 땅에 선다
       const off = back - (wallUp ? 4.5 : 2.4);
       const tx = cx + fx * off, tz = cz + fz * off;
-      const k = g.placed ? Math.min(1, dt * 2.5) : 1;
+      // 배에서는 갑판과 함께 움직이므로 바로 따라붙고 걷지 않는다
+      const k = g.placed && !b.ships ? Math.min(1, dt * 2.5) : 1;
       const ox = g.x, oz = g.z;
       g.x += (tx - g.x) * k;
       g.z += (tz - g.z) * k;
       g.yaw = g.placed ? lerpAngle(g.yaw, s.yaw, Math.min(1, dt * 3)) : s.yaw;
       g.placed = true;
-      const speed = dt > 0 ? Math.hypot(g.x - ox, g.z - oz) / dt : 0;
+      const speed = dt > 0 && !b.ships ? Math.hypot(g.x - ox, g.z - oz) / dt : 0;
       g.root.visible = true;
       g.root.position.set(g.x, this.groundY(g.x, g.z), g.z);
       g.root.rotation.y = g.yaw;
@@ -529,20 +549,55 @@ export class MassStage {
   overview(): void {
     const w = this.battle.wall;
     this.focus.set(0, 0, w ? w.z + 18 : 0);
-    this.distance = w ? 105 : 95;
+    this.distance = w ? 105 : this.battle.ships ? this.fleetView().distance : 95;
     this.camYaw = 0.45;
+    // 출전 창은 조종판보다 높아서 배를 더 위로 올리고 조금 멀리서 본다
+    if (this.battle.ships) {
+      this.distance *= 1.25;
+      this.focus.set(Math.sin(this.camYaw) * this.distance * 0.24, 0, Math.cos(this.camYaw) * this.distance * 0.24);
+    }
     this.follow = false;
     this.placeCamera();
   }
 
   followFight(): void {
     this.follow = true;
-    this.distance = Math.min(this.distance, this.battle.wall ? 95 : 84);
+    this.distance = Math.min(this.distance, this.battle.wall ? 95 : this.battle.ships ? Infinity : 84);
+  }
+
+  /** 싸우는 배가 모두 들어오는 자리와 거리 */
+  private fleetView(): { x: number; z: number; distance: number } {
+    const live = (this.battle.ships ?? []).filter((s) => s.sunkAt === null && s.crew[0] + s.crew[1] > 0);
+    const list = live.length ? live : this.battle.ships!;
+    const xs = list.map((s) => s.x), zs = list.map((s) => s.z);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+    // 세로 화면에서는 뱃머리까지 좌우로 다 들어오게 더 물러난다 (0.69 = 거리 1에서 보이는 높이)
+    const distance = Math.min(460, Math.max(205, 150 + z1 - z0, (x1 - x0 + 60) / (0.69 * Math.min(1.5, this.camera.aspect))));
+    // 화면 아래 조종판에 배가 가리지 않게 싸움터를 위로 올린다 (카메라 쪽으로 물러난 곳을 본다)
+    const back = distance * 0.12;
+    return { x: (x0 + x1) / 2 + Math.sin(this.camYaw) * back, z: (z0 + z1) / 2 + Math.cos(this.camYaw) * back, distance };
+  }
+
+  /** 흘러가는 쪽([동, 북])을 화면에서 본 각도 (위쪽이 0, 시계 방향) */
+  flowAngle([east, north]: readonly [number, number]): number {
+    const d = this.camera.getWorldDirection(new T.Vector3());
+    return Math.atan2(east * -d.z - north * d.x, east * d.x - north * d.z);
   }
 
   /** 부대 시점: 부대의 진행 방향 반대쪽 뒤, 5m 위에서 부대를 지켜본다. -1이면 전장 보기로. */
   setPov(squad: number): void {
     const was = this.pov;
+    if (this.battle.ships) {
+      // 해상전은 배 시점: 고물 뒤 위에서 뱃머리 쪽을 본다 (squad = 배 번호)
+      this.pov = this.battle.ships[squad] ? squad : -1;
+      this.povTurn = 0;
+      if (was < 0) this.povPos.copy(this.camera.position);
+      if (was < 0) this.povAt.copy(this.focus);
+      this.camera.fov = this.pov >= 0 ? 55 : 38;
+      this.camera.updateProjectionMatrix();
+      this.placeCamera();
+      return;
+    }
     const q = squad >= 0 ? this.battle.squads[squad] : undefined;
     this.pov = q ? squad : -1;
     if (q) {
@@ -610,6 +665,10 @@ export class MassStage {
     window.addEventListener("resize", this.onResize);
   }
 
+  private farthest(): number {
+    return this.battle.ships ? 460 : 260;
+  }
+
   private onDown = (e: PointerEvent): void => {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, at: performance.now() });
     this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -622,7 +681,7 @@ export class MassStage {
       this.pointers.set(e.pointerId, { ...prev, x: e.clientX, y: e.clientY });
       const [a, b] = [...this.pointers.values()];
       const d = Math.hypot(a!.x - b!.x, a!.y - b!.y);
-      if (this.pinch && this.pov < 0) this.distance = Math.min(260, Math.max(14, this.distance * (this.pinch / d)));
+      if (this.pinch && this.pov < 0) this.distance = Math.min(this.farthest(), Math.max(14, this.distance * (this.pinch / d)));
       this.pinch = d;
       this.placeCamera();
       return;
@@ -663,7 +722,7 @@ export class MassStage {
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
     if (this.pov >= 0) return;
-    this.distance = Math.min(260, Math.max(14, this.distance * Math.exp(e.deltaY * 0.001)));
+    this.distance = Math.min(this.farthest(), Math.max(14, this.distance * Math.exp(e.deltaY * 0.001)));
     this.placeCamera();
   };
 
@@ -726,8 +785,10 @@ export class MassStage {
     this.labels = els;
   }
 
+  /** 해상전에서는 부대 대신 배 번호 */
   setSelected(sel: number | "all" | null): void {
     this.selected = sel;
+    if (this.fleet) this.fleet.selected = typeof sel === "number" ? sel : -1;
   }
 
   setMarker(at: { x: number; z: number } | null): void {
@@ -741,12 +802,21 @@ export class MassStage {
     this.prevZ.set(b.z);
     this.prevYaw.set(b.yaw);
     this.prevPhase.set(b.phase);
+    this.fleet?.snapshot(b);
   }
 
   /** 보던 병사가 쓰러지면 같은 부대(없으면 같은 편)의 다른 병사로 */
   /** 보던 부대가 무너지면 같은 편 다른 부대로 옮긴다 */
   private keepPov(): void {
     const b = this.battle;
+    if (b.ships) {
+      const ours = b.ships.map((s) => s.side === 0 && s.sunkAt === null && s.crew[0] > 0);
+      const next = ours.indexOf(true);
+      if (ours[this.pov] || next < 0) return;
+      this.pov = next;
+      this.opts.onPovChange?.(next);
+      return;
+    }
     const q = b.squads[this.pov];
     if (!q || q.alive > 0) return;
     const next = b.squads.findIndex((o) => o.side === q.side && o.alive > 0);
@@ -770,8 +840,22 @@ export class MassStage {
     const px = (i: number): number => this.prevX[i]! + (b.x[i]! - this.prevX[i]!) * a;
     const pz = (i: number): number => this.prevZ[i]! + (b.z[i]! - this.prevZ[i]!) * a;
 
+    this.fleet?.update(b, a, b.time + extra);
     // 카메라
-    if (this.pov >= 0) {
+    if (this.pov >= 0 && this.fleet) {
+      this.keepPov();
+      const { x, z, yaw } = this.fleet.pose(this.pov);
+      const at = yaw + this.povTurn, fx = Math.cos(at), fz = -Math.sin(at), k = Math.min(1, dt * 2.5);
+      this.povPos.lerp(new T.Vector3(x - fx * 90, 32, z - fz * 90), k);
+      this.povAt.lerp(new T.Vector3(x - fx * 2, 0, z - fz * 2), k);
+      this.camera.position.copy(this.povPos);
+      this.camera.lookAt(this.povAt);
+    } else if (this.follow && live && b.ships) {
+      const to = this.fleetView(), k = Math.min(1, dt * 0.8);
+      this.focus.lerp(this.followTo.set(to.x, 0, to.z), k);
+      this.distance += (to.distance - this.distance) * k;
+      this.placeCamera();
+    } else if (this.pov >= 0) {
       this.keepPov();
       const q = b.squads[this.pov]!;
       if ((b.tick & 15) === 3) this.povBack += (this.squadBack(this.pov) - this.povBack) * 0.5;
@@ -823,6 +907,7 @@ export class MassStage {
       this.placeCamera();
     }
 
+    this.weather?.update(this.camera, now / 1000, dt);
     this.drawSoldiers(a, extra, px, pz, dt);
     this.drawBanners(px, pz);
     this.drawGenerals(px, pz, dt, now);
@@ -981,8 +1066,23 @@ export class MassStage {
     const counts = this.banners.map(() => 0);
     const v = new T.Vector3();
     const w = this.host.clientWidth, h = this.host.clientHeight;
+    const pin = (label: HTMLElement, x: number, y: number, z: number): void => {
+      v.set(x, y, z).project(this.camera);
+      const off = v.z > 1 || v.x < -1.2 || v.x > 1.2 || v.y < -1.2 || v.y > 1.2;
+      label.style.display = off ? "none" : "";
+      if (!off) label.style.transform = `translate3d(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px, 0) translate(-50%, -100%)`;
+    };
+    b.ships?.forEach((ship, k) => {
+      const label = this.labels[k];
+      if (!label) return;
+      if (ship.sunkAt !== null || !this.fleet) label.style.display = "none";
+      else {
+        const { x, z } = this.fleet.pose(k);
+        pin(label, x, 21, z);
+      }
+    });
     b.squads.forEach((s, si) => {
-      const label = this.labels[si];
+      const label = b.ships ? null : this.labels[si];
       const lead = this.leaderOf(si);
       if (lead < 0 || s.alive <= 0) {
         if (label) label.style.display = "none";
@@ -996,13 +1096,7 @@ export class MassStage {
       writeMatrix(mesh.instanceMatrix.array, n * 16, x + 0.35, y, z, this.battle.yaw[lead]!, 0, s.kind === KIND_CAVALRY ? 1.15 : 1);
       counts[k] = n + 1;
       if (label) {
-        v.set(x, y + 4.6 + (s.kind === KIND_CAVALRY ? 0.8 : 0), z).project(this.camera);
-        if (v.z > 1 || v.x < -1.2 || v.x > 1.2 || v.y < -1.2 || v.y > 1.2) {
-          label.style.display = "none";
-        } else {
-          label.style.display = "";
-          label.style.transform = `translate3d(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px, 0) translate(-50%, -100%)`;
-        }
+        pin(label, x, y + 4.6 + (s.kind === KIND_CAVALRY ? 0.8 : 0), z);
       }
     });
     this.banners.forEach((m, k) => {
@@ -1077,7 +1171,9 @@ export class MassStage {
         return v - Math.floor(v);
       };
       const floor = this.groundY(im.x, im.z);
-      const baseY = floor + (im.wall ? 2.2 : 0);
+      const baseY = floor + (im.wall && !b.ships ? 2.2 : 0);
+      // 바다에 떨어진 돌은 흙먼지 대신 물기둥을 올린다
+      const splash = !!b.ships && floor === SEA_Y;
       const out = 1 - Math.pow(1 - Math.min(1, age / 0.9), 3);
       const fade = age < 1.1 ? 1 : 1 - (age - 1.1) / (IMPACT_LIFE - 1.1);
       // 1) 바닥으로 퍼지는 먼지 고리
@@ -1087,7 +1183,7 @@ export class MassStage {
         const size = (0.75 + out * (1.2 + rnd(k + 40) * 0.5)) * Math.max(0.05, fade);
         const y = baseY + 0.25 + out * 0.5 + (im.wall ? -age * 0.8 : 0);
         writeMatrix(dustArr, n * 16, im.x + Math.cos(a) * r, Math.max(floor + 0.2, y), im.z + Math.sin(a) * r, a, 0, size);
-        color.setHex(0x9a8466).lerp(DUST_LIGHT, Math.min(1, age / 1.2));
+        color.setHex(splash ? 0xd8eef2 : 0x9a8466).lerp(DUST_LIGHT, Math.min(1, age / 1.2));
         this.dust.setColorAt(n, color);
         n += 1;
       }
@@ -1096,7 +1192,7 @@ export class MassStage {
         const rise = 0.5 + out * (0.5 + k * 0.75);
         const size = (1.0 + out * (0.8 + k * 0.2)) * Math.max(0.05, fade);
         writeMatrix(dustArr, n * 16, im.x + (rnd(k + 60) - 0.5) * 0.8, baseY + rise, im.z + (rnd(k + 70) - 0.5) * 0.8, rnd(k + 80) * 6, 0, size);
-        color.setHex(0x8c785c).lerp(DUST_LIGHT, Math.min(1, age / 1.0 + k * 0.1));
+        color.setHex(splash ? 0xf2fbfc : 0x8c785c).lerp(DUST_LIGHT, Math.min(1, age / 1.0 + k * 0.1));
         this.dust.setColorAt(n, color);
         n += 1;
       }
@@ -1123,6 +1219,20 @@ export class MassStage {
         const x = b.x[i]! + Math.sin(b.yaw[i]!) * far, z = b.z[i]! + Math.cos(b.yaw[i]!) * far;
         writeMatrix(dustArr, n * 16, x, this.groundY(x, z) + 1.1 + age * (0.5 + k * 0.2), z, k + i, 0, (0.45 + age * 0.7) * Math.max(0.05, 1 - age / 1.2));
         color.setHex(0xe9e4d8);
+        this.dust.setColorAt(n, color);
+        n += 1;
+      }
+    }
+    // 선체가 상한 배에서 오르는 연기와 불꽃 (심할수록 많이)
+    for (const [k, ship] of (b.ships ?? []).entries()) {
+      const hurt = 1 - ship.hp / ship.maxHp;
+      if (hurt < 0.35 || (ship.sunkAt !== null && b.time - ship.sunkAt > 3)) continue;
+      const puffs = Math.round(hurt * 18);
+      for (let i = 0; i < puffs && n < DUST_MAX; i += 1) {
+        const life = ((b.time + extra) * 0.35 + i / puffs) % 1;
+        const [x, z] = toWorld(ship, (((i * 7 + k * 3) % 5) - 2) * 7, ((i % 3) - 1) * 3);
+        writeMatrix(dustArr, n * 16, x + life * 3, this.groundY(x, z) + 0.6 + life * 9, z, i, 0, (0.5 + life * 1.8) * Math.max(0.05, 1 - life));
+        color.setHex(life < 0.16 ? 0xff8a2a : 0x4a4540);
         this.dust.setColorAt(n, color);
         n += 1;
       }
@@ -1157,8 +1267,16 @@ export class MassStage {
 
   private drawSelection(): void {
     const b = this.battle;
-    const sel = typeof this.selected === "number" ? b.squads[this.selected] : undefined;
-    if (sel && sel.alive > 0 && this.pov < 0) {
+    const ship = typeof this.selected === "number" ? b.ships?.[this.selected] : undefined;
+    const sel = typeof this.selected === "number" && !b.ships ? b.squads[this.selected] : undefined;
+    // 고른 배가 가고 있는 곳
+    if (ship && this.fleet) this.markerAt = ship.mode === SQUAD_MODE_MOVE && !ship.manual ? { x: ship.goalX, z: ship.goalZ } : null;
+    if (ship && ship.sunkAt === null && this.fleet && this.pov < 0) {
+      const { x, z } = this.fleet.pose(this.selected as number);
+      this.ring.visible = true;
+      this.ring.position.set(x, SEA_Y + 0.3, z);
+      this.ring.scale.setScalar(33);
+    } else if (sel && sel.alive > 0 && this.pov < 0) {
       this.ring.visible = true;
       const r = 2 + Math.sqrt(sel.alive) * (isGun(sel.kind) ? 2.2 : sel.kind === KIND_CAVALRY ? 0.95 : 0.7);
       this.ring.position.set(sel.ax, this.groundY(sel.ax, sel.az) + 0.06, sel.az);
@@ -1169,7 +1287,7 @@ export class MassStage {
     if (this.markerAt && this.pov < 0) {
       this.marker.visible = true;
       this.marker.position.set(this.markerAt.x, this.groundY(this.markerAt.x, this.markerAt.z) + 0.07, this.markerAt.z);
-      this.marker.scale.setScalar(1.4 + Math.sin(performance.now() / 180) * 0.25);
+      this.marker.scale.setScalar((b.ships ? 5 : 1.4) + Math.sin(performance.now() / 180) * 0.25);
     } else {
       this.marker.visible = false;
     }
@@ -1200,6 +1318,7 @@ export class MassStage {
       }
     });
     if (this.fineMaterial) mats.add(this.fineMaterial);
+    this.weather?.dispose();
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => {
       if (m instanceof T.MeshToonMaterial) m.map?.dispose();

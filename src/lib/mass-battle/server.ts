@@ -23,9 +23,11 @@ import {
   type MassBattleSpec,
   type MassOrder,
   type MassOutcome,
-  SIEGE_SAFETY_SECONDS,
+  battleSeconds,
 } from "@/lib/mass-battle/sim";
 import { placeAt, type BattlePlace } from "@/lib/mass-battle/terrain";
+import { settleShips, type SeaCrew } from "@/lib/mass-battle/sea-settle";
+import { shipNews } from "@/lib/mass-battle/ships";
 import { marchDefeatedHome } from "@/lib/mass-battle/retreat";
 import { approvedNation, canAttack, siegeFaction, siegeGain } from "@/lib/nations";
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
@@ -67,6 +69,8 @@ export interface MassSetup {
   at?: { lat: number; lon: number };
   /** 군선끼리의 바다 전투 */
   sea?: true;
+  /** 해상전의 배마다 탄 부대 (예전 전투 기록에는 없다) */
+  crews?: SeaCrew[];
 }
 
 export interface MassResult {
@@ -192,7 +196,7 @@ export async function finishMassEncounter(
   const before = await load(prisma, userId, missionKey, battleId);
   if (before.result) return present(before, battleId);
   const formation = FORMATION_KEYS.includes(formationRaw as FormationKey) ? (formationRaw as FormationKey) : before.spec.armies[0].formation;
-  const orders = sanitizeOrders(ordersRaw, (before.spec.walls ? SIEGE_SAFETY_SECONDS : 180) * TICKS_PER_SECOND);
+  const orders = sanitizeOrders(ordersRaw, battleSeconds(before.spec) * TICKS_PER_SECOND);
   // 다시 계산은 잠금 밖에서 (명세가 같으면 결과도 같다)
   const outcome = runMassBattle(before.spec, formation, orders);
   let retreat: Retreat | null = null;
@@ -324,6 +328,7 @@ async function settle(
       return "draw";
     }
   }
+  for (const key of [...new Set(setup.crews?.map((crew) => crew.harborKey))].sort()) await acquirePgLock(tx, `castle:${key}`);
   // 금을 고치기 전에 잡는다. 성 정산(city → 금)과 순서가 같아야 서로 막히지 않는다.
   await acquireUserLocks(tx, "city", [userId, defOwner]);
   const winner = outcome.winner;
@@ -410,6 +415,10 @@ async function settle(
   if (defOwner && setup.defLead) {
     await settleDefenderLead(tx, defOwner, setup.defLead, winner === 1, Math.min(5, outcome.routed[1]), now);
     await recordBattleResult(tx, { missionKey, seasonId, userId: defOwner, won: winner === 1, outlaw: false });
+  }
+  if (setup.crews && outcome.ships && defOwner) {
+    await settleShips(tx, missionKey, [userId, defOwner], setup.crews, outcome.ships, now);
+    reward.push(...shipNews(spec.ships ?? [], outcome.ships));
   }
   for (const rec of setup.reinforced) {
     await settleReinforcement(tx, rec.lenderUserId, rec.unitId, now);
