@@ -5,12 +5,12 @@ import { toonMaterial } from "@/lib/toon-lighting";
 
 import { makeLord } from "@/components/battle/lord-model";
 import type { CityPatrolMember } from "@/components/city/CityScene3D";
-import { wallStage } from "@/lib/city";
+import { SHIP_KINDS, wallStage, type ShipKind } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
-import { ensureCityGlb, ensureWarship, warshipModel } from "@/components/city/city-glb";
+import { ensureCityGlb, ensureShips, shipModel } from "@/components/city/city-glb";
 import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
 import { buildMassTerrain } from "@/components/battle/mass/mass-terrain";
-import { HARBOR_SEA, HARBOR_WATER_Y, SHIP_PIER, boatGeometry, buildHarborDock, shipSpot, type ShipSpotKey } from "@/components/city/harbor-dock";
+import { HARBOR_SEA, HARBOR_WATER_Y, SHIP_PIER, buildHarborDock, shipSpot, type ShipSpotKey } from "@/components/city/harbor-dock";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { LOTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, patrolPosts, tierOf, type CityPropKind, type Mats } from "@/components/city/city-scene-models";
 import { buildCityProps } from "@/components/city/city-props";
@@ -278,7 +278,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   let groundY: (x: number, z: number) => number = () => 0;
   let harborTerrain: THREE.Group | null = null;
   if (opts.harbor) {
-    scene.add(buildHarborDock(tex.gradient, false));
+    scene.add(buildHarborDock(tex.gradient));
     sun.shadow.camera.right = sun.shadow.camera.top = 80;
     // 지형을 받는 동안은 바다 위에 떠 있는 항구로 보인다
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), new THREE.MeshBasicMaterial({ color: HARBOR_SEA }));
@@ -303,8 +303,6 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const fleetRoot = new THREE.Group();
   scene.add(fleetRoot);
   const fleetPicks: THREE.Mesh[] = [];
-  const boats: Partial<Record<"fishing" | "trade", THREE.BufferGeometry>> = {};
-  let boatMat: THREE.Material | null = null;
   let fleetToken = {};
   const clearFleet = (): void => {
     fleetRoot.clear(); // 모양과 재질은 다음 배치에 다시 쓴다
@@ -1067,20 +1065,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         for (const [key, count] of Object.entries(next) as Array<[ShipSpotKey, number]>) {
           for (let i = 0; i < count; i += 1) {
             const { x, z, turn } = shipSpot(key, i);
-            const ship = new THREE.Group();
-            if (key === "ship-war") {
-              const model = warshipModel()?.clone(true);
-              if (!model) continue;
-              const box = new THREE.Box3().setFromObject(model);
-              model.position.y = -box.min.y - 0.07; // 바닥이 물에 잠긴다
-              ship.add(model);
-              ship.scale.setScalar(12);
-            } else {
-              const kind = key === "ship-trade" ? "trade" : "fishing";
-              ship.add(new THREE.Mesh((boats[kind] ??= boatGeometry(kind)), (boatMat ??= toonMaterial({ vertexColors: true, gradientMap: tex.gradient, side: THREE.DoubleSide }))));
-              ship.scale.setScalar(kind === "trade" ? 2.9 : 2.4);
-            }
-            ship.traverse((o) => { o.castShadow = o.receiveShadow = true; });
+            const ship = shipModel(key.slice("ship-".length) as ShipKind);
+            if (!ship) continue;
             ship.position.set(x, HARBOR_WATER_Y - 0.2, z);
             ship.rotation.y = turn;
             fleetRoot.add(ship);
@@ -1092,11 +1078,11 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
           }
         }
       };
-      const loading = next["ship-war"] ? ensureWarship() : null;
+      const kinds = SHIP_KINDS.filter((kind) => next[`ship-${kind}`] > 0);
       place();
       const token = (fleetToken = {});
-      void loading?.then((ok) => {
-        if (ok && !disposed && fleetToken === token) place();
+      void ensureShips(kinds).then(() => {
+        if (!disposed && fleetToken === token) place();
       });
     },
     focus(key) {
@@ -1127,8 +1113,6 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       cityInterface?.dispose();
       if (harborTerrain) disposeTerrain(harborTerrain);
       clearFleet();
-      for (const boat of Object.values(boats)) boat.dispose();
-      boatMat?.dispose();
       disposeTree(scene, new Set());
       smokeMatBase.dispose();
       for (const tx of tex.all) tx.dispose();

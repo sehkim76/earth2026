@@ -4,6 +4,7 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { woodWallPieces } from "@/components/city/wood-wall";
+import type { ShipKind } from "@/lib/city";
 
 /**
  * Tripo로 만든 성 안 건물 모델. 레벨 단계(1~4)별 glb가 있으면 절차 모델 대신 쓴다.
@@ -111,10 +112,31 @@ function loadUrl(url: string): Promise<boolean> | null {
 export const ensureFortTower = (): Promise<boolean> | null => loadUrl(wallUrl("corner", 4));
 export const fortTower = (): THREE.Object3D | null => scenes.get(wallUrl("corner", 4)) ?? null;
 
-const WARSHIP_URL = "/models/city/warship.glb";
-export const ensureWarship = (): Promise<boolean> | null => loadUrl(WARSHIP_URL);
-/** 군선 원본 (뱃머리 +x, 가장 긴 변이 1) */
-export const warshipModel = (): THREE.Object3D | null => scenes.get(WARSHIP_URL) ?? null;
+/** 항구의 배: 길이(성 화면 단위)와 뱃머리를 +X로 돌리는 각도 */
+const SHIPS: Readonly<Record<ShipKind, { length: number; yaw: number }>> = {
+  fishing: { length: 8, yaw: 0 },
+  trade: { length: 11, yaw: Math.PI / 2 },
+  war: { length: 12, yaw: 0 },
+};
+const shipUrl = (kind: ShipKind): string => `/models/city/${kind === "war" ? "warship" : kind}.glb`;
+export const ensureShips = (kinds: readonly ShipKind[]): Promise<unknown> => Promise.all(kinds.map((kind) => loadUrl(shipUrl(kind))));
+/** 배 하나 (뱃머리 +X, 물에 닿는 높이가 0). 아직 받지 않았으면 null. */
+export function shipModel(kind: ShipKind): THREE.Object3D | null {
+  const model = scenes.get(shipUrl(kind))?.clone(true);
+  if (!model) return null;
+  const { length, yaw } = SHIPS[kind];
+  model.rotation.y = yaw;
+  const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+  model.position.set(-center.x, -box.min.y - size.x * 0.07, -center.z); // 바닥이 물에 잠긴다
+  const ship = new THREE.Group();
+  ship.add(model);
+  ship.scale.setScalar(length / size.x);
+  ship.traverse((o) => {
+    o.userData.sharedAsset = true;
+    o.castShadow = o.receiveShadow = true;
+  });
+  return ship;
+}
 
 export interface CityGlbModel {
   object: THREE.Object3D;

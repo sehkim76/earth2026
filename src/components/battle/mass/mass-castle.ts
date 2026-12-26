@@ -5,7 +5,7 @@
 // 정문 바로 뒤 경당·마구간 자리는 수비군이 서는 곳이라 비워 둔다.
 
 import * as T from "three";
-import { cityWallPieces, ensureCityGlb, ensureFortTower, fortTower, type WallPiece } from "@/components/city/city-glb";
+import { cityWallPieces, ensureCityGlb, ensureFortTower, ensureShips, fortTower, shipModel, type WallPiece } from "@/components/city/city-glb";
 import { buildGateDoor } from "@/components/city/gate-door";
 import {
   buildChi,
@@ -23,7 +23,7 @@ import {
   type Mats,
   type SceneTextures,
 } from "@/components/city/city-scene-models";
-import { buildHarborDock } from "@/components/city/harbor-dock";
+import { buildHarborDock, HARBOR_WATER_Y, shipSpot, type ShipSpotKey } from "@/components/city/harbor-dock";
 import type { CastleLook } from "@/lib/mass-battle/armies";
 import { segmentCenter, WALL_WALK, type MassWall } from "@/lib/mass-battle/sim";
 
@@ -66,6 +66,7 @@ export class MassCastle {
       const dock = buildHarborDock(made.tex.gradient);
       dock.position.z = this.dz;
       this.group.add(dock);
+      void ensureShips(["fishing", "trade"]).then(() => !this.disposed && this.moorShips());
     }
     for (const key of LOT_KEYS) this.placeLot(key);
     if (look.fort) {
@@ -75,6 +76,20 @@ export class MassCastle {
     }
     if (cityWallPieces(this.tier)) this.buildWalls();
     else void ensureCityGlb("wall", this.tier)?.then((ok) => ok && !this.disposed && this.buildWalls());
+  }
+
+  /** 부두 옆에 묶어 둔 장식 배 */
+  private moorShips(): void {
+    for (const [i, key] of (["ship-fishing", "ship-trade", "ship-war"] satisfies ShipSpotKey[]).entries()) {
+      for (const side of [0, 1]) {
+        const ship = shipModel((i + side) % 2 ? "trade" : "fishing");
+        if (!ship) continue;
+        const { x, z, turn } = shipSpot(key, side);
+        ship.position.set(x, HARBOR_WATER_Y - 0.2, z + this.dz);
+        ship.rotation.y = turn;
+        this.group.add(ship);
+      }
+    }
   }
 
   /** 본관 자리에 요새의 큰 망루를 세운다 */

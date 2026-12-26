@@ -25,26 +25,24 @@ try {
       const source = await fs.readFile(`.${name}.ts`, "utf8").catch(() => null);
       return source === null ? route.fulfill({ status: 404 }) : route.fulfill({ contentType: "application/javascript", body: ts.transpileModule(source, { compilerOptions }).outputText });
     }
-    const body = await fs.readFile(name === "/warship.glb" ? "public/models/city/warship.glb" : `.${name}`).catch(() => null);
+    const body = await fs.readFile(name.startsWith("/models/") ? `public${name}` : `.${name}`).catch(() => null);
     return body ? route.fulfill({ contentType: name.endsWith(".js") ? "application/javascript" : "model/gltf-binary", body }) : route.fulfill({ status: 404 });
   });
   await page.goto("http://ship-bake.local/");
   const shots = await page.evaluate(async () => {
     const T = await import("three");
-    const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
-    const { MeshoptDecoder } = await import("three/examples/jsm/libs/meshopt_decoder.module.js");
-    const { boatGeometry } = await import("@/components/city/harbor-dock");
+    const { ensureShips, shipModel } = await import("@/components/city/city-glb");
     const { buildFineSoldier } = await import("@/components/battle/mass/mass-fine-models");
     const renderer = new T.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
     renderer.setSize(512, 512);
     renderer.setClearColor(0, 0);
     const paint = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: T.DoubleSide });
-    const warship = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("/warship.glb")).scene;
+    await ensureShips(["fishing", "trade", "war"]);
     const cannon = new T.Group(), { body, arm, armPivot } = buildFineSoldier(4, false);
     const barrel = new T.Mesh(arm, paint);
     barrel.position.copy(armPivot);
     cannon.add(new T.Mesh(body, paint), barrel);
-    const models = { fishing: new T.Mesh(boatGeometry("fishing"), paint), trade: new T.Mesh(boatGeometry("trade"), paint), war: warship, cannon };
+    const models = { fishing: shipModel("fishing"), trade: shipModel("trade"), war: shipModel("war"), cannon };
     const shot = () => renderer.domElement.toDataURL("image/png").split(",")[1];
     const out = {};
     for (const [name, model] of Object.entries(models)) {
