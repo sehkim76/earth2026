@@ -1,4 +1,4 @@
-import type { ResourceKind } from "@/lib/city";
+import type { ResourceKind, ShipKind } from "@/lib/city";
 import type { CityOffice } from "@/components/city/CityView";
 import type { CastleBattleRequest } from "@/components/battle/AutoBattleHost";
 /** 지도에서 고른 전투 상대 */
@@ -30,6 +30,8 @@ export interface MarkerPanel {
   /** 자원지 그림과 남은 양 막대 */
   resource?: { kind: ResourceKind; left: number; total: number };
   bankMineId?: string;
+  /** 바다에 나간 어선·무역선 (경로를 그린다) */
+  voyageId?: string;
   eventKey?: string;
   isProximity?: boolean;
   lat?: number;
@@ -50,6 +52,8 @@ type MapDialogView =
   | { kind: "marker"; panel: MarkerPanel }
   | { kind: "castle"; castleKey: string }
   | { kind: "sheet"; sheet: TerritorySheet }
+  /** 항구에 대 놓은 배 */
+  | { kind: "dock"; castleKey: string; ship: ShipKind; count: number }
   | { kind: "action"; title: string; message: string }
   | { kind: "scout"; result: ScoutResult }
   | { kind: "outlawFormation"; request: OutlawBattleRequest }

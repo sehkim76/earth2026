@@ -232,7 +232,33 @@ export function loadUnits(data: unknown): Unit[] {
     return [];
   }
   const dataRecord = data as Record<string, unknown>;
-  const raw = Array.isArray(dataRecord.units) ? dataRecord.units : dataRecord.servants;
+  return readUnits(Array.isArray(dataRecord.units) ? dataRecord.units : dataRecord.servants);
+}
+
+// 부대가 타지 않은 채 바다에 나와 있는 군선 (MissionUser.data.warships). 모양과 이동은 부대와 같지만
+// 정원·전투·주둔에 섞이지 않게 따로 둔다. ship은 배를 만든 항구, 부대가 타면 여기서 빠지고 부대의 ship이 된다.
+const WARSHIP_ID_PREFIX = "ship-";
+export const isWarshipId = (id: string | null): boolean => id?.startsWith(WARSHIP_ID_PREFIX) ?? false;
+
+export const makeWarship = (harborKey: string, at: UnitHQ, now: number): Unit => ({
+  id: makeUnitId().replace("s-", WARSHIP_ID_PREFIX), name: "군선", lat: at.lat, lon: at.lon, state: "field", hq: { lat: at.lat, lon: at.lon },
+  castleKey: null, reviveAt: null, lastMoveAt: now, moveTarget: null, ship: harborKey,
+});
+
+/** 이동이 끝난 배는 도착한 자리에 세우고, 떠나온 항구로 귀환한 배는 항구에 정박한 것이라 뺀다. */
+export function loadWarships(data: unknown, now: number): Unit[] {
+  const raw = data && typeof data === "object" && "warships" in data ? data.warships : null;
+  return readUnits(raw).flatMap((ship) => {
+    const order = ship.moveTarget;
+    if (!order || order.endsAt > now) return [ship];
+    return order.returnCastleKey === ship.ship ? [] : [{ ...ship, lat: order.lat, lon: order.lon, lastMoveAt: order.endsAt, moveTarget: null }];
+  });
+}
+
+export const withWarships = (data: unknown, warships: Unit[]): { [key: string]: JsonValue } =>
+  ({ ...(data as { [key: string]: JsonValue }), warships: warships as unknown as JsonValue });
+
+function readUnits(raw: unknown): Unit[] {
   if (!Array.isArray(raw)) {
     return [];
   }

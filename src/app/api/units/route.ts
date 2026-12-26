@@ -6,12 +6,14 @@ import { storedUnitArray } from "@/lib/unit-query";
 import {
   UNIT_CAP_BY_CLASS,
   loadUnits,
+  loadWarships,
   lordGarrisonCastle,
   positionAtMoveTarget,
   readLordReturnUntil,
   readPendingReturns,
   settleExpiredMoveTarget,
   withUnits,
+  withWarships,
 } from "@/lib/units";
 import type { Unit } from "@/lib/units";
 import {
@@ -22,7 +24,7 @@ import {
   territoryDisabledResponse,
   withNamedLock,
 } from "@/lib/territory";
-import { parseHarborCity, settleCity } from "@/lib/city";
+import { parseHarborCity, settleCity, SHIP_KINDS, type ShipKind } from "@/lib/city";
 import { finishUnitTraining } from "@/lib/finish-unit-training";
 
 /** 부대 목록 조회 (클라 동기화용). 쓰기 경로는 act/dispatch/garrison만 사용한다. */
@@ -38,9 +40,9 @@ export async function GET(request: Request) {
 
   // 락 없이 먼저 읽고, 확정(훈련 완료·만료 주문서)할 부대가 있을 때만 락을 잡는다.
   // 확정 대상이 없으면 락 안 경로도 쓰기 없이 같은 목록을 돌려주므로 응답이 동일하다.
-  const loadSettledUnits = async (): Promise<{ units: Unit[]; lordCastle: string | null; pendingReturns: string[]; lordReturnUntil: number | null }> => {
-    const [snapshot] = await prisma.$queryRaw<{ units: unknown; lordGarrisonCastle: string | null; pendingReturns: unknown; lordReturnUntil: unknown }[]>`
-      SELECT ${storedUnitArray} AS units, data->>'lordGarrisonCastle' AS "lordGarrisonCastle", data->'pendingReturns' AS "pendingReturns", data->'lordReturnUntil' AS "lordReturnUntil" FROM "MissionUser" WHERE "userId" = ${userId}
+  const loadSettledUnits = async (): Promise<{ units: Unit[]; warships: Unit[]; lordCastle: string | null; pendingReturns: string[]; lordReturnUntil: number | null }> => {
+    const [snapshot] = await prisma.$queryRaw<{ units: unknown; warships: unknown; lordGarrisonCastle: string | null; pendingReturns: unknown; lordReturnUntil: unknown }[]>`
+      SELECT ${storedUnitArray} AS units, data->'warships' AS warships, data->>'lordGarrisonCastle' AS "lordGarrisonCastle", data->'pendingReturns' AS "pendingReturns", data->'lordReturnUntil' AS "lordReturnUntil" FROM "MissionUser" WHERE "userId" = ${userId}
     `;
     const pendingReturns = readPendingReturns(snapshot);
     const snapUnits = loadUnits(snapshot);
@@ -53,7 +55,7 @@ export async function GET(request: Request) {
         (!!unit.moveTarget && unit.moveTarget.endsAt <= snapNow),
     );
     if (!needsSettle) {
-      return { units: snapUnits, lordCastle: lordGarrisonCastle(snapshot), pendingReturns, lordReturnUntil: readLordReturnUntil(snapshot) };
+      return { units: snapUnits, warships: loadWarships(snapshot, snapNow), lordCastle: lordGarrisonCastle(snapshot), pendingReturns, lordReturnUntil: readLordReturnUntil(snapshot) };
     }
     return withNamedLock(`unit:${userId}`, async (tx) => {
       const row = await tx.missionUser.findUnique({
@@ -64,7 +66,7 @@ export async function GET(request: Request) {
       const now = Date.now();
       let changed = false;
       const lordCastle = lordGarrisonCastle(row?.data);
-      let updatedUnits: Unit[] = [];
+      let updatedUnits: Unit[] = [], warships = loadWarships(row?.data, now);
       const returns: { unitId: string; castleKey: string }[] = [];
       const trained: string[] = [];
       for (const unit of units) {
@@ -108,9 +110,9 @@ export async function GET(request: Request) {
       for (const arrival of returns) {
         try {
           const change = await changeCastleGarrison(tx, {
-            ...arrival, userId, missionKey: ctx.missionKey, mode: "in", units: updatedUnits, lordCastle,
+            ...arrival, userId, missionKey: ctx.missionKey, mode: "in", units: updatedUnits, warships, lordCastle,
           });
-          updatedUnits = change.units;
+          ({ units: updatedUnits, warships } = change);
         } catch (error) {
           // 성을 잃었거나 정원이 찼으면 성 앞 야전에 도착한다.
           if (!(error instanceof GarrisonError)) throw error;
@@ -119,22 +121,27 @@ export async function GET(request: Request) {
       if (changed) {
         await tx.missionUser.update({
           where: { userId },
-          data: { data: withUnits(row?.data, updatedUnits) },
+          data: { data: withWarships(withUnits(row?.data, updatedUnits), warships) },
           select: { userId: true },
         });
       }
-      return { units: updatedUnits, lordCastle, pendingReturns: readPendingReturns(row?.data), lordReturnUntil: readLordReturnUntil(row?.data) };
+      return { units: updatedUnits, warships, lordCastle, pendingReturns: readPendingReturns(row?.data), lordReturnUntil: readLordReturnUntil(row?.data) };
     });
   };
 
-  const [klass, { units, lordCastle, pendingReturns, lordReturnUntil }] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);
+  const [klass, { units, warships, lordCastle, pendingReturns, lordReturnUntil }] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);
   const now = Date.now();
   const fleets = (await ownedHarbors(prisma, userId, ctx.missionKey)).map(({ key, city }) => {
     const { ships, voyages } = settleCity(parseHarborCity(city, now), now).state;
-    return { castleKey: key, ships, voyages };
+    const away = (kind: ShipKind): number =>
+      kind === "war" ? [...units, ...warships].filter((unit) => unit.ship === key).length : (voyages ?? []).filter((v) => v.ship === kind).length;
+    // 항구에 대 놓은 배 (바다에 나간 배는 뺀다)
+    const docked = SHIP_KINDS.map((kind) => [kind, Math.max(0, (ships?.[kind] ?? 0) - away(kind))] as const);
+    return { castleKey: key, voyages: voyages ?? [], docked: Object.fromEntries(docked) };
   });
 
-  const unitList = units.map((s) => {
+  // 빈 군선도 부대처럼 고르고 움직이므로 같은 목록에 싣는다 (id로 가른다: isWarshipId)
+  const unitList = [...units, ...warships].map((s) => {
     // 이동 중이면 서버 권위 보간 위치를 반환한다 (클라 재계산 불필요).
     const live =
       s.moveTarget && s.moveTarget.endsAt > Date.now()

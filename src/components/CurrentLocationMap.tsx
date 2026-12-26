@@ -43,6 +43,7 @@ import {
   type GatherWorker,
   type ResourceKind,
   type LordReinforcement,
+  SHIP_KINDS,
   SHIP_LABEL,
   VOYAGE_PHASE_LABEL,
   type ShipKind,
@@ -87,7 +88,7 @@ import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
 import { castleSheetImage, FORTRESS_IMAGE } from "@/components/territory/fortress-sheet";
 
 import type { CastleBlock } from "@/lib/castle-blocks";
-import { HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
+import { HARBOR_BY_KEY, HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
 import { addCastleFire, castleBurn, markCastleSide, markUnitSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
 import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
@@ -1560,6 +1561,8 @@ interface UnitMoveAnimation {
 
   const wildRouteLayerRef = useRef<LayerGroup | null>(null);
   const unitMovePathLayerRef = useRef<LayerGroup | null>(null);
+  const voyageRouteLayerRef = useRef<LayerGroup | null>(null);
+  const selectedVoyageRef = useRef<Voyage | undefined>(undefined);
   // 경로 화살표 재배치용 imperative redraw (줌·이동 시 setState 없이 갱신해 전체 리렌더 방지).
   const redrawPathsRef = useRef<() => void>(() => {});
   /** 이동경로 폴리선 + 진행방향 꺽쇄. 화면에 보이는 구간 길이 기준: 화면 세로 1/2 이상이면 2개, 미만이면 1개. */
@@ -1695,6 +1698,11 @@ interface UnitMoveAnimation {
     }
     if (unitMovePathLayerRef.current) {
       drawDirectedPath(unitMovePathLayerRef.current, LL, mm, unitMovePath ?? [], "#22c55e");
+    }
+    if (voyageRouteLayerRef.current) {
+      const v = selectedVoyageRef.current, now = serverNow();
+      const line = !v || v.returnAt <= now ? [] : workerPath(v, false).map(([lat, lon]) => ({ lat, lon }));
+      drawDirectedPath(voyageRouteLayerRef.current, LL, mm, v && now >= v.arriveAt ? line.reverse() : line, "#22c55e");
     }
     if (wildRouteLayerRef.current) {
       if (mm.getZoom() < 15) {
@@ -5089,6 +5097,25 @@ const isMapPerfEnabled = (): boolean => {
   }, [showResourceNodes, isMapReady, resourceStockKey, showMarkerPanel]);
   // 바다에 나간 내 어선·무역선
   const [fleets, setFleets] = useState<HarborFleet[]>([]);
+  // 고른 배의 남은 뱃길: 갈 때는 목적지로, 닿은 뒤에는 돌아올 항구로 향한다
+  const selectedVoyage = markerPanel?.voyageId ? fleets.flatMap((fleet) => fleet.voyages).find((v) => v.id === markerPanel.voyageId) : undefined;
+  selectedVoyageRef.current = selectedVoyage;
+  const voyageRouteId = selectedVoyage?.id, voyageTurnAt = selectedVoyage?.arriveAt ?? 0, voyageReturnAt = selectedVoyage?.returnAt ?? 0;
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    if (!voyageRouteId || !isMapReady || !map || !L) return;
+    const layer = L.layerGroup().addTo(map);
+    voyageRouteLayerRef.current = layer;
+    redrawPathsRef.current();
+    const timers = [voyageTurnAt, voyageReturnAt].map((at) => at - serverNow()).filter((wait) => wait > 0 && wait < 2 ** 31)
+      .map((wait) => window.setTimeout(() => redrawPathsRef.current(), wait + 50));
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      voyageRouteLayerRef.current = null;
+      layer.remove();
+    };
+  }, [voyageRouteId, voyageTurnAt, voyageReturnAt, isMapReady]);
   const voyageKey = JSON.stringify(fleets.flatMap((fleet) => fleet.voyages));
   const voyageSize = zoomLevel < 11 ? 0 : zoomLevel < 13 ? 44 : 72;
   useEffect(() => {
@@ -5103,7 +5130,7 @@ const isMapPerfEnabled = (): boolean => {
         const now = serverNow();
         const { phase, lat, lon } = gatherPhase(v, now);
         showMarkerPanel({
-          title: SHIP_LABEL[v.ship], image: `/ui/units/${v.ship}.webp`, lat, lon,
+          voyageId: v.id, title: SHIP_LABEL[v.ship], image: `/ui/units/${v.ship}.webp`, lat, lon,
           lines: [
             `상태: ${VOYAGE_PHASE_LABEL[v.ship][phase]}`,
             ...(v.to && v.sold ? [`판매: ${v.to} · ${RESOURCE_LABEL[v.sold.kind]} ${v.sold.amount.toLocaleString("ko-KR")}`] : []),
@@ -5133,6 +5160,54 @@ const isMapPerfEnabled = (): boolean => {
       for (const { marker } of ships) marker.remove();
     };
   }, [voyageKey, voyageSize, isMapReady, showMarkerPanel]);
+
+  // 항구에 대 놓은 내 배. 배를 대는 자리 둘레의 바다에 종류마다 하나씩 그린다.
+  const dockKey = JSON.stringify(fleets.map(({ castleKey, docked }) => ({ castleKey, docked })));
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    const docks = (JSON.parse(dockKey) as Pick<HarborFleet, "castleKey" | "docked">[]).filter(({ docked }) => SHIP_KINDS.some((kind) => docked[kind] > 0));
+    if (!voyageSize || !isMapReady || !map || !L || !docks.length) return;
+    let alive = true;
+    const markers: Marker[] = [];
+    void import("@/lib/sea-route").then(async ({ isSeaPath }) => {
+      for (const { castleKey, docked } of docks) {
+        const site = HARBOR_BY_KEY.get(castleKey);
+        if (!site?.berth) continue;
+        const harbor = map.project([site.lat, site.lon], zoomLevel), berth = map.project([site.berth.lat, site.berth.lon], zoomLevel);
+        const seaward = Math.atan2(berth.y - harbor.y, berth.x - harbor.x);
+        // 항구 그림과, 부대를 태운 군선이 서는 정박 자리는 비워 둔다
+        const taken = [harbor, berth];
+        for (const kind of SHIP_KINDS) {
+          if (docked[kind] < 1) continue;
+          let spot: Point | null = null;
+          for (let i = 0; i < 64 && !spot; i += 1) {
+            // 바다 쪽부터 좌우로 번갈아 벌려 가며, 자리가 없으면 더 멀리 찾는다
+            const angle = seaward + (i % 2 ? 1 : -1) * Math.ceil((i % 16) / 2) * (Math.PI / 8), far = voyageSize * (1.1 + Math.floor(i / 16) * 0.6);
+            const at = berth.add([Math.cos(angle) * far, Math.sin(angle) * far]);
+            if (taken.some((other) => other.distanceTo(at) < voyageSize)) continue;
+            const half = voyageSize / 2;
+            const hull = [[-half, 0], [half, 0], [0, half], [0, 0]].map(([x, y]) => map.unproject(at.add([x!, y!]), zoomLevel));
+            if (await isSeaPath(hull.map(({ lat, lng }) => ({ lat, lon: lng })))) spot = at;
+          }
+          if (!alive) return;
+          const at = spot ?? berth;
+          taken.push(at);
+          const name = `${SHIP_LABEL[kind]} ${docked[kind]}척`;
+          const icon = L.divIcon({
+            className: "map-unit-marker", iconSize: [voyageSize, voyageSize],
+            html: `<div class="unit-pin map-rotation-upright">${shipSprite(kind, voyageSize)}<span class="unit-pin-label">${name}</span></div>`,
+          });
+          markers.push(L.marker(map.unproject(at, zoomLevel), { icon, title: name, alt: name, zIndexOffset: 90 })
+            .on("click", () => openDialog({ kind: "dock", castleKey, ship: kind, count: docked[kind] })).addTo(map));
+        }
+      }
+    }).catch((error: unknown) => console.error("[map] 정박한 배를 그리지 못했습니다", error));
+    return () => {
+      alive = false;
+      for (const marker of markers) marker.remove();
+    };
+  }, [dockKey, voyageSize, zoomLevel, isMapReady, openDialog]);
 
   // 일꾼 부대: 영주성 ↔ 자원지 점선 + 움직이는 일꾼 표시
   const [visibleWorkers, setVisibleWorkers] = useState<VisibleWorker[]>([]);

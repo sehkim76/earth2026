@@ -620,11 +620,11 @@ export function CityView({ open, harborKey, crew, onCrew, patrol, onClose, onRei
 
 const isBuildingSpot = (key: CitySpotKey): key is BuildingKey => key !== "gyeongdang" && !key.startsWith("ship-");
 
-const SHIP_IMAGE: Readonly<Record<ShipKind, string>> = { fishing: "/ui/units/fishing.webp", trade: "/ui/units/trade.webp", war: "/ui/units/warship.webp" };
+export const SHIP_IMAGE: Readonly<Record<ShipKind, string>> = { fishing: "/ui/units/fishing.webp", trade: "/ui/units/trade.webp", war: "/ui/units/warship.webp" };
 const SHIP_HELP: Readonly<Record<ShipKind, string>> = {
   fishing: "바다에 나가 고른 자원을 거두어 옵니다. 일꾼 부대 수만큼 만들 수 있습니다.",
   trade: "자원을 싣고 다른 항구에 가서 팔고, 금을 받아 돌아옵니다. 먼 항구일수록 비싸게 팔립니다.",
-  war: "한 척에 부대 하나를 태웁니다. 탄 부대는 지도에서 바다로 움직이며 다른 군선과 항구를 공격합니다. 아무 항구 앞바다에서나 내릴 수 있습니다.",
+  war: "한 척에 부대 하나를 태웁니다. 탄 부대는 지도에서 바다로 움직이며 다른 군선과 항구를 공격합니다. 아무 항구 앞바다나 도로가 가까운 바닷가에서 내릴 수 있습니다.",
 };
 
 /** 배 한 종류: 가진 수와 새로 만들기 */
@@ -734,7 +734,7 @@ function Voyages({ ship, harborKey, voyages, docked, level, stock, now, busy, pr
 }
 
 /** 군선에 부대 태우기. 한 척에 부대 하나. */
-function Warships({ crew, harborKey, docked, busy, onCrew }: {
+export function Warships({ crew, harborKey, docked, busy, onCrew }: {
   crew: CityCrewUnit[];
   harborKey: string;
   docked: number;

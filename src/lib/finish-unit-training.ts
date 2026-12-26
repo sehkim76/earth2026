@@ -31,7 +31,7 @@ export async function finishUnitTraining(tx: Tx, units: Unit[], unitId: string, 
         const atCastle = { ...trained, lat: castle.lat, lon: castle.lon, hq: { lat: castle.lat, lon: castle.lon } };
         const change = await changeCastleGarrison(tx, {
           userId: ctx.userId, missionKey: ctx.missionKey, castleKey: unit.castleKey, unitId, mode: "in",
-          units: replace(atCastle), lordCastle: ctx.lordCastle,
+          units: replace(atCastle), warships: [], lordCastle: ctx.lordCastle,
         });
         return change.units;
       } catch (error) {

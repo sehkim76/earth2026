@@ -216,6 +216,26 @@ const loadServerGraphMany = async (dongIds: string[]): Promise<Map<string, Graph
   return out;
 };
 
+/** at에서 maxM 안의 도로 위 자리를 가까운 순서로 돌려준다 (도로 조각마다 하나). setGraphBaseUrl을 먼저 부른다. */
+export const roadsNear = async (at: { lat: number; lon: number }, maxM: number): Promise<Array<{ lat: number; lon: number }>> => {
+  if (!(await ensureIndex())) throw new Error("index_load_failed");
+  const ky = 110540, kx = 111320 * Math.cos((at.lat * Math.PI) / 180);
+  const graphs = await loadServerGraphMany(dongsInBbox(at.lat - maxM / ky, at.lon - maxM / kx, at.lat + maxM / ky, at.lon + maxM / kx));
+  const found: Array<{ lat: number; lon: number; d: number }> = [];
+  for (const graph of graphs.values()) {
+    for (const chain of graph?.chains ?? []) {
+      for (let i = 1; i < chain.length; i += 1) {
+        const [ax, ay, bx, by] = [chain[i - 1]!, chain[i]!].flatMap((id) => [(graph!.nodes[id * 2]! - at.lon) * kx, (graph!.nodes[id * 2 + 1]! - at.lat) * ky]) as [number, number, number, number];
+        const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+        const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+        const x = ax + dx * t, y = ay + dy * t, d = Math.hypot(x, y);
+        if (d <= maxM) found.push({ lat: at.lat + y / ky, lon: at.lon + x / kx, d });
+      }
+    }
+  }
+  return found.sort((a, b) => a.d - b.d).map(({ lat, lon }) => ({ lat, lon }));
+};
+
 /** 캐시에 없는 동 그래프를 실제로 조회한다 (DB 우선, 실패 시 HTTP). 실패는 null로 채운다. */
 const fetchServerGraphBatch = async (missing: string[]): Promise<Map<string, GraphData | null>> => {
   const out = new Map<string, GraphData | null>();

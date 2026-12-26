@@ -10,11 +10,14 @@ import {
   UNIT_SPEED_MPS,
   isAboardFerry,
   isDefeatReturning,
+  isWarshipId,
   loadUnits,
+  loadWarships,
   movePathLengthM,
   positionAtMoveTarget,
   settleExpiredMoveTarget,
   withUnits,
+  withWarships,
   type Unit,
 } from "@/lib/units";
 import {
@@ -175,9 +178,12 @@ export async function POST(request: Request) {
         where: { userId },
         select: { data: true },
       });
-      const units = loadUnits(row?.data);
+      // 빈 군선도 부대와 같은 길로 움직인다. 이동 말고 다른 행동은 없다.
+      const empty = isWarshipId(unitId);
+      const units = empty ? loadWarships(row?.data, Date.now()) : loadUnits(row?.data);
+      const save = empty ? withWarships : withUnits;
       const unit = units.find((s) => s.id === unitId);
-      if (!unit) {
+      if (!unit || (empty && action !== "move")) {
         throw new Error("unit_not_found");
       }
       if (unit.state === "dead") {
@@ -201,7 +207,7 @@ export async function POST(request: Request) {
         unit.moveTarget = settled.moveTarget;
         await tx.missionUser.update({
           where: { userId },
-          data: { data: withUnits(row?.data, units) },
+          data: { data: save(row?.data, units) },
         });
       }
       // 권위 위치: 이동 중이면 시각 보간, 아니면 마지막 확정 위치.
@@ -254,7 +260,7 @@ export async function POST(request: Request) {
         );
         await tx.missionUser.update({
           where: { userId },
-          data: { data: withUnits(row?.data, next) },
+          data: { data: save(row?.data, next) },
         });
       };
 
@@ -291,7 +297,7 @@ export async function POST(request: Request) {
           );
           await tx.missionUser.update({
             where: { userId },
-            data: { data: withUnits(row?.data, moved) },
+            data: { data: save(row?.data, moved) },
           });
           return { action, lat: fixLat, lon: fixLon, moveEndsAt: null, moveTarget: null };
         }
@@ -409,7 +415,7 @@ export async function POST(request: Request) {
         );
         await tx.missionUser.update({
           where: { userId },
-          data: { data: withUnits(row?.data, moved) },
+          data: { data: save(row?.data, moved) },
         });
         console.error(`[unit-act] order unit=${unitId} action=${action} hasRealPath=${hasRealPath} pathLen=${orderPath ? orderPath.length : 0} durH=${(durationMs / 3600000).toFixed(1)} tripKm=${(tripDist / 1000).toFixed(1)}`);
         return {

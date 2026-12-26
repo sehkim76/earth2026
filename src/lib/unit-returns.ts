@@ -4,7 +4,7 @@
 import { changeCastleGarrison, GarrisonError } from "@/lib/castle-garrison";
 import prisma from "@/lib/prismadb";
 import { withNamedLock } from "@/lib/territory";
-import { loadUnits, lordGarrisonCastle, settleExpiredMoveTarget, withUnits, type Unit } from "@/lib/units";
+import { loadUnits, loadWarships, lordGarrisonCastle, settleExpiredMoveTarget, withUnits, withWarships, type Unit } from "@/lib/units";
 
 /** 귀환 행군이 끝났는데 아직 주둔하지 않은 부대가 있나 */
 export const hasArrivedReturn = (unit: Unit, now: number): boolean =>
@@ -25,17 +25,17 @@ export async function settleReturnArrivals(ownerId: string, missionKey: string):
       return { ...unit, lat: settled.lat, lon: settled.lon, lastMoveAt: settled.lastMoveAt, moveTarget: settled.moveTarget };
     });
     if (!arrivals.length) return 0;
-    let garrisoned = 0;
+    let garrisoned = 0, warships = loadWarships(row?.data, now);
     for (const arrival of arrivals) {
       try {
-        const change = await changeCastleGarrison(tx, { ...arrival, userId: ownerId, missionKey, mode: "in", units, lordCastle });
-        units = change.units;
+        const change = await changeCastleGarrison(tx, { ...arrival, userId: ownerId, missionKey, mode: "in", units, warships, lordCastle });
+        ({ units, warships } = change);
         garrisoned += 1;
       } catch (error) {
         if (!(error instanceof GarrisonError)) throw error;
       }
     }
-    await tx.missionUser.update({ where: { userId: ownerId }, data: { data: withUnits(row?.data, units) }, select: { userId: true } });
+    await tx.missionUser.update({ where: { userId: ownerId }, data: { data: withWarships(withUnits(row?.data, units), warships) }, select: { userId: true } });
     return garrisoned;
   });
 }
