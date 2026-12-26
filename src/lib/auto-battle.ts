@@ -10,7 +10,7 @@ export const ATTACK_RANGE_SLACK_M = 10;
 /** 행군 없이 바로 공성을 여는 거리 (m). 행군은 성 앞 32m(CASTLE_STOP_M)에서 멈춘다. */
 export const SIEGE_ADJACENT_M = 50;
 
-export type AutoUnitKind = "lord" | "infantry" | "archer" | "cavalry" | "mage";
+export type AutoUnitKind = "lord" | "infantry" | "archer" | "cavalry" | "mage" | "cannon";
 
 /** 출전 지휘관 한 명 (서버가 지휘관 목록에서 확인한 값) */
 export interface AutoSlot {

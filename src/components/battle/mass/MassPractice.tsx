@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { MassBattleScreen, type MassBattleView } from "@/components/battle/mass/MassBattleScreen";
-import { newCityState, troopMultipliers } from "@/lib/city";
+import { emptyTroops, newCityState, troopMultipliers } from "@/lib/city";
 import { battleScale, buildArmy, defaultCastleLook, outlawArmy, outlawTroops, type ArmyCommander } from "@/lib/mass-battle/armies";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { KIND_ARCHER, KIND_CAVALRY, KIND_INFANTRY, KIND_SIEGE, type MassBattleSpec, type MassSquadSpec } from "@/lib/mass-battle/sim";
@@ -72,7 +72,7 @@ function practiceView(props: MassPracticeProps, lordId?: string): MassBattleView
       name: "영주",
       kind: "lord",
       level: 1,
-      troops: { infantry: 100, archer: 0, cavalry: 0, mage: 0 },
+      troops: { ...emptyTroops(), infantry: 100 },
       mult: troopMultipliers(starter.tech, starter.buildings),
       lordId,
     };

@@ -15,6 +15,7 @@ export const COMMANDER_KIND_LABEL: Readonly<Record<CommanderKind, string>> = {
   archer: "궁병 부대",
   cavalry: "기병 부대",
   mage: "공성 부대",
+  cannon: "대포 부대",
   outlaw: "무법자",
   garrison: "성 수비대",
 };

@@ -4,7 +4,8 @@ import type { CastleBattleRequest } from "@/components/battle/AutoBattleHost";
 /** 지도에서 고른 전투 상대 */
 export type BattleTargetRequest =
   | { type: "outlaw"; wildId: number }
-  | { type: "unit" | "lord"; ownerId: string; targetId: string; name: string };
+  /** ship: 군선에 탄 부대 */
+  | { type: "unit" | "lord"; ownerId: string; targetId: string; name: string; ship?: boolean };
 
 /** 지도 화면의 전투 요청 */
 export interface OutlawBattleRequest {
@@ -19,9 +20,11 @@ export interface OutlawBattleRequest {
 export interface MarkerPanel {
   title: string;
   lines: string[];
+  /** 배처럼 따로 보여 줄 그림 */
+  image?: string;
   wildId?: number;
   /** 다른 영주의 부대·영주 (공격 버튼) */
-  pvpTarget?: { type: "unit" | "lord"; ownerId: string; targetId: string; name: string };
+  pvpTarget?: { type: "unit" | "lord"; ownerId: string; targetId: string; name: string; ship?: boolean };
   /** 자원지 (일꾼 보내기 버튼) */
   resourceNodeId?: string;
   /** 자원지 그림과 남은 양 막대 */

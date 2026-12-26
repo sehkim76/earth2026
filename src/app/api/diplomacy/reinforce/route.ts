@@ -99,7 +99,7 @@ export async function POST(request: Request) {
       // lend
       if (alliance.status !== "active") throw new Error("not_active");
       if (alliance.fromNationId !== mine.id && alliance.toNationId !== mine.id) throw new Error("forbidden");
-      if (unit.state !== "field") throw new Error("unit_busy");
+      if (unit.state !== "field" || unit.ship) throw new Error("unit_busy");
       if (isDefeatReturning(me?.data, unitId, Date.now())) throw new Error("defeat_return");
       const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
       if (!castle || castle.meta.status !== "active") throw new Error("castle_not_found");

@@ -17,10 +17,12 @@ import type { Unit } from "@/lib/units";
 import {
   getUserClass,
   requireSessionUserId,
+  ownedHarbors,
   resolveTerritoryContext,
   territoryDisabledResponse,
   withNamedLock,
 } from "@/lib/territory";
+import { parseHarborCity, settleCity } from "@/lib/city";
 import { finishUnitTraining } from "@/lib/finish-unit-training";
 
 /** 부대 목록 조회 (클라 동기화용). 쓰기 경로는 act/dispatch/garrison만 사용한다. */
@@ -126,6 +128,11 @@ export async function GET(request: Request) {
   };
 
   const [klass, { units, lordCastle, pendingReturns, lordReturnUntil }] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);
+  const now = Date.now();
+  const fleets = (await ownedHarbors(prisma, userId, ctx.missionKey)).map(({ key, city }) => {
+    const { ships, voyages } = settleCity(parseHarborCity(city, now), now).state;
+    return { castleKey: key, ships, voyages };
+  });
 
   const unitList = units.map((s) => {
     // 이동 중이면 서버 권위 보간 위치를 반환한다 (클라 재계산 불필요).
@@ -144,6 +151,7 @@ export async function GET(request: Request) {
       trainingCompleteAt: s.trainingCompleteAt ?? null,
       // 전투 패배 부상 해제 시각 (지도 부상 표시·지휘관 선택용)
       injuredUntil: s.injuredUntil ?? null,
+      ship: s.ship,
       moveTarget: s.moveTarget,
     };
   });
@@ -156,6 +164,8 @@ export async function GET(request: Request) {
     // 진 영주가 성에 도착할 때까지 남은 시간(ms)
     lordReturnMs: lordCastle ? 0 : Math.max(0, (lordReturnUntil ?? 0) - Date.now()),
     cap: UNIT_CAP_BY_CLASS[klass],
+    // 내 항구의 배와 바다에 나간 배
+    fleets,
     units: unitList,
     servants: unitList,
   });

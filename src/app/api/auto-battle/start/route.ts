@@ -17,10 +17,11 @@ import {
 } from "@/lib/battle-server";
 import { levelFromXp } from "@/lib/battle";
 import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M, SIEGE_ADJACENT_M } from "@/lib/auto-battle";
+import { HARBOR_BY_KEY } from "@/lib/harbors";
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
-import { parseHarborCity, troopTotal, type TroopCounts } from "@/lib/city";
+import { emptyTroops, parseHarborCity, troopTotal, type TroopCounts } from "@/lib/city";
 import { findHomeCastle, readTroopBonuses } from "@/lib/city-server";
 import {
   battleScale,
@@ -101,7 +102,7 @@ async function resolveDefenderSnapshot(
   ownerId: string,
   targetId: string,
   now: number,
-): Promise<{ defender: { id: string; kind: string; name: string; level: number; lat: number; lon: number }; ownerName: string | null; ownerData: ReturnType<typeof toJsonObject>; ownerNickname: string | null }> {
+): Promise<{ defender: { id: string; kind: string; name: string; level: number; lat: number; lon: number; ship?: boolean }; ownerName: string | null; ownerData: ReturnType<typeof toJsonObject>; ownerNickname: string | null }> {
   if (!ownerId || ownerId === attackerId) throw new BattleError("invalid", 400, "공격할 수 없는 대상입니다.");
   const [me, owner] = await Promise.all([
     prisma.missionUser.findUnique({ where: { userId: attackerId }, select: { ARMissionKey: true } }),
@@ -188,6 +189,12 @@ export async function POST(request: Request) {
       if (atk.resolved.some((r) => r.commanderId === "lord") && !troopTotal(myTroops.troops.lord)) {
         throw new BattleError("no_troops", 409, "영주에게 훈련된 병사를 배치해야 출전할 수 있습니다.");
       }
+      // 군선에 탄 부대는 다른 군선과 항구만, 뭍의 부대는 뭍의 상대만 공격한다
+      const aboard = loadUnits(data).filter((u) => u.ship && atk.resolved.some((r) => r.commanderId === u.id)).length;
+      const berth = target.type === "castle" ? HARBOR_BY_KEY.get(target.castleKey)?.berth : undefined;
+      if (aboard && (target.type === "outlaw" || target.type === "lord" || (target.type === "castle" && !berth))) {
+        throw new BattleError("aboard_ship", 409, "군선에 탄 부대는 다른 군선과 항구만 공격할 수 있습니다.");
+      }
       const attackers: ArmyCommander[] = atk.resolved.map((r) => ({
         commanderId: r.commanderId,
         name: r.commanderId === "lord" ? `영주 ${r.name}` : r.name,
@@ -261,6 +268,10 @@ export async function POST(request: Request) {
 
       if (target.type === "unit" || target.type === "lord") {
         const snap = await resolveDefenderSnapshot(userId, target.targetOwnerId, target.targetId, now);
+        const sea = !!snap.defender.ship;
+        if (aboard !== (sea ? atk.resolved.length : 0)) {
+          throw new BattleError("aboard_ship", 409, sea ? "바다 위의 군선은 군선에 탄 부대만 공격할 수 있습니다." : "군선에 탄 부대는 뭍의 부대를 공격할 수 없습니다.");
+        }
         const dist = distM(atk.leadPos.lat, atk.leadPos.lon, snap.defender.lat, snap.defender.lon);
         if (dist > ATTACK_RANGE_M + ATTACK_RANGE_SLACK_M) {
           throw new BattleError("too_far", 400, tooFarMessage(dist, ATTACK_RANGE_M));
@@ -280,7 +291,7 @@ export async function POST(request: Request) {
         const built = formationFromList(
           listCommanders(snap.ownerData, snap.ownerNickname, now)
             // 공격받은 지휘관은 귀환 중이어도 싸우지만, 귀환 중인 다른 지휘관은 도우러 오지 않는다
-            .filter((c) => (c.id !== "lord" || hasLordArmy) && (c.id === target.targetId || !c.returning)),
+            .filter((c) => !!c.ship === sea && (c.id !== "lord" || hasLordArmy) && (c.id === target.targetId || !c.returning)),
           target.targetId,
         );
         if (!built.leadId) throw new BattleError("target_unavailable", 409, "상대 편성을 구성할 수 없습니다.");
@@ -290,6 +301,7 @@ export async function POST(request: Request) {
           defenderName: isLord || !snap.ownerName ? snap.defender.name : `${snap.ownerName}의 ${snap.defender.name}`,
           tier: null,
           at: { lat: snap.defender.lat, lon: snap.defender.lon },
+          ...(sea ? { sea: true as const } : {}),
           defTroops: ownerTroops.troops,
           defOwner: target.targetOwnerId,
           defLead: built.leadId,
@@ -306,7 +318,9 @@ export async function POST(request: Request) {
       if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 짓고 있는 성입니다.");
       if (castle.meta.owner === userId) throw new BattleError("own_castle", 409, "내 성은 공격할 수 없습니다.");
       if ((await liegeCastleKey(tx, userId, ctx.missionKey)) === target.castleKey) throw new BattleError("liege_castle", 409, "섬기는 성은 공격할 수 없습니다.");
-      const dist = distM(atk.leadPos.lat, atk.leadPos.lon, castle.lat, castle.lon);
+      // 배로 온 부대는 항구 앞바다까지의 거리로 본다
+      const front = berth && loadUnits(data).some((u) => u.ship && u.id === atk.leadId) ? berth : castle;
+      const dist = distM(atk.leadPos.lat, atk.leadPos.lon, front.lat, front.lon);
       // 인접하지 않으면 too_far로 돌려보내 지도에서 먼저 행군하게 한다. 길이 성 바로 앞까지 없을 수 있어 행군을 마친 뒤에는 넉넉히 본다.
       const reach = body.marched === true ? BATTLE_PROXIMITY_M : SIEGE_ADJACENT_M;
       if (dist > reach) throw new BattleError("too_far", 400, tooFarMessage(dist, reach));
@@ -321,7 +335,7 @@ export async function POST(request: Request) {
           arrivesAt = at !== null && at > now ? at : null;
         } else {
           const mt = myUnits.find((u) => u.id === c.commanderId)?.moveTarget ?? null;
-          if (mt && mt.endsAt > now && distM(mt.lat, mt.lon, castle.lat, castle.lon) <= BATTLE_PROXIMITY_M * 2) arrivesAt = mt.endsAt;
+          if (mt && mt.endsAt > now && Math.min(distM(mt.lat, mt.lon, castle.lat, castle.lon), berth ? distM(mt.lat, mt.lon, berth.lat, berth.lon) : Infinity) <= BATTLE_PROXIMITY_M * 2) arrivesAt = mt.endsAt;
         }
         if (arrivesAt === null) continue;
         const sec = (arrivesAt - now) / 1000;
@@ -449,7 +463,7 @@ async function lenderCommander(tx: Tx, lenderUserId: string, unitId: string, cas
     name: `원군 ${unit.name}`,
     kind,
     level,
-    troops: { infantry: 0, archer: 0, cavalry: 0, mage: 0, [troopKind]: troopKind === "mage" ? 30 : 40 },
+    troops: { ...emptyTroops(), [troopKind]: troopKind === "mage" || troopKind === "cannon" ? 30 : 40 },
     mult: null,
   };
 }

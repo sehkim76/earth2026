@@ -7,6 +7,7 @@
 
 import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { BALL, BOX, CONE, CYLINDER, merge, paint } from "@/components/battle/mass/mass-models";
 import { HARBOR_SEA, HARBOR_WATER_Y, QUAY_X } from "@/components/city/harbor-dock";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
@@ -38,6 +39,10 @@ const CASTLE_DEPTH = 92;
 /** 전장에서 가까운 순서로 자세한 모델을 쓰는 수 (종류마다). 나머지 집은 가벼운 Tripo 모델, 나무는 단순한 모델. */
 const NEAR_HOUSES = 90;
 const NEAR_TREES = 160;
+/** 바다 전투의 갑판: 한가운데 배에서 양옆으로 이은 배의 수, 앞뒤 절반 길이(m), 물 높이 */
+const DECK_HULLS = 6;
+const DECK_HALF_Z = 105;
+const DECK_WATER_Y = -5;
 
 const M_LAT = 110540;
 const mLon = (lat: number): number => 111320 * Math.cos((lat * Math.PI) / 180);
@@ -66,6 +71,7 @@ const kindAt = (place: View | null, x: number, z: number): Kind => {
 
 /** 하늘·땅 바탕색 (지형을 받기 전에 먼저 칠한다) */
 export function terrainColors(place: BattlePlace | null): { sky: number; ground: number } {
+  if (place?.sea) return { sky: SKY.c, ground: HARBOR_SEA };
   const kind = kindAt(place && { ...place, turn: 0 }, 0, 0);
   return { sky: SKY[kind], ground: GROUND[kind] };
 }
@@ -251,6 +257,43 @@ const noise = (a: number, b: number): number => {
 // ── 짓기 ──────────────────────────────────────────────────────────────────
 
 /** harbor면 성의 +x 쪽을 실제 바다로 연다. soldiers가 0이면 싸울 마당 없이 성곽 둘레만 평평하다 (성 화면). */
+/** 바다 전투: 쇠사슬로 이어 붙인 넓은 갑판 위에서 싸우고, 둘레에 군선이 떠 있다. */
+async function openSea(gradient: T.Texture): Promise<MassTerrain> {
+  const group = new T.Group();
+  const water = new T.Mesh(new T.PlaneGeometry(SIZE * 2, SIZE * 2), new T.MeshBasicMaterial({ color: HARBOR_SEA }));
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = DECK_WATER_Y;
+  const parts: T.BufferGeometry[] = [];
+  const planks = [0xb98350, 0xae7845, 0xc48f5b];
+  // 갑판: 배 폭(20m)마다 뱃전이 나뉘고, 널빤지는 앞뒤로 깔린다
+  for (let hull = -DECK_HULLS; hull <= DECK_HULLS; hull += 1) {
+    const x = hull * 20, half = DECK_HALF_Z - Math.abs(hull) * 1.5;
+    parts.push(paint(BOX, 0x6b4226, x, DECK_WATER_Y / 2 - 0.1, 0, 19.4, -DECK_WATER_Y, half * 2));
+    for (let i = 0; i < 8; i += 1) parts.push(paint(BOX, planks[(i + hull + 30) % 3]!, x - 8.4 + i * 2.4, -0.08, 0, 2.3, 0.12, half * 2));
+    for (const end of [-1, 1]) {
+      parts.push(paint(BOX, 0x8b5a34, x, 0.55, end * half, 19.6, 1.3, 0.6));
+      parts.push(paint(BOX, 0xe0c48c, x, 1.3, end * half, 19.8, 0.25, 0.8));
+    }
+  }
+  for (const side of [-1, 1]) parts.push(paint(BOX, 0x8b5a34, side * (DECK_HULLS * 20 + 10), 0.55, 0, 0.6, 1.3, (DECK_HALF_Z - DECK_HULLS * 1.5) * 2));
+  const deck = new T.Mesh(merge(parts), toonMaterial({ vertexColors: true, gradientMap: gradient }));
+  group.add(water, deck);
+  const warship = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("/models/city/warship.glb").catch(() => null);
+  if (warship) {
+    const bottom = new T.Box3().setFromObject(warship.scene).min.y;
+    for (const side of [-1, 1]) {
+      for (let i = -2; i <= 2; i += 1) {
+        const ship = warship.scene.clone(true);
+        ship.scale.setScalar(44);
+        ship.position.set(i * 52, DECK_WATER_Y - bottom * 44 - 3, side * (DECK_HALF_Z + 34 + Math.abs(i) * 5));
+        ship.rotation.y = side * (Math.PI / 2) + i * 0.12;
+        group.add(ship);
+      }
+    }
+  }
+  return { group, heightAt: () => 0 };
+}
+
 export async function buildMassTerrain(
   at: BattlePlace | null,
   material: T.Material,
@@ -259,6 +302,7 @@ export async function buildMassTerrain(
   wall: { z: number; half: number } | null,
   harbor = false,
 ): Promise<MassTerrain> {
+  if (at?.sea) return openSea(gradient);
   const [metresAt, mapRoads] = await Promise.all([
     at ? loadElevation(at).catch(() => null) : null,
     at ? loadRoads(at).catch((): Line[] => []) : [],

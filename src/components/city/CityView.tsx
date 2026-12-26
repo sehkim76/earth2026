@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
-import { BookOpen, BrickWall, Castle, Check, ChevronRight, Clock, FastForward, Flame, Footprints, Hammer, Heart, Lock, Pickaxe, ShieldHalf, Swords, Undo2, Users, Wheat, Wrench, type LucideIcon } from "lucide-react";
+import { BookOpen, BrickWall, Castle, Check, ChevronRight, Clock, FastForward, Flame, Footprints, Hammer, Heart, Lock, Pickaxe, ShieldHalf, Swords, Sailboat, Undo2, Users, Wheat, Wrench, type LucideIcon } from "lucide-react";
 
 import {
-  BUILDINGS,
   buildingDef,
   HARBOR_BOOST_PCT,
   SHIP_KINDS,
@@ -14,8 +13,15 @@ import {
   shipCost,
   shipLimit,
   shipMs,
+  type ShipJob,
   type ShipKind,
   buildJobLabel,
+  buildingsOf,
+  distanceM,
+  fishingLoad,
+  tradeGold,
+  tradeLoad,
+  VOYAGE_PHASE_LABEL,
   chiCost,
   chiLimit,
   chiMs,
@@ -60,8 +66,10 @@ import {
   type LordReinforcement,
   type TroopCounts,
   type TroopKind,
+  type Voyage,
 } from "@/lib/city";
 
+import { HARBOR_BY_KEY, HARBORS } from "@/lib/harbors";
 import { castleBurn, type CastleBurn } from "@/lib/castle-side";
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { UNIT_TRAINING_DURATION_MS } from "@/lib/units";
@@ -70,9 +78,8 @@ import { SiegeReport } from "@/components/city/siege-report";
 import { CloseButton, GameBar, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
 import { coverMap, mapPollingActive, pollActiveMap } from "@/lib/map-polling";
 import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, lastCityView, lastHarborView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
-import type { CityPatrolMember, CitySceneLot } from "@/components/city/CityScene3D";
-import type { CityLotKey } from "@/components/city/city-scene-models";
-import type { CityDistrict } from "@/components/city/city-scene-engine";
+import type { CityPatrolMember, CitySceneFleet, CitySceneLot } from "@/components/city/CityScene3D";
+import type { CityDistrict, CitySpotKey } from "@/components/city/city-scene-engine";
 
 import "@/components/city/city-interface.css";
 
@@ -95,7 +102,19 @@ const TECH_ICON: Readonly<Record<TechKey, LucideIcon>> = { husbandry: Wheat, gat
 
 export type CityOffice = "keep" | "storehouse" | "gyeongdang" | "wall";
 
+/** 군선에 태우고 내릴 부대 */
+export interface CityCrewUnit {
+  id: string;
+  name: string;
+  /** 타고 있는 군선의 항구 */
+  ship: string | null;
+  /** 지금 이 항구에서 타거나(뭍) 내릴(배) 수 있나 */
+  ready: boolean;
+}
+
 interface CityViewProps {
+  crew: CityCrewUnit[];
+  onCrew: (unitId: string, mode: "board" | "land") => void;
   /** 점령한 항구의 내정을 열 때. 없으면 영주성 */
   harborKey?: string;
   patrol: CityPatrolMember[];
@@ -120,11 +139,11 @@ const serverDocument = (): boolean => false;
 const serverNow = (v: CityViewData | null): number => Date.now() - (v?.skew ?? 0);
 
 /** 성 안 화면: 자원 막대, 건물 마당, 건설·연구·훈련·병력 배치·일꾼 */
-export function CityView({ open, harborKey, patrol, onClose, onReinforce, initialOffice, offices, keepFooter, notice, recruitEndsAt, recruits, onRecruitFinished }: CityViewProps) {
+export function CityView({ open, harborKey, crew, onCrew, patrol, onClose, onReinforce, initialOffice, offices, keepFooter, notice, recruitEndsAt, recruits, onRecruitFinished }: CityViewProps) {
   const hasDocument = useSyncExternalStore(subscribeToDocument, clientDocument, serverDocument);
   const view = useSyncExternalStore(subscribeCityView, () => harborKey ? lastHarborView(harborKey) : lastCityView(), () => null);
   const [tab, setTab] = useState<CityDistrict>("buildings");
-  const [selected, setSelected] = useState<CityLotKey | null>(initialOffice ?? null);
+  const [selected, setSelected] = useState<CitySpotKey | null>(initialOffice ?? null);
   const [busy, setBusy] = useState(false);
   const [siegeReport, setSiegeReport] = useState<CitySiege | null>(null);
   const [testPanelOpen, setTestPanelOpen] = useState(false);
@@ -132,7 +151,7 @@ export function CityView({ open, harborKey, patrol, onClose, onReinforce, initia
   const [toast, setToast] = useState<string | null>(null);
   const [, setTick] = useState(0);
 
-  const selectBuilding = useCallback((key: CityLotKey): void => {
+  const selectBuilding = useCallback((key: CitySpotKey): void => {
     setTab("buildings");
     setSelected(key);
   }, []);
@@ -173,6 +192,7 @@ export function CityView({ open, harborKey, patrol, onClose, onReinforce, initia
         s.shipJob?.endsAt,
         ...TROOP_KINDS.map((k) => s.training[k]?.endsAt),
         ...s.gathers.map((g) => g.returnAt),
+        ...(s.voyages ?? []).map((v) => v.returnAt),
       ].filter((x): x is number => typeof x === "number");
       if (ends.some((t) => t <= now && t > now - 1500)) void reload();
     }, 1000);
@@ -271,7 +291,7 @@ export function CityView({ open, harborKey, patrol, onClose, onReinforce, initia
     (rates?.[kind] ?? 0) > 0 && liveRes(kind) < cap;
 
   const sceneLots: CitySceneLot[] = s
-    ? BUILDINGS.map((b) => {
+    ? buildingsOf(!!harborKey).map((b) => {
         const build = s.build?.key === b.key ? s.build : null;
         const train = b.trains ? s.training[b.trains] : undefined;
         const research = b.key === "academy" && s.research && s.research.endsAt > now ? s.research : null;
@@ -283,7 +303,7 @@ export function CityView({ open, harborKey, patrol, onClose, onReinforce, initia
         const job = build ?? research ?? (b.key === "camp" ? s.shipJob : null) ?? (training ? train : null);
         return {
           key: b.key,
-          name: buildingDef(b.key, !!harborKey).name,
+          name: b.name,
           level: s.buildings[b.key],
           chi: b.key === "wall" ? s.chi : undefined,
           building: !!build,
@@ -303,6 +323,16 @@ export function CityView({ open, harborKey, patrol, onClose, onReinforce, initia
       progress: recruiting ? progress(recruitEndsAt - UNIT_TRAINING_DURATION_MS, recruitEndsAt) : 0,
       remain: recruiting ? fmtRemain(recruitEndsAt - now) : null });
   }
+  // 바다에 나간 배를 뺀 나머지가 항구에 머문다
+  const docked = (ship: ShipKind): number => (s?.ships?.[ship] ?? 0) - (ship === "war"
+    ? crew.filter((unit) => unit.ship === harborKey).length : (s?.voyages ?? []).filter((v) => v.ship === ship).length);
+  const fleet: CitySceneFleet[] = s?.ships
+    ? SHIP_KINDS.map((ship) => ({ key: `ship-${ship}` as const, name: SHIP_LABEL[ship], docked: Math.max(0, docked(ship)), owned: s.ships?.[ship] ?? 0 })) : [];
+  const selectedShip = SHIP_KINDS.find((ship) => selected === `ship-${ship}`);
+  const shipCard = (ship: ShipKind, action?: ReactNode): ReactElement | null => s?.ships ? (
+    <ShipCard key={ship} ship={ship} owned={s.ships[ship]} docked={Math.max(0, docked(ship))} level={s.buildings.camp} job={s.shipJob ?? null}
+      now={now} busy={busy} affordable={affordable} costLine={costLine} progress={progress} onBuild={() => void act({ type: "ship", ship })} action={action} />
+  ) : null;
   const shortcuts = [["keep", harborKey ? "관아" : "본관"], ["gyeongdang", "경당"], ["storehouse", "창고"], ["wall", "성벽"]] as const;
   return createPortal(
     <div data-city-interface className="fixed inset-0 z-[3800] isolate flex flex-col overflow-hidden text-[#43290f]" role="dialog" aria-label={harborKey ? "항구" : "영주성"}>
@@ -312,6 +342,7 @@ export function CityView({ open, harborKey, patrol, onClose, onReinforce, initia
           harbor={!!harborKey}
           place={view?.place}
           lots={sceneLots}
+          fleet={fleet}
           patrol={patrol}
           district={tab}
           siege={{ fighting, burn, wallLevel: s.buildings.wall }}
@@ -407,12 +438,29 @@ export function CityView({ open, harborKey, patrol, onClose, onReinforce, initia
                 {offices.gyeongdang}
               </section>
             )}
-            {tab === "buildings" && selected && selected !== "gyeongdang" ? (
+            {tab === "buildings" && selectedShip && harborKey ? (
+              <section key={selectedShip} aria-label={SHIP_LABEL[selectedShip]} data-city-surface="sheet" data-city-blocker data-city-scroll className={PANEL_CLASS}>
+                <header className="gx-title">
+                  <span className="gx-slot size-[4.5rem]"><UiImage src={SHIP_IMAGE[selectedShip]} size={66} /></span>
+                  <h2>{SHIP_LABEL[selectedShip]}</h2>
+                  <HelpTip>{SHIP_HELP[selectedShip]}</HelpTip>
+                  <CloseButton onClick={() => setSelected(null)} />
+                </header>
+                {selectedShip === "war" ? <Warships crew={crew} harborKey={harborKey} docked={docked("war")} busy={busy} onCrew={onCrew} /> : (
+                  <Voyages ship={selectedShip} harborKey={harborKey} voyages={s.voyages ?? []} docked={docked(selectedShip)} level={s.buildings.camp}
+                    stock={liveRes} now={now} busy={busy} progress={progress} onSend={(body) => void act(body)} />
+                )}
+                {shipCard(selectedShip)}
+              </section>
+            ) : null}
+            {tab === "buildings" && selected && !selectedShip && isBuildingSpot(selected) ? (
               <BuildingSheet
                 key={selected}
                 footer={selected === "keep" ? keepFooter : null}
                 services={selected === "keep" || selected === "storehouse" || selected === "wall" ? offices[selected] : null}
                 k={selected}
+                ships={selected === "camp" && s.ships && s.buildings.camp > 0 ? SHIP_KINDS.map((ship) => shipCard(ship,
+                  <GameButton size="sm" tone="blue" disabled={!s.ships?.[ship]} onClick={() => selectBuilding(`ship-${ship}`)}><Sailboat aria-hidden="true" size={20} />{ship === "war" ? "부대 태우기" : "보내기"}</GameButton>)) : null}
                 view={view}
                 now={now}
                 busy={busy}
@@ -421,7 +469,6 @@ export function CityView({ open, harborKey, patrol, onClose, onReinforce, initia
                 progress={progress}
                 onClose={() => setSelected(null)}
                 onUpgrade={() => void act({ type: "upgrade", building: selected })}
-                onShip={(ship) => void act({ type: "ship", ship })}
                 onRepair={() => void act({ type: "repair" })}
                 onBuildChi={() => void act({ type: "chi" })}
                 onGoTo={(key, why) => {
@@ -571,12 +618,155 @@ export function CityView({ open, harborKey, patrol, onClose, onReinforce, initia
   );
 }
 
+const isBuildingSpot = (key: CitySpotKey): key is BuildingKey => key !== "gyeongdang" && !key.startsWith("ship-");
+
+const SHIP_IMAGE: Readonly<Record<ShipKind, string>> = { fishing: "/ui/units/fishing.webp", trade: "/ui/units/trade.webp", war: "/ui/units/warship.webp" };
+const SHIP_HELP: Readonly<Record<ShipKind, string>> = {
+  fishing: "바다에 나가 고른 자원을 거두어 옵니다. 일꾼 부대 수만큼 만들 수 있습니다.",
+  trade: "자원을 싣고 다른 항구에 가서 팔고, 금을 받아 돌아옵니다. 먼 항구일수록 비싸게 팔립니다.",
+  war: "한 척에 부대 하나를 태웁니다. 탄 부대는 지도에서 바다로 움직이며 다른 군선과 항구를 공격합니다. 아무 항구 앞바다에서나 내릴 수 있습니다.",
+};
+
+/** 배 한 종류: 가진 수와 새로 만들기 */
+function ShipCard({ ship, owned, docked, level, job, now, busy, affordable, costLine, progress, onBuild, action }: {
+  ship: ShipKind;
+  owned: number;
+  docked: number;
+  level: number;
+  job: ShipJob | null;
+  now: number;
+  busy: boolean;
+  affordable: (c: Cost) => boolean;
+  costLine: (c: Cost, ms?: number) => ReactElement;
+  progress: (a: number, b: number) => number;
+  onBuild: () => void;
+  action?: ReactNode;
+}): ReactElement {
+  const limit = shipLimit(ship, level);
+  const price = shipCost(ship, owned);
+  const making = job?.kind === ship ? job : null;
+  return (
+    <div className="gx-card mb-2 p-2.5">
+      <div className="flex items-center gap-3">
+        <span className="gx-slot size-16"><UiImage src={SHIP_IMAGE[ship]} size={60} /></span>
+        <div className="min-w-0 flex-1">
+          <p className="text-base">{SHIP_LABEL[ship]} <strong className="text-xl font-normal tabular-nums">{owned}/{limit}척</strong></p>
+          <p className="text-sm text-[#7a5a34]">항구에 {docked}척</p>
+        </div>
+        {action}
+      </div>
+      {making ? (
+        <GameBar value={progress(making.startedAt, making.endsAt)} label={`${SHIP_LABEL[ship]} 제조 진행률`} tone="blue" busy className="mt-1.5">{fmtRemain(making.endsAt - now)}</GameBar>
+      ) : owned < limit ? (
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          {costLine(price, shipMs(ship, owned))}
+          <GameButton className="shrink-0" disabled={busy || !!job || !affordable(price)} onClick={onBuild} aria-label={`${SHIP_LABEL[ship]} 만들기`}>
+            <Hammer aria-hidden="true" size={22} />{job ? "제조 중" : "만들기"}
+          </GameButton>
+        </div>
+      ) : <p className="mt-1.5 text-sm text-[#7a5a34]">조선소를 올리면 더 만들 수 있습니다.</p>}
+    </div>
+  );
+}
+
+/** 어선·무역선 보내기와 바다에 나간 배 */
+function Voyages({ ship, harborKey, voyages, docked, level, stock, now, busy, progress, onSend }: {
+  ship: Voyage["ship"];
+  harborKey: string;
+  voyages: Voyage[];
+  docked: number;
+  level: number;
+  stock: (kind: ResourceKind) => number;
+  now: number;
+  busy: boolean;
+  progress: (a: number, b: number) => number;
+  onSend: (body: Parameters<typeof cityAction>[0]) => void;
+}): ReactElement {
+  const [resource, setResource] = useState<ResourceKind>("wood");
+  const [ports] = useState(() => {
+    const here = HARBOR_BY_KEY.get(harborKey);
+    return here ? HARBORS.filter((h) => h.key !== harborKey && h.berth).map((h) => ({ key: h.key, name: h.name, away: distanceM(here, h) })).sort((a, b) => a.away - b.away) : [];
+  });
+  const [to, setTo] = useState(ports[0]?.key ?? "");
+  const load = (kind: ResourceKind): number => ship === "fishing" ? fishingLoad(kind, level) : Math.min(tradeLoad(level), Math.floor(stock(kind)));
+  const income = (away: number): number => resource === "gold" ? 0 : tradeGold(resource, load(resource), away);
+  return (
+    <>
+      <div className="gx-card mb-2 p-2.5">
+        <div role="group" aria-label={ship === "fishing" ? "거둘 자원" : "팔 자원"} className="flex gap-2">
+          {RESOURCE_KINDS.filter((kind) => ship === "fishing" || kind !== "gold").map((kind) => (
+            <button key={kind} type="button" aria-pressed={resource === kind} aria-label={`${RESOURCE_LABEL[kind]} ${fmtNum(load(kind))}`} data-on={resource === kind}
+              onClick={() => setResource(kind)} className={`gx-card grid min-w-0 flex-1 justify-items-center p-1 text-base tabular-nums ${resource === kind ? "outline-3 outline-[#e38a10]" : ""}`}>
+              <ResourceIcon kind={kind} size={38} />{fmtNum(load(kind))}
+            </button>
+          ))}
+        </div>
+        {ship === "trade" ? (
+          <label className="mt-2 block text-base">
+            <span className="sr-only">팔러 갈 항구</span>
+            <select value={to} onChange={(e) => setTo(e.target.value)} className="min-h-11 w-full rounded-2xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base">
+              {ports.map((port) => <option key={port.key} value={port.key}>{port.name} · {Math.round(port.away / 1000)}km · 금 {fmtNum(income(port.away))} 이상</option>)}
+            </select>
+          </label>
+        ) : null}
+        <GameButton shine className="mt-2 w-full" disabled={busy || docked < 1 || load(resource) < 1}
+          onClick={() => onSend(ship === "fishing" ? { type: "voyage", ship, resource } : { type: "voyage", ship, resource, to })}>
+          <Sailboat aria-hidden="true" size={24} />{docked < 1 ? "항구에 배가 없습니다" : ship === "fishing" ? "채집 보내기" : "팔러 보내기"}
+        </GameButton>
+      </div>
+      {voyages.filter((v) => v.ship === ship).map((v) => {
+        const phase = gatherPhase(v, now).phase;
+        return (
+          <div key={v.id} className="gx-card mb-2 flex items-center gap-3 p-2">
+            <span className="gx-slot size-14"><UiImage src={SHIP_IMAGE[ship]} size={50} /></span>
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-1 text-base">
+                <ResourceIcon kind={v.kind} size={30} /><span className="sr-only">{RESOURCE_LABEL[v.kind]}</span>{fmtNum(v.amount)}
+                <span className="ml-auto truncate text-sm text-[#7a5a34]">{v.to ? `${v.to} · ` : ""}{VOYAGE_PHASE_LABEL[ship][phase]}</span>
+              </p>
+              <GameBar value={progress(v.startedAt, v.returnAt)} label="항해 진행률" tone="blue" busy>{fmtRemain(v.returnAt - now)}</GameBar>
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** 군선에 부대 태우기. 한 척에 부대 하나. */
+function Warships({ crew, harborKey, docked, busy, onCrew }: {
+  crew: CityCrewUnit[];
+  harborKey: string;
+  docked: number;
+  busy: boolean;
+  onCrew: CityViewProps["onCrew"];
+}): ReactElement {
+  const listed = crew.filter((unit) => unit.ship === harborKey || unit.ready);
+  return (
+    <div className="mb-2 grid gap-2">
+      {listed.map((unit) => (
+        <div key={unit.id} className="gx-card flex items-center gap-2 p-2">
+          <UnitImage kind="soldier" size={44} />
+          <p className="min-w-0 flex-1 truncate text-base">{unit.name}<span className="block text-sm text-[#7a5a34]">{unit.ship ? (unit.ready ? "군선에 탐 · 항구 앞" : "군선에 타고 바다에 있음") : "항구에서 대기"}</span></p>
+          {unit.ship && !unit.ready ? null : (
+            <GameButton size="sm" tone={unit.ship ? "paper" : "blue"} disabled={busy || (!unit.ship && docked < 1)} onClick={() => onCrew(unit.id, unit.ship ? "land" : "board")}>
+              <Sailboat aria-hidden="true" size={20} />{unit.ship ? "내리기" : "태우기"}
+            </GameButton>
+          )}
+        </div>
+      ))}
+      {listed.some((unit) => !unit.ship) ? null : <p className="gx-card p-2.5 text-base text-[#7a5a34]">태울 부대가 없습니다. 부대를 이 항구로 보내거나 주둔시켜 주세요.</p>}
+    </div>
+  );
+}
+
 /** 건물 효과 한 줄: 이름과 값 */
 type Effect = readonly [label: string, value: string];
 
 function BuildingSheet({
   services,
   footer,
+  ships,
   k,
   view,
   now,
@@ -588,13 +778,14 @@ function BuildingSheet({
   onUpgrade,
   onBuildChi,
   onRepair,
-  onShip,
   onGoTo,
   onTrain,
   onResearch,
 }: {
   services: ReactNode;
   footer: ReactNode;
+  /** 조선소에서 만드는 배 */
+  ships: ReactNode;
   k: BuildingKey;
   view: CityViewData;
   now: number;
@@ -606,7 +797,6 @@ function BuildingSheet({
   onUpgrade: () => void;
   onBuildChi: () => void;
   onRepair: () => void;
-  onShip: (ship: ShipKind) => void;
   /** 다른 건물 업그레이드가 먼저 필요할 때 그 건물로 이동 */
   onGoTo: (key: BuildingKey, why: string) => void;
   onTrain: (troop: TroopKind, count: number) => void;
@@ -630,7 +820,7 @@ function BuildingSheet({
     }
     if (k === "storehouse") return [["저장 한도", fmtNum(storageCap(level))]];
     // 연구와 지휘 병력·강화 효과는 영주성 건물만 준다
-    if (harbor && k === "camp") return SHIP_KINDS.map((ship) => [`${SHIP_LABEL[ship]} 최대`, `${shipLimit(level)}척`]);
+    if (harbor && k === "camp") return SHIP_KINDS.map((ship) => [`${SHIP_LABEL[ship]} 최대`, `${shipLimit(ship, level)}척`]);
     if (harbor && k === "academy") return [["모든 생산", `+${level * HARBOR_BOOST_PCT}%`]];
     if (harbor && k === "keep") return [["건물 최대 레벨", `${level}`]];
     if (k === "camp") return [["일꾼 부대", `${gatherParties(level)}`], ["운반량", fmtNum(gatherLoad(level))]];
@@ -687,35 +877,7 @@ function BuildingSheet({
         </div>
       ) : null}
 
-      {k === "camp" && s.ships && lv > 0 ? SHIP_KINDS.map((ship) => {
-        const owned = s.ships?.[ship] ?? 0;
-        const limit = shipLimit(lv);
-        const price = shipCost(ship, owned);
-        const job = s.shipJob?.kind === ship ? s.shipJob : null;
-        return (
-          <div key={ship} className="gx-card mb-2 p-2.5">
-            <div className="flex items-center gap-3">
-              <span className="gx-slot size-16"><UiImage src="/ui/units/ship.webp" size={60} className={ship === "fishing" ? "scale-75" : ""} /></span>
-              <div className="min-w-0 flex-1">
-                <p className="flex items-baseline justify-between text-base">
-                  <span>{SHIP_LABEL[ship]}</span><strong className="text-xl font-normal tabular-nums">{owned}/{limit}척</strong>
-                </p>
-                <p className="text-sm text-[#7a5a34]">{ship === "trade" ? "석재·철광석" : "금·나무"} 생산 +{owned * HARBOR_BOOST_PCT}%{owned < limit ? <span className="gx-up"> ➜ +{(owned + 1) * HARBOR_BOOST_PCT}%</span> : null}</p>
-              </div>
-            </div>
-            {job ? (
-              <GameBar value={progress(job.startedAt, job.endsAt)} label={`${SHIP_LABEL[ship]} 제조 진행률`} tone="blue" busy className="mt-1.5">{fmtRemain(job.endsAt - now)}</GameBar>
-            ) : owned < limit ? (
-              <div className="mt-1.5 flex items-center justify-between gap-2">
-                {costLine(price, shipMs(ship, owned))}
-                <GameButton className="shrink-0" disabled={busy || !!s.shipJob || !affordable(price)} onClick={() => onShip(ship)} aria-label={`${SHIP_LABEL[ship]} 만들기`}>
-                  <Hammer aria-hidden="true" size={22} />{s.shipJob ? "제조 중" : "만들기"}
-                </GameButton>
-              </div>
-            ) : <p className="mt-1.5 text-sm text-[#7a5a34]">조선소를 올리면 더 만들 수 있습니다.</p>}
-          </div>
-        );
-      }) : null}
+      {ships}
 
       {def.trains && lv > 0 ? (
         <div className="gx-card mb-2 p-2.5">
@@ -829,7 +991,7 @@ function TroopsTab({
     <div className="gx-stagger grid gap-2">
       <div className="gx-card p-2">
         <p className="mb-1 text-center text-sm text-[#7a5a34]">성에서 대기 중</p>
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-5 gap-1">
           {TROOP_KINDS.map((k) => (
             <div key={k} className="grid justify-items-center text-base">
               <TroopIcon kind={k} size={52} />

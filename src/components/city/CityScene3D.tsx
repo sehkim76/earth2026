@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
-import { BookOpen, GraduationCap, Hammer, Swords } from "lucide-react";
+import { BookOpen, GraduationCap, Hammer, Sailboat, Swords } from "lucide-react";
 
 import type { CastleBurn } from "@/lib/castle-side";
 import type { LordId } from "@/lib/lord-roster";
@@ -10,7 +10,8 @@ import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { CommanderPortrait } from "@/components/territory/commander-portrait";
 import { GameBar, LevelBadge } from "@/components/ui/game-ui";
 import type { CityLotKey } from "@/components/city/city-scene-models";
-import { createCityWorld, type CityDistrict, type CityWorld } from "@/components/city/city-scene-engine";
+import type { ShipSpotKey } from "@/components/city/harbor-dock";
+import { createCityWorld, type CityDistrict, type CitySpotKey, type CityWorld } from "@/components/city/city-scene-engine";
 
 export interface CitySceneLot {
   key: CityLotKey;
@@ -37,7 +38,16 @@ export interface CityPatrolMember {
   lordCharacter?: LordId;
 }
 
+export interface CitySceneFleet {
+  key: ShipSpotKey;
+  name: string;
+  /** 항구에 머무는 배와 만든 배 */
+  docked: number;
+  owned: number;
+}
+
 interface CityScene3DProps {
+  fleet: CitySceneFleet[];
   patrol: CityPatrolMember[];
   lots: CitySceneLot[];
   harbor?: boolean;
@@ -45,16 +55,16 @@ interface CityScene3DProps {
   place?: BattlePlace | null;
   district: CityDistrict;
   siege: { fighting: boolean; burn: CastleBurn; wallLevel: number };
-  selected: CityLotKey | null;
-  onSelect: (key: CityLotKey) => void;
+  selected: CitySpotKey | null;
+  onSelect: (key: CitySpotKey) => void;
 }
 
 /** 성 안 3D 마당 (three.js). 이름표는 3D 위치를 따라다니는 HTML. */
-export default function CityScene3D({ lots, harbor = false, place = null, patrol, district, siege: { fighting, burn, wallLevel }, selected, onSelect }: CityScene3DProps): ReactElement | null {
+export default function CityScene3D({ lots, fleet, harbor = false, place = null, patrol, district, siege: { fighting, burn, wallLevel }, selected, onSelect }: CityScene3DProps): ReactElement | null {
   const [unavailable, setUnavailable] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<CityWorld | null>(null);
-  const labelsRef = useRef(new Map<CityLotKey, HTMLDivElement>());
+  const labelsRef = useRef(new Map<CitySpotKey, HTMLDivElement>());
   const patrolLabels = useRef(new Map<string, HTMLDivElement>());
   const onSelectRef = useRef(onSelect);
   const placeRef = useRef(place);
@@ -99,6 +109,15 @@ export default function CityScene3D({ lots, harbor = false, place = null, patrol
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lotSig]);
 
+  const fleetSig = fleet.map((f) => `${f.key}:${f.docked}`).join(",");
+  useEffect(() => {
+    if (!fleetSig) return;
+    const docked = Object.fromEntries(fleet.map((f) => [f.key, f.docked]));
+    worldRef.current?.setFleet({ "ship-fishing": 0, "ship-trade": 0, "ship-war": 0, ...docked });
+    // fleetSig가 바뀔 때만 다시 띄운다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fleetSig]);
+
   useEffect(() => {
     worldRef.current?.setDistrict(district);
   }, [district]);
@@ -120,6 +139,9 @@ export default function CityScene3D({ lots, harbor = false, place = null, patrol
             <button key={lot.key} type="button" data-city-surface="button" className="min-h-11 px-2 text-sm" onClick={() => onSelect(lot.key)}>
               {lot.name}{lot.key !== "gyeongdang" && (lot.level ? ` · Lv.${lot.level}` : " · 미건설")}
             </button>
+          ))}
+          {fleet.map((f) => (
+            <button key={f.key} type="button" data-city-surface="button" className="min-h-11 px-2 text-sm" onClick={() => onSelect(f.key)}>{f.name} · {f.docked}/{f.owned}척</button>
           ))}
         </div>
       </div>
@@ -163,6 +185,24 @@ export default function CityScene3D({ lots, harbor = false, place = null, patrol
                 {l.key === "gyeongdang" ? <GraduationCap aria-hidden="true" size={22} className="ml-1 text-[#ffd166]" /> :
                   l.level > 0 ? <LevelBadge level={l.level} /> : <span className="gx-level" aria-label="짓지 않음">+</span>}
                 {l.name}
+              </span>
+            </button>
+          </div>
+        ))}
+        {fleet.filter((f) => f.owned > 0).map((f) => (
+          <div
+            key={f.key}
+            ref={(el) => {
+              if (el) labelsRef.current.set(f.key, el);
+              else labelsRef.current.delete(f.key);
+            }}
+            className="absolute left-0 top-0"
+            style={{ transform: "translate(-9999px, 0)", visibility: "hidden" }}
+          >
+            <button type="button" onClick={() => onSelect(f.key)} data-selected={selected === f.key} aria-label={`${f.name} ${f.owned}척 중 ${f.docked}척 정박`}
+              className="city-tag pointer-events-auto flex min-h-11 flex-col items-center justify-end">
+              <span className="flex items-center gap-1 rounded-full border-2 border-[#35200f] bg-[#1f4a63eb] px-2.5 py-1 text-sm leading-none text-[#e6f6ff]">
+                <Sailboat aria-hidden="true" size={18} />{f.name} {f.docked}/{f.owned}
               </span>
             </button>
           </div>

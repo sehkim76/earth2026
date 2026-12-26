@@ -40,7 +40,7 @@ export async function POST(request: Request) {
   const requestedUnitId = typeof body.unitId === "string" ? body.unitId : body.servantId;
   const unitId = typeof requestedUnitId === "string" ? requestedUnitId.trim() : "";
   const castleKey = typeof body.castleKey === "string" ? body.castleKey.trim() : "";
-  const mode = body.mode === "in" || body.mode === "out" || body.mode === "defend" || body.mode === "reserve" ? body.mode : null;
+  const mode = body.mode === "in" || body.mode === "out" || body.mode === "defend" || body.mode === "reserve" || body.mode === "board" || body.mode === "land" ? body.mode : null;
   if (!unitId || !castleKey || !mode) {
     return NextResponse.json({ ok: false, code: "invalid" }, { status: 400 });
   }
@@ -55,8 +55,9 @@ export async function POST(request: Request) {
         typeof body.lon === "number" && Number.isFinite(body.lon) && Math.abs(body.lon) <= 180
         ? { lat: body.lat, lon: body.lon }
         : row.lat !== null && row.lon !== null ? { lat: Number(row.lat), lon: Number(row.lon) } : null;
-      // 져서 돌아가는 지휘관은 영주성에만 들어갈 수 있다
-      if (isDefeatReturning(row.data, unitId, Date.now()) && (mode !== "in" || (await findHomeCastle(tx, userId, ctx.missionKey))?.castleKey !== castleKey)) {
+      // 져서 돌아가는 지휘관은 영주성에만, 군선은 돌아가던 항구에만 들어갈 수 있다
+      const returnKey = loadUnits(row.data).find((unit) => unit.id === unitId)?.moveTarget?.returnCastleKey;
+      if (isDefeatReturning(row.data, unitId, Date.now()) && (mode !== "in" || (returnKey !== castleKey && (await findHomeCastle(tx, userId, ctx.missionKey))?.castleKey !== castleKey))) {
         throw new GarrisonError("defeat_return");
       }
       const change = await changeCastleGarrison(tx, {
@@ -64,7 +65,7 @@ export async function POST(request: Request) {
         units: loadUnits(row.data), lordCastle: lordGarrisonCastle(row.data), lordPosition,
       });
       const { units, lordCastle, ...status } = change;
-      if (mode === "in" || mode === "out") await tx.missionUser.update({
+      if (mode !== "defend" && mode !== "reserve") await tx.missionUser.update({
         where: { userId },
         data: {
           data: { ...withUnits(row.data, units), lordGarrisonCastle: lordCastle, ...(unitId === "lord" ? { lordReturnUntil: null } : {}) },

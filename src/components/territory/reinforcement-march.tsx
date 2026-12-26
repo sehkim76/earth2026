@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { distanceM, TROOP_KINDS, TROOP_LABEL, troopTotal, type LordReinforcement, type TroopCounts, type TroopKind } from "@/lib/city";
+import { distanceM, emptyTroops, TROOP_KINDS, TROOP_LABEL, troopTotal, type LordReinforcement, type TroopCounts, type TroopKind } from "@/lib/city";
 import { reinforcementTravelMs } from "@/lib/map-movement";
 
 type Position = LordReinforcement["origin"];
@@ -14,17 +14,17 @@ interface Props {
   onArrival: (id: number) => void;
 }
 
-/** 앞장서는 순서 (기병이 앞, 투석기가 맨 뒤) */
-const MARCH_ORDER: readonly TroopKind[] = ["cavalry", "infantry", "archer", "mage"];
+/** 앞장서는 순서 (기병이 앞, 투석기와 대포가 맨 뒤) */
+const MARCH_ORDER: readonly TroopKind[] = ["cavalry", "infantry", "archer", "mage", "cannon"];
 /** 그림 한 칸의 크기. 칸마다 모델 배율이 달라 사람 키가 서로 비슷해지도록 맞춘 값이다. */
-const FIGURE_PX: Readonly<Record<TroopKind, number>> = { infantry: 62, archer: 51, cavalry: 80, mage: 94 };
+const FIGURE_PX: Readonly<Record<TroopKind, number>> = { infantry: 62, archer: 51, cavalry: 80, mage: 94, cannon: 80 };
 /** 앞사람과의 간격 */
-const FIGURE_GAP: Readonly<Record<TroopKind, number>> = { infantry: 28, archer: 28, cavalry: 45, mage: 70 };
+const FIGURE_GAP: Readonly<Record<TroopKind, number>> = { infantry: 28, archer: 28, cavalry: 45, mage: 70, cannon: 64 };
 
 /** 최대 다섯을 병종 비율대로 나누되, 온 병종은 적어도 하나씩 보인다. x는 대열 가운데 기준. */
 function marchFigures(troops: TroopCounts): Array<{ kind: TroopKind; x: number }> {
   const count = Math.min(5, troopTotal(troops));
-  const shown: TroopCounts = { infantry: 0, archer: 0, cavalry: 0, mage: 0 };
+  const shown: TroopCounts = emptyTroops();
   for (let i = 0; i < count; i += 1) {
     const next = MARCH_ORDER.reduce((a, b) => (troops[b] / (shown[b] || 1e-6) > troops[a] / (shown[a] || 1e-6) ? b : a));
     shown[next] += 1;

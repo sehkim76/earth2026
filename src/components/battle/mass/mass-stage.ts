@@ -22,6 +22,7 @@ import {
   DEATH_SECONDS,
   DT,
   KIND_ARCHER,
+  KIND_CANNON,
   KIND_CAVALRY,
   KIND_SIEGE,
   onWall,
@@ -30,6 +31,7 @@ import {
   STATE_FIGHT,
   STATE_GONE,
   WALL_WALK_Y,
+  isGun,
   type MassBattle,
   type MassKind,
 } from "@/lib/mass-battle/sim";
@@ -47,7 +49,7 @@ const PACE_FRAMES = 90;
 /** 이 기기가 느리다고 한 번 판단하면 다음 전투도 가벼운 병사로 시작한다 */
 let slowDevice = false;
 
-const SCALE: Readonly<Record<MassKind, number>> = { 0: 0.62, 1: 0.62, 2: 0.62, 3: 0.95 };
+const SCALE: Readonly<Record<MassKind, number>> = { 0: 0.62, 1: 0.62, 2: 0.62, 3: 0.95, 4: 0.95 };
 
 /** 부대와 함께 다니는 장수 (영주는 영주 모델, 그 밖은 개마 탄 장수) */
 interface GeneralFigure {
@@ -802,7 +804,7 @@ export class MassStage {
         // 지금 보는 곳에서 가장 가까운 근접전을 따라간다 (여러 싸움터의 평균은 빈 땅이 된다)
         let best = -1, bestD = Infinity;
         for (let i = 0; i < b.count; i += 1) {
-          if (b.state[i] !== STATE_FIGHT || b.kind[i] === KIND_ARCHER || b.kind[i] === KIND_SIEGE) continue;
+          if (b.state[i] !== STATE_FIGHT || b.kind[i] === KIND_ARCHER || isGun(b.kind[i]!)) continue;
           const d = Math.hypot(b.x[i]! - this.focus.x, b.z[i]! - this.focus.z);
           if (d < bestD) { bestD = d; best = i; }
         }
@@ -886,7 +888,7 @@ export class MassStage {
       let pitchA = 0, swing = 0;
       if (st === STATE_DYING) {
         const d = b.deathT[i]! + extra;
-        pitchA = -Math.min(1, d / 0.35) * (g.beast ? 0.2 : kind === KIND_CAVALRY ? 0.5 : kind === KIND_SIEGE ? 0.25 : 1.45);
+        pitchA = -Math.min(1, d / 0.35) * (g.beast ? 0.2 : kind === KIND_CAVALRY ? 0.5 : isGun(kind) ? 0.25 : 1.45);
         y -= Math.max(0, d - (DEATH_SECONDS - 1)) * 0.9;
         if (kind === KIND_SIEGE) swing = -0.55;
         if (g.beast) swing = 0.4;
@@ -897,6 +899,9 @@ export class MassStage {
         // 던지는 팔: 쉬면 바구니가 뒤로 내려가 있고, 쏘면 앞으로 넘겼다가 천천히 다시 당긴다
         swing = sw < 0.28 ? -0.55 + 2.6 * Math.sin(((sw / 0.28) * Math.PI) / 2) : sw < 4.5 ? 2.05 - 2.6 * Math.min(1, (sw - 0.28) / 4) : -0.55;
         y += Math.abs(Math.sin(ph)) * 0.03;
+      } else if (kind === KIND_CANNON) {
+        // 쏘면 포신이 튀어 올랐다가 가라앉는다
+        swing = -0.06 - (sw < 0.6 ? 0.22 * (1 - sw / 0.6) : 0);
       } else {
         y += Math.abs(Math.sin(ph)) * (kind === KIND_CAVALRY ? 0.18 : 0.12);
         if (st === STATE_FIGHT && kind === KIND_ARCHER) {
@@ -913,7 +918,7 @@ export class MassStage {
       writeMatrix(bodyArr, o, x, y, z, yawA, pitchA, scale);
       if (g.gait) {
         const slot = this.slotOf[i]!;
-        if (kind === KIND_SIEGE) {
+        if (isGun(kind)) {
           g.gait.setX(slot, ph * WHEEL_TURN);
         } else {
           // 걸을 때만 다리를 흔들고, 멈추면 천천히 모은다
@@ -937,7 +942,7 @@ export class MassStage {
         pitchA + swing,
         scale,
       );
-      writeMatrix(shadowArr, i * 16, x, climbing ? 0 : y, z, 0, 0, kind === KIND_CAVALRY || g.beast ? 1.6 : kind === KIND_SIEGE ? 2.8 : 1);
+      writeMatrix(shadowArr, i * 16, x, climbing ? 0 : y, z, 0, 0, kind === KIND_CAVALRY || g.beast ? 1.6 : isGun(kind) ? 2.8 : 1);
     }
     if (this.ladders) {
       // 밑동은 성벽 면 1.5m 앞, 꼭대기는 여장 위
@@ -1037,8 +1042,9 @@ export class MassStage {
       // 팔이 정점에 오른 바구니 높이(약 3.6)에서 떠나 높게 날아 땅에 떨어진다
       const x = st.fromX + (st.toX - st.fromX) * p;
       const z = st.fromZ + (st.toZ - st.fromZ) * p;
-      const y = this.groundY(st.fromX, st.fromZ) * (1 - p) + this.groundY(st.toX, st.toZ) * p + 3.6 - 3.3 * p + dist * 0.3 * 4 * p * (1 - p);
-      writeMatrix(stoneArr, n * 16, x, y, z, p * 9, p * 7, 0.85);
+      const y = this.groundY(st.fromX, st.fromZ) * (1 - p) + this.groundY(st.toX, st.toZ) * p +
+        (st.kind === KIND_CANNON ? 1 - 0.7 * p + dist * 0.1 * p * (1 - p) : 3.6 - 3.3 * p + dist * 0.3 * 4 * p * (1 - p));
+      writeMatrix(stoneArr, n * 16, x, y, z, p * 9, p * 7, st.kind === KIND_CANNON ? 0.45 : 0.85);
       n += 1;
     }
     this.stones.count = n;
@@ -1108,6 +1114,19 @@ export class MassStage {
         }
       }
     }
+    // 대포를 쏠 때 포구에서 피어나는 연기
+    for (let i = 0; i < b.count && n < DUST_MAX - 3; i += 1) {
+      const age = b.swing[i]! + extra;
+      if (b.kind[i] !== KIND_CANNON || age > 1.2 || b.state[i] !== STATE_FIGHT) continue;
+      for (let k = 0; k < 3; k += 1) {
+        const far = 1.7 + (0.5 + k * 0.5) * Math.min(1, age * 2.5);
+        const x = b.x[i]! + Math.sin(b.yaw[i]!) * far, z = b.z[i]! + Math.cos(b.yaw[i]!) * far;
+        writeMatrix(dustArr, n * 16, x, this.groundY(x, z) + 1.1 + age * (0.5 + k * 0.2), z, k + i, 0, (0.45 + age * 0.7) * Math.max(0.05, 1 - age / 1.2));
+        color.setHex(0xe9e4d8);
+        this.dust.setColorAt(n, color);
+        n += 1;
+      }
+    }
     this.dust.count = n;
     this.dust.instanceMatrix.needsUpdate = true;
     if (this.dust.instanceColor) this.dust.instanceColor.needsUpdate = true;
@@ -1141,7 +1160,7 @@ export class MassStage {
     const sel = typeof this.selected === "number" ? b.squads[this.selected] : undefined;
     if (sel && sel.alive > 0 && this.pov < 0) {
       this.ring.visible = true;
-      const r = 2 + Math.sqrt(sel.alive) * (sel.kind === KIND_SIEGE ? 2.2 : sel.kind === KIND_CAVALRY ? 0.95 : 0.7);
+      const r = 2 + Math.sqrt(sel.alive) * (isGun(sel.kind) ? 2.2 : sel.kind === KIND_CAVALRY ? 0.95 : 0.7);
       this.ring.position.set(sel.ax, this.groundY(sel.ax, sel.az) + 0.06, sel.az);
       this.ring.scale.setScalar(r);
     } else {

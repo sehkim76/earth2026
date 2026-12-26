@@ -20,6 +20,7 @@ import { UiImage, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
 
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
+import { isHarborKey } from "@/lib/harbors";
 import type { LordId } from "@/lib/lord-roster";
 import { CommanderPortrait } from "@/components/territory/commander-portrait";
 import type { BattleTargetRequest, OutlawBattleRequest } from "@/components/territory/map-dialog";
@@ -77,6 +78,8 @@ interface PickerOption {
   reason: string | null;
   /** 주둔 중인 성 (출전하면 주둔을 풀고 나간다) */
   garrisonCastle: string | null;
+  /** 군선에 타고 있다 */
+  ship: boolean;
 }
 
 const KIND_OF: Record<string, AutoUnitKind> = {
@@ -85,6 +88,7 @@ const KIND_OF: Record<string, AutoUnitKind> = {
   archer: "archer",
   cavalry: "cavalry",
   mage: "mage",
+  cannon: "cannon",
 };
 
 function formatRemain(ms: number): string {
@@ -111,6 +115,7 @@ async function loadOptions(): Promise<PickerOption[]> {
     available: c.available,
     injuredUntil: c.injuredUntil === null ? null : c.injuredUntil + skew,
     garrisonCastle: c.garrisonCastle ?? null,
+    ship: !!c.ship,
     reason:
       c.returning ? "귀환 중" : c.id === "lord" && c.troopCount === 0
         ? "배치 병력 없음"
@@ -119,6 +124,10 @@ async function loadOptions(): Promise<PickerOption[]> {
           : "출전 불가",
   }));
 }
+
+/** 군선에 탄 부대는 다른 군선과 항구만, 뭍의 부대는 뭍의 상대만 공격한다 */
+const canFight = (o: PickerOption, target: AutoBattleTarget): boolean =>
+  target.type === "castle" ? !o.ship || isHarborKey(target.castleKey) : o.ship === (target.type === "unit" && !!target.ship);
 
 interface PickerProps {
   lordId: LordId;
@@ -160,6 +169,7 @@ const KIND_SHORT: Record<AutoUnitKind, string> = {
   archer: "궁병",
   cavalry: "기병",
   mage: "공성병",
+  cannon: "대포병",
 };
 
 /** 추천 출전: 선두는 그대로 두고, 나머지는 레벨 높은 순 */
@@ -189,8 +199,9 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
   useEffect(() => {
     let alive = true;
     void loadOptions()
-      .then(async (list) => {
+      .then(async (all) => {
         if (!alive) return;
+        const list = all.map((o) => canFight(o, target) ? o : { ...o, reason: o.ship ? "군선에 탐" : "바다에 못 감" });
         setOptions(list);
         const avail = list.filter((o) => o.available && (o.injuredUntil === null || o.injuredUntil <= Date.now()) && o.reason === null);
         const preferred = leadId && avail.some((o) => o.id === leadId) ? leadId : (avail[0]?.id ?? null);
@@ -348,7 +359,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
             </p>
           </div>
           <HelpTip>
-            첫 번째로 고른 지휘관이 선두입니다. 보병 ▶ 궁병 ▶ 기병 ▶ 투석기 ▶ 보병 순서로 강합니다.{" "}
+            첫 번째로 고른 지휘관이 선두입니다. 보병 ▶ 궁병 ▶ 기병 ▶ 투석기 ▶ 보병 순서로 강합니다. 대포는 투석기보다 가까이서 빠르게 쏩니다.{" "}
             {target.type === "castle" ? "투석기로 성벽을 부수세요. 점령 게이지가 100%가 되면 성을 차지합니다. 주인 없는 항구는 한 번만 이기면 차지합니다." :
               target.type === "outlaw" ? `추천: ${OUTLAW_AUTO_ADVICE[baseTier]}. 지면 선두가 30분 동안 다칩니다.` : `선두가 ${ATTACK_RANGE_M}m 안에 있어야 합니다.`}
           </HelpTip>

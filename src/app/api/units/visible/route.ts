@@ -61,7 +61,7 @@ export async function GET(request: Request) {
                  'id', u->'id', 'name', u->'name', 'state', u->'state',
                  'lat', u->'lat', 'lon', u->'lon', 'hq', u->'hq',
                  'lastMoveAt', u->'lastMoveAt', 'moveTarget', u->'moveTarget',
-                 'injuredUntil', u->'injuredUntil'
+                 'injuredUntil', u->'injuredUntil', 'ship', u->'ship'
                ) ORDER BY slot) AS units
         FROM (SELECT "userId", nickname, u, slot
               FROM "MissionUser" CROSS JOIN LATERAL jsonb_array_elements(${storedUnitArray}) WITH ORDINALITY AS roster(u, slot)
@@ -106,6 +106,7 @@ export async function GET(request: Request) {
             ownerId: row.userId,
             ownerNickname: row.nickname ?? "",
             injuredUntil: unit.injuredUntil ?? null,
+            ship: unit.ship,
             moveTarget: unit.moveTarget,
           };
         }),

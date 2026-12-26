@@ -7,10 +7,10 @@ import { makeLord } from "@/components/battle/lord-model";
 import type { CityPatrolMember } from "@/components/city/CityScene3D";
 import { wallStage } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
-import { ensureCityGlb } from "@/components/city/city-glb";
+import { ensureCityGlb, ensureWarship, warshipModel } from "@/components/city/city-glb";
 import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
 import { buildMassTerrain } from "@/components/battle/mass/mass-terrain";
-import { HARBOR_SEA, HARBOR_WATER_Y, buildHarborDock } from "@/components/city/harbor-dock";
+import { HARBOR_SEA, HARBOR_WATER_Y, SHIP_PIER, boatGeometry, buildHarborDock, shipSpot, type ShipSpotKey } from "@/components/city/harbor-dock";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { LOTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, patrolPosts, tierOf, type CityPropKind, type Mats } from "@/components/city/city-scene-models";
 import { buildCityProps } from "@/components/city/city-props";
@@ -29,11 +29,15 @@ export interface SceneLotState {
   chi?: number;
 }
 
+/** 누를 수 있는 곳: 건물과 항구의 배 */
+export type CitySpotKey = CityLotKey | ShipSpotKey;
+const SPOTS: Readonly<Record<CitySpotKey, { x: number; z: number; w: number; d: number }>> = { ...LOTS, ...SHIP_PIER };
+
 export interface CityWorldOptions {
-  onPick: (key: CityLotKey) => void;
+  onPick: (key: CitySpotKey) => void;
   /** 건물 이름표 요소 (엔진이 매 프레임 위치를 옮긴다) */
   patrolLabelFor: (id: string) => HTMLElement | null;
-  labelFor: (key: CityLotKey) => HTMLElement | null;
+  labelFor: (key: CitySpotKey) => HTMLElement | null;
   /** 항구: 무역·어업 건물로 그리고, 실제 지형의 바닷가에 선착장을 둔다 */
   harbor: boolean;
   /** 항구 둘레의 실제 지형 */
@@ -53,7 +57,9 @@ export interface CityWorld {
   setSiege: (state: { fighting: boolean; burn: CastleBurn; wallLevel: number }) => void;
   setPatrol: (members: CityPatrolMember[], wallLevel: number) => void;
   setLots: (lots: SceneLotState[]) => void;
-  setSelected: (key: CityLotKey | null) => void;
+  setSelected: (key: CitySpotKey | null) => void;
+  /** 항구에 머무는 배의 수 */
+  setFleet: (fleet: Readonly<Record<ShipSpotKey, number>>) => void;
   /** 그 건물로 카메라를 옮긴다 */
   focus: (key: CityLotKey) => void;
   dispose: () => void;
@@ -272,7 +278,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   let groundY: (x: number, z: number) => number = () => 0;
   let harborTerrain: THREE.Group | null = null;
   if (opts.harbor) {
-    scene.add(buildHarborDock(tex.gradient));
+    scene.add(buildHarborDock(tex.gradient, false));
     sun.shadow.camera.right = sun.shadow.camera.top = 80;
     // 지형을 받는 동안은 바다 위에 떠 있는 항구로 보인다
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), new THREE.MeshBasicMaterial({ color: HARBOR_SEA }));
@@ -293,6 +299,21 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     });
   }
 
+  // ── 항구에 머무는 배 ──
+  const fleetRoot = new THREE.Group();
+  scene.add(fleetRoot);
+  const fleetPicks: THREE.Mesh[] = [];
+  const boats: Partial<Record<"fishing" | "trade", THREE.BufferGeometry>> = {};
+  let boatMat: THREE.Material | null = null;
+  let fleetToken = {};
+  const clearFleet = (): void => {
+    fleetRoot.clear(); // 모양과 재질은 다음 배치에 다시 쓴다
+    for (const pick of fleetPicks.splice(0)) {
+      pickRoot.remove(pick);
+      pick.geometry.dispose();
+    }
+  };
+
   // ── 건물 자리 ──
   const lotRoot = new THREE.Group();
   scene.add(lotRoot);
@@ -303,6 +324,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   scene.add(pickRoot);
   const pickMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
   for (const [key, lot] of Object.entries(LOTS) as Array<[CityLotKey, (typeof LOTS)[CityLotKey]]>) {
+    if (opts.harbor && key === "stable") continue;
     const pb = new THREE.Mesh(new THREE.BoxGeometry(lot.w * 0.9, 9, lot.d * 0.9), pickMat);
     pb.position.set(lot.x, 4.5, lot.z);
     pb.userData.key = key;
@@ -341,7 +363,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   ring.position.y = 0.12;
   ring.visible = false;
   scene.add(ring);
-  let selected: CityLotKey | null = null;
+  let selected: CitySpotKey | null = null;
 
   // ── 백성 ──
   const rnd = (() => {
@@ -576,7 +598,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
     const hit = raycaster.intersectObjects(pickRoot.children, false)[0];
-    const key = hit?.object.userData.key as CityLotKey | undefined;
+    const key = hit?.object.userData.key as CitySpotKey | undefined;
     if (key) opts.onPick(key);
   };
 
@@ -657,12 +679,12 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       el.style.visibility = visible ? "visible" : "hidden";
       el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
     }
-    for (const key of Object.keys(LOTS) as CityLotKey[]) {
+    for (const key of Object.keys(SPOTS) as CitySpotKey[]) {
       const el = opts.labelFor(key);
       if (!el) continue;
-      const lot = LOTS[key];
-      const entry = lots.get(key);
-      tmp.set(lot.x, (entry?.top ?? 3) + 0.8, lot.z).project(camera);
+      const lot = SPOTS[key];
+      const top = key in SHIP_PIER ? 7 : (lots.get(key as CityLotKey)?.top ?? 3) + 0.8;
+      tmp.set(lot.x, top, lot.z).project(camera);
       if (hideAll || tmp.z > 1 || tmp.x < -1.3 || tmp.x > 1.3 || tmp.y < -1.3 || tmp.y > 1.3) {
         el.style.visibility = "hidden";
         continue;
@@ -813,7 +835,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
 
     if (selected && ring.visible) {
       const k = 1 + Math.sin(t * 4) * 0.04;
-      const lot = LOTS[selected];
+      const lot = SPOTS[selected];
       ring.scale.set(Math.max(lot.w, lot.d) * 0.62 * k, Math.max(lot.w, lot.d) * 0.62 * k, 1);
       ringMat.opacity = 0.6 + Math.sin(t * 4) * 0.25;
     }
@@ -1022,7 +1044,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       if (district === "buildings" && key !== previous) {
         if (key) {
           if (!previous && !framing) overview = { ...cam };
-          const lot = LOTS[key];
+          const lot = SPOTS[key];
           framing = { x: lot.x, z: lot.z, distance: Math.min(cam.dist, 68) };
         } else {
           framing = { x: overview.tx, z: overview.tz, distance: overview.dist };
@@ -1031,12 +1053,51 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         placeCamera();
       }
       if (key) {
-        const lot = LOTS[key];
-        ring.position.set(lot.x, 0.12, lot.z);
+        const lot = SPOTS[key];
+        ring.position.set(lot.x, 0.2, lot.z);
         ring.visible = true;
       } else {
         ring.visible = false;
       }
+    },
+    setFleet(next) {
+      const place = (): void => {
+        clearFleet();
+        renderer.shadowMap.needsUpdate = true;
+        for (const [key, count] of Object.entries(next) as Array<[ShipSpotKey, number]>) {
+          for (let i = 0; i < count; i += 1) {
+            const { x, z, turn } = shipSpot(key, i);
+            const ship = new THREE.Group();
+            if (key === "ship-war") {
+              const model = warshipModel()?.clone(true);
+              if (!model) continue;
+              const box = new THREE.Box3().setFromObject(model);
+              model.position.y = -box.min.y - 0.07; // 바닥이 물에 잠긴다
+              ship.add(model);
+              ship.scale.setScalar(12);
+            } else {
+              const kind = key === "ship-trade" ? "trade" : "fishing";
+              ship.add(new THREE.Mesh((boats[kind] ??= boatGeometry(kind)), (boatMat ??= toonMaterial({ vertexColors: true, gradientMap: tex.gradient, side: THREE.DoubleSide }))));
+              ship.scale.setScalar(kind === "trade" ? 2.9 : 2.4);
+            }
+            ship.traverse((o) => { o.castShadow = o.receiveShadow = true; });
+            ship.position.set(x, HARBOR_WATER_Y - 0.2, z);
+            ship.rotation.y = turn;
+            fleetRoot.add(ship);
+            const pick = new THREE.Mesh(new THREE.BoxGeometry(11, 9, 6), pickMat);
+            pick.position.set(x, 2, z);
+            pick.userData.key = key;
+            fleetPicks.push(pick);
+            pickRoot.add(pick);
+          }
+        }
+      };
+      const loading = next["ship-war"] ? ensureWarship() : null;
+      place();
+      const token = (fleetToken = {});
+      void loading?.then((ok) => {
+        if (ok && !disposed && fleetToken === token) place();
+      });
     },
     focus(key) {
       const lot = LOTS[key];
@@ -1065,6 +1126,9 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       for (const wk of walkers) wk.rig?.dispose();
       cityInterface?.dispose();
       if (harborTerrain) disposeTerrain(harborTerrain);
+      clearFleet();
+      for (const boat of Object.values(boats)) boat.dispose();
+      boatMat?.dispose();
       disposeTree(scene, new Set());
       smokeMatBase.dispose();
       for (const tx of tex.all) tx.dispose();

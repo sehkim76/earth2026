@@ -65,6 +65,8 @@ export interface MassSetup {
   castleLook?: CastleLook | null;
   /** 싸우는 지도 위치 (예전 전투 기록에는 없다) */
   at?: { lat: number; lon: number };
+  /** 군선끼리의 바다 전투 */
+  sea?: true;
 }
 
 export interface MassResult {
@@ -113,7 +115,7 @@ function present(fight: MassEncounter, battleId: string): MassEncounterView {
     tier: fight.setup.tier,
     castle: fight.setup.target.type === "castle",
     castleLook: fight.setup.castleLook ?? (fight.setup.target.type === "castle" ? defaultCastleLook("noble") : null),
-    place: fight.setup.at ? placeAt(fight.setup.at.lat, fight.setup.at.lon) : null,
+    place: fight.setup.at ? { ...placeAt(fight.setup.at.lat, fight.setup.at.lon), ...(fight.setup.sea ? { sea: true as const } : {}) } : null,
     expiresAt: fight.expiresAt,
     serverNow: Date.now(),
     result: fight.result,
@@ -268,7 +270,7 @@ function siegeTroops(spec: MassBattleSpec, side: 0 | 1, sources: SquadSource[], 
   const out: SiegeTroops = {};
   spec.armies[side].squads.forEach((q, i) => {
     if (q.n <= 0) return;
-    // MassKind는 TROOP_KINDS와 같은 순서다 (보병·궁병·기병·공성병)
+    // MassKind는 TROOP_KINDS와 같은 순서다 (보병·궁병·기병·공성병·대포병)
     const kind = sources[i]?.troopKind ?? TROOP_KINDS[q.kind]!;
     const troops = sources[i]?.troops || q.n;
     const dead = Math.max(0, q.n - (survivors[i] ?? q.n));

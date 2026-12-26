@@ -36,7 +36,7 @@ export const INJURY_MS = 30 * 60_000;
 export const OUTLAW_HOLD_MS = 10 * 60_000;
 const CLAIM_PREFIX = "battle:";
 
-const UNIT_KINDS: ReadonlyArray<CommanderKind> = ["infantry", "archer", "cavalry", "mage"];
+const UNIT_KINDS: ReadonlyArray<CommanderKind> = ["infantry", "archer", "cavalry", "mage", "cannon"];
 
 // ---------------------------------------------------------------------------
 // 공용 타입
@@ -70,6 +70,8 @@ export interface ResolvedCommander {
   level: number;
   lat: number;
   lon: number;
+  /** 군선에 타고 있다 */
+  ship?: boolean;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -91,6 +93,7 @@ const isCommanderKind = (v: unknown): v is CommanderKind =>
   v === "archer" ||
   v === "cavalry" ||
   v === "mage" ||
+  v === "cannon" ||
   v === "outlaw" ||
   v === "garrison";
 
@@ -171,7 +174,7 @@ export function resolveCommander(
   }
   const pos = unit.moveTarget ? positionAtMoveTarget(unit.moveTarget, now) : { lat: unit.lat, lon: unit.lon };
   const kind = progress && UNIT_KINDS.includes(progress.kind) ? progress.kind : "infantry";
-  return { id: unit.id, kind, name: unit.name, level, lat: pos.lat, lon: pos.lon };
+  return { id: unit.id, kind, name: unit.name, level, lat: pos.lat, lon: pos.lon, ship: !!unit.ship };
 }
 
 // ---------------------------------------------------------------------------
@@ -374,6 +377,7 @@ export function listCommanders(data: JsonObject, nickname: string | null, now: n
       available: unit.state === "field" && injured === null,
       garrisonCastle: unit.state === "garrisoned" ? unit.castleKey : null,
       returning: isDefeatReturning(data, unit.id, now),
+      ship: !!unit.ship,
       ...extra(unit.id),
     });
   }

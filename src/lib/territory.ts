@@ -1,6 +1,6 @@
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import { capturedHarborCity, STORAGE_BASE, STORAGE_PER_LEVEL } from "@/lib/city";
-import { HARBOR_BY_KEY, HARBORS, type HarborSite } from "@/lib/harbors";
+import { HARBOR_BY_KEY, HARBOR_KEY_PREFIX, HARBORS, type HarborSite } from "@/lib/harbors";
 
 import { getServerSession } from "next-auth";
 
@@ -778,6 +778,15 @@ export interface CastleDamageResult {
   /** 영주성은 차지하지 않고 무너뜨린다 (한 사람당 영주성 1개). 무너졌으면 true */
   razed?: boolean;
   prevOwner: string | null;
+}
+
+/** 내가 점령한 항구와 그 내정 자료 */
+export async function ownedHarbors(db: Pick<Tx, "aRMissionEvent">, userId: string, missionKey: string): Promise<Array<{ key: string; city: string | null }>> {
+  const rows = await db.aRMissionEvent.findMany({
+    where: { ARMissionKey: missionKey, EventKey: { startsWith: HARBOR_KEY_PREFIX }, string_param1: { contains: userId } },
+    select: { EventKey: true, string_param1: true, string_param3: true },
+  });
+  return rows.flatMap((row) => row.EventKey && parseCastleMeta(row.string_param1)?.owner === userId ? [{ key: row.EventKey, city: row.string_param3 }] : []);
 }
 
 /** 정복 시 이전 주인의 해당 성 주둔 부대를 본거지로 자동 귀환시킨다. */

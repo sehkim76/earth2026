@@ -2,13 +2,14 @@
 //
 // - 지휘관마다 병종별 부대 하나 (큰 부대는 120명 단위로 나눈다). 병력이 없는 지휘관은 친위대 12명.
 // - 병사 한 명 = 병력 `scale`명. 양쪽 중 큰 쪽이 진영당 SIDE_CAP명을 넘지 않게 같은 배율을 쓴다.
-// - 투석기 한 대 = 공성병 10명.
+// - 투석기 한 대 = 공성병 10명, 대포 한 문 = 대포병 10명.
 // - 무법자는 짐승 무리(멧돼지·곰·호랑이), 주인 없는 성은 기본 수비대.
 
-import { TROOP_KINDS, TROOP_LABEL, troopTotal, type BuildingKey, type TroopCounts, type TroopKind, type TroopMultipliers } from "@/lib/city";
+import { emptyTroops, TROOP_KINDS, TROOP_LABEL, troopTotal, type BuildingKey, type TroopCounts, type TroopKind, type TroopMultipliers } from "@/lib/city";
 import {
   aiFormation,
   KIND_ARCHER,
+  KIND_CANNON,
   KIND_CAVALRY,
   KIND_INFANTRY,
   KIND_SIEGE,
@@ -21,11 +22,11 @@ import {
 } from "@/lib/mass-battle/sim";
 import type { CastleKind } from "@/lib/territory";
 
-export type CommanderKind = "lord" | "infantry" | "archer" | "cavalry" | "mage";
+export type CommanderKind = "lord" | "infantry" | "archer" | "cavalry" | "mage" | "cannon";
 
 /** 진영당 병사 상한 (서버가 전투를 다시 계산하는 비용) */
 export const SIDE_CAP = 400;
-/** 투석기 한 대를 움직이는 공성병 수 */
+/** 투석기 한 대, 대포 한 문을 움직이는 병사 수 */
 export const SIEGE_CREW = 10;
 /** 쓰러진 병사 가운데 실제로 잃는 몫 (나머지는 부상병으로 돌아온다) */
 export const LOSS_SHARE = 0.5;
@@ -64,9 +65,10 @@ const MASS_KIND: Readonly<Record<TroopKind, MassKind>> = {
   archer: KIND_ARCHER,
   cavalry: KIND_CAVALRY,
   mage: KIND_SIEGE,
+  cannon: KIND_CANNON,
 };
 
-const troopsPerSoldier = (kind: TroopKind, scale: number): number => (kind === "mage" ? SIEGE_CREW : 1) * scale;
+const troopsPerSoldier = (kind: TroopKind, scale: number): number => (kind === "mage" || kind === "cannon" ? SIEGE_CREW : 1) * scale;
 
 /** 병력 합 (투석기는 공성병 수 그대로) */
 export function commandersTroops(list: ArmyCommander[]): number {
@@ -166,15 +168,15 @@ export function outlawArmy(tier: 1 | 2 | 3, scale: number): BuiltArmy {
 
 /** 주인 없는 성 수비대 (성급별) */
 export function garrisonCommanders(kind: CastleKind): ArmyCommander[] {
-  const troops = (infantry: number, archer: number, cavalry: number, mage: number): TroopCounts => ({ infantry, archer, cavalry, mage });
-  return kind !== "lord"
-    ? [{ commanderId: null, name: kind === "harbor" ? "항구 수비대" : "성 수비대", kind: "infantry", level: 2, troops: troops(70, 50, 20, 0), mult: null }]
-    : [{ commanderId: null, name: "성주 대리", kind: "lord", level: 3, troops: troops(120, 90, 30, 20), mult: null }];
+  if (kind === "lord") return [{ commanderId: null, name: "성주 대리", kind: "lord", level: 3, troops: { ...emptyTroops(), infantry: 120, archer: 90, cavalry: 30, mage: 20 }, mult: null }];
+  // 항구에서는 기병 대신 대포병이 지킨다
+  const [name, extra] = kind === "harbor" ? ["항구 수비대", { cannon: 20 }] : ["성 수비대", { cavalry: 20 }];
+  return [{ commanderId: null, name, kind: "infantry", level: 2, troops: { ...emptyTroops(), infantry: 70, archer: 50, ...extra }, mult: null }];
 }
 
 /** 지킬 지휘관이 없는 성: 성 의용군 */
 export function militiaCommanders(): ArmyCommander[] {
-  return [{ commanderId: null, name: "성 의용군", kind: "infantry", level: 1, troops: { infantry: 40, archer: 30, cavalry: 0, mage: 0 }, mult: null }];
+  return [{ commanderId: null, name: "성 의용군", kind: "infantry", level: 1, troops: { ...emptyTroops(), infantry: 40, archer: 30 }, mult: null }];
 }
 
 export function wallSpec(level: number, chi = 0): MassWallSpec {
@@ -223,7 +225,7 @@ export function defaultCastleLook(castleKind: Exclude<CastleKind, "harbor">): Ca
 
 // ── 예상 승률 ─────────────────────────────────────────────────────────────
 
-const RATE: Readonly<Record<MassKind, number>> = { 0: 1, 1: 0.9, 2: 1.1, 3: 1.6 };
+const RATE: Readonly<Record<MassKind, number>> = { 0: 1, 1: 0.9, 2: 1.1, 3: 1.6, 4: 1.7 };
 
 /** 란체스터 제곱 법칙으로 본 대략의 전투력 (상성 반영) */
 function power(own: MassSquadSpec[], foe: MassSquadSpec[]): number {

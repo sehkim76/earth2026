@@ -2,7 +2,8 @@
 
 import { useState, type ReactElement } from "react";
 
-import CityScene3D, { type CityPatrolMember, type CitySceneLot } from "@/components/city/CityScene3D";
+import CityScene3D, { type CityPatrolMember, type CitySceneFleet, type CitySceneLot } from "@/components/city/CityScene3D";
+import type { CitySpotKey } from "@/components/city/city-scene-engine";
 import type { CastleBurn } from "@/lib/castle-side";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { LOTS, type CityLotKey } from "@/components/city/city-scene-models";
@@ -22,6 +23,11 @@ interface CityDemoProps {
 }
 
 /** 순찰 확인용: 성벽 위 병사 둘, 마당의 병사 하나와 영주 하나 */
+const DEMO_FLEET: CitySceneFleet[] = [
+  { key: "ship-fishing", name: "어선", docked: 4, owned: 5 },
+  { key: "ship-trade", name: "무역선", docked: 2, owned: 2 },
+  { key: "ship-war", name: "군선", docked: 3, owned: 3 },
+];
 const DEMO_PATROL: CityPatrolMember[] = [
   { id: "demo-wall-1", name: "병사", defending: true },
   { id: "demo-wall-2", name: "병사", defending: true },
@@ -31,8 +37,8 @@ const DEMO_PATROL: CityPatrolMember[] = [
 
 /** 개발용: 모든 건물을 같은 레벨로 세운 성 안 장면. */
 export function CityDemo({ level, building = false, chi = 0, siege = false, burn = 0, harbor }: CityDemoProps): ReactElement {
-  const [selected, setSelected] = useState<CityLotKey | null>(null);
-  const lots: CitySceneLot[] = (Object.keys(LOTS) as CityLotKey[]).map((key) => ({
+  const [selected, setSelected] = useState<CitySpotKey | null>(null);
+  const lots: CitySceneLot[] = (Object.keys(LOTS) as CityLotKey[]).filter((key) => !harbor || key !== "stable").map((key) => ({
     key,
     name: key,
     level,
@@ -50,6 +56,7 @@ export function CityDemo({ level, building = false, chi = 0, siege = false, burn
         harbor={!!harbor}
         place={harbor}
         lots={lots}
+        fleet={harbor ? DEMO_FLEET : []}
         patrol={DEMO_PATROL}
         district="buildings"
         siege={{ fighting: siege, burn, wallLevel: level }}

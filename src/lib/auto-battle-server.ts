@@ -49,7 +49,7 @@ export interface SettledCommander {
   battles: number;
 }
 
-const TROOP_KINDS: ReadonlyArray<AutoUnitKind> = ["infantry", "archer", "cavalry", "mage"];
+const TROOP_KINDS: ReadonlyArray<AutoUnitKind> = ["infantry", "archer", "cavalry", "mage", "cannon"];
 
 function toAutoKind(kind: string): AutoUnitKind {
   return kind === "lord" ? "lord" : (TROOP_KINDS as readonly string[]).includes(kind) ? (kind as AutoUnitKind) : "infantry";

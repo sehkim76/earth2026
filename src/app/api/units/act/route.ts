@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { unitTravelMs } from "@/lib/map-movement";
+import { SHIP_SPEED_MPS, unitTravelMs } from "@/lib/map-movement";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 
 import { castleOnPath } from "@/lib/castle-blocks";
 import { loadFerryNetwork, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
 import { liegeCastleKey, loadCastleBlocks } from "@/lib/castle-blocks-server";
+import { isSeaPath } from "@/lib/sea-route";
 import {
   UNIT_SPEED_MPS,
   isAboardFerry,
@@ -237,7 +238,7 @@ export async function POST(request: Request) {
       const arrivedNoMove =
         action === "move" && haversineM(toLat, toLon, destLat, destLon) < 1 && dist <= 300;
       // 30m 이내 미세 이동은 허용 (파견 직후·GPS 지터). 그 이상은 행군 속도 검증.
-      if (!hasActiveMove && !arrivedNoMove && dist > 30 && dist / dtSec > UNIT_SPEED_MPS) {
+      if (!hasActiveMove && !arrivedNoMove && dist > 30 && dist / dtSec > (unit.ship ? SHIP_SPEED_MPS : UNIT_SPEED_MPS)) {
         console.error(`[unit-act] too_fast unit=${unitId} action=${action} dist=${Math.round(dist)} dtSec=${Math.round(dtSec)}`);
         throw new Error("too_fast");
       }
@@ -298,6 +299,7 @@ export async function POST(request: Request) {
           hasActiveMove &&
           !!activeTarget &&
           haversineM(destLat, destLon, activeTarget.lat, activeTarget.lon) < 1;
+        if (voyage && unit.ship) throw new Error("no_sea");
         const sailing = voyage && ferries ? scheduleVoyage(ferries, voyage, now) : null;
         if (voyage && !sailing) throw new Error("no_ferry");
         const submittedPath = sailing ? sailing.path : parseOrderPath(body.via, body.path);
@@ -344,8 +346,12 @@ export async function POST(request: Request) {
             hasRealPath = false;
           }
         }
+        // 군선은 바다로만 다닌다 (성에 막히지 않는다)
+        if (unit.ship && !(orderPath ? await isSeaPath([{ lat: fromLat, lon: fromLon }, ...orderPath, { lat: destLat, lon: destLon }]) : sameDest)) {
+          throw new Error("no_sea");
+        }
         // 다른 나라 성을 지나는 경로는 받지 않는다. 이미 승인된 같은 목적지 행군을 잇는 경우는 그대로 둔다.
-        if ((orderPath || !sameDest) &&
+        if (!unit.ship && (orderPath || !sameDest) &&
             castleOnPath([{ lat: fromLat, lon: fromLon }, ...(orderPath ?? []), { lat: destLat, lon: destLon }], castles)) {
           throw new Error("castle_blocked");
         }
@@ -354,7 +360,7 @@ export async function POST(request: Request) {
           orderPath = activeTarget.path;
           hasRealPath = true;
         }
-        const straightFloorMs = unitTravelMs(tripDist);
+        const straightFloorMs = unitTravelMs(tripDist, false, !!unit.ship);
         const pathFloorMs = orderPath
           ? unitTravelMs(
               movePathLengthM({
@@ -365,6 +371,8 @@ export async function POST(request: Request) {
                 via: null,
                 path: orderPath,
               }),
+              false,
+              !!unit.ship,
             )
           : 0;
         const clientDurationRaw = parseNumber(body.durationMs);
@@ -549,6 +557,7 @@ export async function POST(request: Request) {
         "defeat_return",
         "aboard",
         "no_ferry",
+        "no_sea",
         "too_fast",
         "recall",
         "castle_not_found",

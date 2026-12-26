@@ -5,7 +5,7 @@ import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, F
 
 import { FirstOrders } from "@/components/territory/first-orders";
 import { castleSheetImage, FortressProgress, FortressSheet } from "@/components/territory/fortress-sheet";
-import { availableGatherWorkers, RESOURCE_LABEL, gatherParties, gatherPhase, isBuildingFortress, WORKER_PHASE_LABEL, type VisibleWorker, type LordReinforcement, type TroopCounts } from "@/lib/city";
+import { availableGatherWorkers, RESOURCE_LABEL, gatherParties, gatherPhase, isBuildingFortress, WORKER_PHASE_LABEL, type VisibleWorker, type Voyage, type LordReinforcement, type TroopCounts } from "@/lib/city";
 import type { LordId } from "@/lib/lord-roster";
 import { noteServerTime, serverNow } from "@/lib/server-clock";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
@@ -18,12 +18,12 @@ import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
 import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/lib/auto-battle-estimate";
-import { isHarborKey } from "@/lib/harbors";
+import { HARBOR_BY_KEY, HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
 import { loadFerryNetwork, needsFerry, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
-import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, UNIT_SPEED_MPS, activeUnits, armyCount, isAboardFerry, isFerryRide, movePolyline, positionAtMoveTarget } from "@/lib/units";
+import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, activeUnits, armyCount, isAboardFerry, isFerryRide, movePolyline, positionAtMoveTarget } from "@/lib/units";
 import type { ArmyCount, FerryRide, HomeSite, UnitMoveTarget } from "@/lib/units";
 import {
   ensureWalkableData,
@@ -92,7 +92,9 @@ interface TerritoryUIProps {
   army: ArmyCount | null;
   onArmyChange: (army: ArmyCount) => void;
   onVisibleWorkers: (workers: VisibleWorker[]) => void;
-  onUnitMarks: (marks: { id: string; name: string; lat: number; lon: number; mine: boolean; moving: boolean; selected: boolean; injured?: boolean; ownerId?: string; ownerName?: string; outlawTier?: 1 | 2 | 3; outlawWinRate?: number | null; moveTarget: { fromLat: number; fromLon: number; lat: number; lon: number; startedAt: number; endsAt: number; via: Array<{ lat: number; lon: number }> | null } | null }[]) => void;
+  /** 내 항구의 배와 바다에 나간 배 */
+  onFleets: (fleets: HarborFleet[]) => void;
+  onUnitMarks: (marks: { id: string; name: string; lat: number; lon: number; mine: boolean; moving: boolean; selected: boolean; injured?: boolean; ship?: boolean; ownerId?: string; ownerName?: string; outlawTier?: 1 | 2 | 3; outlawWinRate?: number | null; moveTarget: { fromLat: number; fromLon: number; lat: number; lon: number; startedAt: number; endsAt: number; via: Array<{ lat: number; lon: number }> | null } | null }[]) => void;
   unitMarkerSelection: { id: string; nonce: number } | null;
   onUnitMarkerSelectionHandled: () => void;
   targetMarkerUrl: string | null;
@@ -158,7 +160,14 @@ interface TerritoryUIProps {
   castleRefreshNonce?: number;
 }
 
+export interface HarborFleet {
+  castleKey: string;
+  voyages: Voyage[];
+}
+
 interface UnitInfo {
+  /** 타고 있는 군선의 항구 */
+  ship?: string | null;
   id: string;
   name: string;
   lat: number;
@@ -329,6 +338,9 @@ const CODE_MESSAGE: Record<string, string> = {
   castle_pending: "아직 짓고 있는 성입니다.",
   no_owner: "주인 없는 성에는 신하로 들어갈 수 없습니다.",
   aboard: "배를 타고 있습니다. 내린 뒤에 명령할 수 있습니다.",
+  no_sea: "군선은 바다로만 갈 수 있습니다.",
+  no_ship: "이 항구에 남은 군선이 없습니다.",
+  lord_ashore: "영주는 군선에 탈 수 없습니다.",
   no_ferry: "탈 배를 찾지 못했습니다. 다시 눌러 주세요.",
   castle_blocked: "다른 나라 성이 길을 막고 있습니다.",
   own_castle_membership: "내 소유의 성에는 신하로 가입할 수 없습니다.",
@@ -366,10 +378,10 @@ const ROUTE_TOTAL_MS = 19_000;
 const ROUTE_SERVER_MS = 15_000;
 
 /** 서버 길찾기. 제때 답이 없거나 길이 없으면 null. */
-async function requestRoute<T>(from: { lat: number; lon: number }, to: { lat: number; lon: number }, ferry?: true): Promise<T | null> {
+async function requestRoute<T>(from: { lat: number; lon: number }, to: { lat: number; lon: number }, by?: "ferry" | "sea"): Promise<T | null> {
   try {
     return await Promise.race([
-      callApi<T>("/api/route", { fromLat: from.lat, fromLon: from.lon, toLat: to.lat, toLon: to.lon, ferry }),
+      callApi<T>("/api/route", { fromLat: from.lat, fromLon: from.lon, toLat: to.lat, toLon: to.lon, ferry: by === "ferry", sea: by === "sea" }),
       new Promise<null>((resolve) => window.setTimeout(() => resolve(null), ROUTE_SERVER_MS)),
     ]);
   } catch {
@@ -381,7 +393,7 @@ async function requestRoute<T>(from: { lat: number; lon: number }, to: { lat: nu
 async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: number; lon: number }): Promise<{ sea: boolean; voyage: FerryVoyage | null }> {
   const net = await loadFerryNetwork().catch(() => null);
   if (!net || !needsFerry(net, from, to)) return { sea: false, voyage: null };
-  return { sea: true, voyage: (await requestRoute<{ voyage: FerryVoyage | null }>(from, to, true))?.voyage ?? null };
+  return { sea: true, voyage: (await requestRoute<{ voyage: FerryVoyage | null }>(from, to, "ferry"))?.voyage ?? null };
 }
 
 /** 시각: "오후 3:20", "내일 오전 9:05", "12월 28일 오전 9:05" */
@@ -452,6 +464,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     onArmyChange,
     onLordGarrisonChange,
     onVisibleWorkers,
+    onFleets,
     unitMarkerSelection,
     onUnitMarkerSelectionHandled,
     getMapCenter,
@@ -743,7 +756,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const center = getMapCenter();
     try {
       const [own, others] = await Promise.all([
-        callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null; pendingReturns?: unknown; lordReturnMs?: number }>("/api/units"),
+        callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null; pendingReturns?: unknown; lordReturnMs?: number; fleets?: HarborFleet[] }>("/api/units"),
         callApi<{ units?: unknown; workers?: VisibleWorker[]; serverNow?: number }>(`/api/units/visible${center ? `?lat=${center.lat}&lon=${center.lon}` : ""}`)
           .then((snapshot) => {
             if (request === workerRequestRef.current && Array.isArray(snapshot.workers)) {
@@ -756,6 +769,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       const data = own;
       if (request !== workerRequestRef.current) return;
       onLordGarrisonChange(data.lordGarrisonCastle ?? null);
+      onFleets(data.fleets ?? []);
       const pending = Array.isArray(data.pendingReturns) ? data.pendingReturns.filter((id): id is string => typeof id === "string") : [];
       setPendingReturns((cur) => (cur.join(",") === pending.join(",") ? cur : pending));
       const until = data.lordReturnMs ? Date.now() + data.lordReturnMs : 0;
@@ -878,6 +892,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             selected: false as const,
             moving: !!moveTarget && moveTarget.endsAt > Date.now(),
             injured: typeof row.injuredUntil === "number" && row.injuredUntil > Date.now(),
+            ship: typeof row.ship === "string",
             ownerId: typeof row.ownerId === "string" ? row.ownerId : undefined,
             ownerName: typeof row.ownerNickname === "string" ? row.ownerNickname : undefined,
             moveTarget,
@@ -896,6 +911,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           moving: movingIds.has(unit.id),
           selected: isDialogSelected(unit.id),
           injured: typeof unit.injuredUntil === "number" && unit.injuredUntil > Date.now(),
+          ship: !!unit.ship,
           moveTarget: movingIds.has(unit.id) ? activeUnitRoutes.current.get(unit.id) ?? null : null,
         }));
       onUnitMarks([...ownMarks, ...otherMarks, ...toNeutralMarks(neutralUnitsRef.current)]);
@@ -1057,7 +1073,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           lordRow && typeof lordRow.injuredUntil === "number"
             ? lordRow.injuredUntil + (Date.now() - (body.serverNow ?? Date.now()))
             : null;
-        const kinds: readonly string[] = ["lord", "infantry", "archer", "cavalry", "mage"];
+        const kinds: readonly string[] = ["lord", "infantry", "archer", "cavalry", "mage", "cannon"];
         const avail: EstimateCommander[] = body.commanders
           .filter((c) => c.available && (c.injuredUntil === null || c.injuredUntil <= (body.serverNow ?? Date.now())))
           .map((c) => ({
@@ -1332,6 +1348,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             moving: movingUnitIds.includes(s.id),
             selected: s.id === selectedUnit && sheet === "move",
             injured: typeof s.injuredUntil === "number" && s.injuredUntil > Date.now(),
+            ship: !!s.ship,
             moveTarget: movingUnitIds.includes(s.id) ? activeUnitRoutes.current.get(s.id) ?? null : null,
           })),
         ...otherUnitMarks,
@@ -1871,17 +1888,19 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const now = Date.now();
     const candidates: Array<{ id: string; pos: { lat: number; lon: number } }> = [];
     const lordPos = props.getPlayerLocation();
-    if (lordPos && !props.lordGarrisonCastle && !isReturning(LORD_UNIT_ID) && !(lordInjuredUntilRef.current !== null && lordInjuredUntilRef.current > now)) {
+    const atSea = req.target.type !== "outlaw" && !!req.target.ship;
+    if (!atSea && lordPos && !props.lordGarrisonCastle && !isReturning(LORD_UNIT_ID) && !(lordInjuredUntilRef.current !== null && lordInjuredUntilRef.current > now)) {
       candidates.push({ id: LORD_UNIT_ID, pos: lordPos });
     }
     for (const u of unitsRef.current) {
-      if (u.state !== "field" || isReturning(u.id) || (typeof u.injuredUntil === "number" && u.injuredUntil > now)) {
+      // 군선에 탄 부대는 군선끼리만 싸운다
+      if (u.state !== "field" || isReturning(u.id) || !!u.ship !== atSea || (typeof u.injuredUntil === "number" && u.injuredUntil > now)) {
         continue;
       }
       candidates.push({ id: u.id, pos: { lat: u.lat, lon: u.lon } });
     }
     if (candidates.length === 0) {
-      flash("출전할 수 있는 지휘관이 없습니다 (모두 귀환·부상·육성·주둔 중).");
+      flash(atSea ? "바다 위의 군선은 군선에 탄 부대만 공격할 수 있습니다." : "출전할 수 있는 지휘관이 없습니다 (모두 귀환·부상·육성·주둔 중).");
       return;
     }
     // 지금 선택한 지휘관이 있으면 그 지휘관, 아니면 가장 가까운 지휘관이 간다.
@@ -2117,7 +2136,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         const arrived = march.members.filter((cid) => {
           if (commanderMoving(cid)) return false;
           const at = commanderPos(cid);
-          return !!at && meterDist(at, march.pos) <= SIEGE_ARRIVE_M;
+          const berth = unitsRef.current.find((unit) => unit.id === cid)?.ship ? HARBOR_BY_KEY.get(march.req.castleKey)?.berth : null;
+          return !!at && meterDist(at, berth ?? march.pos) <= SIEGE_ARRIVE_M;
         });
         if (arrived.length) {
           void launchSiege(march, arrived.includes(march.lead) ? march.lead : arrived[0]!);
@@ -2414,8 +2434,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const { unitId, fromLat, fromLon, destLat, destLon, via, tripStartedAt, register, strictEnd = false, displayDest, legLabel, budgetMs, presetPath, voyage } = args;
     const routeBudgetMs = budgetMs ?? ROUTE_BUDGET_MS;
     const tripFrom = { lat: fromLat, lon: fromLon };
-    const blocks = routeBlocks(props.castleBlocks, tripFrom, { lat: destLat, lon: destLon });
-    const gate = castleAtDestination(props.castleBlocks, tripFrom, { lat: destLat, lon: destLon });
+    // 군선은 서버가 찾은 바닷길을 그대로 가고, 성에 막히지 않는다
+    const sailing = !!unitsRef.current.find((unit) => unit.id === unitId)?.ship;
+    const blocks = sailing ? [] : routeBlocks(props.castleBlocks, tripFrom, { lat: destLat, lon: destLon });
+    const gate = sailing ? null : castleAtDestination(props.castleBlocks, tripFrom, { lat: destLat, lon: destLon });
     const fail = { ok: false, endLat: fromLat, endLon: fromLon, partial: false };
     // 서버 주문 시각 (등록 후 서버 응답으로 확정 — 애니메이션·진행률 기준).
     let orderStartedAt = tripStartedAt;
@@ -2686,7 +2708,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     // 서버 경로도 스무딩으로 막다른·우회를 제거한다.
     // lineOpen은 격자 true 구간만 단축하므로 미로드 구간은 원본 유지(안전)한다.
-    const smoothed = voyage ? full : smoothPathLatLon(full, blocks);
+    const smoothed = voyage || sailing ? full : smoothPathLatLon(full, blocks);
     if (smoothed.length === 0 || !movingUnitIdsRef.current.has(unitId)) {
       if (movingUnitIdsRef.current.has(unitId) || !stopRequestedRef.current.has(unitId)) {
         showActionDialog({
@@ -2870,7 +2892,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         console.debug("[walkable] water chords", waters.join(" "));
       }
     }
-    totalEst = unitTravelMs(totalLen);
+    totalEst = unitTravelMs(totalLen, false, sailing);
     setMoveProgressMap((prev) => ({
       ...prev,
       [unitId]: {
@@ -3086,6 +3108,24 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       onMoveTargetCenter(moveCenter);
     }
     try {
+      if (unitsRef.current.find((unit) => unit.id === unitId)?.ship) {
+        // 항구를 목적지로 고르면 그 앞바다의 배 대는 곳으로 간다
+        const target = { lat: rawToLat, lon: rawToLon };
+        const dest = HARBORS.find((harbor) => harbor.berth && meterDist(harbor, target) <= 150)?.berth ?? target;
+        const from = { lat: fromLat, lon: fromLon };
+        const path = meterDist(from, dest) < 1 ? null : (await requestRoute<{ path: Array<{ lat: number; lon: number }> }>(from, dest, "sea"))?.path;
+        const end = path?.[path.length - 1];
+        if (!path || !end) {
+          if (returnCastleKey && meterDist(from, dest) < 1) await stationUnit(unitId, returnCastleKey);
+          else if (!quiet) showActionDialog({ title: "군선을 이동할 수 없습니다", message: CODE_MESSAGE.no_sea! });
+          return;
+        }
+        await runMoveChain({
+          returnCastleKey, unitId, fromLat, fromLon, destLat: end.lat, destLon: end.lon, via: [], tripStartedAt: Date.now(),
+          register: true, displayDest: end, presetPath: path,
+        });
+        return;
+      }
       ensureWalkableData(rawToLat, rawToLon);
       ensureWalkableData(fromLat, fromLon);
       // 목적지 보정: 오지여도 가장 가까운 이동가능영역 위로 끌어당긴다.
@@ -3439,7 +3479,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
   }, [selectedUnit, movingUnitIds, publishRoute]);
 
-  const stationUnit = async (unitId: string, key: string, mode: "in" | "out" = "in"): Promise<void> => {
+  const stationUnit = async (unitId: string, key: string, mode: "in" | "out" | "board" | "land" = "in"): Promise<void> => {
     const isLord = unitId === LORD_UNIT_ID;
     try {
       const result = await callApi<{ lat: number; lon: number; lordGarrisonCastle: string | null }>("/api/units/garrison", {
@@ -3450,7 +3490,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         props.onLordSetBase?.({ lat: result.lat, lon: result.lon });
         onLordGarrisonChange(result.lordGarrisonCastle);
       }
-      flash(mode === "in" ? "영주성에 도착해 주둔합니다." : "성 밖으로 출성했습니다.");
+      flash(mode === "in" ? `${isHarborKey(key) ? "항구" : "영주성"}에 도착해 주둔합니다.` : mode === "board" ? "군선에 탔습니다." : mode === "land" ? "항구에 내렸습니다." : "성 밖으로 출성했습니다.");
     } catch (error) {
       flash(messageOf(error));
     } finally {
@@ -3458,10 +3498,17 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
   };
 
+  /** 군선에 타고 내릴 수 있는 항구 (서버의 100m와 같다) */
+  const nearHarbor = (unit: UnitInfo): HarborSite | undefined =>
+    HARBORS.find((harbor) => harbor.berth && meterDist(unit, unit.ship ? harbor.berth : harbor) <= 100);
+
   /** 성으로 귀환. 지금은 명령할 수 없어 나중에 다시 해야 하면 false. defeated(영주만)면 길이 없어도 곧장 돌아온다. */
   const returnToCastle = async (unitId: string, defeated = false): Promise<boolean> => {
     if (!cityHome || busy) return false;
     const isLord = unitId === LORD_UNIT_ID;
+    // 군선은 떠나온 항구로 돌아간다
+    const port = HARBOR_BY_KEY.get(unitsRef.current.find((unit) => unit.id === unitId)?.ship ?? "");
+    const base = port?.berth ? { ...port.berth, castleKey: port.key } : cityHome;
     if (!isLord && unitsRef.current.find((unit) => unit.id === unitId)?.state !== "field") return true;
     const activeRoute = isLord ? props.lordMoveTarget : activeUnitRoutes.current.get(unitId);
     if (!isLord && moveTasks.current.has(unitId) && !activeRoute) {
@@ -3475,8 +3522,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       flash("현재 위치를 확인할 수 없습니다.");
       return false;
     }
-    if (activeRoute?.returnCastleKey === cityHome.castleKey && activeRoute.endsAt > Date.now()) {
-      if (!defeated) flash("이미 영주성으로 이동 중입니다.");
+    if (activeRoute?.returnCastleKey === base.castleKey && activeRoute.endsAt > Date.now()) {
+      if (!defeated) flash(`이미 ${port ? "항구" : "영주성"}로 이동 중입니다.`);
       // 스스로 돌아가던 길에 졌으면 같은 행군을 지금 위치부터 패배 귀환 속도로 이어 가고, 다른 명령을 막는다
       else if (isLord && props.lordMoveTarget) {
         const { startedAt, endsAt, defeated: already } = props.lordMoveTarget;
@@ -3486,8 +3533,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       }
       return true;
     }
-    if (!activeRoute && meterDist(pos, cityHome) < 1) {
-      await stationUnit(unitId, cityHome.castleKey);
+    if (!activeRoute && meterDist(pos, base) < 1) {
+      await stationUnit(unitId, base.castleKey);
       return true;
     }
     if (unitList) showMovementPanel(unitId, unitList);
@@ -3516,7 +3563,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     const from = commanderPos(unitId);
     if (!from) return false;
-    await moveUnitGradually(unitId, from.lat, from.lon, cityHome.lat, cityHome.lon, cityHome, false, cityHome.castleKey);
+    await moveUnitGradually(unitId, from.lat, from.lon, base.lat, base.lon, base, false, base.castleKey);
     return true;
   };
 
@@ -3625,11 +3672,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       return progress.durationMs;
     }
     const kx = 111320 * Math.cos((unit.lat * Math.PI) / 180);
-    const straightRemainMs =
-      (Math.hypot(
-        (progress.destLon - unit.lon) * kx,
-        (progress.destLat - unit.lat) * 110540,
-      ) / (UNIT_SPEED_MPS * (unit.moveTarget?.defeated ? DEFEAT_RETURN_SPEED_MULTIPLIER : 1))) * 1000;
+    const straightRemainMs = unitTravelMs(
+      Math.hypot((progress.destLon - unit.lon) * kx, (progress.destLat - unit.lat) * 110540),
+      unit.moveTarget?.defeated === true,
+      !!unit.ship,
+    );
     return Math.max(progress.durationMs, elapsed + straightRemainMs);
   };
   const moveElapsedMs =
@@ -3950,7 +3997,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
           ) : null}
           <div ref={movePanelRef} className={sheetStyle} role="dialog" aria-modal="false" aria-labelledby="unit-movement-title">
             <header className="gx-title">
-              <h2 id="unit-movement-title">{isLordSelected ? "영주 이동" : "부대 이동"}</h2>
+              <h2 id="unit-movement-title">{isLordSelected ? "영주 이동" : units.find((unit) => unit.id === selectedUnit)?.ship ? "군선 이동" : "부대 이동"}</h2>
               {!returningIn(units, selectedUnit) && !isSelectedUnitMoving && !isFindingPath && !(isLordSelected && lordActive) ? (
                 <HelpTip>지도를 움직여 화면 가운데에 목적지를 맞추고 「이동」을 누르세요. 동물·상대 부대·영주에 맞추면 따라갑니다.</HelpTip>
               ) : null}
@@ -4017,6 +4064,15 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 <GameButton size="lg" shine disabled={busy} onClick={moveSelectedToCenter} className="flex-1">
                   {aimLock ? <><Crosshair aria-hidden="true" size={26} />추적</> : <><Footprints aria-hidden="true" size={26} />이동</>}
                 </GameButton>
+                {(() => {
+                  const unit = units.find((item) => item.id === selectedUnit);
+                  const port = unit?.ship ? nearHarbor(unit) : null;
+                  return port ? (
+                    <GameButton tone="blue" disabled={busy} onClick={() => void runAction(async () => { await stationUnit(selectedUnit, port.key, "land"); return null; })}>
+                      <DoorOpen aria-hidden="true" size={22} />{port.name}에 내리기
+                    </GameButton>
+                  ) : null;
+                })()}
                 {returnButton(selectedUnit)}
               </div>
             )}
@@ -4049,6 +4105,11 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
       {dialog?.kind === "city" && (
         <CityView open harborKey={castleKey && isHarborKey(castleKey) ? castleKey : undefined} patrol={patrol} initialOffice={dialog.office} notice={notice}
           onClose={() => closeDialog("city")} onReinforce={props.onReinforce}
+          crew={castleKey ? units.filter((unit) => (unit.state === "field" && !movingUnitIds.includes(unit.id)) || unit.state === "garrisoned" || unit.ship).map((unit) => ({
+            id: unit.id, name: unit.name, ship: unit.ship ?? null,
+            ready: unit.state === "garrisoned" ? unit.castleKey === castleKey : !movingUnitIds.includes(unit.id) && nearHarbor(unit)?.key === castleKey,
+          })) : []}
+          onCrew={(unitId, mode) => void runAction(async () => { if (castleKey) await stationUnit(unitId, castleKey, mode); return null; })}
           recruitEndsAt={trainingUnit?.trainingCompleteAt ?? null}
           recruits={units.flatMap((unit) => unit.state === "training" && typeof unit.trainingCompleteAt === "number"
             ? [{ id: unit.id, name: unit.name, endsAt: unit.trainingCompleteAt }] : [])}
@@ -4088,7 +4149,8 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                   ...(!props.lordGarrisonCastle ? [{ id: LORD_UNIT_ID, name: props.playerNickname || "영주", pos: playerLoc, moving: !!props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now() }] : []),
                   ...units.filter(u => u.state === "field").map(u => ({ id: u.id, name: u.name, pos: u, moving: movingUnitIds.includes(u.id) || !!u.moveTarget && u.moveTarget.endsAt > Date.now() })),
                 ].map(unit => {
-                  const near = unit.pos && meterDist(unit.pos, detail) <= 100;
+                  const berth = units.find((item) => item.id === unit.id)?.ship ? HARBOR_BY_KEY.get(castleKey)?.berth : null;
+                  const near = unit.pos && meterDist(unit.pos, berth ?? detail) <= 100;
                   return <div key={unit.id} className="gx-card flex items-center gap-2 p-2">
                     <CommanderPortrait compact seed={unit.id} lordCharacter={unit.id === LORD_UNIT_ID ? props.selectedCharacter : undefined} />
                     <p className="min-w-0 flex-1 truncate text-base">{unit.name}<span className="block text-sm text-[#7a5a34]">{returningIn(units, unit.id) ? "귀환 중" : unit.moving ? "이동 중" : near ? "성 근처" : "성 밖"}</span></p>

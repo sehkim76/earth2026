@@ -32,6 +32,8 @@ export interface CommanderListItem {
   available: boolean;
   /** 전투에서 져서 성으로 돌아가는 중 (귀환 말고 다른 명령 불가) */
   returning?: boolean;
+  /** 군선에 타고 있다 */
+  ship?: boolean;
   /** 주둔 중인 성 (출전하면 주둔을 풀고 나간다) */
   garrisonCastle?: string | null;
   /** 누적 경험치 / 현재 레벨 시작 경험치 / 다음 레벨 경험치 (최대 레벨이면 null) */

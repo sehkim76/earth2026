@@ -4,11 +4,14 @@
 
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { loadCastleBlocks } from "@/lib/castle-blocks-server";
+import { distanceM } from "@/lib/city";
 import { findHomeCastle } from "@/lib/city-server";
 import { unitTravelMs } from "@/lib/map-movement";
 import prisma from "@/lib/prismadb";
+import { HARBOR_BY_KEY } from "@/lib/harbors";
+import { findSeaPath } from "@/lib/sea-route";
 import { findServerRoute } from "@/lib/server-graph";
-import { withNamedLock } from "@/lib/territory";
+import { ownedHarbors, withNamedLock } from "@/lib/territory";
 import { settleReturnArrivals } from "@/lib/unit-returns";
 import { loadUnits, lordGarrisonCastle, movePathLengthM, positionAtMoveTarget, readPendingReturns, withPendingReturns, withUnits, type Unit, type UnitMoveTarget } from "@/lib/units";
 
@@ -56,10 +59,23 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
   const now = Date.now();
   const row = await prisma.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true } });
   const castles = await loadCastleBlocks(ownerId, missionKey);
-  const routes = new Map<string, { from: LatLon; path: Array<LatLon> | null }>();
+  const routes = new Map<string, { from: LatLon; path: Array<LatLon> | null; harborKey?: string }>();
+  const berths = (await ownedHarbors(prisma, ownerId, missionKey)).flatMap(({ key }) => {
+    const berth = HARBOR_BY_KEY.get(key)?.berth;
+    return berth ? [{ key, ...berth }] : [];
+  });
   for (const unit of loadUnits(row?.data)) {
     if (!commanderIds.includes(unit.id) || unit.state !== "field") continue;
     const from = herePos(unit, now);
+    if (unit.ship) {
+      // 배를 탄 부대는 가까운 내 항구로 돌아간다. 갈 항구가 없으면 배를 버리고 영주성으로 간다.
+      const near = [...berths].sort((a, b) => distanceM(from, a) - distanceM(from, b))[0];
+      const path = near ? await findSeaPath(from, near) : null;
+      if (near && path) {
+        routes.set(unit.id, { from, path, harborKey: near.key });
+        continue;
+      }
+    }
     routes.set(unit.id, { from, path: await routeHome(from, home, castles) });
   }
   await withNamedLock(`unit:${ownerId}`, async (tx) => {
@@ -69,13 +85,14 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
     const units = loadUnits(fresh?.data).map((unit) => {
       const plan = routes.get(unit.id);
       if (!plan || unit.state !== "field") return unit;
+      const goal = plan.harborKey ? plan.path![plan.path!.length - 1]! : home;
       const target: UnitMoveTarget = {
-        returnCastleKey: home.castleKey,
+        returnCastleKey: plan.harborKey ?? home.castleKey,
         defeated: true,
         fromLat: plan.from.lat,
         fromLon: plan.from.lon,
-        lat: home.lat,
-        lon: home.lon,
+        lat: goal.lat,
+        lon: goal.lon,
         startedAt: at,
         endsAt: at,
         via: null,
@@ -83,9 +100,9 @@ export async function marchDefeatedHome(ownerId: string, missionKey: string, com
       };
       // 성 바로 앞(30m 안)이면 행군 없이 바로 주둔한다
       const length = movePathLengthM(target);
-      target.endsAt = length < 30 ? at : at + unitTravelMs(length, true);
+      target.endsAt = length < 30 ? at : at + unitTravelMs(length, true, !!plan.harborKey);
       changed = true;
-      return { ...unit, lat: plan.from.lat, lon: plan.from.lon, lastMoveAt: at, moveTarget: target };
+      return { ...unit, ship: plan.harborKey ? unit.ship : null, lat: plan.from.lat, lon: plan.from.lon, lastMoveAt: at, moveTarget: target };
     });
     // 접속 중인 영주는 지도가 위치를 정하므로, 지도가 성까지 귀환시키도록 표시도 남긴다
     const lordLost = commanderIds.includes("lord") && !lordGarrisonCastle(fresh?.data);

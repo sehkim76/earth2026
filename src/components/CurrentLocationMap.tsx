@@ -43,9 +43,13 @@ import {
   type GatherWorker,
   type ResourceKind,
   type LordReinforcement,
+  SHIP_LABEL,
+  VOYAGE_PHASE_LABEL,
+  type ShipKind,
   type VisibleWorker,
+  type Voyage,
 } from "@/lib/city";
-import { CITY_EVENT, cityAction, fetchCity, lastCityView, type CityViewData } from "@/components/city/city-client";
+import { CITY_EVENT, cityAction, fetchCity, fmtRemain, lastCityView, type CityViewData } from "@/components/city/city-client";
 import { OUTLAW_AUTO_ADVICE, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { difficultyOf } from "@/lib/auto-battle-estimate";
 import { isFerryRide, positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib/units";
@@ -117,7 +121,7 @@ import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameBar, GameButton } from "@/components/ui/game-ui";
 import TerritoryDash from "@/components/territory/TerritoryDash";
 import TerritoryStartPicker, { type TerritoryStart } from "@/components/TerritoryStartPicker";
-import type { AttackApproachRequest, CastleBuildDraft } from "@/components/territory/TerritoryUI";
+import type { AttackApproachRequest, CastleBuildDraft, HarborFleet } from "@/components/territory/TerritoryUI";
 
 /** 메모리에 유지할 고해상도 동 타일 상한 (초과 시 오래된 타일부터 단순화본으로 복귀). */
 const DONG_HD_TILE_LIMIT = 32;
@@ -249,6 +253,17 @@ const territorySpritePhaseDelay = (): string => {
   const now = typeof performance !== "undefined" ? performance.now() : Date.now();
   return `-${Math.floor(now % TERRITORY_SPRITE_CYCLE_MS)}ms`;
 };
+/** 배 그림: 16방향을 가로로 이은 시트 (scripts/bake-ship-markers.mjs). 뱃머리 방향은 turnShip이 맞춘다. */
+const shipSprite = (kind: ShipKind, size: number): string =>
+  `<span class="map-ship" aria-hidden="true" style="display:block;width:${size}px;height:${size}px;background:url(/markers/ship-${kind}.webp) 26.6667% 0/1600% 100%;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))"></span>`;
+/** course: 북쪽에서 시계 방향 각도 */
+const turnShip = (root: HTMLElement | null | undefined, course: number): void => {
+  const image = root?.querySelector<HTMLElement>(".map-ship");
+  if (image) image.style.backgroundPositionX = `${((((Math.round(course / 22.5) % 16) + 16) % 16) * 100) / 15}%`;
+};
+const courseOf = (from: { lat: number; lon: number }, to: { lat: number; lon: number }): number =>
+  (Math.atan2((to.lon - from.lon) * Math.cos((to.lat * Math.PI) / 180), to.lat - from.lat) * 180) / Math.PI;
+
 const TERRITORY_SPRITE_SELECTOR = ".territory-soldier-idle, .territory-outlaw";
 
 // 새로 붙은 스프라이트의 애니메이션 위상을 전역 위상에 다시 맞춘다 (레이아웃 조회 없음).
@@ -1479,7 +1494,7 @@ export default function CurrentLocationMap({
   const [lordSelected, setLordSelected] = useState(false);
   const [army, setArmy] = useState<ArmyCount | null>(null);
   const [unitMarks, setUnitMarks] = useState<
-    { id: string; name: string; lat: number; lon: number; mine: boolean; moving: boolean; selected: boolean; injured?: boolean; ownerId?: string; ownerName?: string; outlawTier?: 1 | 2 | 3; outlawWinRate?: number | null; moveTarget: UnitMoveTargetMark | null }[]
+    { id: string; name: string; lat: number; lon: number; mine: boolean; moving: boolean; selected: boolean; injured?: boolean; ship?: boolean; ownerId?: string; ownerName?: string; outlawTier?: 1 | 2 | 3; outlawWinRate?: number | null; moveTarget: UnitMoveTargetMark | null }[]
   >([]);
   const unitMarksRef = useRef<typeof unitMarks>([]);
   useEffect(() => {
@@ -1513,6 +1528,8 @@ interface UnitMoveAnimation {
   target: UnitMoveTarget;
   done: boolean;
   lastLon: number;
+  /** 마지막으로 뱃머리를 돌린 자리 */
+  at: { lat: number; lon: number };
   img: HTMLElement | null;
   painted?: { marker: Marker; point: Point; time: number };
 }
@@ -4148,7 +4165,13 @@ interface UnitMoveAnimation {
       }
       seen.add(mark.id);
       const unitSide: CastleSide = mark.mine ? "mine" : playerSides[mark.ownerId ?? ""] ?? "foe";
-      const existing = unitMarkerMapRef.current.get(mark.id);
+      let existing = unitMarkerMapRef.current.get(mark.id);
+      // 군선에 타고 내리면 그림이 바뀌므로 표식을 새로 만든다
+      if (existing && !!existing.getElement()?.querySelector(".map-ship") !== !!mark.ship) {
+        unitLayerRef.current.removeLayer(existing);
+        unitMarkerMapRef.current.delete(mark.id);
+        existing = undefined;
+      }
       // 플레이어 캐릭터처럼 이동 방향(경도 증감)에 따라 좌우 반전한다.
       const prevFacing = unitFacingRef.current.get(mark.id);
       let facingLeft = prevFacing?.left ?? false;
@@ -4215,7 +4238,7 @@ interface UnitMoveAnimation {
       const isNeutralMark = mark.id.startsWith("neutral-");
       const sprite = isNeutralMark
         ? territoryOutlawAnimationMarkup(mark.outlawTier ?? outlawTierForId(Number(mark.id.slice("neutral-".length))))
-        : territorySoldierAnimationMarkup();
+        : mark.ship ? shipSprite("war", 72) : territorySoldierAnimationMarkup();
       const icon = L.divIcon({
         className: "map-unit-marker",
         html: `<div class="unit-pin${isNeutralMark ? " unit-pin-enemy" : ""}${mark.selected ? " unit-pin-selected" : ""}${mark.injured ? " unit-injured" : ""}${isNeutralMark && outlawDiffClass(mark.outlawWinRate) ? ` ${outlawDiffClass(mark.outlawWinRate)}` : ""} map-rotation-upright">${sprite}<span class="unit-pin-label">${esc(mark.name)}</span></div>`,
@@ -4249,7 +4272,7 @@ interface UnitMoveAnimation {
               `상태: ${fresh.injured ? "부상 중" : fresh.moving ? "이동 중" : "대기 중"}`,
               ...(dist !== null ? [`거리: ${dist}m`] : []),
             ],
-            pvpTarget: { type: "unit", ownerId, targetId: mark.id, name: fresh.name },
+            pvpTarget: { type: "unit", ownerId, targetId: mark.id, name: fresh.name, ship: fresh.ship },
             lat: pos.lat,
             lon: pos.lon,
           });
@@ -4385,6 +4408,7 @@ interface UnitMoveAnimation {
         target: { ...target, via: target.via ?? null, path: storedPath },
         done: false,
         lastLon: target.fromLon,
+        at: { lat: target.fromLat, lon: target.fromLon },
         img: null,
       });
     }
@@ -4439,6 +4463,11 @@ interface UnitMoveAnimation {
           Math.abs(point.x - prev.point.x) >= 0.25 || Math.abs(point.y - prev.point.y) >= 0.25) {
           moveLeafletSprite(map, marker, pos.lat, pos.lon, point);
           anim.painted = { marker, point, time };
+        }
+        // 군선은 나아가는 쪽으로 뱃머리를 돌린다
+        if (Math.abs(pos.lat - anim.at.lat) + Math.abs(pos.lon - anim.at.lon) > 1e-6) {
+          turnShip(marker.getElement(), courseOf(anim.at, pos) + (map.getBearing?.() ?? 0));
+          anim.at = { lat: pos.lat, lon: pos.lon };
         }
         // 마커 엘리먼트는 재생성 전까지 동일하므로 스프라이트를 캐시해 매 프레임 querySelector를 피한다.
         let img = anim.img;
@@ -5052,6 +5081,53 @@ const isMapPerfEnabled = (): boolean => {
       clear();
     };
   }, [showResourceNodes, isMapReady, resourceStockKey, showMarkerPanel]);
+  // 바다에 나간 내 어선·무역선
+  const [fleets, setFleets] = useState<HarborFleet[]>([]);
+  const voyageKey = JSON.stringify(fleets.flatMap((fleet) => fleet.voyages));
+  const voyageSize = zoomLevel < 11 ? 0 : zoomLevel < 13 ? 44 : 72;
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    if (!voyageSize || !isMapReady || !map || !L) return;
+    const ships = (JSON.parse(voyageKey) as Voyage[]).filter((v) => v.returnAt > serverNow()).map((v) => {
+      const icon = L.divIcon({ className: "", html: `<div class="map-rotation-upright">${shipSprite(v.ship, voyageSize)}</div>`, iconSize: [voyageSize, voyageSize] });
+      const at = gatherPhase(v, serverNow());
+      const marker = L.marker([at.lat, at.lon], { icon, title: SHIP_LABEL[v.ship], alt: SHIP_LABEL[v.ship], zIndexOffset: 100 }).addTo(map);
+      marker.on("click", () => {
+        const now = serverNow();
+        const { phase, lat, lon } = gatherPhase(v, now);
+        showMarkerPanel({
+          title: SHIP_LABEL[v.ship], image: `/ui/units/${v.ship}.webp`, lat, lon,
+          lines: [
+            `상태: ${VOYAGE_PHASE_LABEL[v.ship][phase]}`,
+            ...(v.to && v.sold ? [`판매: ${v.to} · ${RESOURCE_LABEL[v.sold.kind]} ${v.sold.amount.toLocaleString("ko-KR")}`] : []),
+            `싣고 올 자원: ${RESOURCE_LABEL[v.kind]} ${v.amount.toLocaleString("ko-KR")}`,
+            `돌아올 때까지: ${fmtRemain(v.returnAt - now)}`,
+          ],
+        });
+      });
+      return { v, marker };
+    });
+    const update = (): void => {
+      const now = serverNow();
+      for (const { v, marker } of ships) {
+        if (v.returnAt <= now) {
+          marker.remove();
+          continue;
+        }
+        const at = gatherPhase(v, now), before = gatherPhase(v, now - 3000);
+        marker.setLatLng([at.lat, at.lon]);
+        if (at.lat !== before.lat || at.lon !== before.lon) turnShip(marker.getElement(), courseOf(before, at) + (map.getBearing?.() ?? 0));
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => {
+      window.clearInterval(timer);
+      for (const { marker } of ships) marker.remove();
+    };
+  }, [voyageKey, voyageSize, isMapReady, showMarkerPanel]);
+
   // 일꾼 부대: 영주성 ↔ 자원지 점선 + 움직이는 일꾼 표시
   const [visibleWorkers, setVisibleWorkers] = useState<VisibleWorker[]>([]);
   const selectedWorker = dialog?.kind === "worker" ? dialog.selection : null;
@@ -6182,7 +6258,7 @@ const isMapPerfEnabled = (): boolean => {
             >
               {markerPanel.wildId !== undefined ? (
                 <span aria-hidden="true" className="outlaw-animal-sprite" data-outlaw-tier={outlawTierForId(markerPanel.wildId)} style={{ width: 74, height: 74 }} />
-              ) : markerPanel.resource ? <ResourceIcon kind={markerPanel.resource.kind} size={72} /> :
+              ) : markerPanel.resource ? <ResourceIcon kind={markerPanel.resource.kind} size={72} /> : markerPanel.image ? <UiImage src={markerPanel.image} size={74} /> :
                 markerPanel.pvpTarget ? <UnitImage kind="soldier" size={72} /> : <UiImage src="/markers/castle-t2.webp" size={74} />}
               {markerPanel.eventKey && showPanelEventKey ? (
                 <div className="absolute left-full top-1/2 z-10 ml-2 w-max max-w-[13rem] -translate-y-1/2 rounded-lg border border-slate-600/60 bg-slate-900/95 px-2.5 py-1.5 text-left shadow-xl">
@@ -6650,6 +6726,7 @@ className="gx-round pointer-events-auto"
           workerCity={cityForMap}
           onReinforce={startReinforcement}
           onVisibleWorkers={setVisibleWorkers}
+          onFleets={setFleets}
           panToLocation={panTerritoryTo}
           revealAbovePanel={revealAbovePanel}
           onMapDrag={onMapDrag}

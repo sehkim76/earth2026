@@ -63,8 +63,8 @@ interface Hud {
   wall: number | null;
 }
 
-const KIND_LABEL = ["보병", "궁병", "기병", "투석기"] as const;
-const KIND_IMAGE = ["soldier", "archer", "horse", "siege"] as const;
+const KIND_LABEL = ["보병", "궁병", "기병", "투석기", "대포"] as const;
+const KIND_IMAGE = ["soldier", "archer", "horse", "siege", "cannon"] as const;
 const LOOK_LABEL = ["", "멧돼지", "곰", "호랑이"] as const;
 const MODE_LABEL: Record<number, string> = { 0: "자동", 1: "이동", 2: "대기", 3: "후퇴" };
 const SPEEDS = [1, 2, 3] as const;

@@ -7,5 +7,6 @@ export type CommanderKind =
   | "archer"
   | "cavalry"
   | "mage"
+  | "cannon"
   | "outlaw"
   | "garrison";

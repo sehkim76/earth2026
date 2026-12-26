@@ -5,10 +5,11 @@
 // - 보병(중장보병): 무릎까지 오는 찰갑, 깃 달린 둥근 투구, 장방형 방패, 세운 긴 창
 // - 궁병: 절풍에 새 깃 두 개(조우관), 점무늬 저고리, 허리의 화살통, 양 끝이 휜 맥궁
 // - 기병(개마무사): 찰갑 입힌 말(마갑·마주)과 찰갑 기수, 긴 창(삭)
+// - 대포: 바퀴 둘 달린 포가 위의 청동 포신 + 포수 한 명
 // - 투석기: 바퀴 달린 틀과 던지는 팔(평형추·돌 바구니) + 절풍 쓴 사수 한 명
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { KIND_ARCHER, KIND_CAVALRY, KIND_INFANTRY, KIND_SIEGE, type MassKind } from "@/lib/mass-battle/sim";
+import { KIND_ARCHER, KIND_CANNON, KIND_CAVALRY, KIND_INFANTRY, KIND_SIEGE, type MassKind } from "@/lib/mass-battle/sim";
 
 export interface MassSoldierMesh {
   body: T.BufferGeometry;
@@ -68,8 +69,8 @@ function paletteOf(kind: MassKind, enemy: boolean): Palette {
   const sideDark = enemy ? 0x7a2226 : 0x1d4470;
   // 고구려 벽화의 저고리 색 (황토·적갈·백색 계열). 진영은 옷깃·소맷부리·방패·말 장식의 진영색으로 읽힌다.
   const cloth = enemy
-    ? ([0xb5563f, 0xe6c07a, 0x8f3a34, 0xa86a48] as const)[kind]
-    : ([0x5b7f99, 0xe9dcae, 0x47668a, 0x7d8a92] as const)[kind];
+    ? ([0xb5563f, 0xe6c07a, 0x8f3a34, 0xa86a48, 0xa86a48] as const)[kind]
+    : ([0x5b7f99, 0xe9dcae, 0x47668a, 0x7d8a92, 0x7d8a92] as const)[kind];
   return { side, sideDark, cloth };
 }
 
@@ -290,12 +291,31 @@ function siege(p: Palette): MassSoldierMesh {
   return { body: merge(body), arm: merge(arm), armPivot: new T.Vector3(0, 2.02, 0.1) };
 }
 
+function cannon(p: Palette): MassSoldierMesh {
+  const body: T.BufferGeometry[] = [], arm: T.BufferGeometry[] = [];
+  const timber = 0xa77243, iron = 0x414b52, bronze = 0xb98a3e;
+  for (const x of [-0.42, 0.42]) {
+    body.push(part(BOX, timber, x, 0.62, -0.3, 0.16, 0.34, 1.9, 0.12));
+    body.push(part(DISC, iron, x * 1.5, 0.42, 0.2, 0.42, 0.14, 0.42, 0, Math.PI / 2));
+    body.push(part(DISC, timber, x * 1.56, 0.42, 0.2, 0.2, 0.12, 0.2, 0, Math.PI / 2));
+  }
+  body.push(part(BOX, p.side, 0, 0.6, -0.9, 0.9, 0.2, 0.2));
+  const crew = 0.62 / 0.95;
+  person(body, p.cloth, p.side, 0, 1.1, -0.6, true, crew);
+  body.push(part(CONE, 0x3b2b24, 1.1, 1.86 * crew, -0.62, 0.24 * crew, 0.36 * crew, 0.22 * crew));
+  arm.push(part(CYLINDER, bronze, 0, 0, 0.35, 0.24, 2, 0.24, Math.PI / 2));
+  for (const z of [-0.6, 0.2, 1.3]) arm.push(part(CYLINDER, iron, 0, 0, z, 0.29, 0.12, 0.29, Math.PI / 2));
+  arm.push(part(CYLINDER, 0x1b1b1d, 0, 0, 1.36, 0.15, 0.04, 0.15, Math.PI / 2));
+  return { body: merge(body), arm: merge(arm), armPivot: new T.Vector3(0, 1, 0.2) };
+}
+
 export function buildMassSoldier(kind: MassKind, enemy: boolean): MassSoldierMesh {
   const p = paletteOf(kind, enemy);
   if (kind === KIND_INFANTRY) return infantry(p);
   if (kind === KIND_ARCHER) return archer(p);
   if (kind === KIND_CAVALRY) return cavalry(p);
   if (kind === KIND_SIEGE) return siege(p);
+  if (kind === KIND_CANNON) return cannon(p);
   throw new Error(`unknown kind ${String(kind)}`);
 }
 

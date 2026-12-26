@@ -11,6 +11,8 @@ export interface BattlePlace {
   cellLon: number;
   /** 남쪽 줄부터, 서쪽 칸부터: 들판 "." 숲 "w" 고을 "t" 바닷가 "c" */
   cells: string[];
+  /** 배끼리 바다에서 싸운다 */
+  sea?: true;
 }
 
 /** 둘레로 보내는 칸 수 (한 칸 약 550m) */

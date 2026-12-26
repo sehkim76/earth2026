@@ -6,7 +6,7 @@ import * as T from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { MassSoldierMesh } from "@/components/battle/mass/mass-models";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { KIND_ARCHER, KIND_CAVALRY, KIND_INFANTRY, type MassKind } from "@/lib/mass-battle/sim";
+import { KIND_ARCHER, KIND_CANNON, KIND_CAVALRY, KIND_INFANTRY, type MassKind } from "@/lib/mass-battle/sim";
 import { toonMaterial } from "@/lib/toon-lighting";
 
 /** 엉덩이 관절 높이 (몸통 기준) */
@@ -435,6 +435,31 @@ function throwingArm(s: Sculpt): void {
   s.add(new T.IcosahedronGeometry(0.25, 1), 0x979b97, { at: [0, 0.25, -2.05], scale: [1, 0.92, 1] });
 }
 
+/** 포가: 살 달린 두 바퀴, 뒤로 뻗은 꼬리, 쌓아 둔 포탄 */
+function gunCarriage(s: Sculpt, side: number): void {
+  const iron = 0x4a555d;
+  for (const x of [-0.4, 0.4]) {
+    beam(s, 0.16, 0.36, 1.5, [x, 0.72, 0.1], TIMBER, 0.08);
+    beam(s, 0.14, 0.2, 1.5, [x * 0.8, 0.4, -0.95], TIMBER_DARK, -0.3);
+    const joint: Vec = [1, 0.42, 0.25], wx = x * 1.65;
+    s.add(new T.TorusGeometry(0.36, 0.07, 6, 18), TIMBER_DARK, { at: [wx, 0.42, 0.25], rot: [0, Math.PI / 2, 0], joint });
+    s.add(new T.TorusGeometry(0.405, 0.03, 4, 18), iron, { at: [wx, 0.42, 0.25], scale: [1, 1, 2], rot: [0, Math.PI / 2, 0], joint });
+    for (let k = 0; k < 3; k += 1) s.add(new T.BoxGeometry(0.06, 0.7, 0.08), TIMBER, { at: [wx, 0.42, 0.25], rot: [(k * Math.PI) / 3, 0, 0], joint });
+    s.add(new T.CylinderGeometry(0.1, 0.1, 0.2, 10), GOLD, { at: [wx, 0.42, 0.25], rot: [0, 0, Math.PI / 2], joint });
+  }
+  for (const z of [-0.45, 0.65]) beam(s, 0.8, 0.2, 0.18, [0, 0.66, z], side);
+  for (const [x, y, z] of [[-1.0, 0.13, -0.5], [-1.25, 0.13, -0.5], [-1.12, 0.13, -0.28], [-1.12, 0.33, -0.43]] as const) s.add(new T.IcosahedronGeometry(0.13, 1), 0x30353a, { at: [x, y, z] });
+}
+
+/** 청동 포신 (앞이 +Z) */
+function gunBarrel(s: Sculpt): void {
+  const bronze = 0xc4923f;
+  s.add(lathe([[0.05, -0.85], [0.13, -0.8], [0.1, -0.7], [0.28, -0.62], [0.29, 0], [0.22, 0.9], [0.21, 1.3], [0.3, 1.36], [0.3, 1.5], [0.15, 1.5], [0.14, 1.2]], 16), bronze, { at: [0, 0, 0], rot: [Math.PI / 2, 0, 0] });
+  for (const z of [-0.5, 0.1, 0.8]) s.add(new T.TorusGeometry(z > 0.5 ? 0.235 : 0.29, 0.035, 5, 16), 0x8a6328, { at: [0, 0, z] });
+  s.add(new T.CylinderGeometry(0.14, 0.14, 0.02, 12), 0x17181a, { at: [0, 0, 1.44], rot: [Math.PI / 2, 0, 0] });
+  s.add(new T.CylinderGeometry(0.07, 0.07, 0.96, 10), 0x4a555d, { at: [0, 0, 0], rot: [0, 0, Math.PI / 2] });
+}
+
 interface Sides {
   side: number;
   sideDark: number;
@@ -476,9 +501,11 @@ export function buildFineSoldier(kind: MassKind, enemy: boolean): MassSoldierMes
     lance(arm, enemy ? 0x8f3a34 : 0x47668a, side);
     pivot = [-0.43, 0.99 + RIDER_Y, -0.03];
   } else {
-    catapult(body, side);
+    const cannon = kind === KIND_CANNON;
+    if (cannon) gunCarriage(body, side);
+    else catapult(body, side);
     // 투석기는 병사보다 크게 그리므로(0.95 대 0.62) 사수는 줄여서 같은 키로 보이게 한다
-    body.frame([1.2, 0, 0.95], 0.62 / 0.95);
+    body.frame(cannon ? [1.15, 0, -0.5] : [1.2, 0, 0.95], 0.62 / 0.95);
     const cloth = enemy ? 0xd08a5c : 0xb9c4c8;
     legs(body);
     robe(body, cloth, side);
@@ -486,8 +513,9 @@ export function buildFineSoldier(kind: MassKind, enemy: boolean): MassSoldierMes
     featherCap(body, side, false);
     body.add(tube([[-0.33, 1.02, 0], [-0.46, 0.9, 0.12], [-0.44, 0.92, 0.32]], 0.1, 5, 7), cloth, { at: [0, 0, 0] });
     body.add(ball(8, 5), SKIN, { at: [-0.44, 0.93, 0.36], scale: [0.085, 0.085, 0.09] });
-    throwingArm(arm);
-    pivot = [0, 2.02, 0.1];
+    if (cannon) gunBarrel(arm);
+    else throwingArm(arm);
+    pivot = cannon ? [0, 1.06, 0.25] : [0, 2.02, 0.1];
   }
   return { body: body.merge(), arm: arm.merge(), armPivot: new T.Vector3(...pivot) };
 }

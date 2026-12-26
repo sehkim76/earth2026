@@ -2,7 +2,7 @@
 
 import type { CityTestAction } from "@/lib/city-test-tasks";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
-import type { CastleDamage, CityState, GatherWorker, LordReinforcement, ShipKind, TroopCounts } from "@/lib/city";
+import type { CastleDamage, CityState, GatherWorker, LordReinforcement, ResourceKind, ShipKind, TroopCounts } from "@/lib/city";
 
 export interface CityHome {
   castleKey: string;
@@ -98,6 +98,8 @@ export type CityActionBody =
   | { type: "chi" }
   | { type: "repair" }
   | { type: "ship"; ship: ShipKind }
+  | { type: "voyage"; ship: "fishing"; resource: ResourceKind }
+  | { type: "voyage"; ship: "trade"; resource: ResourceKind; to: string }
   | { type: "research"; tech: string }
   | { type: "train"; troop: string; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }

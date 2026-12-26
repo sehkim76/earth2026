@@ -51,7 +51,7 @@ const CITY_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = {
 
 /** 점령한 항구에서 무역·어업 건물로 바뀌는 자리. 단계 없이 한 모델을 쓴다. */
 const HARBOR_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = Object.fromEntries(
-  (["mint", "sawmill", "quarry", "forge", "camp", "academy"] as const).map((key) => {
+  (["mint", "sawmill", "quarry", "forge", "camp", "academy", "tower"] as const).map((key) => {
     const url = `/models/city/harbor-${key}.glb`;
     return [key, { tiers: { 1: url, 2: url, 3: url, 4: url }, yaw: TRIPO_YAW }];
   }),
@@ -110,6 +110,11 @@ function loadUrl(url: string): Promise<boolean> | null {
 /** 요새 한가운데 서는 큰 망루: 대성 모서리 망루를 쓴다. */
 export const ensureFortTower = (): Promise<boolean> | null => loadUrl(wallUrl("corner", 4));
 export const fortTower = (): THREE.Object3D | null => scenes.get(wallUrl("corner", 4)) ?? null;
+
+const WARSHIP_URL = "/models/city/warship.glb";
+export const ensureWarship = (): Promise<boolean> | null => loadUrl(WARSHIP_URL);
+/** 군선 원본 (뱃머리 +x, 가장 긴 변이 1) */
+export const warshipModel = (): THREE.Object3D | null => scenes.get(WARSHIP_URL) ?? null;
 
 export interface CityGlbModel {
   object: THREE.Object3D;

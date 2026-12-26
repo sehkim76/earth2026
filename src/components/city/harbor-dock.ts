@@ -3,6 +3,7 @@
 import * as T from "three";
 import { BALL, BOX, CYLINDER, merge, paint } from "@/components/battle/mass/mass-models";
 import { WALL } from "@/components/city/city-scene-models";
+import type { ShipKind } from "@/lib/city";
 import { toonMaterial } from "@/lib/toon-lighting";
 
 /** 안벽의 바다 쪽 끝 */
@@ -52,7 +53,24 @@ function boat(sail: boolean): T.BufferGeometry[] {
   return out;
 }
 
-export function buildHarborDock(gradient: T.Texture): T.Mesh {
+/** 배 하나의 모양 (군선은 public/models/city/warship.glb) */
+export const boatGeometry = (kind: Exclude<ShipKind, "war">): T.BufferGeometry => merge(boat(kind === "trade"));
+
+export type ShipSpotKey = `ship-${ShipKind}`;
+/** 배 종류마다 쓰는 부두 */
+export const SHIP_PIER: Readonly<Record<ShipSpotKey, { x: number; z: number; w: number; d: number }>> = {
+  "ship-fishing": { x: QUAY_X + 8, z: -20, w: 17, d: 17 },
+  "ship-trade": { x: QUAY_X + 8, z: 3, w: 17, d: 17 },
+  "ship-war": { x: QUAY_X + 8, z: 26, w: 17, d: 17 },
+};
+/** i번째 배가 서는 자리: 부두 양옆 둘, 나머지는 그 앞바다에 두 줄로 */
+export const shipSpot = (key: ShipSpotKey, i: number): { x: number; z: number; turn: number } => {
+  const row = Math.floor(i / 2), side = i % 2 ? -1 : 1;
+  return { x: QUAY_X + (row ? 13 + row * 11 : 6.8), z: SHIP_PIER[key].z + side * 5.2, turn: side * 0.08 };
+};
+
+/** moored: 부두 옆에 장식 배를 묶어 둔다 (성 화면은 실제로 만든 배를 따로 띄운다) */
+export function buildHarborDock(gradient: T.Texture, moored = true): T.Mesh {
   const parts: T.BufferGeometry[] = [];
   const { x0, z0, z1 } = WALL;
   // 모래빛 돌마당과 바다 쪽 안벽
@@ -96,8 +114,10 @@ export function buildHarborDock(gradient: T.Texture): T.Mesh {
     crate(QUAY_X - 3, 0, z + 5, 1.5);
     crate(QUAY_X - 4.6, 0, z + 5.6, 1.2);
     crate(QUAY_X - 3.1, 1.5, z + 5, 1.1);
-    moor(QUAY_X + 6.6, z + 5.2, 0.08, 2.7, true);
-    moor(QUAY_X + 7, z - 4.4, -0.1, 2, n === 1);
+    if (moored) {
+      moor(QUAY_X + 6.6, z + 5.2, 0.08, 2.7, true);
+      moor(QUAY_X + 7, z - 4.4, -0.1, 2, n === 1);
+    }
   }
   for (let i = 0; i < 14; i += 1) {
     const r = 0.8 + (i % 3) * 0.25;

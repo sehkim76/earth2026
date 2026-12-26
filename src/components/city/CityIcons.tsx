@@ -8,13 +8,14 @@ import { cn } from "@/lib/utils";
 /** 건물 레벨에 맞는 모습의 단계 (성 안 3D 모델과 같은 기준) */
 const tierOf = (level: number): number => (level <= 3 ? 1 : level <= 6 ? 2 : level <= 9 ? 3 : 4);
 
-export type UnitImageKind = "soldier" | "archer" | "horse" | "siege" | "farmer" | "woodcutter" | "stonemason" | "builder" | "scholar";
+export type UnitImageKind = "soldier" | "archer" | "horse" | "siege" | "cannon" | "farmer" | "woodcutter" | "stonemason" | "builder" | "scholar";
 
 const TROOP_IMAGE: Readonly<Record<TroopKind, UnitImageKind>> = {
   infantry: "soldier",
   archer: "archer",
   cavalry: "horse",
   mage: "siege",
+  cannon: "cannon",
 };
 
 function Picture({ src, size, className }: { src: string; size: number; className?: string }): ReactElement {
@@ -25,7 +26,7 @@ function Picture({ src, size, className }: { src: string; size: number; classNam
 }
 
 /** 항구에서 무역·어업 건물로 바뀌는 자리 (모델과 같다) */
-const HARBOR_KINDS: ReadonlySet<string> = new Set(["mint", "sawmill", "quarry", "forge", "camp", "academy"]);
+const HARBOR_KINDS: ReadonlySet<string> = new Set(["mint", "sawmill", "quarry", "forge", "camp", "academy", "tower"]);
 
 export function BuildingIcon({ kind, level = 1, harbor = false, size = 48, className }: {
   kind: BuildingKey | "gyeongdang";

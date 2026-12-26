@@ -49,5 +49,15 @@ export function cityTestTasks(state: CityState, now: number): TimedTask[] {
       },
     });
   }
+  for (const job of state.voyages ?? []) {
+    tasks.push({
+      id: `voyage:${job.id}`, label: `${SHIP_LABEL[job.ship]} ${job.ship === "fishing" ? "채집" : "무역"}·귀환`, endsAt: job.returnAt,
+      finish: (at) => {
+        job.arriveAt = Math.min(at, job.arriveAt);
+        job.doneAt = Math.min(at, job.doneAt);
+        job.returnAt = at;
+      },
+    });
+  }
   return tasks.sort((a, b) => a.endsAt - b.endsAt);
 }

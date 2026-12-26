@@ -83,6 +83,8 @@ export interface Unit {
   moveTarget: UnitMoveTarget | null;
   /** 전투 패배 부상 해제 시각(ms). 이 시각 전에는 전투 지휘관으로 나설 수 없다. */
   injuredUntil?: number | null;
+  /** 군선에 타고 있으면 그 배를 만든 항구 */
+  ship?: string | null;
 }
 
 interface UnitRecord {
@@ -98,6 +100,7 @@ interface UnitRecord {
   trainingCompleteAt: unknown;
   moveTarget: unknown;
   injuredUntil?: unknown;
+  ship?: unknown;
 }
 
 export const UNIT_RECALL_RADIUS_M = 3000;
@@ -247,6 +250,7 @@ export function loadUnits(data: unknown): Unit[] {
       trainingCompleteAt: isFiniteNumber(s.trainingCompleteAt) ? s.trainingCompleteAt : null,
       moveTarget: normalizeMoveTarget(s.moveTarget),
       injuredUntil: isFiniteNumber(s.injuredUntil) ? s.injuredUntil : null,
+      ship: typeof s.ship === "string" ? s.ship : null,
     };
   });
 }
