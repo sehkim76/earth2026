@@ -55,7 +55,7 @@ export function FortressSheet({ view, nickname, owned, seasonEndsAt, className, 
       <div className="flex items-center gap-3">
         <UiImage src={FORTRESS_IMAGE} size={112} className={locked ? "grayscale" : "gx-bob"} />
         <ul className="grid min-w-0 flex-1 gap-1 text-base">
-          <li className="flex items-center gap-1.5"><ResourceIcon kind="gold" size={26} />매일 금 수확</li>
+          <li className="flex items-center gap-1.5"><ResourceIcon kind="food" size={26} />매일 식량 수확</li>
           <li className="flex items-center gap-1.5"><Shield aria-hidden="true" size={24} className="shrink-0 text-[#8a5a1c]" />다른 나라의 길을 막음</li>
           <li className="flex items-center gap-1.5"><UnitImage kind="soldier" size={26} />부대 주둔·부하 육성</li>
           <li className="flex items-center gap-1.5"><Flag aria-hidden="true" size={24} className="shrink-0 text-[#c53a28]" />그 동네에 국가 선포</li>
@@ -63,7 +63,7 @@ export function FortressSheet({ view, nickname, owned, seasonEndsAt, className, 
       </div>
       <div className="gx-card mt-2 px-2 py-1.5 tabular-nums">
         <p className="grid grid-cols-4 text-base" aria-label="비용">
-          {RESOURCE_KINDS.map((kind) => (
+          {RESOURCE_KINDS.filter((kind) => cost[kind]).map((kind) => (
             <span key={kind} className={`flex items-center justify-center ${lacking.includes(kind) ? "gx-lack" : ""}`}>
               <ResourceIcon kind={kind} size={28} /><span className="sr-only">{RESOURCE_LABEL[kind]} </span>{fmtNum(cost[kind] ?? 0)}
             </span>

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { isBuildingKey, isShipKind, RESOURCE_KINDS, isTechKey, TROOP_KINDS, type TroopCounts, type TroopKind } from "@/lib/city";
+import { isBuildingKey, isShipKind, STORED_KINDS, isTechKey, TROOP_KINDS, type TroopCounts, type TroopKind } from "@/lib/city";
 import { CityError, runCity, runHarbor, type CityAction } from "@/lib/city-server";
 import { setGraphBaseUrl } from "@/lib/server-graph";
 import { setRasterBaseUrl } from "@/lib/server-walkable";
@@ -23,10 +23,9 @@ function parseAction(body: unknown): CityAction | null {
     case "ship":
       return isShipKind(b.ship) ? { type: "ship", ship: b.ship } : null;
     case "voyage": {
-      const resource = RESOURCE_KINDS.find((kind) => kind === b.resource);
-      if (!resource) return null;
-      if (b.ship === "fishing") return { type: "voyage", ship: "fishing", resource };
-      return b.ship === "trade" && resource !== "gold" && typeof b.to === "string" ? { type: "voyage", ship: "trade", resource, to: b.to.slice(0, 64) } : null;
+      if (b.ship === "fishing") return { type: "voyage", ship: "fishing" };
+      const resource = STORED_KINDS.find((kind) => kind === b.resource);
+      return b.ship === "trade" && resource && typeof b.to === "string" ? { type: "voyage", ship: "trade", resource, to: b.to.slice(0, 64) } : null;
     }
     case "research":
       return isTechKey(b.tech) ? { type: "research", tech: b.tech } : null;

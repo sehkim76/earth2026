@@ -67,7 +67,7 @@ function hash32(...parts: number[]): number {
 }
 const rand01 = (seed: number, salt: number): number => hash32(seed, salt) / 4294967296;
 
-const NODE_AMOUNT: Readonly<Record<ResourceKind, number>> = { gold: 500, stone: 1200, wood: 1500, iron: 900 };
+const NODE_AMOUNT: Readonly<Record<Exclude<ResourceKind, "food">, number>> = { gold: 500, stone: 1200, wood: 1500, iron: 900 };
 
 /** 기존 무작위 자원 슬롯 0·1과 읍면동별로 보장된 벌목지를 함께 반환한다. */
 function nodesInCell(cx: number, cy: number, epoch: number, band: BandData): ResourceNode[] {
@@ -79,7 +79,7 @@ function nodesInCell(cx: number, cy: number, epoch: number, band: BandData): Res
   const out: ResourceNode[] = [];
   for (let i = 0; i < Math.min(count, sites.length); i++) {
     const r = rand01(seed, 10 + i);
-    const kind: ResourceKind = r < 0.32 ? "wood" : r < 0.6 ? "stone" : r < 0.85 ? "iron" : "gold";
+    const kind: keyof typeof NODE_AMOUNT = r < 0.32 ? "wood" : r < 0.6 ? "stone" : r < 0.85 ? "iron" : "gold";
     if (kind === "gold") continue; // 금은 은행 영업점의 고정 광맥에서만 생성한다.
     const lr = rand01(seed, 20 + i);
     const level = (lr < 0.6 ? 1 : lr < 0.9 ? 2 : 3) as 1 | 2 | 3;

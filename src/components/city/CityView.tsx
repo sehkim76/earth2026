@@ -18,7 +18,6 @@ import {
   buildJobLabel,
   buildingsOf,
   distanceM,
-  fishingLoad,
   tradeGold,
   tradeLoad,
   VOYAGE_PHASE_LABEL,
@@ -357,19 +356,19 @@ export function CityView({ open, harborKey, crew, onCrew, patrol, onClose, onRei
           <LevelBadge level={s?.buildings.keep ?? 1} />
           <CloseButton onClick={onClose} label="지도로 돌아가기" className="ml-0" />
         </div>
-        <dl aria-label="성 자원" className="mt-1.5 grid grid-cols-4 gap-1">
+        <dl aria-label="성 자원" className="mt-1.5 grid grid-cols-5 gap-1">
           {RESOURCE_KINDS.map((k) => {
             const full = liveRes(k) >= cap;
             return (
               <div key={k} className="min-w-0 text-center" title={`${RESOURCE_LABEL[k]} · 저장 한도 ${fmtNum(cap)}`}>
                 <dt className="sr-only">{RESOURCE_LABEL[k]}</dt>
                 <dd>
-                  <span className="flex items-center">
-                    <ResourceIcon kind={k} size={34} className="relative z-10 -mr-2.5 shrink-0" />
+                  <span className="flex flex-col items-center sm:flex-row">
+                    <ResourceIcon kind={k} size={34} className="relative z-10 -my-0.5 shrink-0 sm:-mr-2.5" />
                     <GameBar value={s ? liveRes(k) / cap * 100 : 0} tone={full ? "red" : k === "gold" ? "gold" : "green"}
-                      label={`${RESOURCE_LABEL[k]} 저장량, 한도 ${fmtNum(cap)}`} className="h-[26px] min-w-0 flex-1">{fmtNum(liveRes(k))}</GameBar>
+                      label={`${RESOURCE_LABEL[k]} 저장량, 한도 ${fmtNum(cap)}`} className="h-[26px] w-full min-w-0 shrink-0 sm:w-auto sm:flex-1">{fmtNum(liveRes(k))}</GameBar>
                   </span>
-                  <span className="text-[13px] leading-none text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
+                  <span className="text-[13px] leading-none text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : k === "food" ? "사냥·조업" : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
                 </dd>
               </div>
             );
@@ -622,7 +621,7 @@ const isBuildingSpot = (key: CitySpotKey): key is BuildingKey => key !== "gyeong
 
 export const SHIP_IMAGE: Readonly<Record<ShipKind, string>> = { fishing: "/ui/units/fishing.webp", trade: "/ui/units/trade.webp", war: "/ui/units/warship.webp" };
 const SHIP_HELP: Readonly<Record<ShipKind, string>> = {
-  fishing: "바다에 나가 고른 자원을 거두어 옵니다. 일꾼 부대 수만큼 만들 수 있습니다.",
+  fishing: "바다에 나가 식량을 잡아 옵니다. 일꾼 부대 수만큼 만들 수 있습니다.",
   trade: "자원을 싣고 다른 항구에 가서 팔고, 금을 받아 돌아옵니다. 먼 항구일수록 비싸게 팔립니다.",
   war: "한 척에 부대 하나를 태웁니다. 탄 부대는 지도에서 바다로 움직이며 다른 군선과 항구를 공격합니다. 해상전에서 대포병은 배를 가라앉히고, 보병은 건너가 배를 빼앗습니다. 아무 항구 앞바다나 도로가 가까운 바닷가에서 내릴 수 있습니다.",
 };
@@ -682,19 +681,20 @@ function Voyages({ ship, harborKey, voyages, docked, level, stock, now, busy, pr
   progress: (a: number, b: number) => number;
   onSend: (body: Parameters<typeof cityAction>[0]) => void;
 }): ReactElement {
-  const [resource, setResource] = useState<ResourceKind>("wood");
+  const [goods, setResource] = useState<ResourceKind>("wood");
+  const resource = ship === "fishing" ? "food" : goods;
   const [ports] = useState(() => {
     const here = HARBOR_BY_KEY.get(harborKey);
     return here ? HARBORS.filter((h) => h.key !== harborKey && h.berth).map((h) => ({ key: h.key, name: h.name, away: distanceM(here, h) })).sort((a, b) => a.away - b.away) : [];
   });
   const [to, setTo] = useState(ports[0]?.key ?? "");
-  const load = (kind: ResourceKind): number => ship === "fishing" ? fishingLoad(kind, level) : Math.min(tradeLoad(level), Math.floor(stock(kind)));
+  const load = (kind: ResourceKind): number => ship === "fishing" ? gatherLoad(level) : Math.min(tradeLoad(level), Math.floor(stock(kind)));
   const income = (away: number): number => resource === "gold" ? 0 : tradeGold(resource, load(resource), away);
   return (
     <>
       <div className="gx-card mb-2 p-2.5">
-        <div role="group" aria-label={ship === "fishing" ? "거둘 자원" : "팔 자원"} className="flex gap-2">
-          {RESOURCE_KINDS.filter((kind) => ship === "fishing" || kind !== "gold").map((kind) => (
+        <div role="group" aria-label={ship === "fishing" ? "잡아 올 식량" : "팔 자원"} className="flex gap-2">
+          {RESOURCE_KINDS.filter((kind) => ship === "fishing" ? kind === "food" : kind !== "gold").map((kind) => (
             <button key={kind} type="button" aria-pressed={resource === kind} aria-label={`${RESOURCE_LABEL[kind]} ${fmtNum(load(kind))}`} data-on={resource === kind}
               onClick={() => setResource(kind)} className={`gx-card grid min-w-0 flex-1 justify-items-center p-1 text-base tabular-nums ${resource === kind ? "outline-3 outline-[#e38a10]" : ""}`}>
               <ResourceIcon kind={kind} size={38} />{fmtNum(load(kind))}
@@ -710,8 +710,8 @@ function Voyages({ ship, harborKey, voyages, docked, level, stock, now, busy, pr
           </label>
         ) : null}
         <GameButton shine className="mt-2 w-full" disabled={busy || docked < 1 || load(resource) < 1}
-          onClick={() => onSend(ship === "fishing" ? { type: "voyage", ship, resource } : { type: "voyage", ship, resource, to })}>
-          <Sailboat aria-hidden="true" size={24} />{docked < 1 ? "항구에 배가 없습니다" : ship === "fishing" ? "채집 보내기" : "팔러 보내기"}
+          onClick={() => onSend(ship === "fishing" ? { type: "voyage", ship } : { type: "voyage", ship, resource, to })}>
+          <Sailboat aria-hidden="true" size={24} />{docked < 1 ? "항구에 배가 없습니다" : ship === "fishing" ? "조업 보내기" : "팔러 보내기"}
         </GameButton>
       </div>
       {voyages.filter((v) => v.ship === ship).map((v) => {

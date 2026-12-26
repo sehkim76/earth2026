@@ -14,9 +14,11 @@ import {
 import type { CommandersResponse } from "@/lib/battle";
 import { ATTACK_RANGE_M, OUTLAW_AUTO_ADVICE, OUTLAW_AUTO_LEVEL, type AutoUnitKind } from "@/lib/auto-battle";
 
-import type { TroopCounts } from "@/lib/city";
+import { HUNT_FOOD, type TroopCounts } from "@/lib/city";
+import { commandersTroops } from "@/lib/mass-battle/armies";
 import { estimateWinRate } from "@/lib/auto-battle-estimate";
-import { UiImage, UnitImage } from "@/components/city/CityIcons";
+import { fmtNum } from "@/components/city/city-client";
+import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
 
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
@@ -96,7 +98,7 @@ function formatRemain(ms: number): string {
   return `부상 ${min}분 남음`;
 }
 
-async function loadOptions(): Promise<PickerOption[]> {
+async function loadOptions(): Promise<{ list: PickerOption[]; food: number }> {
   const res = await fetch("/api/battle/commanders", { credentials: "include", cache: "no-store" });
   const body: unknown = await res.json();
   if (!res.ok || typeof body !== "object" || body === null || (body as { ok?: unknown }).ok !== true) {
@@ -104,7 +106,7 @@ async function loadOptions(): Promise<PickerOption[]> {
   }
   const payload = body as CommandersResponse;
   const skew = Date.now() - payload.serverNow;
-  return payload.commanders.map((c) => ({
+  const list = payload.commanders.map((c): PickerOption => ({
     id: c.id,
     troops: c.troops,
     troopCount: c.troopCount ?? 0,
@@ -123,6 +125,7 @@ async function loadOptions(): Promise<PickerOption[]> {
           ? null
           : "출전 불가",
   }));
+  return { list, food: payload.food ?? 0 };
 }
 
 /** 군선에 탄 부대는 다른 군선과 항구만, 뭍의 부대는 뭍의 상대만 공격한다 */
@@ -184,6 +187,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
   const wildId = target.type === "outlaw" ? target.wildId : 0;
   const isOutlaw = target.type === "outlaw";
   const [options, setOptions] = useState<PickerOption[] | null>(null);
+  const [food, setFood] = useState(0);
   const [picked, setPicked] = useState<string[]>([]);
   const requestId = useRef("");
   const [error, setError] = useState<string | null>(null);
@@ -199,8 +203,9 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
   useEffect(() => {
     let alive = true;
     void loadOptions()
-      .then(async (all) => {
+      .then(async ({ list: all, food: stock }) => {
         if (!alive) return;
+        setFood(stock);
         const list = all.map((o) => canFight(o, target) ? o : { ...o, reason: o.ship ? "군선에 탐" : "바다에 못 감" });
         setOptions(list);
         const avail = list.filter((o) => o.available && (o.injuredUntil === null || o.injuredUntil <= Date.now()) && o.reason === null);
@@ -248,6 +253,9 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, tier]);
   const troopSum = chosen.reduce((s, o) => s + o.troopCount, 0);
+  // 사냥은 식량이 들지 않고 이기면 얻는다
+  const foodCost = isOutlaw ? 0 : commandersTroops(chosen);
+  const hungry = foodCost > food;
 
   const toggle = (o: PickerOption): void => {
     if (starting) return;
@@ -360,15 +368,20 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
           </div>
           <HelpTip>
             첫 번째로 고른 지휘관이 선두입니다. 보병 ▶ 궁병 ▶ 기병 ▶ 투석기 ▶ 보병 순서로 강합니다. 대포는 투석기보다 가까이서 빠르게 쏩니다.{" "}
+            {isOutlaw ? "" : "병사 한 명마다 식량 1이 들고, 져도 돌려받지 못합니다. "}
             {target.type === "castle" ? "투석기로 성벽을 부수세요. 점령 게이지가 100%가 되면 성을 차지합니다. 주인 없는 항구는 한 번만 이기면 차지합니다." :
               target.type === "outlaw" ? `추천: ${OUTLAW_AUTO_ADVICE[baseTier]}. 지면 선두가 30분 동안 다칩니다.` : `선두가 ${ATTACK_RANGE_M}m 안에 있어야 합니다.`}
           </HelpTip>
           <CloseButton disabled={starting} onClick={onCancel} className="self-start" />
         </header>
 
-        <div className="mb-2 flex items-center gap-2 text-base">
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-base">
           <span className="gx-pill pl-2"><Flag aria-label="출전 지휘관" size={18} />{picked.length}/{MAX_COMMANDERS}</span>
           <span className="gx-pill"><UnitImage kind="soldier" size={32} /><span className="sr-only">병력</span>{troopSum}</span>
+          <span className={`gx-pill ${hungry ? "text-[#ff9d86]!" : ""}`} title={isOutlaw ? "이기면 얻는 식량" : "드는 식량 / 가진 식량"}>
+            <ResourceIcon kind="food" size={32} /><span className="sr-only">{isOutlaw ? "이기면 얻는 식량" : "드는 식량과 가진 식량"}</span>
+            {isOutlaw ? `+${HUNT_FOOD[baseTier]}` : `${fmtNum(foodCost)}/${fmtNum(food)}`}
+          </span>
           <GameButton size="sm" tone="paper" className="ml-auto" disabled={starting || !options}
             onClick={recommend}>
             <WandSparkles aria-hidden="true" size={20} />추천
@@ -415,8 +428,8 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
         )}
 
         {error && <p role="alert" className="gx-lack mt-2 text-center text-base">{error}</p>}
-        <GameButton size="lg" tone="red" shine disabled={starting || picked.length === 0} onClick={() => void start()} className="mt-3 w-full">
-          <Swords aria-hidden="true" size={28} />{starting ? "출전 중…" : "출전!"}
+        <GameButton size="lg" tone="red" shine disabled={starting || picked.length === 0 || hungry} onClick={() => void start()} className="mt-3 w-full">
+          <Swords aria-hidden="true" size={28} />{starting ? "출전 중…" : hungry ? "식량이 모자랍니다" : "출전!"}
         </GameButton>
       </div>
     </div>

@@ -22,7 +22,7 @@ import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
 import { emptyTroops, parseHarborCity, troopTotal, type TroopCounts } from "@/lib/city";
-import { findHomeCastle, readTroopBonuses } from "@/lib/city-server";
+import { CityError, findHomeCastle, readTroopBonuses, spendFoodInTx } from "@/lib/city-server";
 import {
   battleScale,
   buildArmy,
@@ -217,7 +217,7 @@ export async function POST(request: Request) {
       }));
       const seed = makeBattleSeed();
       const id = makeBattleId();
-      const begin = (
+      const begin = async (
         defenders: ArmyCommander[] | { tier: 1 | 2 | 3 },
         walls: MassBattleSpec["walls"],
         meta: Omit<MassSetup, "target" | "resolved" | "sources" | "atkTroops">,
@@ -229,6 +229,8 @@ export async function POST(request: Request) {
         const mine = buildArmy(attackers, scale);
         const foe = "tier" in defenders ? outlawArmy(defenders.tier, scale) : buildArmy(defenders, scale);
         const spec: MassBattleSpec = { seed, walls, armies: [mine.army, foe.army], ...(sea ? { ships: shipSpecs([attackers.map((c) => c.name), sea.map((c) => c.name)]), ...(weather ? { weather } : {}) } : {}) };
+        // 사냥에는 식량이 들지 않는다. 식량이 떨어져도 사냥으로 다시 모을 수 있어야 한다.
+        if (!("tier" in defenders)) await spendFoodInTx(tx, userId, ctx.missionKey, commandersTroops(attackers));
         return beginMassEncounter(tx, userId, ctx.missionKey, id, requestId, now, {
           target,
           resolved: atk.resolved,
@@ -446,7 +448,7 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ ok: true, battleId });
   } catch (error) {
-    if (error instanceof BattleError) {
+    if (error instanceof BattleError || error instanceof CityError) {
       return NextResponse.json({ ok: false, code: error.code, message: error.message }, { status: error.status });
     }
     console.error("[mass-battle] start failed", error);

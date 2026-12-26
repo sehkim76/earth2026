@@ -42,7 +42,7 @@ import {
   wallDamagePct,
   type CastleDamage,
   commanderTroopCap,
-  fishingLoad,
+  STORED_KINDS,
   RESOURCE_LABEL,
   TRADE_STAY_MS,
   tradeGold,
@@ -528,7 +528,7 @@ function travelledTrail(g: GatherJob, now: number): Array<[number, number]> {
 }
 
 type VoyageAction =
-  | { type: "voyage"; ship: "fishing"; resource: ResourceKind }
+  | { type: "voyage"; ship: "fishing" }
   /** to: 무역 상대 항구 */
   | { type: "voyage"; ship: "trade"; resource: Exclude<ResourceKind, "gold">; to: string };
 
@@ -589,7 +589,7 @@ export async function runHarbor(userId: string, missionKey: string, castleKey: s
     if (task && task.endsAt > now) task.finish(now);
     const settled = settleCity(stored, now);
     const left = settled.state.res;
-    for (const kind of ["stone", "wood", "iron"] as const) {
+    for (const kind of STORED_KINDS) {
       const moved = Math.min(left[kind], Math.max(0, cap - homeState.res[kind]));
       homeState.res[kind] += moved;
       left[kind] -= moved;
@@ -605,7 +605,7 @@ export async function runHarbor(userId: string, missionKey: string, castleKey: s
     let damage = await castleDamage(tx, missionKey, castleKey);
     if (action && !home) throw new CityError("no_home", 409, "먼저 영주성을 세우세요.");
     if (action?.type === "grantResources") {
-      for (const kind of ["stone", "wood", "iron"] as const) homeState.res[kind] = Math.max(cap, homeState.res[kind]);
+      for (const kind of STORED_KINDS) homeState.res[kind] = Math.max(cap, homeState.res[kind]);
       await grantGold(tx, userId, cap, cap);
       events.push("모든 자원을 창고 한도까지 채웠습니다.");
     } else if (action?.type === "finishTask") {
@@ -671,7 +671,7 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
     if (action?.type === "grantResources") {
       // 이미 한도를 넘게 가진 자원은 깎지 않는다
       const cap = storageCap(state.buildings.storehouse);
-      for (const kind of ["stone", "wood", "iron"] as const) state.res[kind] = Math.max(cap, state.res[kind]);
+      for (const kind of STORED_KINDS) state.res[kind] = Math.max(cap, state.res[kind]);
       await grantGold(tx, userId, cap, cap);
       events.push("모든 자원을 창고 한도까지 채웠습니다.");
     } else if (action?.type === "finishTask") {
@@ -837,8 +837,7 @@ function applyAction(
       const [[fromLat, fromLon], [lat, lon]] = [seaPath[0]!, seaPath[seaPath.length - 1]!];
       let trip: Pick<Voyage, "kind" | "amount" | "to" | "sold">, stay: number;
       if (action.ship === "fishing") {
-        const amount = fishingLoad(action.resource, level);
-        trip = { kind: action.resource, amount };
+        trip = { kind: "food", amount: gatherLoad(level) };
         stay = Math.round((gatherLoad(level) / gatherRatePerSec(state)) * 1000);
       } else {
         const amount = Math.min(tradeLoad(level), Math.floor(state.res[action.resource]));
@@ -1005,6 +1004,7 @@ export async function readTroopBonuses(
   wallLevel: number;
   chi: number;
   buildings: CityState["buildings"];
+  food: number;
 }> {
   const row = await db.territoryCity.findUnique({ where: { userId }, select: { data: true } });
   const now = Date.now();
@@ -1019,7 +1019,31 @@ export async function readTroopBonuses(
   }
   const bonus: Record<string, { hp: number; atk: number }> = {};
   for (const [id, t] of Object.entries(state.assigned)) bonus[id] = armyStats(id, t, state.tech, state.buildings);
-  return { troops: state.assigned, bonus, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall, chi: state.chi, buildings: state.buildings };
+  return { troops: state.assigned, bonus, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall, chi: state.chi, buildings: state.buildings, food: Math.floor(state.res.food) };
+}
+
+/** 식량을 창고 한도까지 넣고, 실제로 들어간 양을 돌려준다. */
+export async function grantFoodInTx(tx: Tx, userId: string, missionKey: string, amount: number): Promise<number> {
+  await acquirePgLock(tx, `city:${userId}`);
+  const now = Date.now();
+  const state = await loadCityRow(tx, userId, missionKey, now);
+  const gain = Math.min(amount, Math.max(0, Math.floor(storageCap(state.buildings.storehouse) - state.res.food)));
+  if (gain <= 0) return 0;
+  state.res.food += gain;
+  await saveCityRow(tx, userId, state, now);
+  return gain;
+}
+
+/** 출전할 때 식량을 낸다. 모자라면 아무것도 바꾸지 않고 CityError. */
+export async function spendFoodInTx(tx: Tx, userId: string, missionKey: string, amount: number): Promise<void> {
+  await acquirePgLock(tx, `city:${userId}`);
+  const now = Date.now();
+  const state = await loadCityRow(tx, userId, missionKey, now);
+  if (!canPayNonGold(state, { food: amount })) {
+    throw new CityError("food", 402, `식량이 모자랍니다 (필요 ${amount.toLocaleString("ko-KR")}, 보유 ${Math.floor(state.res.food).toLocaleString("ko-KR")}). 사냥이나 조업, 수확으로 모으세요.`);
+  }
+  payNonGold(state, { food: amount });
+  await saveCityRow(tx, userId, state, now);
 }
 
 /** 전투 손실 반영 (지휘관별 잃은 병력). 지금 배치된 병력에서 뺀다. */

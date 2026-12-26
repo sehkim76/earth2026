@@ -7,7 +7,7 @@ import { CITY_EVENT, fmtNum, lastCityView, type CityViewData } from "@/component
 import { ResourceIcon, UiImage } from "@/components/city/CityIcons";
 import { DashboardIcon } from "@/components/territory/dashboard-icon";
 
-import { RESOURCE_LABEL } from "@/lib/city";
+import { RESOURCE_KINDS, RESOURCE_LABEL, type Stock } from "@/lib/city";
 
 import type { LordId } from "@/lib/lord-roster";
 import type { ArmyCount } from "@/lib/units";
@@ -22,11 +22,11 @@ interface TerritoryMe extends ArmyCount {
 /** 영토전 모드 좌상단 플레이어 대시. */
 export default function TerritoryDash({ title, castles, army, lord }: { title: string; castles: number | null; army: ArmyCount | null; lord: LordId }) {
   const [me, setMe] = useState<TerritoryMe | null>(null);
-  // 금·석재·나무·철광석 (성 내정 갱신 알림으로 받는다)
-  const [res, setRes] = useState<{ gold: number; stone: number; wood: number; iron: number } | null>(null);
+  // 금과 창고의 자원 (성 내정 갱신 알림으로 받는다)
+  const [res, setRes] = useState<(Stock & { gold: number }) | null>(null);
   useEffect(() => {
     const apply = (v: CityViewData | null): void => {
-      if (v) setRes({ gold: v.gold, stone: v.state.res.stone, wood: v.state.res.wood, iron: v.state.res.iron });
+      if (v) setRes({ ...v.state.res, gold: v.gold });
     };
     apply(lastCityView());
     const on = (e: Event): void => apply((e as CustomEvent<CityViewData>).detail);
@@ -65,7 +65,7 @@ export default function TerritoryDash({ title, castles, army, lord }: { title: s
   }, []);
 
   const shown = army ?? me;
-  const resources = [["gold", res?.gold ?? me?.influence], ["stone", res?.stone], ["wood", res?.wood], ["iron", res?.iron]] as const;
+  const resources = RESOURCE_KINDS.map((kind) => [kind, res?.[kind] ?? (kind === "gold" ? me?.influence : undefined)] as const);
   return (
     <section aria-label="영토전 지휘 상황" className="pointer-events-auto w-[min(17.5rem,72vw)]">
       <div className="gx-panel-dark relative ml-5 flex h-[58px] items-center gap-2 pr-3 pl-12">

@@ -11,7 +11,7 @@ import { noteServerTime, serverNow } from "@/lib/server-clock";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
 import { territoryOwnerColor } from "@/lib/territory-colors";
 import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
-import { CITY_EVENT, fetchCity, fmtRemain, type CityHome, type CityViewData } from "@/components/city/city-client";
+import { CITY_EVENT, fetchCity, fmtRemain, type CityHome, type CityViewData, fmtNum } from "@/components/city/city-client";
 import { CityView, SHIP_IMAGE, Warships, type CityCrewUnit, type CityOffice } from "@/components/city/CityView";
 import type { BattleTargetRequest } from "@/components/territory/map-dialog";
 import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
@@ -1504,19 +1504,17 @@ export default function TerritoryUI(props: TerritoryUIProps) {
 
   const doHarvest = (key?: string): Promise<void> =>
     runAction(async () => {
-      const data = (await callApi<{
+      const data = await callApi<{
         harvested: { castleKey: string; yield: number }[];
         skipped: string[];
-      }>("/api/territory/harvest", key ? { castleKey: key } : {})) as {
-        harvested: { castleKey: string; yield: number }[];
-      };
-      const total = data.harvested.reduce((sum, h) => sum + h.yield, 0);
+        gained: number;
+      }>("/api/territory/harvest", key ? { castleKey: key } : {});
       if (castleKey) {
         await refreshDetail(castleKey);
       }
       await fetchCity();
       return data.harvested.length > 0
-        ? `수확 +${total} (성 ${data.harvested.length}곳)`
+        ? data.gained ? `식량 +${fmtNum(data.gained)} (성 ${data.harvested.length}곳)` : "창고가 가득 차 식량을 넣지 못했습니다."
         : key ? "오늘은 이미 수확했습니다." : "수확할 성이 없습니다.";
     });
 

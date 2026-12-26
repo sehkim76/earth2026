@@ -5242,7 +5242,7 @@ const isMapPerfEnabled = (): boolean => {
     if (gathers.length === 0) {
       return;
     }
-    const color: Record<ResourceKind, string> = { gold: "#f1c40f", stone: "#cfd6dc", wood: "#8fbf6a", iron: "#9fb4cc" };
+    const color: Record<ResourceKind, string> = { gold: "#f1c40f", stone: "#cfd6dc", wood: "#8fbf6a", iron: "#9fb4cc", food: "#e8a15a" };
     const workers = new Set(gathers.map(({ g, owner, side, selection }) => {
       const shell = document.createElement("div");
       shell.className = owner === null ? "map-gather-worker" : "map-gather-worker map-gather-worker--other";

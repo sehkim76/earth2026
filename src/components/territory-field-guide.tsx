@@ -7,7 +7,7 @@ const steps = [
   { id: "gather", title: "자원 모으기", image: null, alt: "",
     text: "지도의 자원지를 눌러 일꾼을 보내세요. 일꾼은 길을 따라 걷고, 돌아와야 창고가 찹니다." },
   { id: "battle", title: "사냥과 전투", image: "/guide/first-battle.webp", alt: "숲에서 아기 멧돼지와 마주 선 모의 전투",
-    text: "처음에는 보병 100명이 함께합니다. 멧돼지(Lv.1)부터 잡고 곰, 호랑이에 도전하세요." },
+    text: "처음에는 보병 100명이 함께합니다. 멧돼지(Lv.1)부터 잡아 식량을 모으세요. 다른 영주를 공격하려면 식량이 필요합니다." },
 ] as const;
 
 const resources = [
@@ -15,6 +15,7 @@ const resources = [
   { name: "석재", marker: "stone", from: "채석장" },
   { name: "나무", marker: "wood", from: "숲길" },
   { name: "철광석", marker: "iron", from: "광산" },
+  { name: "식량", marker: "food", from: "사냥·어선" },
 ] as const;
 
 /** 첫 화면 아래의 짧은 안내. 그림이 먼저, 설명은 두 문장까지. */
@@ -27,7 +28,7 @@ export default function TerritoryFieldGuide(): ReactElement {
           {step.image ? (
             <Image src={step.image} width={850} height={630} sizes="(min-width: 1024px) 340px, 90vw" alt={step.alt} className="aspect-[4/3] w-full rounded-2xl border-2 border-[#b98a45] object-cover" />
           ) : (
-            <dl className="grid aspect-[4/3] grid-cols-2 gap-2">
+            <dl className="grid aspect-[4/3] grid-cols-3 gap-2">
               {resources.map((resource) => (
                 <div key={resource.marker} className="gx-card grid place-content-center justify-items-center">
                   <Image src={`/markers/resource-${resource.marker}.webp`} width={76} height={76} alt="" className="size-16 object-contain" />

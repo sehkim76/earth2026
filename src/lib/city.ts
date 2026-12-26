@@ -10,13 +10,20 @@ import { createRouteSampler } from "@/lib/route-sampler";
 // - 병력: 보병·궁병·기병·공성, 항구의 대포병. 군사 건물에서 훈련 → 예비 병력 → 지휘관(영주·부대)에 배치.
 // - 자원지: 약 1km 격자 칸마다 0~2곳, 6시간마다 새로 생성(결정적). 일꾼 부대를 보내 채집.
 
-export type ResourceKind = "gold" | "stone" | "wood" | "iron";
-export const RESOURCE_KINDS: readonly ResourceKind[] = ["gold", "stone", "wood", "iron"];
+export type ResourceKind = "gold" | "stone" | "wood" | "iron" | "food";
+export const RESOURCE_KINDS: readonly ResourceKind[] = ["gold", "stone", "wood", "iron", "food"];
+/** 창고에 쌓는 자원. 금은 MissionUser.score에 따로 있다. */
+export const STORED_KINDS = ["stone", "wood", "iron", "food"] as const;
+export type Stock = Record<(typeof STORED_KINDS)[number], number>;
+const emptyStock = (): Stock => ({ stone: 0, wood: 0, iron: 0, food: 0 });
+/** 무법자(멧돼지·곰·호랑이)를 잡으면 얻는 식량. 사람과 성을 공격할 때는 병사 한 명마다 식량 1이 든다. */
+export const HUNT_FOOD: Readonly<Record<1 | 2 | 3, number>> = { 1: 60, 2: 200, 3: 500 };
 export const RESOURCE_LABEL: Readonly<Record<ResourceKind, string>> = {
   gold: "금",
   stone: "석재",
   wood: "나무",
   iron: "철광석",
+  food: "식량",
 };
 
 export type Cost = Partial<Record<ResourceKind, number>>;
@@ -103,7 +110,7 @@ const HARBOR_BUILDINGS: Partial<Record<BuildingKey, Pick<BuildingDef, "name" | "
   sawmill: { name: "건어장", desc: "말린 생선을 내륙의 목재와 바꿔 시간마다 나무를 얻습니다." },
   quarry: { name: "교역소", desc: "상단과 거래해 시간마다 석재를 들여옵니다." },
   forge: { name: "무역 부두", desc: "무역선이 시간마다 철광석을 실어 옵니다." },
-  camp: { name: "조선소", desc: "배를 만듭니다. 어선은 바다에서 자원을 거두고, 무역선은 다른 항구에 자원을 팔아 금을 벌고, 군선은 한 척에 부대 하나를 태워 바다로 나갑니다." },
+  camp: { name: "조선소", desc: "배를 만듭니다. 어선은 바다에서 식량을 잡아 오고, 무역선은 다른 항구에 자원을 팔아 금을 벌고, 군선은 한 척에 부대 하나를 태워 바다로 나갑니다." },
   tower: { name: "대포 공방", desc: "대포를 만들고 대포병을 훈련합니다.", trains: "cannon" },
   barracks: { name: "병영", desc: "보병을 훈련합니다. 레벨이 오르면 한 번에 더 많이, 더 빨리 훈련합니다.", trains: "infantry" },
   range: { name: "궁술장", desc: "궁병을 훈련합니다. 레벨이 오르면 한 번에 더 많이, 더 빨리 훈련합니다.", trains: "archer" },
@@ -425,15 +432,12 @@ export interface Voyage extends GatherMovement {
   sold?: { kind: ResourceKind; amount: number };
 }
 export const VOYAGE_PHASE_LABEL: Readonly<Record<Voyage["ship"], Record<GatherPhaseKind, string>>> = {
-  fishing: { going: "어장으로 가는 중", gathering: "채집 중", building: "", waiting: "", returning: "돌아오는 중" },
+  fishing: { going: "어장으로 가는 중", gathering: "조업 중", building: "", waiting: "", returning: "돌아오는 중" },
   trade: { going: "팔러 가는 중", gathering: "거래 중", building: "", waiting: "", returning: "돌아오는 중" },
 };
-/** 어선 한 척이 한 번에 거두는 양. 금은 다른 자원의 4분의 1. */
-export const fishingLoad = (kind: ResourceKind, shipyardLevel: number): number =>
-  Math.floor(gatherLoad(shipyardLevel) / (kind === "gold" ? 4 : 1));
 /** 무역선 한 척이 한 번에 싣는 양 */
 export const tradeLoad = (shipyardLevel: number): number => gatherLoad(shipyardLevel) * 2;
-const TRADE_PRICE: Readonly<Record<Exclude<ResourceKind, "gold">, number>> = { wood: 0.3, stone: 0.35, iron: 0.6 };
+const TRADE_PRICE: Readonly<Record<Exclude<ResourceKind, "gold">, number>> = { wood: 0.3, stone: 0.35, iron: 0.6, food: 0.3 };
 /** 자원 amount를 뱃길 distance(m) 떨어진 항구에 팔면 받는 금. 150km까지 멀수록 비싸게 판다. */
 export const tradeGold = (kind: Exclude<ResourceKind, "gold">, amount: number, distance: number): number =>
   Math.floor(amount * TRADE_PRICE[kind] * (0.7 + 0.8 * Math.min(1, distance / 150_000)));
@@ -479,7 +483,7 @@ export interface CityState {
   lastCompletion?: { at: number; messages: string[] };
   gatheredBefore?: boolean;
   v: 2;
-  res: { stone: number; wood: number; iron: number };
+  res: Stock;
   buildings: Record<BuildingKey, number>;
   /** 성벽에 세운 치의 수 */
   chi: number;
@@ -518,7 +522,7 @@ export function newCityState(now: number): CityState {
   buildings.wall = 1;
   return {
     v: 2,
-    res: { stone: 500, wood: 500, iron: 200 },
+    res: { stone: 500, wood: 500, iron: 200, food: 500 },
     buildings,
     chi: 0,
     tech: { husbandry: 0, gathering: 0, drill: 0, armor: 0, marching: 0 },
@@ -582,7 +586,7 @@ export function parseCityState(raw: unknown, now: number): CityState {
   }
   return {
     v: 2,
-    res: { stone: Math.max(0, num(res.stone, base.res.stone)), wood: Math.max(0, num(res.wood, base.res.wood)), iron: Math.max(0, num(res.iron, base.res.iron)) },
+    res: Object.fromEntries(STORED_KINDS.map((k) => [k, Math.max(0, num(res[k], base.res[k]))])) as Stock,
     buildings,
     chi: Math.max(0, Math.min(chiLimit(buildings.wall), Math.floor(num(raw.chi)))),
     tech,
@@ -614,7 +618,11 @@ export function parseHarborCity(raw: string | null | undefined, now: number): Ci
     // 아직 점령한 적 없는 항구
   }
   const buildings = { ...newCityState(now).buildings, mint: 1, camp: 0 };
-  const state = parseCityState({ res: { stone: 0, wood: 0, iron: 0 }, assigned: {}, buildings, ...(isObj(saved) ? saved : {}) }, now);
+  const state = parseCityState({
+    assigned: {}, buildings, ...(isObj(saved) ? saved : {}),
+    // 빠진 자원을 새 성의 시작 자원으로 채우지 않게 0에서 시작한다
+    res: { ...emptyStock(), ...(isObj(saved) && isObj(saved.res) ? saved.res : {}) },
+  }, now);
   const { ships, shipJob, voyages } = (isObj(saved) ? saved : {}) as Pick<CityState, "ships" | "shipJob" | "voyages">;
   return {
     ...state,
@@ -627,7 +635,7 @@ export function parseHarborCity(raw: string | null | undefined, now: number): Ci
 
 export function serializeHarborCity({ buildings, chi, build, training, settledAt, goldAcc, ships, shipJob, voyages }: CityState, res: CityState["res"]): string {
   const round = (n: number): number => Math.round(n * 1000) / 1000;
-  const rounded = { stone: round(res.stone), wood: round(res.wood), iron: round(res.iron) };
+  const rounded = Object.fromEntries(STORED_KINDS.map((k) => [k, round(res[k])]));
   return JSON.stringify({ res: rounded, buildings, chi, build, training, settledAt, goldAcc: round(goldAcc), ships, shipJob, voyages });
 }
 
@@ -635,7 +643,7 @@ export function serializeHarborCity({ buildings, chi, build, training, settledAt
 export function capturedHarborCity(raw: string | null | undefined, now: number): string {
   const state = parseHarborCity(raw, now);
   const ships = { fishing: 0, trade: 0, ...state.ships, war: 0 };
-  return serializeHarborCity({ ...state, ships, build: null, shipJob: null, voyages: [], training: {}, settledAt: now, goldAcc: 0 }, { stone: 0, wood: 0, iron: 0 });
+  return serializeHarborCity({ ...state, ships, build: null, shipJob: null, voyages: [], training: {}, settledAt: now, goldAcc: 0 }, emptyStock());
 }
 
 /** 해상전에서 잃거나 빼앗은 군선을 항구의 군선 수에 반영한다. 다 지었지만 아직 정산하지 않은 배도 센다. */
@@ -651,7 +659,7 @@ export function adjustHarborWarships(raw: string | null | undefined, delta: numb
   return serializeHarborCity({ ...state, ships, shipJob }, state.res);
 }
 
-/** 창고 상한 (금·석재·나무·철광석 각각). 금 적립 SQL(grantInfluence)도 이 값을 쓴다. */
+/** 창고 상한 (자원마다 각각). 금 적립 SQL(grantInfluence)도 이 값을 쓴다. */
 export const STORAGE_BASE = 2000;
 export const STORAGE_PER_LEVEL = 3000;
 export const storageCap = (storehouseLevel: number): number => STORAGE_BASE + Math.max(0, storehouseLevel) * STORAGE_PER_LEVEL;
@@ -666,6 +674,8 @@ export function productionPerHour(state: Pick<CityState, "buildings" | "tech" | 
     stone: per(state.buildings.quarry, 100),
     iron: per(state.buildings.forge, 60),
     gold: per(state.buildings.mint, 40),
+    // 식량은 사냥·조업·수확으로만 얻는다
+    food: 0,
   };
 }
 
@@ -694,7 +704,7 @@ export function settleCity(state: CityState, now: number): { state: CityState; g
   if (elapsedH > 0) {
     const rate = productionPerHour(s);
     const cap = storageCap(s.buildings.storehouse);
-    for (const k of ["stone", "wood", "iron"] as const) {
+    for (const k of STORED_KINDS) {
       if (s.res[k] < cap) s.res[k] = Math.min(cap, s.res[k] + rate[k] * elapsedH);
     }
     // 금은 정수로만 지급하므로 소수점은 goldAcc에 모아 둔다
@@ -753,7 +763,7 @@ export function settleCity(state: CityState, now: number): { state: CityState; g
     if (v.returnAt > now) return true;
     if (v.kind === "gold") goldGain += v.amount;
     else s.res[v.kind] = Math.min(Math.max(cap, s.res[v.kind]), s.res[v.kind] + v.amount);
-    events.push(`${SHIP_LABEL[v.ship]}이 ${RESOURCE_LABEL[v.kind]} ${v.amount.toLocaleString("ko-KR")}${v.kind === "gold" || v.kind === "iron" ? "을" : "를"} 싣고 돌아왔습니다.`);
+    events.push(`${SHIP_LABEL[v.ship]}이 ${RESOURCE_LABEL[v.kind]} ${v.amount.toLocaleString("ko-KR")}${v.kind === "stone" || v.kind === "wood" ? "를" : "을"} 싣고 돌아왔습니다.`);
     return false;
   });
   if (events.length) s.lastCompletion = { at: now, messages: events.slice(-6) };
@@ -763,12 +773,10 @@ export function settleCity(state: CityState, now: number): { state: CityState; g
 
 /** 비용을 낼 수 있는지 (금 제외 자원만 검사, 금은 별도) */
 export function canPayNonGold(state: CityState, cost: Cost): boolean {
-  return (cost.stone ?? 0) <= state.res.stone + 1e-6 && (cost.wood ?? 0) <= state.res.wood + 1e-6 && (cost.iron ?? 0) <= state.res.iron + 1e-6;
+  return STORED_KINDS.every((k) => (cost[k] ?? 0) <= state.res[k] + 1e-6);
 }
 export function payNonGold(state: CityState, cost: Cost): void {
-  state.res.stone -= cost.stone ?? 0;
-  state.res.wood -= cost.wood ?? 0;
-  state.res.iron -= cost.iron ?? 0;
+  for (const k of STORED_KINDS) state.res[k] -= cost[k] ?? 0;
 }
 export function multiplyCost(cost: Cost, n: number): Cost {
   const out: Cost = {};

@@ -29,7 +29,7 @@ export async function GET(): Promise<NextResponse> {
       return { ...c, troops, troopCount: count, bonusHp: stats?.hp ?? 0, bonusAtk: stats?.atk ?? 0,
         available: c.available && !c.returning && (c.id !== "lord" || count > 0) };
     });
-    return NextResponse.json<CommandersResponse>(res);
+    return NextResponse.json<CommandersResponse>({ ...res, food: army.food });
   } catch (error) {
     if (error instanceof BattleError) {
       return NextResponse.json<BattleErrorResponse>({ ok: false, code: error.code, message: error.message }, { status: error.status });

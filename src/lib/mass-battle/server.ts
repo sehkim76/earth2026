@@ -11,8 +11,8 @@ import {
   settleReinforcement,
 } from "@/lib/auto-battle-server";
 import { BattleError, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
-import { emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
-import { applyTroopLossesInTx, findHomeCastle, recordSiegeOnHomeInTx } from "@/lib/city-server";
+import { HUNT_FOOD, emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
+import { applyTroopLossesInTx, findHomeCastle, grantFoodInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
 import { defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
 import {
   FORMATION_KEYS,
@@ -410,6 +410,10 @@ async function settle(
     const gold = target.type === "outlaw" ? 20 : 10;
     await grantInfluence(tx, userId, gold);
     reward.push(`금 +${gold}`);
+    if (target.type === "outlaw") {
+      const food = await grantFoodInTx(tx, userId, missionKey, HUNT_FOOD[(setup.tier ?? 1) as 1 | 2 | 3]);
+      reward.push(food ? `식량 +${food}` : "창고가 가득 차 식량을 얻지 못했습니다");
+    }
   }
   await recordBattleResult(tx, { missionKey, seasonId, userId, won, outlaw: target.type === "outlaw" });
   if (defOwner && setup.defLead) {

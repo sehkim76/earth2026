@@ -72,7 +72,7 @@ const MASS_KIND: Readonly<Record<TroopKind, MassKind>> = {
 const troopsPerSoldier = (kind: TroopKind, scale: number): number => (kind === "mage" || kind === "cannon" ? SIEGE_CREW : 1) * scale;
 
 /** 병력 합 (투석기는 공성병 수 그대로) */
-export function commandersTroops(list: ArmyCommander[]): number {
+export function commandersTroops(list: ReadonlyArray<{ troops?: TroopCounts | null }>): number {
   return list.reduce((s, c) => s + (c.troops && troopTotal(c.troops) > 0 ? troopTotal(c.troops) : GUARD_TROOPS), 0);
 }
 

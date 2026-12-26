@@ -1108,7 +1108,8 @@ export async function conquerCastle(
 // 수확 (일일 정산 lazy)
 // ---------------------------------------------------------------------------
 
-export const HARVEST_BASE = 100;
+/** 성 하나가 하루에 내는 식량 */
+export const HARVEST_BASE = 200;
 export const HARVEST_SHARE = 0.3;
 
 /** 동 버프. 운영이 직접 편집한다 (기본 1.0). 상업 2.0 / 요새 1.0 */

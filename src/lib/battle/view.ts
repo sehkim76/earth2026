@@ -50,4 +50,6 @@ export interface CommandersResponse {
   /** 서버 현재 시각(ms) — 부상 남은 시간 계산용 */
   serverNow: number;
   commanders: CommanderListItem[];
+  /** 창고에 있는 식량 (출전 창 표시용) */
+  food?: number;
 }

@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 
+import { grantFoodInTx } from "@/lib/city-server";
+import { acquireUserLocks } from "@/lib/pg-advisory-lock";
 import {
   CLASS_HARVEST_MULT,
   DONG_BUFFS,
   HARVEST_BASE,
   HARVEST_SHARE,
   getUserClass,
-  grantInfluence,
   loadCastle,
   parseCastleThisSeason,
   requireSessionUserId,
@@ -54,7 +55,7 @@ const readHarvestBook = (
 /**
  * 일일 수확 (lazy). 보유 성마다 1일 1회.
  * - 조건: 해당 주 1회 이상 GPS 체크인 (location_updated_at 7일 이내)
- * - 수확량 = 100 × 동버프 × 계급배율 × 연속보유 (3일 +10%, 7일 +25%)
+ * - 식량 200 × 동버프 × 계급배율 × 연속보유 (3일 +10%, 7일 +25%)
  * - 30%는 소속원 균등 분배, 나머지는 영주
  */
 export async function POST(request: Request) {
@@ -167,7 +168,8 @@ export async function POST(request: Request) {
     }
 
     // 서로의 성에 신하로 있는 두 사람이 동시에 수확해도 막히지 않게 늘 같은 순서로 준다.
-    for (const id of [...gains.keys()].sort()) await grantInfluence(tx, id, gains.get(id)!);
+    await acquireUserLocks(tx, "city", [...gains.keys()]);
+    for (const [id, food] of gains) gains.set(id, await grantFoodInTx(tx, id, ctx.missionKey, food));
 
     if (harvested.length > 0) {
       const base = typeof me.data === "object" && me.data !== null && !Array.isArray(me.data) ? me.data : {};
@@ -176,7 +178,7 @@ export async function POST(request: Request) {
         data: { data: { ...base, harvestDays: book.days, harvestStreaks: book.streaks } },
       });
     }
-    return { harvested, skipped };
+    return { harvested, skipped, gained: gains.get(userId) ?? 0 };
   });
   if (!result) return NextResponse.json({ ok: false, code: "checkin_required" }, { status: 403 });
   return NextResponse.json({ ok: true, ...result });
