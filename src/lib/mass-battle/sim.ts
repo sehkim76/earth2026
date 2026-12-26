@@ -259,12 +259,9 @@ export const ORDER_CHARGE = 1;
 export const ORDER_HOLD = 2;
 export const ORDER_RETREAT = 3;
 export const ORDER_ATTACK = 4;
-/** 해상전: 키(x: -1 우현 ~ 1 좌현)와 돛(z: 0~1)을 직접 잡기 / 다시 선장에게 맡기기 */
-export const ORDER_HELM = 5;
-export const ORDER_AUTO = 6;
 export const ORDER_FORFEIT = 9;
 
-/** t: 적용할 계산 차례, s: 아군 부대 번호(-1 = 전군), c: 명령, x·z: 이동 지점 또는 x = 공격할 적 부대 번호. 해상전에서는 부대 대신 배 번호. */
+/** t: 적용할 계산 차례, s: 아군 부대 번호(-1 = 전군), c: 명령, x·z: 이동 지점 또는 x = 공격할 적 부대 번호. 해상전에서는 부대 대신 배 번호이고 이동·공격·퇴각만 쓴다. */
 export interface MassOrder {
   t: number;
   s: number;
@@ -1209,7 +1206,7 @@ export function sanitizeOrders(raw: unknown, maxTicks: number): MassOrder[] {
     const t = typeof r.t === "number" && Number.isInteger(r.t) ? r.t : -1;
     const s = typeof r.s === "number" && Number.isInteger(r.s) ? r.s : -2;
     const c = typeof r.c === "number" && Number.isInteger(r.c) ? r.c : -1;
-    if (t < last || t > maxTicks || s < -1 || s > 200 || ![0, 1, 2, 3, 4, 5, 6, 9].includes(c)) continue;
+    if (t < last || t > maxTicks || s < -1 || s > 200 || ![0, 1, 2, 3, 4, 9].includes(c)) continue;
     const order: MassOrder = { t, s, c };
     if (typeof r.x === "number" && Number.isFinite(r.x)) order.x = Math.round(Math.max(-500, Math.min(500, r.x)) * 10) / 10;
     if (typeof r.z === "number" && Number.isFinite(r.z)) order.z = Math.round(Math.max(-500, Math.min(500, r.z)) * 10) / 10;

@@ -1270,7 +1270,7 @@ export class MassStage {
     const ship = typeof this.selected === "number" ? b.ships?.[this.selected] : undefined;
     const sel = typeof this.selected === "number" && !b.ships ? b.squads[this.selected] : undefined;
     // 고른 배가 가고 있는 곳
-    if (ship && this.fleet) this.markerAt = ship.mode === SQUAD_MODE_MOVE && !ship.manual ? { x: ship.goalX, z: ship.goalZ } : null;
+    if (ship && this.fleet) this.markerAt = ship.mode === SQUAD_MODE_MOVE ? { x: ship.goalX, z: ship.goalZ } : null;
     if (ship && ship.sunkAt === null && this.fleet && this.pov < 0) {
       const { x, z } = this.fleet.pose(this.selected as number);
       this.ring.visible = true;

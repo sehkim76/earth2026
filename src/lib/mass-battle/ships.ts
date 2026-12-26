@@ -1,5 +1,6 @@
 // 해상전: 지휘관마다 배 한 척. sim.ts가 부르는 배 규칙만 모았다 (sim.ts처럼 결정적이고 순수하다).
 //
+// - 명령은 둘뿐이다: 바다로 가기, 적 배 공격하기. 키·돛·거리·접현은 선장이 알아서 하고, 가라는 곳에 닿으면 다시 싸운다.
 // - 배는 뱃머리 쪽으로만 나아간다. 키를 꺾어 돌고, 속력은 천천히 붙고 천천히 준다. 바람을 등지면 빠르고 거스르면 느리다.
 // - 조류를 타면 빨라지고 거스르면 느려지며, 돛을 내려도 조금씩 떠밀린다. 파도가 높으면 느리고 빗나가며, 비가 오면 사거리와 장전이 나빠진다.
 // - 대포는 뱃전(옆구리) 쪽으로만 쏜다. 이물·고물을 길이로 꿰뚫으면(종사) 선체 피해가 크다. 빠른 배는 맞히기 어렵다.
@@ -9,8 +10,8 @@
 // - 갑판에 주인 병사가 없고 적 보병이 올라와 있으면 그 배는 점령된다.
 
 import {
-  applyHurt, BOW_RANGE, datan2, dcos, dsin, FORMATIONS, GUN, isGun, KIND_ARCHER, KIND_CANNON, KIND_CAVALRY, KIND_INFANTRY, ORDER_ATTACK, ORDER_AUTO,
-  ORDER_CHARGE, ORDER_HELM, ORDER_HOLD, ORDER_MOVE, ORDER_RETREAT, setYaw, SQUAD_MODE_AUTO, SQUAD_MODE_HOLD, SQUAD_MODE_MOVE, SQUAD_MODE_RETREAT,
+  applyHurt, BOW_RANGE, datan2, dcos, dsin, FORMATIONS, GUN, isGun, KIND_ARCHER, KIND_CANNON, KIND_CAVALRY, KIND_INFANTRY, ORDER_ATTACK,
+  ORDER_MOVE, setYaw, SQUAD_MODE_AUTO, SQUAD_MODE_MOVE,
   STATE_DYING, STATE_GONE, wrapAngle,
   type FormationKey, type MassBattle, type MassKind, type MassOrder, type MassSquad, type MassSquadSpec, type MassStone, type SquadMode,
 } from "./sim";
@@ -77,12 +78,8 @@ export interface MassShip {
   /** 키 (-1 우현 ~ 1 좌현)와 돛 (0 ~ 1) */
   rudder: number;
   sail: number;
-  /** 키를 직접 잡았다 (이동 명령 중이면 목표로 스스로 간다) */
-  manual: boolean;
   /** 병사가 맞서는 뱃전 (1 또는 -1, 배 안의 z) */
   face: 1 | -1;
-  homeX: number;
-  homeZ: number;
   goalX: number;
   goalZ: number;
   hp: number;
@@ -96,8 +93,6 @@ export interface MassShip {
   /** 마지막으로 들이받은 전투 시각 */
   ramAt: number;
   mode: SquadMode;
-  /** 돌격·공격 명령을 받았다: 불리해도 붙는다 */
-  charge: boolean;
   /** 명령으로 정한 적 배 (-1 = 알아서) */
   focus: number;
   /** 침몰한 전투 시각 (떠 있으면 null) */
@@ -141,9 +136,9 @@ export function createShips(specs: MassShipSpec[], formations: [FormationKey, Fo
     const x = berth.x * dir, z = Math.min(SEA_HALF_Z, berth.z) * dir;
     const yaw = (q.side === 0 ? 0 : PI) + (berth.bow ? HALF_PI : 0);
     return {
-      side: q.side, from: q.side, name: q.name, x, z, yaw, cos: dcos(yaw), sin: dsin(yaw), speed: SHIP_SPEED / 2, rudder: 0, sail: 0.5, manual: false,
-      face: -1, homeX: x, homeZ: z, goalX: x, goalZ: z, hp: q.hp, maxHp: q.hp,
-      hook: -1, grapples: false, locked: false, ramAt: -99, mode: SQUAD_MODE_AUTO, charge: false, focus: -1, sunkAt: null, crew: [0, 0],
+      side: q.side, from: q.side, name: q.name, x, z, yaw, cos: dcos(yaw), sin: dsin(yaw), speed: SHIP_SPEED / 2, rudder: 0, sail: 0.5,
+      face: -1, goalX: x, goalZ: z, hp: q.hp, maxHp: q.hp,
+      hook: -1, grapples: false, locked: false, ramAt: -99, mode: SQUAD_MODE_AUTO, focus: -1, sunkAt: null, crew: [0, 0],
     };
   });
 }
@@ -208,36 +203,16 @@ export function deckLayout(specs: MassSquadSpec[], ids: number[]): Map<number, {
 /** 해상전의 명령은 배에 내린다 (o.s = 배 번호, -1 = 모든 우리 배). */
 export function applyShipOrder(b: MassBattle, o: MassOrder): void {
   const ships = b.ships!;
-  const list = ships.filter((s, k) => (o.s === -1 || o.s === k) && s.side === 0 && s.sunkAt === null);
+  const list = ships.filter((s, k) => (o.s === -1 || o.s === k) && s.side === 0 && s.sunkAt === null && s.crew[0] > 0);
   const mx = list.reduce((n, s) => n + s.x, 0) / (list.length || 1);
   const mz = list.reduce((n, s) => n + s.z, 0) / (list.length || 1);
   for (const ship of list) {
     if (o.c === ORDER_MOVE && typeof o.x === "number" && typeof o.z === "number") {
       ship.mode = SQUAD_MODE_MOVE;
-      ship.manual = false;
       ship.goalX = limit(o.x + ship.x - mx, SEA_HALF_X);
       ship.goalZ = limit(o.z + ship.z - mz, SEA_HALF_Z);
-    } else if (o.c === ORDER_HELM && typeof o.x === "number" && typeof o.z === "number") {
-      ship.mode = SQUAD_MODE_MOVE;
-      ship.manual = true;
-      ship.rudder = limit(o.x, 1);
-      ship.sail = Math.max(0, Math.min(1, o.z));
-    } else if (o.c === ORDER_CHARGE) {
-      ship.mode = SQUAD_MODE_AUTO;
-      ship.charge = true;
-    } else if (o.c === ORDER_AUTO) {
-      ship.mode = SQUAD_MODE_AUTO;
-      ship.charge = false;
-      ship.focus = -1;
-    } else if (o.c === ORDER_HOLD) {
-      ship.mode = SQUAD_MODE_HOLD;
-    } else if (o.c === ORDER_RETREAT) {
-      ship.mode = SQUAD_MODE_RETREAT;
-      ship.goalX = ship.homeX;
-      ship.goalZ = ship.from === 0 ? SEA_HALF_Z : -SEA_HALF_Z;
     } else if (o.c === ORDER_ATTACK && typeof o.x === "number" && ships[o.x]?.side === 1) {
       ship.mode = SQUAD_MODE_AUTO;
-      ship.charge = false;
       ship.focus = o.x;
     }
   }
@@ -254,13 +229,13 @@ function kindCount(b: MassBattle, ship: number, side: 0 | 1, match: (kind: MassK
   return n;
 }
 
-/** 붙어서 건너가려는 배인가: 보병이 상대의 절반은 되거나, 쏠 병사가 없거나, 돌격 명령을 받았다 */
+/** 붙어서 건너가려는 배인가: 보병이 상대의 절반은 되거나, 쏠 병사가 없다 */
 function wantsBoarding(b: MassBattle, k: number, target: number): boolean {
   const ship = b.ships![k]!;
   if (ship.mode !== SQUAD_MODE_AUTO) return false;
   const infantry = kindCount(b, k, ship.side, (kind) => kind === KIND_INFANTRY);
   if (!infantry) return false;
-  return ship.charge || infantry >= b.ships![target]!.crew[other(ship.side)] * 0.5 ||
+  return infantry >= b.ships![target]!.crew[other(ship.side)] * 0.5 ||
     kindCount(b, k, ship.side, (kind) => kind === KIND_ARCHER || isGun(kind)) === 0;
 }
 
@@ -328,11 +303,11 @@ function sailShip(b: MassBattle, k: number, target: number, boards: boolean, dt:
     place(b, k, limit(ship.x + (ship.cos * ship.speed + limit(we, 10) * 0.12 + driftX) * dt, SEA_HALF_X), limit(ship.z - (ship.sin * ship.speed + limit(wn, 10) * 0.12 - driftZ) * dt, SEA_HALF_Z), ship.yaw);
     return;
   }
-  const going = !ship.manual && (ship.mode === SQUAD_MODE_MOVE || ship.mode === SQUAD_MODE_RETREAT);
+  const going = ship.mode === SQUAD_MODE_MOVE;
   let course: { dx: number; dz: number; sail: number } | null = null;
   if (going) {
     const dx = ship.goalX - ship.x, dz = ship.goalZ - ship.z, dist = dlen(dx, dz);
-    if (dist < 12) ship.mode = SQUAD_MODE_HOLD;
+    if (dist < 18) ship.mode = SQUAD_MODE_AUTO;
     // 가까운 곳이 옆이나 뒤에 있으면 늦춰서 제자리를 맴돌지 않게 한다
     else course = { dx, dz, sail: dist < 70 && Math.abs(wrapAngle(headingTo(dx, dz) - ship.yaw)) > 0.5 ? 0.15 : Math.min(1, 0.3 + dist / 60) };
   } else if (ship.mode === SQUAD_MODE_AUTO && target >= 0) course = captain(b, k, target, boards);
@@ -351,7 +326,7 @@ function sailShip(b: MassBattle, k: number, target: number, boards: boolean, dt:
     }
     ship.rudder = limit(wrapAngle(headingTo(dx, dz) - ship.yaw) / 0.35, 1);
     ship.sail = course.sail;
-  } else if (!ship.manual || ship.mode !== SQUAD_MODE_MOVE) {
+  } else {
     ship.rudder = 0;
     ship.sail = 0;
   }
