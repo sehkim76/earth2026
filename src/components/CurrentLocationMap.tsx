@@ -393,6 +393,16 @@ const getSavedZoom = (cacheKey: string): number | null => {
   }
 };
 
+/** 새로고침하기 전에 보던 지도 중심 (탭마다 따로 기억한다) */
+const getSavedCenter = (cacheKey: string): [number, number] | null => {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(`map-center:${cacheKey}`) ?? "null");
+    return Array.isArray(saved) && saved.length === 2 && saved.every(Number.isFinite) ? [saved[0], saved[1]] : null;
+  } catch {
+    return null;
+  }
+};
+
 function moveLeafletSprite(map: LeafletMap, marker: Marker, lat: number, lon: number, projected = map.project([lat, lon])): void {
   marker.setLatLng([lat, lon]);
   const el = marker.getElement();
@@ -3022,7 +3032,7 @@ interface UnitMoveAnimation {
       // (건너뛰면 지도가 '로드 전' 상태로 남아 드래그 끝·좌표 변환마다 "Set map center and zoom first" 예외가 난다)
       const mapUnloaded = !isLeafletMapLoaded(map);
       if (mapUnloaded || ((isNewMap || playerMoved) && !lordOrdered)) {
-        map.setView([centerLat, centerLon], nextZoomLevel);
+        map.setView((mapUnloaded && getSavedCenter(locationCacheKey)) || [centerLat, centerLon], nextZoomLevel);
         setZoomLevel(nextZoomLevel);
       }
       satelliteFollowPositionRef.current = { map, lat: centerLat, lon: centerLon, ordered: playerMoveTarget !== null };
@@ -3430,6 +3440,7 @@ interface UnitMoveAnimation {
         const c = map.getCenter();
         if (c && Number.isFinite(c.lat) && Number.isFinite(c.lng)) {
           updateAdminViewport(c.lat, c.lng);
+          sessionStorage.setItem(`map-center:${locationCacheKey}`, JSON.stringify([c.lat, c.lng]));
         }
       } catch {}
     };
@@ -3445,7 +3456,7 @@ interface UnitMoveAnimation {
       map.off("moveend", syncZoomLevel);
       map.off("moveend", syncAdminViewport);
     };
-  }, [isMapReady, updateAdminViewport]);
+  }, [isMapReady, updateAdminViewport, locationCacheKey]);
 
   useEffect(() => {
     if (!isMapReady || !mapInstanceRef.current || clusterUnits.length === 0) {
