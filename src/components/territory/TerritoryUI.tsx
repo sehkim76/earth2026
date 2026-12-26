@@ -63,6 +63,8 @@ export interface TrackTarget {
   name: string;
   lat: number;
   lon: number;
+  /** 내 성·항구면 그 키 (따라가지 않고 도착해서 주둔한다) */
+  castleKey?: string;
 }
 
 interface TerritoryUIProps {
@@ -104,7 +106,7 @@ interface TerritoryUIProps {
   onMoveTargetCenter: (center: { lat: number; lon: number } | null) => void;
   /** 목적지 지정 중 출발점 (지도에 출발점→화면 중앙 점선 표시용). 지정 중이 아니면 null. */
   onMoveAimOrigin?: (origin: { lat: number; lon: number } | null) => void;
-  /** 화면 중앙(조준점) 위의 추적 대상 (무법자·남의 부대·남의 영주). 없으면 null. */
+  /** 화면 중앙(조준점) 위의 추적 대상 (무법자·남의 부대·남의 영주)이나 내 성·항구. 없으면 null. */
   findTrackTargetAtCenter?: () => TrackTarget | null;
   /** 추적 대상의 현재 위치. 사라졌으면 null. */
   getTrackTargetPosition?: (targetId: string) => { lat: number; lon: number } | null;
@@ -1592,10 +1594,12 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       return;
     }
     // 조준점이 무법자·남의 부대·영주 위에 있으면 그 대상을 추적한다 (목적지가 대상을 따라간다).
+    // 내 성·항구 위에 있으면 그곳으로 가서 주둔한다.
     const lock = props.findTrackTargetAtCenter?.() ?? null;
+    const chased = lock?.castleKey ? null : lock;
     if (selectedUnit === LORD_UNIT_ID) {
-      startChase(LORD_UNIT_ID, lock);
-      void moveLordToCenter(lock ? { dest: { lat: lock.lat, lon: lock.lon } } : undefined);
+      startChase(LORD_UNIT_ID, chased);
+      void moveLordToCenter(lock ? { dest: { lat: lock.lat, lon: lock.lon }, returnCastleKey: lock.castleKey } : undefined);
       return;
     }
     const center = lock ? { lat: lock.lat, lon: lock.lon } : getMapCenter();
@@ -1607,9 +1611,13 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (movingUnitIdsRef.current.has(selectedUnit)) {
       return;
     }
-    startChase(selectedUnit, lock);
+    if (unit.ship && lock?.castleKey && !HARBOR_BY_KEY.get(lock.castleKey)?.berth) {
+      flash("군선은 배를 댈 수 있는 항구에만 주둔할 수 있습니다.");
+      return;
+    }
+    startChase(selectedUnit, chased);
     // 스피너를 먼저 그리고, 무거운 재병합·탐색은 페인트 이후에 시작한다.
-    void moveUnitGradually(selectedUnit, unit.lat, unit.lon, center.lat, center.lon, center);
+    void moveUnitGradually(selectedUnit, unit.lat, unit.lon, center.lat, center.lon, center, false, lock?.castleKey);
   };
 
   // ── 추적 이동: 목적지를 대상(무법자·남의 부대·영주)의 현재 위치로 계속 갱신한다 ──
@@ -3490,7 +3498,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         props.onLordSetBase?.({ lat: result.lat, lon: result.lon });
         onLordGarrisonChange(result.lordGarrisonCastle);
       }
-      flash(mode === "in" ? `${isHarborKey(key) ? "항구" : "영주성"}에 도착해 주둔합니다.` : mode === "board" ? "군선에 탔습니다." : mode === "land" ? "항구에 내렸습니다." : "성 밖으로 출성했습니다.");
+      flash(mode === "in" ? `${isHarborKey(key) ? "항구" : "성"}에 도착해 주둔합니다.` : mode === "board" ? "군선에 탔습니다." : mode === "land" ? "항구에 내렸습니다." : "성 밖으로 출성했습니다.");
     } catch (error) {
       flash(messageOf(error));
     } finally {
@@ -3844,7 +3852,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       (aimAt.lon - aimOrigin.lon) * kx,
       (aimAt.lat - aimOrigin.lat) * 110540,
     );
-    return aimLock ? `${aimLock.name} 추적 · 직선 ${formatTargetDistance(distM)}` : `직선 ${formatTargetDistance(distM)}`;
+    return aimLock ? `${aimLock.name} ${aimLock.castleKey ? "주둔" : "추적"} · 직선 ${formatTargetDistance(distM)}` : `직선 ${formatTargetDistance(distM)}`;
   })();
   const moveCountdownLabelFor = (unitId: string): string => {
     const progress = moveProgressMap[unitId];
@@ -3999,7 +4007,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
             <header className="gx-title">
               <h2 id="unit-movement-title">{isLordSelected ? "영주 이동" : units.find((unit) => unit.id === selectedUnit)?.ship ? "군선 이동" : "부대 이동"}</h2>
               {!returningIn(units, selectedUnit) && !isSelectedUnitMoving && !isFindingPath && !(isLordSelected && lordActive) ? (
-                <HelpTip>지도를 움직여 화면 가운데에 목적지를 맞추고 「이동」을 누르세요. 동물·상대 부대·영주에 맞추면 따라갑니다.</HelpTip>
+                <HelpTip>지도를 움직여 화면 가운데에 목적지를 맞추고 「이동」을 누르세요. 동물·상대 부대·영주에 맞추면 따라가고, 내 성·항구에 맞추면 가서 주둔합니다.</HelpTip>
               ) : null}
               {(() => {
                 void unitOffscreenTick;
@@ -4062,7 +4070,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
             ) : (
               <div className="flex gap-2">
                 <GameButton size="lg" shine disabled={busy} onClick={moveSelectedToCenter} className="flex-1">
-                  {aimLock ? <><Crosshair aria-hidden="true" size={26} />추적</> : <><Footprints aria-hidden="true" size={26} />이동</>}
+                  {aimLock?.castleKey ? <><Castle aria-hidden="true" size={26} />주둔</> : aimLock ? <><Crosshair aria-hidden="true" size={26} />추적</> : <><Footprints aria-hidden="true" size={26} />이동</>}
                 </GameButton>
                 {(() => {
                   const unit = units.find((item) => item.id === selectedUnit);

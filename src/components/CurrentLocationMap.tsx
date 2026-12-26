@@ -121,7 +121,7 @@ import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameBar, GameButton } from "@/components/ui/game-ui";
 import TerritoryDash from "@/components/territory/TerritoryDash";
 import TerritoryStartPicker, { type TerritoryStart } from "@/components/TerritoryStartPicker";
-import type { AttackApproachRequest, CastleBuildDraft, HarborFleet } from "@/components/territory/TerritoryUI";
+import type { AttackApproachRequest, CastleBuildDraft, HarborFleet, TrackTarget } from "@/components/territory/TerritoryUI";
 
 /** 메모리에 유지할 고해상도 동 타일 상한 (초과 시 오래된 타일부터 단순화본으로 복귀). */
 const DONG_HD_TILE_LIMIT = 32;
@@ -1153,6 +1153,8 @@ export default function CurrentLocationMap({
   interface TerritoryOwnedCastle {
     castleKey: string;
     kind: string;
+    lat: number | null;
+    lon: number | null;
     name: string;
     owner: string | null;
     ownerNickname: string;
@@ -1272,6 +1274,8 @@ export default function CurrentLocationMap({
           next.push({
             castleKey: row.castleKey,
             kind: typeof row.kind === "string" ? row.kind : "",
+            lat: typeof row.lat === "number" ? row.lat : null,
+            lon: typeof row.lon === "number" ? row.lon : null,
             name: typeof row.name === "string" ? row.name : row.castleKey,
             owner: (row.owner as string | null) ?? null,
             ownerNickname: typeof row.ownerNickname === "string" ? row.ownerNickname : "",
@@ -3998,8 +4002,8 @@ interface UnitMoveAnimation {
     return { lat: mark.lat, lon: mark.lon };
   }, []);
 
-  // 화면 중앙(목적지 조준점) 가까이에 있는 추적 대상을 찾는다. 화면 픽셀 기준 반경 안의 가장 가까운 것.
-  const findTrackTargetAtCenter = useCallback((): { id: string; name: string; lat: number; lon: number } | null => {
+  // 화면 중앙(목적지 조준점) 가까이에 있는 추적 대상이나 내 성·항구(주둔할 곳)를 찾는다. 화면 픽셀 기준 반경 안의 가장 가까운 것.
+  const findTrackTargetAtCenter = useCallback((): TrackTarget | null => {
     const map = mapInstanceRef.current;
     if (!map) {
       return null;
@@ -4016,9 +4020,9 @@ interface UnitMoveAnimation {
     const cx = size.x / 2;
     const cy = size.y / 2;
     const LOCK_RADIUS_PX = 34;
-    let best: { id: string; name: string; lat: number; lon: number; d: number } | null = null;
-    const consider = (id: string, name: string): void => {
-      const pos = getTrackTargetPosition(id);
+    let best: (TrackTarget & { d: number }) | null = null;
+    const consider = (id: string, name: string, castle?: { lat: number; lon: number }): void => {
+      const pos = castle ?? getTrackTargetPosition(id);
       if (!pos) {
         return;
       }
@@ -4031,7 +4035,7 @@ interface UnitMoveAnimation {
       // 마커 기준점(캐릭터 몸통 가운데)과 조준점(역삼각형 가운데) 사이 화면 거리.
       const d = Math.hypot(pt.x - cx, pt.y - cy);
       if (d <= LOCK_RADIUS_PX && (!best || d < best.d)) {
-        best = { id, name, lat: pos.lat, lon: pos.lon, d };
+        best = { id, name, lat: pos.lat, lon: pos.lon, d, ...(castle ? { castleKey: id } : {}) };
       }
     };
     for (const mark of unitMarksRef.current) {
@@ -4044,9 +4048,11 @@ interface UnitMoveAnimation {
       const raw = typeof content === "string" ? content.replace(/ · 부상$/, "") : "";
       consider(`player:${userId}`, raw ? `영주 ${raw}` : "영주");
     });
-    const found = best as { id: string; name: string; lat: number; lon: number; d: number } | null;
-    return found ? { id: found.id, name: found.name, lat: found.lat, lon: found.lon } : null;
-  }, [getTrackTargetPosition]);
+    for (const { castleKey, name, mine, building, lat, lon } of territoryCastles) {
+      if (mine && !building && lat !== null && lon !== null) consider(castleKey, name, { lat, lon });
+    }
+    return best;
+  }, [getTrackTargetPosition, territoryCastles]);
 
   const isTerritoryVisible = useCallback(
     (lat: number, lon: number): boolean => {
