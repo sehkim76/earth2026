@@ -102,27 +102,33 @@ export const BUILDINGS: readonly BuildingDef[] = [
   { key: "tower", name: "공성 공방", category: "military", desc: "투석기를 운용하는 공성병을 훈련합니다. 레벨이 오르면 공성병과 항구에서 훈련한 대포병이 강해집니다.", baseCost: { stone: 260, iron: 80, gold: 60 }, baseSec: 90, trains: "mage" },
 ];
 /** 항구에서 이름과 하는 일이 달라지는 건물. 자리·비용·생산량은 일반성의 같은 키 건물과 같다. */
-const HARBOR_BUILDINGS: Partial<Record<BuildingKey, Pick<BuildingDef, "name" | "desc" | "trains">>> = {
+const HARBOR_BUILDINGS: Partial<Record<BuildingKey, Pick<BuildingDef, "name" | "desc" | "trains" | "produces">>> = {
   keep: { name: "항만 관아", desc: "항구의 중심. 다른 건물은 관아 레벨까지만 올릴 수 있습니다." },
   wall: { name: "성벽", desc: "항구를 두른 성벽. 공격받을 때 성벽과 성문이 더 오래 버팁니다. 목책 → 토성 → 석성으로 바뀌고, 토성부터 치를 세울 수 있습니다." },
   storehouse: { name: "어물 창고", desc: "항구를 비운 동안 생산한 물자를 쌓아 두는 양이 늘어납니다. 항구에 들어오면 쌓인 물자가 영주성 창고로 옮겨집니다." },
-  mint: { name: "어선 부두", desc: "고깃배가 잡아 온 생선을 팔아 시간마다 금을 법니다." },
-  sawmill: { name: "건어장", desc: "말린 생선을 내륙의 목재와 바꿔 시간마다 나무를 얻습니다." },
-  quarry: { name: "교역소", desc: "상단과 거래해 시간마다 석재를 들여옵니다." },
+  sawmill: { name: "건어장", desc: "잡은 생선을 말려 버리는 것 없이 갈무리합니다. 레벨이 오르면 어선이 싣고 오는 식량이 늘어납니다.", produces: undefined },
+  quarry: { name: "교역소", desc: "상단과 흥정해 좋은 값을 받습니다. 레벨이 오르면 무역선이 바꿔 오는 자원이 늘어납니다.", produces: undefined },
   forge: { name: "무역 부두", desc: "무역선이 시간마다 철광석을 실어 옵니다." },
-  camp: { name: "조선소", desc: "배를 만듭니다. 어선은 바다에서 식량을 잡아 오고, 무역선은 다른 항구에 자원을 팔아 금을 벌고, 군선은 한 척에 부대 하나를 태워 바다로 나갑니다." },
+  camp: { name: "조선소", desc: "배를 만듭니다. 어선은 바다에서 식량을 잡아 오고, 무역선은 다른 항구에서 자원을 원하는 자원으로 바꿔 오고, 군선은 한 척에 부대 하나를 태워 바다로 나갑니다." },
   tower: { name: "대포 공방", desc: "대포를 만들고 대포병을 훈련합니다.", trains: "cannon" },
   barracks: { name: "병영", desc: "보병을 훈련합니다. 레벨이 오르면 한 번에 더 많이, 더 빨리 훈련합니다.", trains: "infantry" },
   range: { name: "궁술장", desc: "궁병을 훈련합니다. 레벨이 오르면 한 번에 더 많이, 더 빨리 훈련합니다.", trains: "archer" },
-  academy: { name: "등대", desc: "뱃길을 밝혀 항구의 모든 생산량을 높입니다." },
+  academy: { name: "등대", desc: "뱃길을 밝혀 무역 부두의 철광석 생산량을 높입니다." },
 };
-/** 이 성에 있는 건물. 항구에는 마구간이 없다. */
+/** 항구에 없는 건물. 예전 어선 부두(mint)의 레벨은 저장된 값에만 남아 있다. */
+export const NOT_IN_HARBOR: ReadonlySet<string> = new Set(["stable", "mint"]);
+/** 이 성에 있는 건물 */
 export const buildingsOf = (harbor: boolean): readonly BuildingDef[] =>
-  harbor ? BUILDINGS.filter((b) => b.key !== "stable").map((b) => buildingDef(b.key, true)) : BUILDINGS;
+  harbor ? BUILDINGS.filter((b) => !NOT_IN_HARBOR.has(b.key)).map((b) => buildingDef(b.key, true)) : BUILDINGS;
 /** 등대 레벨마다 늘어나는 생산량(%) */
 export const HARBOR_BOOST_PCT = 5;
+/** 건어장·교역소 레벨마다 늘어나는 어선·무역선의 벌이(%) */
+export const VOYAGE_BOOST_PCT = 10;
+/** 배가 벌어 오는 양: 어선은 건어장, 무역선은 교역소 레벨만큼 늘어난다 */
+export const voyageIncome = (ship: "fishing" | "trade", amount: number, buildings: CityState["buildings"]): number =>
+  Math.floor((amount * (100 + buildings[ship === "fishing" ? "sawmill" : "quarry"] * VOYAGE_BOOST_PCT)) / 100);
 
-/** 조선소에서 만드는 배: 어선(자원 채집), 무역선(자원 판매), 군선(부대 하나를 태운다) */
+/** 조선소에서 만드는 배: 어선(자원 채집), 무역선(자원 교환), 군선(부대 하나를 태운다) */
 export const SHIP_KINDS = ["fishing", "trade", "war"] as const;
 export type ShipKind = (typeof SHIP_KINDS)[number];
 export const SHIP_LABEL: Readonly<Record<ShipKind, string>> = { fishing: "어선", trade: "무역선", war: "군선" };
@@ -422,7 +428,7 @@ export interface GatherJob extends GatherMovement {
 
 /**
  * 바다에 나간 어선·무역선. 움직임은 일꾼 채집과 같고, kind·amount는 싣고 돌아오는 자원이다.
- * 무역선은 to 항구에 sold를 팔고 금을 싣고 온다.
+ * 무역선은 to 항구에 sold를 주고 kind를 싣고 온다.
  */
 export interface Voyage extends GatherMovement {
   id: string;
@@ -433,14 +439,15 @@ export interface Voyage extends GatherMovement {
 }
 export const VOYAGE_PHASE_LABEL: Readonly<Record<Voyage["ship"], Record<GatherPhaseKind, string>>> = {
   fishing: { going: "어장으로 가는 중", gathering: "조업 중", building: "", waiting: "", returning: "돌아오는 중" },
-  trade: { going: "팔러 가는 중", gathering: "거래 중", building: "", waiting: "", returning: "돌아오는 중" },
+  trade: { going: "거래하러 가는 중", gathering: "거래 중", building: "", waiting: "", returning: "돌아오는 중" },
 };
 /** 무역선 한 척이 한 번에 싣는 양 */
 export const tradeLoad = (shipyardLevel: number): number => gatherLoad(shipyardLevel) * 2;
-const TRADE_PRICE: Readonly<Record<Exclude<ResourceKind, "gold">, number>> = { wood: 0.3, stone: 0.35, iron: 0.6, food: 0.3 };
-/** 자원 amount를 뱃길 distance(m) 떨어진 항구에 팔면 받는 금. 150km까지 멀수록 비싸게 판다. */
-export const tradeGold = (kind: Exclude<ResourceKind, "gold">, amount: number, distance: number): number =>
-  Math.floor(amount * TRADE_PRICE[kind] * (0.7 + 0.8 * Math.min(1, distance / 150_000)));
+/** 자원 하나의 값 (금) */
+const TRADE_PRICE: Readonly<Record<ResourceKind, number>> = { gold: 1, wood: 0.3, stone: 0.35, iron: 0.6, food: 0.3 };
+/** 자원 amount를 뱃길 distance(m) 떨어진 항구에 주고 받는 want의 양. 150km까지 멀수록 비싸게 판다. */
+export const tradeFor = (kind: ResourceKind, amount: number, want: ResourceKind, distance: number): number =>
+  Math.floor(amount * (TRADE_PRICE[kind] / TRADE_PRICE[want]) * (0.7 + 0.8 * Math.min(1, distance / 150_000)));
 /** 무역선이 항구에서 물건을 내리고 싣는 시간 */
 export const TRADE_STAY_MS = 60_000;
 
@@ -617,7 +624,7 @@ export function parseHarborCity(raw: string | null | undefined, now: number): Ci
   } catch {
     // 아직 점령한 적 없는 항구
   }
-  const buildings = { ...newCityState(now).buildings, mint: 1, camp: 0 };
+  const buildings = { ...newCityState(now).buildings, camp: 0 };
   const state = parseCityState({
     assigned: {}, buildings, ...(isObj(saved) ? saved : {}),
     // 빠진 자원을 새 성의 시작 자원으로 채우지 않게 0에서 시작한다
@@ -627,6 +634,8 @@ export function parseHarborCity(raw: string | null | undefined, now: number): Ci
   return {
     ...state,
     harbor: true,
+    // 없어진 어선 부두의 공사가 다른 공사를 막지 않게 한다
+    build: state.build?.key === "mint" ? null : state.build,
     ships: { fishing: num(ships?.fishing), trade: num(ships?.trade), war: num(ships?.war) },
     shipJob: shipJob ?? null,
     voyages: Array.isArray(voyages) ? voyages : [],
@@ -669,11 +678,13 @@ export function productionPerHour(state: Pick<CityState, "buildings" | "tech" | 
   const mult = 1 + (state.tech.husbandry * TECH_BY_KEY.husbandry.perLevel) / 100;
   const boost = state.harbor ? 1 + (state.buildings.academy * HARBOR_BOOST_PCT) / 100 : 1;
   const per = (lv: number, base: number): number => Math.round(lv * base * boost * mult);
+  // 항구에서는 무역 부두의 철광석만 나온다
+  const city = state.harbor ? 0 : 1;
   return {
-    wood: per(state.buildings.sawmill, 120),
-    stone: per(state.buildings.quarry, 100),
+    wood: city * per(state.buildings.sawmill, 120),
+    stone: city * per(state.buildings.quarry, 100),
     iron: per(state.buildings.forge, 60),
-    gold: per(state.buildings.mint, 40),
+    gold: city * per(state.buildings.mint, 40),
     // 식량은 사냥·조업·수확으로만 얻는다
     food: 0,
   };

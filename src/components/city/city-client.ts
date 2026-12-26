@@ -99,7 +99,7 @@ export type CityActionBody =
   | { type: "repair" }
   | { type: "ship"; ship: ShipKind }
   | { type: "voyage"; ship: "fishing" }
-  | { type: "voyage"; ship: "trade"; resource: ResourceKind; to: string }
+  | { type: "voyage"; ship: "trade"; resource: ResourceKind; want: ResourceKind; to: string }
   | { type: "research"; tech: string }
   | { type: "train"; troop: string; count: number }
   | { type: "assign"; commanderId: string; troops: TroopCounts }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { isBuildingKey, isShipKind, STORED_KINDS, isTechKey, TROOP_KINDS, type TroopCounts, type TroopKind } from "@/lib/city";
+import { isBuildingKey, isShipKind, RESOURCE_KINDS, STORED_KINDS, isTechKey, TROOP_KINDS, type TroopCounts, type TroopKind } from "@/lib/city";
 import { CityError, runCity, runHarbor, type CityAction } from "@/lib/city-server";
 import { setGraphBaseUrl } from "@/lib/server-graph";
 import { setRasterBaseUrl } from "@/lib/server-walkable";
@@ -25,7 +25,9 @@ function parseAction(body: unknown): CityAction | null {
     case "voyage": {
       if (b.ship === "fishing") return { type: "voyage", ship: "fishing" };
       const resource = STORED_KINDS.find((kind) => kind === b.resource);
-      return b.ship === "trade" && resource && typeof b.to === "string" ? { type: "voyage", ship: "trade", resource, to: b.to.slice(0, 64) } : null;
+      // 이 기능이 생기기 전에 연 화면은 want를 보내지 않는다
+      const want = RESOURCE_KINDS.find((kind) => kind === (b.want ?? "gold"));
+      return b.ship === "trade" && resource && want && want !== resource && typeof b.to === "string" ? { type: "voyage", ship: "trade", resource, want, to: b.to.slice(0, 64) } : null;
     }
     case "research":
       return isTechKey(b.tech) ? { type: "research", tech: b.tech } : null;

@@ -52,7 +52,7 @@ const CITY_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = {
 
 /** 점령한 항구에서 무역·어업 건물로 바뀌는 자리. 단계 없이 한 모델을 쓴다. */
 const HARBOR_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = Object.fromEntries(
-  (["mint", "sawmill", "quarry", "forge", "camp", "academy", "tower"] as const).map((key) => {
+  (["sawmill", "quarry", "forge", "camp", "academy", "tower"] as const).map((key) => {
     const url = `/models/city/harbor-${key}.glb`;
     return [key, { tiers: { 1: url, 2: url, 3: url, 4: url }, yaw: TRIPO_YAW }];
   }),

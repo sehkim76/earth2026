@@ -26,6 +26,7 @@ import {
 import { buildHarborDock, HARBOR_WATER_Y, shipSpot, type ShipSpotKey } from "@/components/city/harbor-dock";
 import type { CastleLook } from "@/lib/mass-battle/armies";
 import { segmentCenter, WALL_WALK, type MassWall } from "@/lib/mass-battle/sim";
+import { NOT_IN_HARBOR } from "@/lib/city";
 
 /** 성벽 단계별 성가퀴 뒤 걷는 길 높이 (수비 궁병이 서는 높이) */
 const WALK_Y: Record<1 | 2 | 3 | 4, number> = { 1: 2.45, 2: 2.6, 3: 3.7, 4: 4.6 };
@@ -106,7 +107,7 @@ export class MassCastle {
 
   private placeLot(key: CityLotKey): void {
     const level = Math.max(0, Math.floor(this.look.buildings[key as keyof CastleLook["buildings"]] ?? 0));
-    if (level <= 0) return;
+    if (level <= 0 || (this.look.harbor && NOT_IN_HARBOR.has(key))) return;
     // 성 화면 모델(Tripo)을 아직 받지 않았으면 받은 뒤에 세운다 (예전 절차 모델은 보이지 않게)
     const pending = ensureCityGlb(key, tierOf(level), this.look.harbor);
     if (pending) {

@@ -18,9 +18,11 @@ import {
   buildJobLabel,
   buildingsOf,
   distanceM,
-  tradeGold,
+  tradeFor,
   tradeLoad,
+  VOYAGE_BOOST_PCT,
   VOYAGE_PHASE_LABEL,
+  voyageIncome,
   chiCost,
   chiLimit,
   chiMs,
@@ -296,6 +298,7 @@ export function CityView({ open, harborKey, crew, onCrew, patrol, onClose, onRei
         const research = b.key === "academy" && s.research && s.research.endsAt > now ? s.research : null;
         const training = !!train && train.endsAt > now;
         const operating = training || !!research || (b.produces ? producing(b.produces) : false) ||
+          (!!harborKey && (b.key === "sawmill" || b.key === "quarry") && !!s.voyages?.some((v) => v.ship === (b.key === "sawmill" ? "fishing" : "trade"))) ||
           (b.key === "camp" && (harborKey ? !!s.shipJob : s.gathers.some((g) => g.returnAt > now))) ||
           (b.key === "storehouse" && (["stone", "wood", "iron"] as const).some(producing)) ||
           (b.key === "keep" && !harborKey && Object.values(s.assigned).some((troops) => troopTotal(troops) > 0));
@@ -368,7 +371,7 @@ export function CityView({ open, harborKey, crew, onCrew, patrol, onClose, onRei
                     <GameBar value={s ? liveRes(k) / cap * 100 : 0} tone={full ? "red" : k === "gold" ? "gold" : "green"}
                       label={`${RESOURCE_LABEL[k]} 저장량, 한도 ${fmtNum(cap)}`} className="h-[26px] w-full min-w-0 shrink-0 sm:w-auto sm:flex-1">{fmtNum(liveRes(k))}</GameBar>
                   </span>
-                  <span className="text-[13px] leading-none text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : k === "food" ? "사냥·조업" : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
+                  <span className="text-[13px] leading-none text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : k === "food" ? "사냥·조업" : harborKey && k === "gold" ? "무역" : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
                 </dd>
               </div>
             );
@@ -446,7 +449,7 @@ export function CityView({ open, harborKey, crew, onCrew, patrol, onClose, onRei
                   <CloseButton onClick={() => setSelected(null)} />
                 </header>
                 {selectedShip === "war" ? <Warships crew={crew} harborKey={harborKey} docked={docked("war")} busy={busy} onCrew={onCrew} /> : (
-                  <Voyages ship={selectedShip} harborKey={harborKey} voyages={s.voyages ?? []} docked={docked(selectedShip)} level={s.buildings.camp}
+                  <Voyages ship={selectedShip} harborKey={harborKey} voyages={s.voyages ?? []} docked={docked(selectedShip)} buildings={s.buildings}
                     stock={liveRes} now={now} busy={busy} progress={progress} onSend={(body) => void act(body)} />
                 )}
                 {shipCard(selectedShip)}
@@ -622,7 +625,7 @@ const isBuildingSpot = (key: CitySpotKey): key is BuildingKey => key !== "gyeong
 export const SHIP_IMAGE: Readonly<Record<ShipKind, string>> = { fishing: "/ui/units/fishing.webp", trade: "/ui/units/trade.webp", war: "/ui/units/warship.webp" };
 const SHIP_HELP: Readonly<Record<ShipKind, string>> = {
   fishing: "바다에 나가 식량을 잡아 옵니다. 일꾼 부대 수만큼 만들 수 있습니다.",
-  trade: "자원을 싣고 다른 항구에 가서 팔고, 금을 받아 돌아옵니다. 먼 항구일수록 비싸게 팔립니다.",
+  trade: "자원을 싣고 다른 항구에 가서 원하는 자원으로 바꿔 옵니다. 먼 항구일수록 많이 받습니다. 돌아왔을 때 창고 한도를 넘는 자원은 버려집니다.",
   war: "한 척에 부대 하나를 태웁니다. 탄 부대는 지도에서 바다로 움직이며 다른 군선과 항구를 공격합니다. 해상전에서 대포병은 배를 가라앉히고, 보병은 건너가 배를 빼앗습니다. 아무 항구 앞바다나 도로가 가까운 바닷가에서 내릴 수 있습니다.",
 };
 
@@ -669,49 +672,59 @@ function ShipCard({ ship, owned, docked, level, job, now, busy, affordable, cost
 }
 
 /** 어선·무역선 보내기와 바다에 나간 배 */
-function Voyages({ ship, harborKey, voyages, docked, level, stock, now, busy, progress, onSend }: {
+function Voyages({ ship, harborKey, voyages, docked, buildings, stock, now, busy, progress, onSend }: {
   ship: Voyage["ship"];
   harborKey: string;
   voyages: Voyage[];
   docked: number;
-  level: number;
+  buildings: CityViewData["state"]["buildings"];
   stock: (kind: ResourceKind) => number;
   now: number;
   busy: boolean;
   progress: (a: number, b: number) => number;
   onSend: (body: Parameters<typeof cityAction>[0]) => void;
 }): ReactElement {
-  const [goods, setResource] = useState<ResourceKind>("wood");
+  const [goods, setGoods] = useState<ResourceKind>("wood");
+  const [wanted, setWanted] = useState<ResourceKind>("gold");
   const resource = ship === "fishing" ? "food" : goods;
   const [ports] = useState(() => {
     const here = HARBOR_BY_KEY.get(harborKey);
     return here ? HARBORS.filter((h) => h.key !== harborKey && h.berth).map((h) => ({ key: h.key, name: h.name, away: distanceM(here, h) })).sort((a, b) => a.away - b.away) : [];
   });
   const [to, setTo] = useState(ports[0]?.key ?? "");
-  const load = (kind: ResourceKind): number => ship === "fishing" ? gatherLoad(level) : Math.min(tradeLoad(level), Math.floor(stock(kind)));
-  const income = (away: number): number => resource === "gold" ? 0 : tradeGold(resource, load(resource), away);
+  const load = (kind: ResourceKind): number => ship === "fishing" ? voyageIncome(ship, gatherLoad(buildings.camp), buildings) : Math.min(tradeLoad(buildings.camp), Math.floor(stock(kind)));
+  // 팔 자원과 같은 자원은 받을 수 없으니 금으로 되돌린다
+  const want = wanted === resource ? "gold" : wanted;
+  const income = (kind: ResourceKind, away: number): number => voyageIncome("trade", tradeFor(resource, load(resource), kind, away), buildings);
+  const away = ports.find((port) => port.key === to)?.away ?? 0;
+  const pick = (kind: ResourceKind, amount: number, on: boolean, onPick: () => void): ReactElement => (
+    <button key={kind} type="button" aria-pressed={on} aria-label={`${RESOURCE_LABEL[kind]} ${fmtNum(amount)}`} data-on={on}
+      onClick={onPick} className={`gx-card grid min-w-0 flex-1 justify-items-center p-1 text-base tabular-nums ${on ? "outline-3 outline-[#e38a10]" : ""}`}>
+      <ResourceIcon kind={kind} size={38} />{fmtNum(amount)}
+    </button>
+  );
   return (
     <>
       <div className="gx-card mb-2 p-2.5">
-        <div role="group" aria-label={ship === "fishing" ? "잡아 올 식량" : "팔 자원"} className="flex gap-2">
-          {RESOURCE_KINDS.filter((kind) => ship === "fishing" ? kind === "food" : kind !== "gold").map((kind) => (
-            <button key={kind} type="button" aria-pressed={resource === kind} aria-label={`${RESOURCE_LABEL[kind]} ${fmtNum(load(kind))}`} data-on={resource === kind}
-              onClick={() => setResource(kind)} className={`gx-card grid min-w-0 flex-1 justify-items-center p-1 text-base tabular-nums ${resource === kind ? "outline-3 outline-[#e38a10]" : ""}`}>
-              <ResourceIcon kind={kind} size={38} />{fmtNum(load(kind))}
-            </button>
-          ))}
+        {ship === "trade" ? <p className="mb-1 text-base">줄 자원</p> : null}
+        <div role="group" aria-label={ship === "fishing" ? "잡아 올 식량" : "줄 자원"} className="flex gap-2">
+          {RESOURCE_KINDS.filter((kind) => ship === "fishing" ? kind === "food" : kind !== "gold").map((kind) => pick(kind, load(kind), resource === kind, () => setGoods(kind)))}
         </div>
-        {ship === "trade" ? (
+        {ship === "trade" ? (<>
+          <p className="mt-2 mb-1 text-base">받을 자원</p>
+          <div role="group" aria-label="받을 자원" className="flex gap-2">
+            {RESOURCE_KINDS.filter((kind) => kind !== resource).map((kind) => pick(kind, income(kind, away), want === kind, () => setWanted(kind)))}
+          </div>
           <label className="mt-2 block text-base">
-            <span className="sr-only">팔러 갈 항구</span>
+            <span className="sr-only">거래할 항구</span>
             <select value={to} onChange={(e) => setTo(e.target.value)} className="min-h-11 w-full rounded-2xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base">
-              {ports.map((port) => <option key={port.key} value={port.key}>{port.name} · {Math.round(port.away / 1000)}km · 금 {fmtNum(income(port.away))} 이상</option>)}
+              {ports.map((port) => <option key={port.key} value={port.key}>{port.name} · {Math.round(port.away / 1000)}km · {RESOURCE_LABEL[want]} {fmtNum(income(want, port.away))} 이상</option>)}
             </select>
           </label>
-        ) : null}
+        </>) : null}
         <GameButton shine className="mt-2 w-full" disabled={busy || docked < 1 || load(resource) < 1}
-          onClick={() => onSend(ship === "fishing" ? { type: "voyage", ship } : { type: "voyage", ship, resource, to })}>
-          <Sailboat aria-hidden="true" size={24} />{docked < 1 ? "항구에 배가 없습니다" : ship === "fishing" ? "조업 보내기" : "팔러 보내기"}
+          onClick={() => onSend(ship === "fishing" ? { type: "voyage", ship } : { type: "voyage", ship, resource, want, to })}>
+          <Sailboat aria-hidden="true" size={24} />{docked < 1 ? "항구에 배가 없습니다" : ship === "fishing" ? "조업 보내기" : "바꾸러 보내기"}
         </GameButton>
       </div>
       {voyages.filter((v) => v.ship === ship).map((v) => {
@@ -821,7 +834,9 @@ function BuildingSheet({
     if (k === "storehouse") return [["저장 한도", fmtNum(storageCap(level))]];
     // 연구와 지휘 병력·강화 효과는 영주성 건물만 준다
     if (harbor && k === "camp") return SHIP_KINDS.map((ship) => [`${SHIP_LABEL[ship]} 최대`, `${shipLimit(ship, level)}척`]);
-    if (harbor && k === "academy") return [["모든 생산", `+${level * HARBOR_BOOST_PCT}%`]];
+    if (harbor && k === "academy") return [["철광석 생산", `+${level * HARBOR_BOOST_PCT}%`]];
+    if (harbor && k === "sawmill") return [["어선이 잡는 식량", `+${level * VOYAGE_BOOST_PCT}%`]];
+    if (harbor && k === "quarry") return [["무역선이 받는 자원", `+${level * VOYAGE_BOOST_PCT}%`]];
     if (harbor && k === "keep") return [["건물 최대 레벨", `${level}`]];
     if (k === "camp") return [["일꾼 부대", `${gatherParties(level)}`], ["운반량", fmtNum(gatherLoad(level))]];
     if (k === "keep") return [["건물 최대 레벨", `${level}`], ["지휘 병력", `+${Math.max(0, level - 1) * 30}`], ["병력 체력", `+${Math.max(0, level - 1) * KEEP_HP_PCT}%`]];

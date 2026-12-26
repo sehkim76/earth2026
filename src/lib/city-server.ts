@@ -45,8 +45,9 @@ import {
   STORED_KINDS,
   RESOURCE_LABEL,
   TRADE_STAY_MS,
-  tradeGold,
+  tradeFor,
   tradeLoad,
+  voyageIncome,
   type ResourceKind,
   type Voyage,
   distanceM,
@@ -529,8 +530,8 @@ function travelledTrail(g: GatherJob, now: number): Array<[number, number]> {
 
 type VoyageAction =
   | { type: "voyage"; ship: "fishing" }
-  /** to: 무역 상대 항구 */
-  | { type: "voyage"; ship: "trade"; resource: Exclude<ResourceKind, "gold">; to: string };
+  /** resource를 주고 want를 받는다. to: 무역 상대 항구 */
+  | { type: "voyage"; ship: "trade"; resource: Exclude<ResourceKind, "gold">; want: ResourceKind; to: string };
 
 export type CityAction =
   | { type: "upgrade"; building: BuildingKey }
@@ -837,13 +838,13 @@ function applyAction(
       const [[fromLat, fromLon], [lat, lon]] = [seaPath[0]!, seaPath[seaPath.length - 1]!];
       let trip: Pick<Voyage, "kind" | "amount" | "to" | "sold">, stay: number;
       if (action.ship === "fishing") {
-        trip = { kind: "food", amount: gatherLoad(level) };
+        trip = { kind: "food", amount: voyageIncome("fishing", gatherLoad(level), state.buildings) };
         stay = Math.round((gatherLoad(level) / gatherRatePerSec(state)) * 1000);
       } else {
         const amount = Math.min(tradeLoad(level), Math.floor(state.res[action.resource]));
         if (amount < 1) throw new CityError("funds", 402, `${RESOURCE_LABEL[action.resource]} 재고가 없습니다.`);
         charge(state, { [action.resource]: amount });
-        trip = { kind: "gold", amount: tradeGold(action.resource, amount, distance), to: HARBOR_BY_KEY.get(action.to)?.name, sold: { kind: action.resource, amount } };
+        trip = { kind: action.want, amount: voyageIncome("trade", tradeFor(action.resource, amount, action.want, distance), state.buildings), to: HARBOR_BY_KEY.get(action.to)?.name, sold: { kind: action.resource, amount } };
         stay = TRADE_STAY_MS;
       }
       const arriveAt = now + outMs;

@@ -5151,7 +5151,7 @@ const isMapPerfEnabled = (): boolean => {
           voyageId: v.id, title: SHIP_LABEL[v.ship], image: `/ui/units/${v.ship}.webp`, lat, lon,
           lines: [
             `상태: ${VOYAGE_PHASE_LABEL[v.ship][phase]}`,
-            ...(v.to && v.sold ? [`판매: ${v.to} · ${RESOURCE_LABEL[v.sold.kind]} ${v.sold.amount.toLocaleString("ko-KR")}`] : []),
+            ...(v.to && v.sold ? [`내준 자원: ${v.to} · ${RESOURCE_LABEL[v.sold.kind]} ${v.sold.amount.toLocaleString("ko-KR")}`] : []),
             `싣고 올 자원: ${RESOURCE_LABEL[v.kind]} ${v.amount.toLocaleString("ko-KR")}`,
             `돌아올 때까지: ${fmtRemain(v.returnAt - now)}`,
           ],

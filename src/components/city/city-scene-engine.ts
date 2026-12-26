@@ -5,7 +5,7 @@ import { toonMaterial } from "@/lib/toon-lighting";
 
 import { makeLord } from "@/components/battle/lord-model";
 import type { CityPatrolMember } from "@/components/city/CityScene3D";
-import { SHIP_KINDS, wallStage, type ShipKind } from "@/lib/city";
+import { NOT_IN_HARBOR, SHIP_KINDS, wallStage, type ShipKind } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { ensureCityGlb, ensureShips, shipModel } from "@/components/city/city-glb";
 import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
@@ -322,7 +322,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   scene.add(pickRoot);
   const pickMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
   for (const [key, lot] of Object.entries(LOTS) as Array<[CityLotKey, (typeof LOTS)[CityLotKey]]>) {
-    if (opts.harbor && key === "stable") continue;
+    if (opts.harbor && NOT_IN_HARBOR.has(key)) continue;
     const pb = new THREE.Mesh(new THREE.BoxGeometry(lot.w * 0.9, 9, lot.d * 0.9), pickMat);
     pb.position.set(lot.x, 4.5, lot.z);
     pb.userData.key = key;
@@ -875,7 +875,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     if (lot.operating && lot.level > 0) {
       if (!entry.operation) {
         // 항구의 부두·교역소에는 대장장이나 석공 대신 짐꾼이 다닌다
-        const porter = opts.harbor && ["mint", "sawmill", "quarry", "forge"].includes(lot.key);
+        const porter = opts.harbor && ["sawmill", "quarry", "forge"].includes(lot.key);
         entry.operation = createCityOperation(porter ? "camp" : lot.key, mats, addBlobShadow);
         entry.group.add(entry.operation.group);
       }
