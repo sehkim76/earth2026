@@ -3,7 +3,7 @@
 한국해양교통안전공단 운항정보 조회 화면을 지역(jbcd=C~Q)마다 저장해 한 폴더에 넣고 실행한다.
   https://komsa.or.kr/prog/pssgCurState/kor/sub03_0202/list.do?jbcd=C&pageUnit=1000&pageSize=10&pageIndex=1
 실행: python3 scripts/bake-ferries.py … 다음에 python3 scripts/bake-ferry-schedule.py <폴더>
-지도의 항구 표시(harbors.json)도 여객선이 닿는 부두로 옮긴다. connect-harbors.py를 다시 돌렸으면 이것도 다시 실행한다.
+지도의 항구 표시(harbors.json)도 여객선이 닿는 부두로 옮긴다. 양 끝에 항구가 없는 점선(ferries.json)은 지운다. connect-harbors.py를 다시 돌렸으면 이것도 다시 실행한다.
 
 자료에는 출항 시각만 있다. 도착 시각은 거리와 같은 배의 다음 출항 시각으로 셈한다.
 shortcut: 하루치 시간표를 날마다 되풀이한다. 요일·홀짝일·계절 운항까지 맞추려면 날짜별 자료를 받는다.
@@ -266,3 +266,32 @@ for site in harbors["sites"]:
         site[2], site[3] = pier
 sites = ",\n".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) for s in harbors.pop("sites"))
 harbor_file.write_text(json.dumps(harbors, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"sites":[\n' + sites + "\n]}\n")
+
+# 이어진 선끼리 묶어, 끝이 모두 항구에서 1km 넘게 떨어지고 배도 다니지 않는 묶음은 지운다
+touching: dict[Point, list[int]] = defaultdict(list)
+for i, line in enumerate(lines):
+    for point in line:
+        touching[point].append(i)
+piers = [(site[2], site[3]) for site in json.loads(harbor_file.read_text())["sites"]]
+sailed = {tuple(p) for shape in shapes for p in shape}
+groups, grouped = [], set()
+for i in range(len(lines)):
+    group, stack = set(), [i]
+    while stack:
+        at = stack.pop()
+        if at not in grouped:
+            grouped.add(at)
+            group.add(at)
+            stack += [other for point in lines[at] for other in touching[point]]
+    if group:
+        groups.append(group)
+gone: set[int] = set()
+for group in groups:
+    ends = [p for i in group for p in (lines[i][0], lines[i][-1]) if len(touching[p]) == 1]
+    if any(p in sailed for i in group for p in lines[i]) or any(km(p, pier) < 1 for p in ends for pier in piers):
+        continue
+    gone |= group
+    print(f"항구 없는 선 지움: {ends}")
+ferry_file = ROOT / "public/map-assets/ferries.json"
+head = ferry_file.read_text().split('"lines":[')[0]
+ferry_file.write_text(head + '"lines":[\n' + ",\n".join(json.dumps(line, separators=(",", ":")) for i, line in enumerate(lines) if i not in gone) + "\n]}\n")
