@@ -2954,6 +2954,10 @@ interface UnitMoveAnimation {
         const windowWithLeaflet = window as Window & { L?: unknown };
         windowWithLeaflet.L = leafletRef.current;
         await import("leaflet-rotate");
+        // 지도를 미는 동안 소수점 픽셀에 서면 타일 사이에 가는 줄이 깜빡인다. 항상 정수 픽셀로 옮긴다.
+        const pan = leafletRef.current.PosAnimation as unknown as { prototype: { _runFrame: (progress: number, round?: boolean) => void }; include: (methods: object) => void };
+        const runFrame = pan.prototype._runFrame;
+        pan.include({ _runFrame(this: object, progress: number) { runFrame.call(this, progress, true); } });
         leafletRotateLoadedRef.current = true;
       }
 
