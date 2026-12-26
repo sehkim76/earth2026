@@ -11,6 +11,9 @@ export interface HarborSite {
   berth?: { lat: number; lon: number };
 }
 
+/** 군선에 타고 내리는 거리 (m). 지도에서 군선을 둘러싼 원의 반지름이고, 항구와 그 선착장에서도 같다. */
+export const BOARD_REACH_M = 100;
+
 export const HARBOR_KEY_PREFIX = "castle-harbor-";
 export const isHarborKey = (key: string): boolean => key.startsWith(HARBOR_KEY_PREFIX);
 

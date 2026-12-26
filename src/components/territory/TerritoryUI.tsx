@@ -18,7 +18,7 @@ import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
 import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/lib/auto-battle-estimate";
-import { HARBOR_BY_KEY, HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
+import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
@@ -344,7 +344,7 @@ const CODE_MESSAGE: Record<string, string> = {
   no_owner: "주인 없는 성에는 신하로 들어갈 수 없습니다.",
   aboard: "배를 타고 있습니다. 내린 뒤에 명령할 수 있습니다.",
   no_sea: "군선은 바다로만 갈 수 있습니다.",
-  no_shore_road: "가까운 바닷가에 도로가 없습니다. 도로가 있는 해안에 배를 더 붙여 주세요.",
+  no_shore_road: "군선 둘레의 원 안에 도로가 없습니다. 도로가 원 안에 들어오게 배를 더 붙여 주세요.",
   no_ship: "이 항구에 남은 군선이 없습니다.",
   lord_ashore: "영주는 군선에 탈 수 없습니다.",
   no_ferry: "탈 배를 찾지 못했습니다. 다시 눌러 주세요.",
@@ -452,8 +452,6 @@ const messageOf = (error: unknown): string => {
   return CODE_MESSAGE[code] ?? "실패했습니다. 다시 시도하세요.";
 };
 
-/** 군선을 타고 내릴 수 있는 거리 (서버의 SHORE_LANDING_M과 같다) */
-const SHIP_REACH_M = 300;
 const sheetStyle =
   "gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-[1200] mx-auto max-h-[min(70dvh,640px)] w-auto max-w-xl overflow-y-auto p-3";
 const modalStyle = "fixed inset-0 z-[1400] flex items-center justify-center bg-[#101713]/70 p-4";
@@ -3522,9 +3520,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     return launched;
   };
 
-  /** 군선에 타고 내릴 수 있는 항구 (서버의 100m와 같다) */
+  /** 군선에 타고 내릴 수 있는 항구 */
   const nearHarbor = (unit: UnitInfo): HarborSite | undefined =>
-    HARBORS.find((harbor) => harbor.berth && meterDist(unit, unit.ship ? harbor.berth : harbor) <= 100);
+    HARBORS.find((harbor) => harbor.berth && meterDist(unit, unit.ship ? harbor.berth : harbor) <= BOARD_REACH_M);
 
   const crewAt = (key: string): CityCrewUnit[] =>
     units.filter((unit) => !isWarshipId(unit.id) && ((unit.state === "field" && !movingUnitIds.includes(unit.id)) || unit.state === "garrisoned" || unit.ship)).map((unit) => ({
@@ -3532,13 +3530,14 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       ready: unit.state === "garrisoned" ? unit.castleKey === key : !movingUnitIds.includes(unit.id) && nearHarbor(unit)?.key === key,
     }));
 
-  /** 이 부대가 지금 탈 수 있는 군선: 가까이 세워 둔 빈 군선, 없으면 옆에 있는 내 항구에 정박한 군선 */
+  /** 이 부대가 지금 탈 수 있는 군선: 가까이(또는 옆 항구의 선착장에) 세워 둔 빈 군선, 없으면 옆에 있는 내 항구에 정박한 군선 */
   const shipFor = (unit: UnitInfo): { key: string; id?: string } | null => {
     if (unit.state !== "field" || unit.ship || movingUnitIds.includes(unit.id)) return null;
-    const waiting = units.filter((ship) => isWarshipId(ship.id) && !movingUnitIds.includes(ship.id) && meterDist(ship, unit) <= SHIP_REACH_M)
+    const port = nearHarbor(unit);
+    const waiting = units.filter((ship) => isWarshipId(ship.id) && !movingUnitIds.includes(ship.id) &&
+      (meterDist(ship, unit) <= BOARD_REACH_M || (!!port?.berth && meterDist(ship, port.berth) <= BOARD_REACH_M)))
       .sort((a, b) => meterDist(a, unit) - meterDist(b, unit))[0];
     if (waiting) return { key: waiting.ship ?? "", id: waiting.id };
-    const port = nearHarbor(unit);
     return port && (fleets.find((fleet) => fleet.castleKey === port.key)?.docked.war ?? 0) > 0 ? { key: port.key } : null;
   };
   /** 태우고 나서 바로 목적지를 고르게 한다 */

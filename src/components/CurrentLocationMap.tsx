@@ -89,7 +89,7 @@ import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
 import { castleSheetImage, FORTRESS_IMAGE } from "@/components/territory/fortress-sheet";
 
 import type { CastleBlock } from "@/lib/castle-blocks";
-import { HARBOR_BY_KEY, HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
+import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
 import { addCastleFire, castleBurn, markCastleSide, markUnitSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
 import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
@@ -4273,6 +4273,14 @@ interface UnitMoveAnimation {
       if (newPin && !isNeutralMark) markUnitSide(newPin, unitSide);
       if (mark.mine) {
         marker.on("click", () => handleUnitMarkerClick(mark.id));
+        if (mark.ship) {
+          // 타고 내릴 수 있는 범위. 배를 따라다니고 배와 함께 사라진다.
+          const reach = L.circle(marker.getLatLng(), {
+            radius: BOARD_REACH_M, color: "#ffd166", weight: 3, dashArray: "8 6", fillColor: "#ffd166", fillOpacity: 0.18, interactive: false,
+          }).addTo(map);
+          marker.on("move", () => reach.setLatLng(marker.getLatLng()));
+          marker.on("remove", () => reach.remove());
+        }
       } else if (isEnemyUnitMark) {
         // 다른 영주의 부대: 탭하면 정보 패널 + 공격 버튼.
         marker.on("click", () => {

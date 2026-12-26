@@ -1,5 +1,5 @@
 import { parseHarborCity, settleCity } from "@/lib/city";
-import { HARBOR_BY_KEY } from "@/lib/harbors";
+import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS } from "@/lib/harbors";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import { countReinforced, ensureCastleSeason, haversineM, JOIN_RADIUS_M, serializeCastleMeta, type Tx } from "@/lib/territory";
 import { castleDefenderIds, makeWarship, stationedCommanderIds, CASTLE_DEFENDER_CAP, positionAtMoveTarget, UNIT_GARRISON_CAP_PER_CASTLE, type Unit } from "@/lib/units";
@@ -20,9 +20,6 @@ interface GarrisonChange {
   shore?: { lat: number; lon: number } | null;
   lordPosition?: { lat: number; lon: number } | null;
 }
-
-/** 군선과 도로가 이 거리 안이면 내리거나 다시 탈 수 있다. 해안 도로와 바다 칸 사이에 모래사장이나 부두가 있다. */
-export const SHORE_LANDING_M = 300;
 
 export class GarrisonError extends Error {}
 
@@ -68,7 +65,7 @@ export async function changeCastleGarrison(tx: Tx, input: GarrisonChange) {
     if (!castleKey && !input.shore) throw new GarrisonError("no_shore_road");
     const ground = input.shore ?? harbor;
     if (!ground || (!input.shore && !harbor?.berth)) throw new GarrisonError("unit_unavailable");
-    if (!(input.shore ? near(sailor, input.shore, SHORE_LANDING_M) : near(sailor, harbor!.berth!))) throw new GarrisonError("out_of_range");
+    if (!near(sailor, input.shore ?? harbor!.berth!, BOARD_REACH_M)) throw new GarrisonError("out_of_range");
     const { lat, lon } = ground;
     const ashore: Unit = { ...sailor, ship: null, lat, lon, moveTarget: null, lastMoveAt: Date.now() };
     return { units: units.map((item) => (item.id === unitId ? ashore : item)), warships: [...warships, ...leftShip(sailor, castleKey)], lordCastle, garrison: 0, defenderIds: [], lat, lon };
@@ -79,7 +76,8 @@ export async function changeCastleGarrison(tx: Tx, input: GarrisonChange) {
     if (!ship) throw new GarrisonError("no_ship");
     if (!boarder || boarder.state !== "field" || boarder.ship) throw new GarrisonError("unit_unavailable");
     if (ship.moveTarget) throw new GarrisonError("still_moving");
-    if (!near(boarder, ship, SHORE_LANDING_M)) throw new GarrisonError("out_of_range");
+    // 항구에 내린 부대는 그 선착장에 둔 배에 다시 탄다 (항구와 선착장은 떨어져 있다)
+    if (!near(boarder, ship, BOARD_REACH_M) && !HARBORS.some((port) => port.berth && near(boarder, port, BOARD_REACH_M) && near(ship, port.berth, BOARD_REACH_M))) throw new GarrisonError("out_of_range");
     const { lat, lon } = ship;
     const aboard: Unit = { ...boarder, ship: ship.ship, lat, lon, moveTarget: null, lastMoveAt: Date.now() };
     return { units: units.map((item) => (item.id === unitId ? aboard : item)), warships: warships.filter((item) => item !== ship), lordCastle, garrison: 0, defenderIds: [], lat, lon };
@@ -111,7 +109,7 @@ export async function changeCastleGarrison(tx: Tx, input: GarrisonChange) {
   if (mode === "board") {
     if (isLord || !unit) throw new GarrisonError("lord_ashore");
     if (!harbor?.berth) throw new GarrisonError("no_ship");
-    if (current !== castleKey && (current || unit.state !== "field" || unit.ship || !near(unit, castle))) throw new GarrisonError("out_of_range");
+    if (current !== castleKey && (current || unit.state !== "field" || unit.ship || !near(unit, castle, BOARD_REACH_M))) throw new GarrisonError("out_of_range");
     if (dockedWarships(castle.harborCity, castleKey, units, warships) < 1) throw new GarrisonError("no_ship");
   }
   const entering = mode === "in";
