@@ -69,7 +69,7 @@ export default async function Home({ searchParams }: HomeProps) {
                         <Suspense fallback={<p className="text-center text-lg">준비 중…</p>}>
                             <NicknameInput signedIn={Boolean(session?.user?.social)} trackTerritoryVisit={trackTerritoryVisit} initialMissionKey={initialMissionKey.trim()} />
                         </Suspense>
-                        <p className="mt-3 text-center text-base text-white [text-shadow:0_2px_4px_#000]"><Link href="/privacy" className="underline">개인정보처리방침</Link></p>
+                        <p className="mt-3 text-center text-base text-white [text-shadow:0_2px_4px_#000]"><Link href="/how-to-play" className="underline">게임 방법</Link> · <Link href="/privacy" className="underline">개인정보처리방침</Link></p>
                     </div>
                 </section>
                 <TerritoryFieldGuide />
