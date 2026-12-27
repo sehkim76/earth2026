@@ -24,7 +24,7 @@ import {
   territoryDisabledResponse,
   withNamedLock,
 } from "@/lib/territory";
-import { parseHarborCity, settleCity, SHIP_KINDS, type ShipKind } from "@/lib/city";
+import { parseTownCity, settleCity, SHIP_KINDS, type ShipKind } from "@/lib/city";
 import { runHarbor } from "@/lib/city-server";
 import { finishUnitTraining } from "@/lib/finish-unit-training";
 
@@ -134,7 +134,7 @@ export async function GET(request: Request) {
   const now = Date.now();
   let harbors = await ownedHarbors(prisma, userId, ctx.missionKey);
   // 돌아온 배가 있는 항구만 정산해 짐을 내리고 다시 내보낸다
-  const due = harbors.filter(({ city }) => parseHarborCity(city, now).voyages?.some((v) => Math.max(v.returnAt, v.waitUntil ?? 0) <= now));
+  const due = harbors.filter(({ city }) => parseTownCity(city, now, "harbor").voyages?.some((v) => Math.max(v.returnAt, v.waitUntil ?? 0) <= now));
   if (due.length) {
     for (const { key } of due) {
       await runHarbor(userId, ctx.missionKey, key, null).catch((error: unknown) => console.error("[units] harbor settle failed", key, error));
@@ -142,7 +142,7 @@ export async function GET(request: Request) {
     harbors = await ownedHarbors(prisma, userId, ctx.missionKey);
   }
   const fleets = harbors.map(({ key, city }) => {
-    const { ships, voyages } = settleCity(parseHarborCity(city, now), now).state;
+    const { ships, voyages } = settleCity(parseTownCity(city, now, "harbor"), now).state;
     const away = (kind: ShipKind): number =>
       kind === "war" ? [...units, ...warships].filter((unit) => unit.ship === key).length : (voyages ?? []).filter((v) => v.ship === kind && !v.waitUntil).length;
     // 항구에 대 놓은 배 (바다에 나간 배는 뺀다)

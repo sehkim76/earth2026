@@ -1,4 +1,4 @@
-import { parseHarborCity, settleCity } from "@/lib/city";
+import { parseTownCity, settleCity } from "@/lib/city";
 import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS } from "@/lib/harbors";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import { countReinforced, ensureCastleSeason, haversineM, JOIN_RADIUS_M, serializeCastleMeta, type Tx } from "@/lib/territory";
@@ -26,7 +26,7 @@ export class GarrisonError extends Error {}
 /** 이 항구에서 만들어 지금 항구에 대 놓은 군선 수 */
 export function dockedWarships(harborCity: string | null | undefined, harborKey: string, units: Unit[], warships: Unit[]): number {
   const now = Date.now();
-  const built = settleCity(parseHarborCity(harborCity, now), now).state.ships?.war ?? 0;
+  const built = settleCity(parseTownCity(harborCity, now, "harbor"), now).state.ships?.war ?? 0;
   return Math.max(0, built - [...units, ...warships].filter((item) => item.ship === harborKey).length);
 }
 
@@ -45,7 +45,7 @@ export async function launchWarship(tx: Tx, input: { userId: string; missionKey:
   await acquirePgLock(tx, `castle:${castleKey}`);
   const castle = await ensureCastleSeason(tx, castleKey, input.missionKey);
   if (castle?.meta.owner !== input.userId) throw new GarrisonError("not_owner");
-  if (dockedWarships(castle.harborCity, castleKey, units, warships) < 1) throw new GarrisonError("no_ship");
+  if (dockedWarships(castle.townCity, castleKey, units, warships) < 1) throw new GarrisonError("no_ship");
   return makeWarship(castleKey, berth, Date.now());
 }
 
@@ -110,7 +110,7 @@ export async function changeCastleGarrison(tx: Tx, input: GarrisonChange) {
     if (isLord || !unit) throw new GarrisonError("lord_ashore");
     if (!harbor?.berth) throw new GarrisonError("no_ship");
     if (current !== castleKey && (current || unit.state !== "field" || unit.ship || !near(unit, castle, BOARD_REACH_M))) throw new GarrisonError("out_of_range");
-    if (dockedWarships(castle.harborCity, castleKey, units, warships) < 1) throw new GarrisonError("no_ship");
+    if (dockedWarships(castle.townCity, castleKey, units, warships) < 1) throw new GarrisonError("no_ship");
   }
   const entering = mode === "in";
   if (entering && current !== castleKey) {

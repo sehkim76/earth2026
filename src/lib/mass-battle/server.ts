@@ -373,8 +373,8 @@ async function settle(
   if (target.type === "castle" && castle) {
     const mine = await siegeFaction(tx, userId, missionKey);
     const key = { missionKey, castleKey: target.castleKey, attackerNationId: mine.id };
-    // 주인 없는 항구는 한 번 이기면 바로 점령한다
-    const gain = won && castle.meta.kind === "harbor" && !castle.meta.owner ? 100 : siegeGain(mine.isSolo, won);
+    // 주인 없는 항구와 역참은 한 번 이기면 바로 점령한다
+    const gain = won && (castle.meta.kind === "harbor" || castle.meta.kind === "station") && !castle.meta.owner ? 100 : siegeGain(mine.isSolo, won);
     const siege = await tx.territorySiege.upsert({
       where: { missionKey_castleKey_attackerNationId: key },
       create: { ...key, gauge: gain },

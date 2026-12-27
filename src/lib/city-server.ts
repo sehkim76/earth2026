@@ -10,6 +10,7 @@ import { nodeById } from "@/lib/resource-nodes";
 import { castleAtDestination, stopAtCastle } from "@/lib/castle-blocks";
 import { isForeignLand, loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { HARBOR_BY_KEY } from "@/lib/harbors";
+import { townOf } from "@/lib/towns";
 import { SHIP_SPEED_MPS } from "@/lib/map-movement";
 import { findFishingSpot, findSeaPath } from "@/lib/sea-route";
 import { voyageTimeFactor } from "@/lib/sea-weather";
@@ -64,8 +65,8 @@ import {
   type ResourceNode,
   nodeEpoch,
   parseCityState,
-  parseHarborCity,
-  serializeHarborCity,
+  parseTownCity,
+  serializeTownCity,
   pathLengthM,
   truncatePath,
   payNonGold,
@@ -567,7 +568,7 @@ async function planVoyage(castleKey: string, action: VoyageAction): Promise<Voya
 }
 
 /**
- * 점령한 항구의 내정. 항구에 쌓인 물자는 들를 때마다 영주성 창고로 옮기고(넘치면 항구에 남는다),
+ * 점령한 항구·역참의 내정. 쌓인 물자는 들를 때마다 영주성 창고로 옮기고(넘치면 항구에 남는다),
  * 비용은 영주성 창고에서 내며, 훈련을 마친 병력은 영주성 예비 병력이 된다.
  */
 export async function runHarbor(userId: string, missionKey: string, castleKey: string, action: CityAction | CityDebugAction | null): Promise<CityView> {
@@ -576,7 +577,8 @@ export async function runHarbor(userId: string, missionKey: string, castleKey: s
   const voyagePlan = action?.type === "voyage" ? await planVoyage(castleKey, action) : null;
   return withNamedLock(`castle:${castleKey}`, async (tx) => {
     const castle = await ensureCastleSeason(tx, castleKey, missionKey);
-    if (castle?.meta.kind !== "harbor" || castle.meta.owner !== userId) throw new CityError("not_owner", 403, "내가 점령한 항구가 아닙니다.");
+    const town = townOf(castleKey);
+    if (!castle || !town || castle.meta.owner !== userId) throw new CityError("not_owner", 403, "내가 점령한 곳이 아닙니다.");
     await acquirePgLock(tx, `city:${userId}`);
     const now = Date.now();
     const loaded = await loadCityRow(tx, userId, missionKey, now);
@@ -584,7 +586,7 @@ export async function runHarbor(userId: string, missionKey: string, castleKey: s
     const homeState = settledHome.state;
     const cap = storageCap(homeState.buildings.storehouse);
 
-    const stored: CityState = { ...parseHarborCity(castle.harborCity, now), tech: homeState.tech };
+    const stored: CityState = { ...parseTownCity(castle.townCity, now, town), tech: homeState.tech };
     const task = action?.type === "finishTask" ? cityTestTasks(stored, now).find((job) => job.id === action.id) : undefined;
     if (task && task.endsAt > now) task.finish(now);
     const settled = settleCity(stored, now, { res: homeState.res, gold: (await getInfluence(tx, userId)) + settledHome.goldGain, cap });
@@ -622,7 +624,7 @@ export async function runHarbor(userId: string, missionKey: string, castleKey: s
     else await saveProductionClock(tx, userId, homeState);
     await tx.aRMissionEvent.updateMany({
       where: { EventKey: castleKey, ARMissionKey: missionKey },
-      data: { string_param3: serializeHarborCity(state, left) },
+      data: { string_param3: serializeTownCity(state, left) },
     });
     const { name, lat, lon } = castle;
     return { ...view(now, { castleKey, name, lat, lon }, await getInfluence(tx, userId), homeState, commanders, events, damage), state, place: placeAt(lat, lon) };
@@ -761,13 +763,13 @@ function applyAction(
 ): number {
   switch (action.type) {
     case "upgrade": {
-      const def = buildingsOf(!!state.harbor).find((b) => b.key === action.building);
-      if (!def) throw new CityError("invalid", 400, "항구에는 없는 건물입니다.");
+      const def = buildingsOf(state.town).find((b) => b.key === action.building);
+      if (!def) throw new CityError("invalid", 400, "이곳에는 없는 건물입니다.");
       if (state.build) throw new CityError("busy", 409, "이미 건설 중인 건물이 있습니다.");
       const lv = state.buildings[action.building];
       if (lv >= MAX_BUILDING_LEVEL) throw new CityError("max", 409, "최고 레벨입니다.");
       if (action.building !== "keep" && lv + 1 > state.buildings.keep) {
-        throw new CityError("keep", 409, `${buildingDef("keep", state.harbor).name} 레벨(${state.buildings.keep})을 넘을 수 없습니다.`);
+        throw new CityError("keep", 409, `${buildingDef("keep", state.town).name} 레벨(${state.buildings.keep})을 넘을 수 없습니다.`);
       }
       const gold = charge(state, upgradeCost(action.building, lv));
       state.build = { key: action.building, toLevel: lv + 1, startedAt: now, endsAt: now + upgradeMs(action.building, lv) };
@@ -804,7 +806,7 @@ function applyAction(
       return gold;
     }
     case "train": {
-      const building = buildingsOf(!!state.harbor).find((b) => b.trains === action.troop);
+      const building = buildingsOf(state.town).find((b) => b.trains === action.troop);
       const lv = building ? state.buildings[building.key] : 0;
       if (!building || lv <= 0) throw new CityError("no_building", 409, "훈련 건물이 없습니다.");
       if (state.training[action.troop]) throw new CityError("busy", 409, "이미 훈련 중입니다.");

@@ -1,6 +1,7 @@
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
-import { capturedHarborCity, STORAGE_BASE, STORAGE_PER_LEVEL } from "@/lib/city";
-import { HARBOR_BY_KEY, HARBOR_KEY_PREFIX, HARBORS, type HarborSite } from "@/lib/harbors";
+import { capturedTownCity, STORAGE_BASE, STORAGE_PER_LEVEL } from "@/lib/city";
+import { HARBOR_KEY_PREFIX } from "@/lib/harbors";
+import { TOWN_BY_KEY, TOWNS, type TownSite } from "@/lib/towns";
 
 import { getServerSession } from "next-auth";
 
@@ -40,13 +41,14 @@ const CLASS_ORDER: Record<CastleClass, number> = {
 export const TRANSFER_COST = 100;
 export const UNIT_TRAINING_COST = 50;
 
-const CASTLE_HP: Record<CastleKind, number> = { lord: 5, noble: 3, harbor: 3 };
+const CASTLE_HP: Record<CastleKind, number> = { lord: 5, noble: 3, harbor: 3, station: 3 };
 
-/** 신하는 요새와 항구에만 둔다: 영주성은 그 영주 한 사람의 본거지다. */
+/** 신하는 요새·항구·역참에만 둔다: 영주성은 그 영주 한 사람의 본거지다. */
 export const CASTLE_MEMBER_CAP: Record<CastleKind, number> = {
   lord: 0,
   noble: 15,
   harbor: 15,
+  station: 15,
 };
 
 export const JOIN_RADIUS_M = 100;
@@ -415,8 +417,8 @@ async function isTopByWins(
 // 성 메타/설정
 // ---------------------------------------------------------------------------
 
-/** lord 영주성, noble 요새, harbor 항구 (전국 고정 자리, 점령만 할 수 있다) */
-export type CastleKind = "lord" | "noble" | "harbor";
+/** lord 영주성, noble 요새, harbor 항구·station 역참 (전국 고정 자리, 점령만 할 수 있다) */
+export type CastleKind = "lord" | "noble" | "harbor" | "station";
 
 export interface CastleMeta {
   owner: string | null;
@@ -446,7 +448,7 @@ export function parseCastleMeta(raw: string | null | undefined): CastleMeta | nu
   }
   try {
     const v = JSON.parse(raw) as Partial<CastleMeta>;
-    if (v.kind !== "lord" && v.kind !== "noble" && v.kind !== "harbor") {
+    if (v.kind !== "lord" && v.kind !== "noble" && v.kind !== "harbor" && v.kind !== "station") {
       return null;
     }
     if (typeof v.dong !== "string" || v.dong.trim().length === 0) {
@@ -516,7 +518,7 @@ const newCastleMeta = (owner: string | null, kind: CastleKind, dong: string, rea
   owner, kind, dong, hp: CASTLE_HP[kind], maxHp: CASTLE_HP[kind], garrison: 0, siegeWins: 0, seasonId: currentSeasonId(),
   readyAt, status: readyAt ? "pending" : "active", createdAt: new Date().toISOString(),
 });
-const neutralHarborMeta = (harbor: HarborSite): CastleMeta => newCastleMeta(null, "harbor", harbor.dong);
+const neutralTownMeta = (town: TownSite): CastleMeta => newCastleMeta(null, town.kind, town.dong);
 
 export interface LoadedCastle {
   castleKey: string;
@@ -526,8 +528,8 @@ export interface LoadedCastle {
   hpMirrored: number;
   meta: CastleMeta;
   settings: CastleSettings;
-  /** 항구의 내정 (parseHarborCity로 읽는다) */
-  harborCity?: string | null;
+  /** 항구·역참의 내정 (parseTownCity로 읽는다) */
+  townCity?: string | null;
 }
 
 export async function loadCastle(
@@ -548,10 +550,10 @@ export async function loadCastle(
       where: { EventKey: key, ARMissionKey: missionKey },
     }),
   ]);
-  const harbor = HARBOR_BY_KEY.get(key);
-  if (harbor && !event) {
-    const meta = neutralHarborMeta(harbor);
-    return { castleKey: key, lat: harbor.lat, lon: harbor.lon, name: harbor.name, hpMirrored: meta.hp, meta, settings: { joinMode: "manual" }, harborCity: null };
+  const town = TOWN_BY_KEY.get(key);
+  if (town && !event) {
+    const meta = neutralTownMeta(town);
+    return { castleKey: key, lat: town.lat, lon: town.lon, name: town.name, hpMirrored: meta.hp, meta, settings: { joinMode: "manual" }, townCity: null };
   }
   if (!gps || !event) {
     return null;
@@ -560,7 +562,7 @@ export async function loadCastle(
   if (!meta) {
     return null;
   }
-  const coords = harbor ?? parseLatLon(gps.location);
+  const coords = town ?? parseLatLon(gps.location);
   if (!coords) {
     return null;
   }
@@ -572,7 +574,7 @@ export async function loadCastle(
     hpMirrored: event.int_param1 ?? meta.hp,
     meta,
     settings: parseCastleSettings(event.string_param2),
-    ...(harbor ? { harborCity: event.string_param3 } : {}),
+    ...(town ? { townCity: event.string_param3 } : {}),
   };
 }
 
@@ -630,15 +632,15 @@ export async function lockCastleSites(tx: Tx, missionKey: string): Promise<Castl
     return row.EventKey && meta && at ? [{ key: row.EventKey, meta, ...at }] : [];
   });
   const stored = new Set(sites.map(({ key }) => key));
-  // 아직 아무도 공격하지 않은 항구도 자리를 차지한다
-  return [...sites, ...HARBORS.filter(({ key }) => !stored.has(key)).map((h) => ({ key: h.key, meta: neutralHarborMeta(h), lat: h.lat, lon: h.lon }))];
+  // 아직 아무도 공격하지 않은 항구와 역참도 자리를 차지한다
+  return [...sites, ...TOWNS.filter(({ key }) => !stored.has(key)).map((h) => ({ key: h.key, meta: neutralTownMeta(h), lat: h.lat, lon: h.lon }))];
 }
 
-/** 공성을 시작하기 전에 중립 항구의 줄을 만든다. castle 잠금을 잡은 상태에서 부른다. */
-export async function ensureHarborRow(tx: Tx, missionKey: string, castleKey: string): Promise<void> {
-  const harbor = HARBOR_BY_KEY.get(castleKey);
-  if (!harbor || await tx.aRMissionEvent.findFirst({ where: { EventKey: castleKey, ARMissionKey: missionKey }, select: { id: true } })) return;
-  await placeCastle(tx, missionKey, castleKey, harbor, neutralHarborMeta(harbor), null);
+/** 공성을 시작하기 전에 중립 항구·역참의 줄을 만든다. castle 잠금을 잡은 상태에서 부른다. */
+export async function ensureTownRow(tx: Tx, missionKey: string, castleKey: string): Promise<void> {
+  const town = TOWN_BY_KEY.get(castleKey);
+  if (!town || await tx.aRMissionEvent.findFirst({ where: { EventKey: castleKey, ARMissionKey: missionKey }, select: { id: true } })) return;
+  await placeCastle(tx, missionKey, castleKey, town, neutralTownMeta(town), null);
 }
 
 /** 성 하나를 지도에 올린다. lockCastleSites로 잠근 트랜잭션 안에서 부른다. */
@@ -655,7 +657,7 @@ export async function createCastle(
   return castleKey;
 }
 
-/** 성의 지도 자리와 성 정보 줄을 만든다. param3은 항구면 내정, 그 밖은 동 번호다. */
+/** 성의 지도 자리와 성 정보 줄을 만든다. param3은 항구·역참이면 내정, 그 밖은 동 번호다. */
 async function placeCastle(
   tx: Tx, missionKey: string, castleKey: string, castle: { name: string; lat: number; lon: number }, meta: CastleMeta, param3: string | null,
 ): Promise<void> {
@@ -1058,7 +1060,7 @@ export async function conquerCastle(
     data: {
       int_param1: meta.maxHp,
       string_param1: serializeCastleMeta(meta),
-      ...(meta.kind === "harbor" ? { string_param3: capturedHarborCity(castle.harborCity, Date.now()) } : {}),
+      ...(meta.kind === "harbor" || meta.kind === "station" ? { string_param3: capturedTownCity(castle.townCity, Date.now(), meta.kind) } : {}),
     },
   });
 

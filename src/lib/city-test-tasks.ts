@@ -25,7 +25,7 @@ export function cityTestTasks(state: CityState, now: number): TimedTask[] {
   const add = (key: string, label: string, job: { startedAt: number; endsAt: number }): void => {
     tasks.push({ id: `${key}:${job.startedAt}:${job.endsAt}`, label, endsAt: job.endsAt, finish: (at) => { job.endsAt = at; } });
   };
-  if (state.build) add("build", `${buildJobLabel(state.build, state.harbor)} 건설`, state.build);
+  if (state.build) add("build", `${buildJobLabel(state.build, state.town)} 건설`, state.build);
   if (state.shipJob) add("ship", `${SHIP_LABEL[state.shipJob.kind]} 제조`, state.shipJob);
   if (state.research) add("research", `${TECH_BY_KEY[state.research.key].name} Lv.${state.research.toLevel} 연구`, state.research);
   for (const kind of TROOP_KINDS) {

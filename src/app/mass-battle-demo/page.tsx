@@ -21,7 +21,7 @@ function fleet(list: string | undefined): SeaPracticeKind[] {
 }
 
 /**
- * 대규모 전투 모의전 (?n=병사 수 합계, &dpr=해상도 배율 상한, &siege=1 성벽 전장, &harbor=1 항구 성, &chi=1 치, &fine=0 가벼운 예전 병사, &at=위도,경도 그 자리의 지형).
+ * 대규모 전투 모의전 (?n=병사 수 합계, &dpr=해상도 배율 상한, &siege=1 성벽 전장, &harbor=1 항구 성, &station=1 역참, &chi=1 치, &fine=0 가벼운 예전 병사, &at=위도,경도 그 자리의 지형).
  * 해상전은 ?sea=1 (&mine=infantry,archer,cannon &enemy=mix,mix 처럼 배마다 태울 병종을 고른다. 한쪽 5척까지). 그 자리의 지금 조류와 날씨로 싸우며, &storm=1이면 비바람으로 바꿔 본다.
  * 브라우저 안에서만 돌고 DB·로그인을 쓰지 않아, 휴대폰 성능 확인용으로 운영에도 열어 둔다.
  */
@@ -38,5 +38,5 @@ export default async function MassBattleDemoPage({ searchParams }: MassBattleDem
   const grid = atSea ? await loadSeaWeather() : null;
   const now = grid && spot ? weatherAt(grid, ...spot) : null;
   const weather = one(sp.storm) === "1" ? { wind: [9, -7] as [number, number], current: now?.current ?? [0.8, 0.5] as [number, number], wave: 2.6, rain: 8, cloud: 100 } : now ?? undefined;
-  return <MassPractice weather={weather} place={place} sea={sea} total={total} dpr={dpr} siege={one(sp.siege) === "1"} harbor={one(sp.harbor) === "1"} chi={one(sp.chi) === "1" ? 1 : 0} fine={one(sp.fine) !== "0"} />;
+  return <MassPractice weather={weather} place={place} sea={sea} total={total} dpr={dpr} siege={one(sp.siege) === "1"} harbor={one(sp.harbor) === "1"} station={one(sp.station) === "1"} chi={one(sp.chi) === "1" ? 1 : 0} fine={one(sp.fine) !== "0"} />;
 }

@@ -171,25 +171,26 @@ def connect(p: Point) -> tuple[str, Point]:
     return "섬 안 도로", shore
 
 
-path = PUBLIC / "map-assets/harbors.json"
-data = json.loads(path.read_text())
-for site in data["sites"]:
-    name, _, lat, lon = site[:4]
-    how, (x, y) = connect((lon, lat))
-    moved = dist((x, y), (lon, lat))
-    site[2:] = [round(y, 5), round(x, 5), home_dong((x, y))]
-    if how != "그대로" and (how != "옮김" or moved > 300):
-        print(f"{how}: {name} (항구 이동 {moved:.0f}m)", file=sys.stderr)
-for name, _, lat, lon, *_dong in data["sites"]:
-    gap = nearest_road((lon, lat))[0]
-    if gap > BESIDE_M + 6:
-        raise ValueError(f"도로에 붙지 않았습니다: {name} {gap:.0f}m")
+if __name__ == "__main__":  # bake-rails.py가 위의 함수를 빌려 쓴다
+    path = PUBLIC / "map-assets/harbors.json"
+    data = json.loads(path.read_text())
+    for site in data["sites"]:
+        name, _, lat, lon = site[:4]
+        how, (x, y) = connect((lon, lat))
+        moved = dist((x, y), (lon, lat))
+        site[2:] = [round(y, 5), round(x, 5), home_dong((x, y))]
+        if how != "그대로" and (how != "옮김" or moved > 300):
+            print(f"{how}: {name} (항구 이동 {moved:.0f}m)", file=sys.stderr)
+    for name, _, lat, lon, *_dong in data["sites"]:
+        gap = nearest_road((lon, lat))[0]
+        if gap > BESIDE_M + 6:
+            raise ValueError(f"도로에 붙지 않았습니다: {name} {gap:.0f}m")
 
-data["fields"] = ["name", "kind", "lat", "lon", "dong"]
-rows = ",\n".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) for s in data.pop("sites"))
-path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"sites":[\n' + rows + "\n]}\n")
-for dong in changed:
-    (ROADS / f"{dong}.json").write_text(json.dumps({"v": 1, "roads": roads[dong]}, separators=(",", ":")))
-if changed:
-    (PUBLIC / "walkable/index.json").write_text(json.dumps(index, separators=(",", ":")))
-print(" ".join(sorted(changed)))
+    data["fields"] = ["name", "kind", "lat", "lon", "dong"]
+    rows = ",\n".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) for s in data.pop("sites"))
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"))[:-1] + ',"sites":[\n' + rows + "\n]}\n")
+    for dong in changed:
+        (ROADS / f"{dong}.json").write_text(json.dumps({"v": 1, "roads": roads[dong]}, separators=(",", ":")))
+    if changed:
+        (PUBLIC / "walkable/index.json").write_text(json.dumps(index, separators=(",", ":")))
+    print(" ".join(sorted(changed)))

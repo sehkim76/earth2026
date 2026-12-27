@@ -21,7 +21,7 @@ import { HARBOR_BY_KEY } from "@/lib/harbors";
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
-import { emptyTroops, parseHarborCity, troopTotal, type TroopCounts } from "@/lib/city";
+import { emptyTroops, parseTownCity, troopTotal, type TroopCounts } from "@/lib/city";
 import { CityError, findHomeCastle, readTroopBonuses, spendFoodInTx } from "@/lib/city-server";
 import {
   battleScale,
@@ -51,7 +51,7 @@ import prisma from "@/lib/prismadb";
 import { CASTLE_DEFENDER_CAP, castleDefenderIds, loadUnits, lordGarrisonCastle, positionAtMoveTarget, stationedCommanderIds, type Unit } from "@/lib/units";
 import {
   ensureCastleSeason,
-  ensureHarborRow,
+  ensureTownRow,
   listReinforcements,
   requireSessionUserId,
   resolveTerritoryContext,
@@ -344,7 +344,7 @@ export async function POST(request: Request) {
 
       // 성벽 배치와 같은 시점의 주둔 명단으로 공성을 시작한다.
       await acquirePgLock(tx, `castle:${target.castleKey}`);
-      await ensureHarborRow(tx, ctx.missionKey, target.castleKey);
+      await ensureTownRow(tx, ctx.missionKey, target.castleKey);
       const castle = await ensureCastleSeason(tx, target.castleKey, ctx.missionKey);
       if (!castle) throw new BattleError("not_found", 404, "성을 찾을 수 없습니다.");
       if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 짓고 있는 성입니다.");
@@ -389,11 +389,11 @@ export async function POST(request: Request) {
       let homeWall: number | null = null;
       let homeChi = 0;
       let castleLook: CastleLook;
-      if (castle.meta.kind === "harbor") {
-        const harbor = parseHarborCity(castle.harborCity, now);
-        homeWall = harbor.buildings.wall;
-        homeChi = harbor.chi;
-        castleLook = { harbor: true, buildings: harbor.buildings };
+      if (castle.meta.kind === "harbor" || castle.meta.kind === "station") {
+        const town = parseTownCity(castle.townCity, now, castle.meta.kind);
+        homeWall = town.buildings.wall;
+        homeChi = town.chi;
+        castleLook = { [castle.meta.kind]: true, buildings: town.buildings };
       } else castleLook = defaultCastleLook(castle.meta.kind);
       const reinforced: Array<{ lenderUserId: string; unitId: string }> = [];
       if (ownerId) {

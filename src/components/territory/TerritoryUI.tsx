@@ -5,7 +5,8 @@ import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, F
 
 import { FirstOrders } from "@/components/territory/first-orders";
 import { castleSheetImage, FortressProgress, FortressSheet } from "@/components/territory/fortress-sheet";
-import { availableGatherWorkers, RESOURCE_LABEL, SHIP_LABEL, gatherParties, gatherPhase, isBuildingFortress, WORKER_PHASE_LABEL, type VisibleWorker, type Voyage, type ShipKind, type LordReinforcement, type TroopCounts } from "@/lib/city";
+import { availableGatherWorkers, RESOURCE_LABEL, SHIP_LABEL, TOWN_LABEL, gatherParties, gatherPhase, isBuildingFortress, WORKER_PHASE_LABEL, type VisibleWorker, type Voyage, type ShipKind, type LordReinforcement, type Town, type TroopCounts } from "@/lib/city";
+import { STATIONS, townOf } from "@/lib/towns";
 import type { LordId } from "@/lib/lord-roster";
 import { noteServerTime, serverNow } from "@/lib/server-clock";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
@@ -18,12 +19,12 @@ import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
 import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/lib/auto-battle-estimate";
-import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
+import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS, type HarborSite } from "@/lib/harbors";
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
 import { FASTEST_SAIL, fetchSeaWeather, voyageTimeFactor } from "@/lib/sea-weather";
-import { loadFerryNetwork, needsFerry, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
+import { loadFerryNetwork, loadRails, needsFerry, nextTrains, planFerry, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
 import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, activeUnits, armyCount, isAboardFerry, isFerryRide, isWarshipId, movePolyline, positionAtMoveTarget } from "@/lib/units";
 import type { ArmyCount, FerryRide, HomeSite, UnitMoveTarget } from "@/lib/units";
 import {
@@ -218,7 +219,7 @@ interface CastleDetail {
   name: string;
   lat: number;
   lon: number;
-  kind: "lord" | "noble" | "harbor";
+  kind: "lord" | "noble" | Town;
   hp: number;
   maxHp: number;
   owner: string | null;
@@ -342,12 +343,12 @@ const CODE_MESSAGE: Record<string, string> = {
   castle_not_found: "성을 찾을 수 없습니다.",
   castle_pending: "아직 짓고 있는 성입니다.",
   no_owner: "주인 없는 성에는 신하로 들어갈 수 없습니다.",
-  aboard: "배를 타고 있습니다. 내린 뒤에 명령할 수 있습니다.",
+  aboard: "배나 역마차를 타고 있습니다. 내린 뒤에 명령할 수 있습니다.",
   no_sea: "군선은 바다로만 갈 수 있습니다.",
   no_shore_road: "군선 둘레의 원 안에 도로가 없습니다. 도로가 원 안에 들어오게 배를 더 붙여 주세요.",
   no_ship: "이 항구에 남은 군선이 없습니다.",
   lord_ashore: "영주는 군선에 탈 수 없습니다.",
-  no_ferry: "탈 배를 찾지 못했습니다. 다시 눌러 주세요.",
+  no_ferry: "탈 배나 역마차를 찾지 못했습니다. 다시 눌러 주세요.",
   castle_blocked: "다른 나라 성이 길을 막고 있습니다.",
   own_castle_membership: "내 소유의 성에는 신하로 가입할 수 없습니다.",
   own_castle: "자기 성은 공격할 수 없습니다.",
@@ -395,11 +396,13 @@ async function requestRoute<T>(from: { lat: number; lon: number }, to: { lat: nu
   }
 }
 
-/** 바다를 건너야 하면 배를 타는 길을 찾는다. voyage가 null이면 탈 배가 없다. */
+/** 바다를 건너야 하거나 역마차가 걷기보다 빠르면 타고 가는 길을 찾는다. sea인데 voyage가 null이면 탈 배가 없다. */
 async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: number; lon: number }): Promise<{ sea: boolean; voyage: FerryVoyage | null }> {
   const net = await loadFerryNetwork().catch(() => null);
-  if (!net || !needsFerry(net, from, to)) return { sea: false, voyage: null };
-  return { sea: true, voyage: (await requestRoute<{ voyage: FerryVoyage | null }>(from, to, "ferry"))?.voyage ?? null };
+  if (!net) return { sea: false, voyage: null };
+  const sea = needsFerry(net, from, to);
+  if (!sea && !planFerry(net, from, to, Date.now())) return { sea, voyage: null };
+  return { sea, voyage: (await requestRoute<{ voyage: FerryVoyage | null }>(from, to, "ferry"))?.voyage ?? null };
 }
 
 /** 시각: "오후 3:20", "내일 오전 9:05", "12월 28일 오전 9:05" */
@@ -412,13 +415,44 @@ const whenLabel = (at: number, now: number): string => {
 
 const NO_FERRY_MESSAGE = "그곳까지 가는 배가 없거나 항구까지 길이 막혔습니다.";
 
-/** 배를 타는 이동이 지금 어디쯤인지. 남은 배가 없으면 null. */
+/** 배나 역마차를 타는 이동이 지금 어디쯤인지. 남은 편이 없으면 null. */
 const ferryLabel = (rides: readonly FerryRide[] | undefined, now: number): string | null => {
   const ride = rides?.find((item) => now < item.arriveAt);
   if (!ride) return null;
   if (now >= ride.departAt) return `${ride.ship} 타고 ${ride.to} 가는 중 · ${whenLabel(ride.arriveAt, now)} 내림`;
-  return `${ride.from}항 ${now >= ride.dockAt ? "대기 중" : "가는 중"} · ${whenLabel(ride.departAt, now)} ${ride.ship} 승선`;
+  return `${ride.from} ${now >= ride.dockAt ? "대기 중" : "가는 중"} · ${whenLabel(ride.departAt, now)} ${ride.ship} ${ride.stops ? "탑승" : "승선"}`;
 };
+
+/** 역참 창: 다음에 떠나는 역마차들 */
+function TrainBoard({ castleKey }: { castleKey: string }): React.ReactNode {
+  const [board, setBoard] = useState<{ now: number; trains: ReturnType<typeof nextTrains> } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const show = (): void => {
+      loadRails().then(({ trains }) => {
+        const now = serverNow();
+        if (alive) setBoard({ now, trains: nextTrains(trains, STATIONS.findIndex(({ key }) => key === castleKey), now, 4) });
+      }).catch((error: unknown) => console.error("[rails] 역마차 시간표를 불러오지 못했습니다", error));
+    };
+    show();
+    const timer = window.setInterval(show, 30_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [castleKey]);
+  if (!board) return null;
+  return (
+    <section aria-label="다음 역마차" className="text-base">
+      <h3 className="text-[#7a5a34]">다음 역마차</h3>
+      <ul>
+        {board.trains.map(({ name, to, departAt }) => (
+          <li key={`${name}-${departAt}`} className="flex justify-between gap-2"><span className="truncate">{to} · {name.replace("역마차 ", "")}</span><span className="shrink-0">{whenLabel(departAt, board.now)}</span></li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 /** 이동 창의 도착 시각과 배편 안내 */
 function MoveSchedule({ endsAt, rides, now }: { endsAt: number; rides?: readonly FerryRide[]; now: number }): React.ReactNode {
@@ -2334,9 +2368,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       };
       const lordTo = { lat: toLat, lon: toLon };
       const { sea, voyage } = await findSeaRoute(lordFrom, lordTo);
-      // 진 영주는 배를 기다리지 않는다 (길이 없으면 곧장 돌아온다)
+      // 진 영주는 배나 역마차를 기다리지 않는다 (길이 없으면 곧장 돌아온다)
       if (sea && opts?.defeated) return "fail";
-      const sailing = voyage ? scheduleVoyage(await loadFerryNetwork(), voyage, Date.now()) : null;
+      const sailing = voyage && !opts?.defeated ? scheduleVoyage(await loadFerryNetwork(), voyage, Date.now()) : null;
       let path: Array<{ lat: number; lon: number }> | null = sailing?.path ?? null;
       if (!path && distM > 20000) {
         const routed = await requestRoute<{ path?: Array<{ lat: number; lon: number }> }>(lordFrom, lordTo);
@@ -3509,7 +3543,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         onLordGarrisonChange(result.lordGarrisonCastle);
       }
       launched = result.shipId ?? null;
-      flash(mode === "launch" ? "빈 군선이 앞바다로 나왔습니다." : isWarshipId(unitId) ? "군선이 항구에 정박했습니다." : mode === "in" ? `${isHarborKey(key) ? "항구" : "성"}에 도착해 주둔합니다.` : mode === "board" ? "군선에 탔습니다." : mode === "land" ? `${key ? "항구" : "바닷가 도로"}에 내렸습니다.` : "성 밖으로 출성했습니다.");
+      flash(mode === "launch" ? "빈 군선이 앞바다로 나왔습니다." : isWarshipId(unitId) ? "군선이 항구에 정박했습니다." : mode === "in" ? `${key && townOf(key) ? TOWN_LABEL[townOf(key)!] : "성"}에 도착해 주둔합니다.` : mode === "board" ? "군선에 탔습니다." : mode === "land" ? `${key ? "항구" : "바닷가 도로"}에 내렸습니다.` : "성 밖으로 출성했습니다.");
     } catch (error) {
       flash(messageOf(error));
     } finally {
@@ -4161,7 +4195,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
       ) : null}
 
       {dialog?.kind === "city" && (
-        <CityView open harborKey={castleKey && isHarborKey(castleKey) ? castleKey : undefined} patrol={patrol} initialOffice={dialog.office} notice={notice}
+        <CityView open townKey={castleKey && townOf(castleKey) ? castleKey : undefined} patrol={patrol} initialOffice={dialog.office} notice={notice}
           onClose={() => closeDialog("city")} onReinforce={props.onReinforce}
           crew={castleKey ? crewAt(castleKey) : []}
           onCrew={(unitId, mode) => void runAction(async () => { if (castleKey) await stationUnit(unitId, castleKey, mode); return null; })}
@@ -4592,7 +4626,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
       {dialog?.kind === "castle" && castleKey && sheet === null ? (
         <section className={sheetStyle} aria-labelledby="castle-info-title">
           <header className="gx-title">
-            <UiImage src={castleSheetImage(isHarborKey(castleKey) ? "harbor" : detail?.castleKey === castleKey ? detail.kind : undefined)} size={76} className="-my-2" />
+            <UiImage src={castleSheetImage(townOf(castleKey) ?? (detail?.castleKey === castleKey ? detail.kind : undefined))} size={76} className="-my-2" />
             <h2 id="castle-info-title" className="min-w-0 flex-1 truncate" title={detail?.name}>
               {detail?.castleKey === castleKey ? detail.name : detailLoading ? "불러오는 중…" : castleKey}
             </h2>
@@ -4604,7 +4638,8 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               {detail.status !== "active" && detail.readyAt !== null ? (
                 <FortressProgress startedAt={detail.createdAt} readyAt={detail.readyAt} onDone={() => void refreshDetail(detail.castleKey)} />
               ) : null}
-              {!detail.owner ? <p className="text-base text-[#7a5a34]">{detail.kind === "harbor" ? "주인 없는 항구 · 한 번 이기면 점령합니다" : "주인 없는 성"}</p> : null}
+              {!detail.owner ? <p className="text-base text-[#7a5a34]">{townOf(detail.castleKey) ? `주인 없는 ${TOWN_LABEL[townOf(detail.castleKey)!]} · 한 번 이기면 점령합니다` : "주인 없는 성"}</p> : null}
+              {townOf(detail.castleKey) === "station" ? <TrainBoard castleKey={detail.castleKey} /> : null}
               {detail.myMemberCastle === detail.castleKey ? (
                 <p className="flex items-center gap-1.5 text-base"><DashboardIcon kind="vassal" size={30} />내가 신하로 섬기는 성</p>
               ) : null}

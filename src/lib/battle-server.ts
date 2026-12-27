@@ -170,7 +170,7 @@ export function resolveCommander(
     throw new BattleError("injured", 409, "부대가 부상 중입니다.");
   }
   if (isAboardFerry(unit.moveTarget, now)) {
-    throw new BattleError("aboard", 409, "배를 타고 있는 부대입니다. 내린 뒤에 출전할 수 있습니다.");
+    throw new BattleError("aboard", 409, "배나 역마차를 타고 있는 부대입니다. 내린 뒤에 출전할 수 있습니다.");
   }
   const pos = unit.moveTarget ? positionAtMoveTarget(unit.moveTarget, now) : { lat: unit.lat, lon: unit.lon };
   const kind = progress && UNIT_KINDS.includes(progress.kind) ? progress.kind : "infantry";

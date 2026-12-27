@@ -35,7 +35,7 @@ export interface HomeSite {
   lon: number;
 }
 
-/** 이동 중에 배를 타는 구간. 거리는 출발지부터 이동 경로를 따라 잰 값(m), 시각은 ms. */
+/** 이동 중에 배나 역마차를 타는 구간. 거리는 출발지부터 이동 경로를 따라 잰 값(m), 시각은 ms. */
 export interface FerryRide {
   ship: string;
   from: string;
@@ -46,6 +46,8 @@ export interface FerryRide {
   dockAt: number;
   departAt: number;
   arriveAt: number;
+  /** 역마차면 지나는 역마다 [거리, 시각]. 배에는 없다. */
+  stops?: Array<[m: number, at: number]>;
 }
 
 /** 진행 중인 이동 지시 (서버 저장, 새로고침·타인 화면에서도 이어진다).
@@ -205,7 +207,8 @@ export function isFerryRide(v: unknown): v is FerryRide {
   if (typeof v !== "object" || v === null) return false;
   const r = v as Record<string, unknown>;
   return [r.ship, r.from, r.to].every((name) => typeof name === "string") &&
-    [r.startM, r.endM, r.dockAt, r.departAt, r.arriveAt].every(isFiniteNumber);
+    [r.startM, r.endM, r.dockAt, r.departAt, r.arriveAt].every(isFiniteNumber) &&
+    (r.stops === undefined || (Array.isArray(r.stops) && r.stops.every((stop) => Array.isArray(stop) && stop.length === 2 && stop.every(isFiniteNumber))));
 }
 
 function isValidUnit(v: unknown): v is UnitRecord {
@@ -379,7 +382,7 @@ export function movePolyline(target: UnitMoveTarget): Array<{ lat: number; lon: 
   return line;
 }
 
-/** 배를 타고 바다 위에 있는지. 내릴 때까지 멈추거나 다른 명령을 받을 수 없다. */
+/** 배나 역마차를 타고 있는지. 내릴 때까지 멈추거나 다른 명령을 받을 수 없다. */
 export const isAboardFerry = (target: Pick<UnitMoveTarget, "rides"> | null | undefined, now: number): boolean =>
   target?.rides?.some((ride) => now >= ride.departAt && now < ride.arriveAt) ?? false;
 
@@ -387,7 +390,7 @@ export const isAboardFerry = (target: Pick<UnitMoveTarget, "rides"> | null | und
 function travelledFraction(target: UnitMoveTarget, total: number, now: number): number {
   if (!target.rides?.length) return (now - target.startedAt) / (target.endsAt - target.startedAt);
   const knots = [[target.startedAt, 0], ...target.rides.flatMap((ride) =>
-    [[ride.dockAt, ride.startM], [ride.departAt, ride.startM], [ride.arriveAt, ride.endM]]), [target.endsAt, total]] as Array<[at: number, m: number]>;
+    [[ride.dockAt, ride.startM], [ride.departAt, ride.startM], ...(ride.stops ?? []).map(([m, at]) => [at, m]), [ride.arriveAt, ride.endM]]), [target.endsAt, total]] as Array<[at: number, m: number]>;
   const next = Math.max(1, knots.findIndex(([at]) => at > now));
   const [fromAt, fromM] = knots[next - 1]!;
   const [toAt, toM] = knots[next]!;

@@ -365,8 +365,10 @@ export async function POST(request: Request) {
           throw new Error("no_sea");
         }
         // 다른 나라 성을 지나는 경로는 받지 않는다. 이미 승인된 같은 목적지 행군을 잇는 경우는 그대로 둔다.
+        // 배나 역마차를 탄 동안에는 성에 막히지 않아 걷는 길만 본다.
+        const walked = sailing && voyage ? voyage.walks : [[...(orderPath ?? []), { lat: destLat, lon: destLon }]];
         if (!unit.ship && (orderPath || !sameDest) &&
-            castleOnPath([{ lat: fromLat, lon: fromLon }, ...(orderPath ?? []), { lat: destLat, lon: destLon }], castles)) {
+            walked.some((walk, i) => castleOnPath(i ? walk : [{ lat: fromLat, lon: fromLon }, ...walk], castles))) {
           throw new Error("castle_blocked");
         }
         // 같은 목적지 재주문인데 새 경로가 없으면 기존 확정 경로를 계승한다 (버리지 않음).

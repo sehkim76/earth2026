@@ -5,9 +5,10 @@ import { toonMaterial } from "@/lib/toon-lighting";
 
 import { makeLord } from "@/components/battle/lord-model";
 import type { CityPatrolMember } from "@/components/city/CityScene3D";
-import { NOT_IN_HARBOR, SHIP_KINDS, wallStage, type ShipKind } from "@/lib/city";
+import { isBuiltIn, SHIP_KINDS, wallStage, type ShipKind, type Town } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
-import { ensureCityGlb, ensureShips, shipModel } from "@/components/city/city-glb";
+import { ensureCityGlb, ensureShips, shipModel, ensureWagon, wagonModel } from "@/components/city/city-glb";
+import { buildStationYard, RAIL_TOP, RAIL_X, wagonZ } from "@/components/city/station-yard";
 import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
 import { buildMassTerrain } from "@/components/battle/mass/mass-terrain";
 import { HARBOR_SEA, HARBOR_WATER_Y, SHIP_PIER, buildHarborDock, shipSpot, type ShipSpotKey } from "@/components/city/harbor-dock";
@@ -38,8 +39,8 @@ export interface CityWorldOptions {
   /** 건물 이름표 요소 (엔진이 매 프레임 위치를 옮긴다) */
   patrolLabelFor: (id: string) => HTMLElement | null;
   labelFor: (key: CitySpotKey) => HTMLElement | null;
-  /** 항구: 무역·어업 건물로 그리고, 실제 지형의 바닷가에 선착장을 둔다 */
-  harbor: boolean;
+  /** 항구는 실제 지형의 바닷가에 선착장을, 역참은 성벽을 튼 쪽에 철로와 승강장을 둔다 */
+  town?: Town;
   /** 항구 둘레의 실제 지형 */
   place: BattlePlace | null;
 }
@@ -256,8 +257,9 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     });
   };
 
-  const PATROL_POSTS = patrolPosts(opts.harbor);
-  const world = buildStaticWorld(mats, opts.harbor);
+  const harbor = opts.town === "harbor", station = opts.town === "station";
+  const PATROL_POSTS = patrolPosts(!!opts.town);
+  const world = buildStaticWorld(mats, opts.town);
   scene.add(world.group, world.flags);
   // 나무·석등·우물: Tripo 소품을 받는 동안은 비워 두고, 받으면 인스턴스로 세운다. 실패하면 기본 모델.
   for (const kind of Object.keys(world.props.spots) as CityPropKind[]) {
@@ -277,7 +279,19 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   /** 성 밖 땅 높이 (항구만 울퉁불퉁하다) */
   let groundY: (x: number, z: number) => number = () => 0;
   let harborTerrain: THREE.Group | null = null;
-  if (opts.harbor) {
+  let wagon: THREE.Object3D | null = null;
+  if (station) {
+    scene.add(buildStationYard(tex.gradient));
+    sun.shadow.camera.right = 64;
+    void ensureWagon().then((ok) => {
+      if (!ok || disposed) return;
+      wagon = wagonModel();
+      if (!wagon) return;
+      wagon.rotation.y = -Math.PI / 2; // 말이 +z를 본다
+      scene.add(wagon);
+    });
+  }
+  if (harbor) {
     scene.add(buildHarborDock(tex.gradient));
     sun.shadow.camera.right = sun.shadow.camera.top = 80;
     // 지형을 받는 동안은 바다 위에 떠 있는 항구로 보인다
@@ -322,7 +336,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   scene.add(pickRoot);
   const pickMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
   for (const [key, lot] of Object.entries(LOTS) as Array<[CityLotKey, (typeof LOTS)[CityLotKey]]>) {
-    if (opts.harbor && NOT_IN_HARBOR.has(key)) continue;
+    if (key !== "gyeongdang" && !isBuiltIn(key, opts.town)) continue;
     const pb = new THREE.Mesh(new THREE.BoxGeometry(lot.w * 0.9, 9, lot.d * 0.9), pickMat);
     pb.position.set(lot.x, 4.5, lot.z);
     pb.userData.key = key;
@@ -330,7 +344,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   }
 
   // 배가 모두 나가 있어도 부두를 눌러 명령할 수 있다
-  if (opts.harbor) for (const [key, pier] of Object.entries(SHIP_PIER)) {
+  if (harbor) for (const [key, pier] of Object.entries(SHIP_PIER)) {
     const deck = new THREE.Mesh(new THREE.BoxGeometry(pier.w, 2.5, 13), pickMat);
     deck.position.set(pier.x, 0.5, pier.z);
     deck.userData.key = key;
@@ -343,7 +357,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     [WALL.x0, (WALL.z0 + WALL.z1) / 2, WALL.t, WALL.z1 - WALL.z0],
     [WALL.x1, (WALL.z0 + WALL.z1) / 2, WALL.t, WALL.z1 - WALL.z0],
   ]) {
-    if (opts.harbor && x === WALL.x1) continue;
+    if (opts.town && x === WALL.x1) continue;
     const side = new THREE.Mesh(new THREE.BoxGeometry(width, WALL.h, depth), pickMat);
     side.position.set(x, WALL.h / 2, z);
     side.userData.key = "wall";
@@ -529,7 +543,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   }
 
   // ── 카메라 조작 ──
-  const cam = { tx: opts.harbor ? 16 : 0, tz: 4, dist: 92 };
+  const cam = { tx: harbor ? 16 : station ? 9 : 0, tz: 4, dist: 92 };
   let district: CityDistrict = "buildings";
   let framing: { x: number; z: number; distance: number } | null = null;
   let overview = { ...cam };
@@ -537,7 +551,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   const fitDist = (): number => {
     const w = host.clientWidth || 1;
     const h = host.clientHeight || 1;
-    return (w / h < 0.75 ? 135 : 100) + (opts.harbor ? 20 : 0);
+    return (w / h < 0.75 ? 135 : 100) + (harbor ? 20 : station ? 10 : 0);
   };
   cam.dist = fitDist();
   let w = 1;
@@ -555,7 +569,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       offsetY = y;
     }
     cam.dist = Math.max(MIN_DIST, Math.min(MAX_DIST, cam.dist));
-    cam.tx = Math.max(WALL.x0 - 4, Math.min(WALL.x1 + (opts.harbor ? 30 : 4), cam.tx));
+    cam.tx = Math.max(WALL.x0 - 4, Math.min(WALL.x1 + (harbor ? 30 : station ? 16 : 4), cam.tx));
     cam.tz = Math.max(WALL.z0 - 4, Math.min(WALL.z1 + 10, cam.tz));
     const hor = Math.cos(PITCH) * cam.dist;
     camera.position.set(cam.tx + Math.sin(YAW) * hor, Math.sin(PITCH) * cam.dist, cam.tz + Math.cos(YAW) * hor);
@@ -722,6 +736,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     last = now;
     const t = (now - clock0) / 1000;
     siege?.animate(t);
+    if (wagon) wagon.position.set(RAIL_X, RAIL_TOP, reducedMotion.matches ? 0 : wagonZ(t));
     // 영주 glb는 늦게 붙으므로 주기적으로 그림자 지도에서 뺀다.
     if (now - lastNoCast > 500) {
       lastNoCast = now;
@@ -882,8 +897,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     if (lot.key === "wall" || lot.key === "keep") return;
     if (lot.operating && lot.level > 0) {
       if (!entry.operation) {
-        // 항구의 건어장·교역소에는 대장장이나 석공 대신 짐꾼이 다닌다
-        const porter = opts.harbor && ["sawmill", "quarry"].includes(lot.key);
+        // 항구의 건어장·교역소와 역참의 하역장에는 대장장이나 석공 대신 짐꾼이 다닌다
+        const porter = opts.town && ["sawmill", "quarry"].includes(lot.key);
         entry.operation = createCityOperation(porter ? "camp" : lot.key, mats, addBlobShadow);
         entry.group.add(entry.operation.group);
       }
@@ -984,7 +999,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         }
         renderer.shadowMap.needsUpdate = true;
         if (cur) clearLot(cur);
-        const built = buildLot(l.key, l.level, l.building, mats, l.chi, opts.harbor);
+        const built = buildLot(l.key, l.level, l.building, mats, l.chi, opts.town);
         const lot = LOTS[l.key];
         built.group.position.set(lot.x, 0, lot.z);
         lotRoot.add(built.group);
@@ -1025,7 +1040,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
         setOperation(entry, l);
         // Tripo 모델을 아직 안 받았으면 받은 뒤 이 자리만 다시 그린다.
         if (l.level > 0) {
-          const loading = ensureCityGlb(l.key, tierOf(l.level), opts.harbor);
+          const loading = ensureCityGlb(l.key, tierOf(l.level), opts.town);
           // 받는 동안은 자리를 비워 둔다 (기본 모델이 잠깐 보였다 바뀌지 않게). 실패하면 기본 모델을 보인다.
           if (loading) {
             built.group.visible = false;

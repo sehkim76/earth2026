@@ -28,6 +28,7 @@ interface MassPracticeProps {
   siege?: boolean;
   /** 성벽 전장을 항구로 */
   harbor?: boolean;
+  station?: boolean;
   /** 성벽 전장의 치 수 */
   chi?: number;
   /** 해상전: 한쪽 배마다 태울 병종. 예) ["infantry", "cannon"] */
@@ -112,7 +113,7 @@ function practiceView(props: MassPracticeProps, lordId?: string): MassBattleView
       ],
     };
   }
-  return { battleId: "practice", spec, defenderName, tier, castle: !!spec.walls, castleLook: spec.walls ? { ...defaultCastleLook("lord"), harbor: props.harbor || undefined } : null, place: props.place ?? null, expiresAt: 0, serverNow: 0, result: null };
+  return { battleId: "practice", spec, defenderName, tier, castle: !!spec.walls, castleLook: spec.walls ? { ...defaultCastleLook("lord"), harbor: props.harbor || undefined, station: props.station || undefined } : null, place: props.place ?? null, expiresAt: 0, serverNow: 0, result: null };
 }
 
 export function MassPractice(props: MassPracticeProps) {

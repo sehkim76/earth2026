@@ -5,7 +5,7 @@
 // 정문 바로 뒤 경당·마구간 자리는 수비군이 서는 곳이라 비워 둔다.
 
 import * as T from "three";
-import { cityWallPieces, ensureCityGlb, ensureFortTower, ensureShips, fortTower, shipModel, type WallPiece } from "@/components/city/city-glb";
+import { cityWallPieces, ensureCityGlb, ensureFortTower, ensureShips, ensureWagon, fortTower, shipModel, wagonModel, type WallPiece } from "@/components/city/city-glb";
 import { buildGateDoor } from "@/components/city/gate-door";
 import {
   buildChi,
@@ -24,9 +24,10 @@ import {
   type SceneTextures,
 } from "@/components/city/city-scene-models";
 import { buildHarborDock, HARBOR_WATER_Y, shipSpot, type ShipSpotKey } from "@/components/city/harbor-dock";
+import { buildStationYard, RAIL_TOP, RAIL_X } from "@/components/city/station-yard";
 import type { CastleLook } from "@/lib/mass-battle/armies";
 import { segmentCenter, WALL_WALK, type MassWall } from "@/lib/mass-battle/sim";
-import { NOT_IN_HARBOR } from "@/lib/city";
+import { isBuiltIn, type Town } from "@/lib/city";
 
 /** 성벽 단계별 성가퀴 뒤 걷는 길 높이 (수비 궁병이 서는 높이) */
 const WALK_Y: Record<1 | 2 | 3 | 4, number> = { 1: 2.45, 2: 2.6, 3: 3.7, 4: 4.6 };
@@ -63,6 +64,18 @@ export class MassCastle {
     this.tier = look.fort ? 3 : (Math.min(4, Math.max(1, tierOf(wallLevel))) as 1 | 2 | 3 | 4);
     // 성 화면의 정문 쪽 성벽(z1)을 전투 성벽 선에 맞춘다
     this.dz = wall.z - WALL.z1;
+    if (look.station) {
+      const yard = buildStationYard(made.tex.gradient);
+      yard.position.z = this.dz;
+      this.group.add(yard);
+      void ensureWagon().then((ok) => {
+        const wagon = ok && !this.disposed ? wagonModel() : null;
+        if (!wagon) return;
+        wagon.position.set(RAIL_X, RAIL_TOP, this.dz);
+        wagon.rotation.y = -Math.PI / 2;
+        this.group.add(wagon);
+      });
+    }
     if (look.harbor) {
       const dock = buildHarborDock(made.tex.gradient);
       dock.position.z = this.dz;
@@ -77,6 +90,10 @@ export class MassCastle {
     }
     if (cityWallPieces(this.tier)) this.buildWalls();
     else void ensureCityGlb("wall", this.tier)?.then((ok) => ok && !this.disposed && this.buildWalls());
+  }
+
+  private get town(): Town | undefined {
+    return this.look.harbor ? "harbor" : this.look.station ? "station" : undefined;
   }
 
   /** 부두 옆에 묶어 둔 장식 배 */
@@ -107,9 +124,9 @@ export class MassCastle {
 
   private placeLot(key: CityLotKey): void {
     const level = Math.max(0, Math.floor(this.look.buildings[key as keyof CastleLook["buildings"]] ?? 0));
-    if (level <= 0 || (this.look.harbor && NOT_IN_HARBOR.has(key))) return;
+    if (level <= 0 || (key !== "gyeongdang" && !isBuiltIn(key, this.town))) return;
     // 성 화면 모델(Tripo)을 아직 받지 않았으면 받은 뒤에 세운다 (예전 절차 모델은 보이지 않게)
-    const pending = ensureCityGlb(key, tierOf(level), this.look.harbor);
+    const pending = ensureCityGlb(key, tierOf(level), this.town);
     if (pending) {
       void pending.then((ok) => ok && !this.disposed && this.placeLot(key));
       return;
@@ -117,7 +134,7 @@ export class MassCastle {
     const old = this.lots.get(key);
     if (old) this.group.remove(old);
     const lot = LOTS[key];
-    const built = buildLot(key, level, false, this.mats, 0, this.look.harbor);
+    const built = buildLot(key, level, false, this.mats, 0, this.town);
     built.group.position.set(lot.x, 0, lot.z + this.dz);
     this.group.add(built.group);
     this.lots.set(key, built.group);
@@ -200,7 +217,7 @@ export class MassCastle {
       [WALL.x0 + half, WALL.x1 - half, z0, true, Math.PI],
       [z0 + half, z1 - half, WALL.x0, false, -Math.PI / 2],
       // 항구는 선착장 쪽을 튼다
-      ...(this.look.harbor ? [] : [[z0 + half, z1 - half, WALL.x1, false, Math.PI / 2] as [number, number, number, boolean, number]]),
+      ...(this.town ? [] : [[z0 + half, z1 - half, WALL.x1, false, Math.PI / 2] as [number, number, number, boolean, number]]),
     ];
     for (const [a, b, fixed, alongX, yaw] of runs) {
       const n = Math.max(1, Math.round((b - a) / (size.h * 2.4)));

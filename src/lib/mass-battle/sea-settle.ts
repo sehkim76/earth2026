@@ -64,7 +64,7 @@ export async function settleShips(tx: Tx, missionKey: string, owners: [string, s
     if (harbor?.meta.owner !== owners[side]) continue;
     await tx.aRMissionEvent.updateMany({
       where: { EventKey: harborKey, ARMissionKey: missionKey },
-      data: { string_param3: adjustHarborWarships(harbor.harborCity, delta, now) },
+      data: { string_param3: adjustHarborWarships(harbor.townCity, delta, now) },
     });
   }
 }

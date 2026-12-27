@@ -176,7 +176,7 @@ export function outlawArmy(tier: 1 | 2 | 3, scale: number): BuiltArmy {
 export function garrisonCommanders(kind: CastleKind): ArmyCommander[] {
   if (kind === "lord") return [{ commanderId: null, name: "성주 대리", kind: "lord", level: 3, troops: { ...emptyTroops(), infantry: 120, archer: 90, cavalry: 30, mage: 20 }, mult: null }];
   // 항구에서는 기병 대신 대포병이 지킨다
-  const [name, extra] = kind === "harbor" ? ["항구 수비대", { cannon: 20 }] : ["성 수비대", { cavalry: 20 }];
+  const [name, extra] = kind === "harbor" ? ["항구 수비대", { cannon: 20 }] : [kind === "station" ? "역참 수비대" : "성 수비대", { cavalry: 20 }];
   return [{ commanderId: null, name, kind: "infantry", level: 2, troops: { ...emptyTroops(), infantry: 70, archer: 50, ...extra }, mult: null }];
 }
 
@@ -190,7 +190,7 @@ export function wallSpec(level: number, chi = 0): MassWallSpec {
   return { level: lv, segmentHp: 500 + lv * 180, gateHp: 350 + lv * 120, ...(chi > 0 ? { chi } : {}) };
 }
 
-/** 성에 쓸 성벽 단계: 영주 본거지와 항구는 성벽 건물 레벨, 그 밖은 성급별 기본값 */
+/** 성에 쓸 성벽 단계: 영주 본거지·항구·역참은 성벽 건물 레벨, 그 밖은 성급별 기본값 */
 export function castleWallLevel(castleKind: CastleKind, homeWallLevel: number | null): number {
   if (homeWallLevel !== null) return Math.max(1, homeWallLevel);
   return castleKind === "lord" ? 4 : 2;
@@ -205,10 +205,12 @@ export interface CastleLook {
   fort?: true;
   /** 항구: 무역·어업 건물로 그린다 */
   harbor?: true;
+  /** 역참: 역참 건물로 그리고 옆에 철로를 놓는다 */
+  station?: true;
 }
 
 /** 주인 없는 성·본거지가 아닌 성의 기본 모습: 영주성은 단청(Lv.7) 단계, 요새는 큰 망루와 군사 건물만 */
-export function defaultCastleLook(castleKind: Exclude<CastleKind, "harbor">): CastleLook {
+export function defaultCastleLook(castleKind: Exclude<CastleKind, "harbor" | "station">): CastleLook {
   if (castleKind === "noble") return { fort: true, buildings: { storehouse: 4, camp: 4, tower: 4, barracks: 4, range: 4 } };
   const lv = 7;
   const small = 5;

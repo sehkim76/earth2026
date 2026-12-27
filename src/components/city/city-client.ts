@@ -58,7 +58,7 @@ export function subscribeCityView(listener: () => void): () => void {
 }
 
 function publish(v: CityViewData): void {
-  if (v.state.harbor) {
+  if (v.state.town) {
     if (lastHarbor && lastHarbor.home?.castleKey === v.home?.castleKey && lastHarbor.now > v.now) return;
     lastHarbor = v;
     window.dispatchEvent(new Event(HARBOR_EVENT));

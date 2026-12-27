@@ -4,7 +4,7 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { woodWallPieces } from "@/components/city/wood-wall";
-import type { ShipKind } from "@/lib/city";
+import type { ShipKind, Town } from "@/lib/city";
 
 /**
  * Tripo로 만든 성 안 건물 모델. 레벨 단계(1~4)별 glb가 있으면 절차 모델 대신 쓴다.
@@ -50,14 +50,16 @@ const CITY_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = {
   gyeongdang: { tiers: { 1: GYEONGDANG_URL, 2: GYEONGDANG_URL, 3: GYEONGDANG_URL, 4: GYEONGDANG_URL }, yaw: TRIPO_YAW },
 };
 
-/** 점령한 항구에서 무역·어업 건물로 바뀌는 자리. 단계 없이 한 모델을 쓴다. */
-const HARBOR_GLB: Partial<Record<CityLotKey, CityGlbSpec>> = Object.fromEntries(
-  (["sawmill", "quarry", "camp", "academy", "tower"] as const).map((key) => {
-    const url = `/models/city/harbor-${key}.glb`;
-    return [key, { tiers: { 1: url, 2: url, 3: url, 4: url }, yaw: TRIPO_YAW }];
-  }),
-);
-const glbSpec = (key: CityLotKey, harbor: boolean): CityGlbSpec | undefined => (harbor ? HARBOR_GLB[key] : undefined) ?? CITY_GLB[key];
+/** 점령한 항구·역참에서 전용 건물로 바뀌는 자리. 단계 없이 한 모델을 쓴다. */
+export const TOWN_LOTS: Readonly<Record<Town, readonly CityLotKey[]>> = {
+  harbor: ["sawmill", "quarry", "camp", "academy", "tower"],
+  station: ["keep", "mint", "sawmill"],
+};
+const glbSpec = (key: CityLotKey, town: Town | undefined): CityGlbSpec | undefined => {
+  if (!town || !TOWN_LOTS[town].includes(key)) return CITY_GLB[key];
+  const url = `/models/city/${town}-${key}.glb`;
+  return { tiers: { 1: url, 2: url, 3: url, 4: url }, yaw: TRIPO_YAW };
+};
 
 /** 성벽 조각: 직선 구간·정문·모서리 망루. 단계마다 세 조각이 다 있어야 쓴다. 1단계(나무)는 코드로 만든다. */
 export type WallPiece = "segment" | "gate" | "corner";
@@ -78,13 +80,13 @@ let loader: GLTFLoader | null = null;
  * 받는 중이면 끝났을 때 true(성공)/false(실패)를 주는 Promise.
  * 실패한 파일은 절차 모델로 남는다. 화면에 나온 단계만 받아서 모바일 용량을 아낀다.
  */
-export function ensureCityGlb(key: CityLotKey, tier: number, harbor = false): Promise<boolean> | null {
+export function ensureCityGlb(key: CityLotKey, tier: number, town?: Town): Promise<boolean> | null {
   if (key === "wall") {
     if (tier < 2 || tier > 4) return null;
     const loads = WALL_PIECES.map((piece) => loadUrl(wallUrl(piece, tier))).filter((p): p is Promise<boolean> => p !== null);
     return loads.length ? Promise.all(loads).then((r) => r.every(Boolean)) : null;
   }
-  const url = glbSpec(key, harbor)?.tiers[tier as 1 | 2 | 3 | 4];
+  const url = glbSpec(key, town)?.tiers[tier as 1 | 2 | 3 | 4];
   return url ? loadUrl(url) : null;
 }
 
@@ -121,13 +123,20 @@ const SHIPS: Readonly<Record<ShipKind, { length: number; yaw: number }>> = {
 const shipUrl = (kind: ShipKind): string => `/models/city/${kind === "war" ? "warship" : kind}.glb`;
 export const ensureShips = (kinds: readonly ShipKind[]): Promise<unknown> => Promise.all(kinds.map((kind) => loadUrl(shipUrl(kind))));
 /** 배 하나 (뱃머리 +X, 물에 닿는 높이가 0). 아직 받지 않았으면 null. */
-export function shipModel(kind: ShipKind): THREE.Object3D | null {
-  const model = scenes.get(shipUrl(kind))?.clone(true);
+export const shipModel = (kind: ShipKind): THREE.Object3D | null => vehicle(shipUrl(kind), SHIPS[kind], 0.07);
+
+const WAGON_URL = "/models/city/wagon.glb";
+export const ensureWagon = async (): Promise<boolean> => (await loadUrl(WAGON_URL)) ?? true;
+/** 역마차 (말 머리 +X, 바퀴가 닿는 높이가 0). 아직 받지 않았으면 null. */
+export const wagonModel = (): THREE.Object3D | null => vehicle(WAGON_URL, { length: 11, yaw: 0 }, 0);
+
+/** sink는 길이 가운데 바닥 아래로 잠기는 비율 */
+function vehicle(url: string, { length, yaw }: { length: number; yaw: number }, sink: number): THREE.Object3D | null {
+  const model = scenes.get(url)?.clone(true);
   if (!model) return null;
-  const { length, yaw } = SHIPS[kind];
   model.rotation.y = yaw;
   const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
-  model.position.set(-center.x, -box.min.y - size.x * 0.07, -center.z); // 바닥이 물에 잠긴다
+  model.position.set(-center.x, -box.min.y - size.x * sink, -center.z);
   const ship = new THREE.Group();
   ship.add(model);
   ship.scale.setScalar(length / size.x);
@@ -145,8 +154,8 @@ export interface CityGlbModel {
 }
 
 /** 받아 둔 모델을 자리 크기(w×d)에 맞춰 복제한다. 아직 없으면 null. */
-export function cityGlbModel(key: CityLotKey, tier: number, width: number, depth: number, harbor = false): CityGlbModel | null {
-  const spec = glbSpec(key, harbor);
+export function cityGlbModel(key: CityLotKey, tier: number, width: number, depth: number, town?: Town): CityGlbModel | null {
+  const spec = glbSpec(key, town);
   const url = spec?.tiers[tier as 1 | 2 | 3 | 4];
   const source = url ? scenes.get(url) : undefined;
   if (!spec || !source) return null;

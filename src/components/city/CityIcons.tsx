@@ -2,7 +2,7 @@
 
 import type { ReactElement } from "react";
 
-import type { BuildingKey, ResourceKind, TroopKind } from "@/lib/city";
+import type { BuildingKey, ResourceKind, Town, TroopKind } from "@/lib/city";
 import { cn } from "@/lib/utils";
 
 /** 건물 레벨에 맞는 모습의 단계 (성 안 3D 모델과 같은 기준) */
@@ -25,17 +25,17 @@ function Picture({ src, size, className }: { src: string; size: number; classNam
   );
 }
 
-/** 항구에서 무역·어업 건물로 바뀌는 자리 (모델과 같다) */
-const HARBOR_KINDS: ReadonlySet<string> = new Set(["sawmill", "quarry", "camp", "academy", "tower"]);
+/** 항구·역참에서 전용 건물로 바뀌는 자리 (city-glb의 TOWN_LOTS와 같다. 여기서 가져오면 three.js까지 딸려 온다) */
+const TOWN_KINDS: Readonly<Record<Town, readonly string[]>> = { harbor: ["sawmill", "quarry", "camp", "academy", "tower"], station: ["keep", "mint", "sawmill"] };
 
-export function BuildingIcon({ kind, level = 1, harbor = false, size = 48, className }: {
+export function BuildingIcon({ kind, level = 1, town, size = 48, className }: {
   kind: BuildingKey | "gyeongdang";
   level?: number;
-  harbor?: boolean;
+  town?: Town;
   size?: number;
   className?: string;
 }): ReactElement {
-  if (harbor && HARBOR_KINDS.has(kind)) return <Picture src={`/ui/buildings/harbor-${kind}.webp`} size={size} className={className} />;
+  if (town && TOWN_KINDS[town].includes(kind)) return <Picture src={`/ui/buildings/${town}-${kind}.webp`} size={size} className={className} />;
   const tier = kind === "gyeongdang" ? 1 : tierOf(level);
   return <Picture src={`/ui/buildings/${kind}-${tier}.webp`} size={size} className={className} />;
 }

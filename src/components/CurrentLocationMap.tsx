@@ -62,7 +62,8 @@ import { AutoBattleHost, type SiegeMarchRequest } from "@/components/battle/Auto
 import { ReinforcementMarch } from "@/components/territory/reinforcement-march";
 import { GatherDispatch, WorkerPanel } from "@/components/territory/worker-panel";
 import { showsCastleMembership, type MapDialog, type MarkerPanel } from "@/components/territory/map-dialog";
-import { ferryPosition, loadFerryLines, loadFerryShips, type FerryShip } from "@/lib/ferries";
+import { ferryPosition, loadFerryLines, loadFerryShips, loadRails, trainPosition } from "@/lib/ferries";
+import { TOWNS, townOf, type TownSite } from "@/lib/towns";
 import { serverNow } from "@/lib/server-clock";
 import {
   ADMIN_LEVEL_LABEL,
@@ -89,7 +90,7 @@ import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
 import { castleSheetImage, FORTRESS_IMAGE } from "@/components/territory/fortress-sheet";
 
 import type { CastleBlock } from "@/lib/castle-blocks";
-import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS, isHarborKey, type HarborSite } from "@/lib/harbors";
+import { BOARD_REACH_M, HARBOR_BY_KEY } from "@/lib/harbors";
 import { addCastleFire, castleBurn, markCastleSide, markUnitSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
 import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
@@ -1260,8 +1261,8 @@ export default function CurrentLocationMap({
               : typeof row.friendly !== "boolean" ? sides.get(key) ?? "foe"
               : row.friendly ? "friend" : row.relation === "war" ? "war" : "foe";
             sides.set(key, side);
-            // 항구는 전국 고정 자리라 아래 항구 마커가 따로 그린다
-            if (row.kind !== "harbor" && typeof row.id === "number" && typeof row.lat === "number" && typeof row.lon === "number") {
+            // 항구와 역참은 전국 고정 자리라 아래 마커가 따로 그린다
+            if (!townOf(key) && typeof row.id === "number" && typeof row.lat === "number" && typeof row.lon === "number") {
               nextPoints.push({ id: row.id, lat: row.lat, lon: row.lon, label: typeof row.name === "string" ? row.name : undefined, eventType: "castle", eventKey: key });
             }
             nextKinds.set(key, { kind: row.kind, tier: castleTier(Number(row.keepLevel)), side, building: typeof row.readyAt === "number",
@@ -4159,7 +4160,7 @@ interface UnitMoveAnimation {
           lon: p.lon,
           label: p.label ?? "",
         })),
-      ...HARBORS.map(({ key, lat, lon, name }) => ({ eventKey: key, lat, lon, label: name })),
+      ...TOWNS.map(({ key, lat, lon, name }) => ({ eventKey: key, lat, lon, label: name })),
     ],
     [points]
   );
@@ -4865,18 +4866,18 @@ const isMapPerfEnabled = (): boolean => {
     };
   }, []);
   const showResourceNodes = territoryEnabled && zoomLevel >= 15;
-  const heldHarbors = useMemo(() => new Set(territoryCastles.filter((c) => c.kind === "harbor" && c.owner).map((c) => c.castleKey)), [territoryCastles]);
+  const heldTowns = useMemo(() => new Set(territoryCastles.filter((c) => townOf(c.castleKey) && c.owner).map((c) => c.castleKey)), [territoryCastles]);
   const harborSize = !territoryEnabled || zoomLevel < 8 ? 0 : zoomLevel < 10 ? 26 : zoomLevel < 12 ? 34 : 80;
-  // 항구: 전국 고정 위치의 중립성. 누르면 성 창이 열리고, 주인이 있으면 편 표시가 붙는다.
+  // 항구와 역참: 전국 고정 위치의 중립성. 누르면 성 창이 열리고, 주인이 있으면 편 표시가 붙는다.
   useEffect(() => {
     const map = mapInstanceRef.current;
     const L = leafletRef.current;
     if (!harborSize || !isMapReady || !map || !L) return;
-    const markers = new Map<HarborSite, L.Marker>();
+    const markers = new Map<TownSite, L.Marker>();
     const update = (): void => {
       const bounds = map.getBounds().pad(0.2);
-      for (const site of HARBORS) {
-        const { key, name, lat, lon } = site;
+      for (const site of TOWNS) {
+        const { key, kind, name, lat, lon } = site;
         const marker = markers.get(site);
         if (!bounds.contains([lat, lon])) {
           marker?.remove();
@@ -4884,7 +4885,7 @@ const isMapPerfEnabled = (): boolean => {
         } else if (!marker) {
           const shell = document.createElement("div");
           shell.className = "map-harbor map-rotation-upright";
-          appendBuildingMarkerImage(shell, "/markers/harbor.webp", harborSize);
+          appendBuildingMarkerImage(shell, `/markers/${kind}.webp`, harborSize);
           if (harborSize === 80) {
             const caption = document.createElement("span");
             caption.className = "map-poi-caption";
@@ -4894,7 +4895,7 @@ const isMapPerfEnabled = (): boolean => {
           const icon = L.divIcon({ className: "", html: shell, iconSize: [harborSize, harborSize] });
           // 성·부대·자원지보다 아래
           const added = L.marker([lat, lon], { icon, title: name, zIndexOffset: -10_000 }).on("click", () => openCastle(key)).addTo(map);
-          const castle = heldHarbors.has(key) ? castleKindMap.get(key) : undefined;
+          const castle = heldTowns.has(key) ? castleKindMap.get(key) : undefined;
           if (castle) {
             addCastleFire(shell, castle.burn);
             markCastleSide(shell, castle.side, name);
@@ -4909,32 +4910,43 @@ const isMapPerfEnabled = (): boolean => {
       map.off("moveend", update);
       markers.forEach((marker) => marker.remove());
     };
-  }, [harborSize, isMapReady, heldHarbors, castleKindMap, openCastle]);
+  }, [harborSize, isMapReady, heldTowns, castleKindMap, openCastle]);
   const showFerries = harborSize > 0;
-  // 국내 여객선 뱃길: 보기만 하는 점선
+  const railsNear = zoomLevel >= 13;
+  // 국내 여객선 뱃길(점선)과 역마차 철로(침목 위의 두 가닥 레일). 보기만 한다
   useEffect(() => {
     const map = mapInstanceRef.current;
     const L = leafletRef.current;
     if (!showFerries || !isMapReady || !map || !L) return;
-    let line: L.Polyline | null = null;
+    const drawn: L.Polyline[] = [];
     let closed = false;
     loadFerryLines().then((lines) => {
       if (closed) return;
-      line = L.polyline(lines, { color: "#ffffff", weight: 2, opacity: 0.75, dashArray: "5 7", interactive: false }).addTo(map);
+      drawn.push(L.polyline(lines, { color: "#ffffff", weight: 2, opacity: 0.75, dashArray: "5 7", interactive: false }).addTo(map));
     }).catch((error: unknown) => console.error("[ferries] 여객선 노선을 불러오지 못했습니다", error));
+    loadRails().then(({ lines }) => {
+      if (closed) return;
+      // 아래부터 흙길, 침목, 레일, 레일 사이로 보이는 흙. 멀리서는 가는 두 겹만 그린다
+      const strokes: L.PolylineOptions[] = railsNear
+        ? [{ color: "#c9ad7c", weight: 13, opacity: 0.9 }, { color: "#5f3b20", weight: 11, dashArray: "3 6", lineCap: "butt" }, { color: "#3d3a36", weight: 6 }, { color: "#c9ad7c", weight: 3 }, { color: "#5f3b20", weight: 3, dashArray: "3 6", lineCap: "butt" }]
+        : [{ color: "#5f3b20", weight: 4, opacity: 0.85 }, { color: "#e2c48c", weight: 2, dashArray: "4 4", lineCap: "butt" }];
+      for (const stroke of strokes) drawn.push(L.polyline(lines, { ...stroke, interactive: false }).addTo(map));
+    }).catch((error: unknown) => console.error("[rails] 철로를 불러오지 못했습니다", error));
     return () => {
       closed = true;
-      line?.remove();
+      for (const line of drawn) line.remove();
     };
-  }, [showFerries, isMapReady]);
+  }, [showFerries, railsNear, isMapReady]);
   const shipSize = !showFerries ? 0 : zoomLevel < 10 ? 40 : zoomLevel < 12 ? 56 : 96;
-  // 여객선: 시간표대로 뱃길을 오간다. 가까이에서는 항구에 머무는 배도 항구마다 한 척 보여준다
+  // 여객선과 역마차: 시간표대로 뱃길과 철로를 오간다. 가까이에서는 항구에 머무는 배도 항구마다 한 척 보여준다
   useEffect(() => {
     const map = mapInstanceRef.current;
     const L = leafletRef.current;
     if (!shipSize || !isMapReady || !map || !L) return;
-    const markers = new Map<FerryShip, { marker: L.Marker; image: HTMLElement; caption: HTMLElement }>();
-    let ships: FerryShip[] = [];
+    // berth는 머무는 배가 선 자리의 이름. 달리는 중이면 없고, 보이지 않으면 at이 null이다
+    type Ride = { sheet: "ferry" | "wagon"; name: string; at: (now: number, berthM: number) => { lat: number; lon: number; course: number; path: { from: string; to: string }; berth?: string } | null };
+    const markers = new Map<Ride, { marker: L.Marker; image: HTMLElement; caption: HTMLElement }>();
+    const rides: Ride[] = [];
     let closed = false;
     const update = (): void => {
       const bounds = map.getBounds().pad(0.1);
@@ -4942,43 +4954,56 @@ const isMapPerfEnabled = (): boolean => {
       const docked = new Set<string>();
       // 머무는 배는 항구 그림을 덮지 않게 화면에서 60px 떨어진 뱃길 위에 댄다
       const berthM = (60 * 40_075_017 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / (256 * 2 ** map.getZoom());
-      for (const ship of ships) {
-        const position = ferryPosition(ship, now, berthM);
-        const { sailing, lat, lon, path } = position;
-        const berth = String(path.points[path.points.length - 1]);
-        const visible = bounds.contains([lat, lon]) && (sailing || (shipSize === 96 && !docked.has(berth)));
-        let entry = markers.get(ship);
-        if (!visible) {
+      for (const ride of rides) {
+        const position = ride.at(now, berthM);
+        let entry = markers.get(ride);
+        if (!position || !bounds.contains([position.lat, position.lon]) || (position.berth && (shipSize < 96 || docked.has(position.berth)))) {
           entry?.marker.remove();
-          markers.delete(ship);
+          markers.delete(ride);
           continue;
         }
-        if (!sailing) docked.add(berth);
+        const { lat, lon, path, berth } = position;
+        if (berth) docked.add(berth);
         if (!entry) {
           const shell = document.createElement("div");
           shell.className = "map-ferry map-rotation-upright";
           const image = document.createElement("div");
-          image.style.cssText = `width:${shipSize}px;height:${shipSize}px;background:url(/markers/ferry.webp) 0 0/1600% 100%;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))`;
+          image.style.cssText = `width:${shipSize}px;height:${shipSize}px;background:url(/markers/${ride.sheet}.webp) 0 0/1600% 100%;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))`;
           const caption = document.createElement("span");
           caption.className = "map-poi-caption";
           shell.append(image, caption);
           const icon = L.divIcon({ className: "", html: shell, iconSize: [shipSize, shipSize] });
           // 항구보다 위, 성·부대보다 아래
           entry = { image, caption, marker: L.marker([lat, lon], { icon, interactive: false, keyboard: false, zIndexOffset: -9_000 }).addTo(map) };
-          markers.set(ship, entry);
+          markers.set(ride, entry);
         }
         entry.marker.setLatLng([lat, lon]);
         const frame = ((Math.round((position.course + (map.getBearing?.() ?? 0)) / 22.5) % 16) + 16) % 16;
         entry.image.style.backgroundPositionX = `${(frame * 100) / 15}%`;
-        entry.caption.hidden = !sailing || shipSize < 96;
-        entry.caption.textContent = `${ship.name} · ${path.from} → ${path.to}`;
+        // 역마차는 많아서 가까이에서만 이름을 단다
+        entry.caption.hidden = !!berth || shipSize < 96 || (ride.sheet === "wagon" && !railsNear);
+        entry.caption.textContent = `${ride.name} · ${path.from} → ${path.to}`;
       }
     };
-    loadFerryShips().then((loaded) => {
+    const add = (loaded: Ride[]): void => {
       if (closed) return;
-      ships = loaded;
+      rides.push(...loaded);
       update();
-    }).catch((error: unknown) => console.error("[ferries] 여객선 시간표를 불러오지 못했습니다", error));
+    };
+    loadRails().then(({ trains }) => add(trains.map((train) => ({
+      sheet: "wagon", name: train.name,
+      at: (now) => {
+        const position = trainPosition(train, now);
+        return position && { ...position, path: train.path };
+      },
+    })))).catch((error: unknown) => console.error("[rails] 역마차 시간표를 불러오지 못했습니다", error));
+    loadFerryShips().then((loaded) => add(loaded.map((ship) => ({
+      sheet: "ferry", name: ship.name,
+      at: (now, berthM) => {
+        const { sailing, path, ...pose } = ferryPosition(ship, now, berthM);
+        return { ...pose, path, ...(sailing ? {} : { berth: String(path.points[path.points.length - 1]) }) };
+      },
+    })))).catch((error: unknown) => console.error("[ferries] 여객선 시간표를 불러오지 못했습니다", error));
     const timer = window.setInterval(update, 1000);
     map.on("moveend", update);
     return () => {
@@ -4987,7 +5012,7 @@ const isMapPerfEnabled = (): boolean => {
       map.off("moveend", update);
       markers.forEach(({ marker }) => marker.remove());
     };
-  }, [shipSize, isMapReady]);
+  }, [shipSize, railsNear, isMapReady]);
   // Production ticks change the city snapshot without changing any resource marker.
   const resourceStockKey = JSON.stringify([
     cityForMap?.state.nodeUsed ?? {},
@@ -6286,6 +6311,8 @@ const isMapPerfEnabled = (): boolean => {
           <a href="/map-assets/harbors.json" download>항구 좌표</a>
           <a href="/map-assets/ferries.json" download>여객선 노선</a>
           <a href="/map-assets/ferry-schedule.json" download>여객선 시간표</a>
+          <a href="/map-assets/stations.json" download>KTX역 좌표</a>
+          <a href="/map-assets/rails.json" download>KTX 철로·시간표(한국철도공사)</a>
           <a href="/map-assets/bank-mines.json" download>은행 좌표</a>
           <a href="/map-assets/wooded-roadsides.json" download>수림 도로변 자료</a>
         </div>
@@ -6863,7 +6890,7 @@ className="gx-round pointer-events-auto"
           onSiegeMarchHandled={clearSiegeMarch}
           onLordSelectedChange={setLordSelected}
           onCastleBattle={(castleKey, name) =>
-            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, image: castleSheetImage(isHarborKey(castleKey) ? "harbor" : castleKindMap.get(castleKey)?.kind) }, nonce: Date.now() } })
+            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, image: castleSheetImage(townOf(castleKey) ?? castleKindMap.get(castleKey)?.kind) }, nonce: Date.now() } })
           }
           choosingStart={!territoryStart}
           dongCode={selectedAdminCode}

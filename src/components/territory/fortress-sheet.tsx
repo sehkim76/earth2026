@@ -12,7 +12,7 @@ import { serverNow } from "@/lib/server-clock";
 export const FORTRESS_IMAGE = "/markers/castle-fort.webp";
 /** 창에 보이는 성 그림 */
 export const castleSheetImage = (kind: string | undefined): string =>
-  kind === "harbor" ? "/markers/harbor.webp" : kind === "noble" ? FORTRESS_IMAGE : "/markers/castle-t4.webp";
+  kind === "harbor" || kind === "station" ? `/markers/${kind}.webp` : kind === "noble" ? FORTRESS_IMAGE : "/markers/castle-t4.webp";
 
 const DAY_MS = 86_400_000;
 
