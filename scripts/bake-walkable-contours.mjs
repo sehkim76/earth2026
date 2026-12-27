@@ -4,14 +4,11 @@
 //  - 인접 타일 halo를 포함한 전체 데이터 기준으로 trace하므로 타일 경계에 이음매가 없다.
 //  - 런타임은 멤버 run을 이어붙이기만 하면 된다 (윤곽 빌드 0ms).
 //  - 증분 갱신: "o"가 있고 raster 본문(mtime 기준)이 변하지 않았으면 건너뛴다.
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
-import { createRequire } from "node:module";
-
-const require = createRequire(import.meta.url);
-const { buildWalkableContours } = require("/tmp/routetest/wc-contours.cjs");
+import { buildWalkableContours } from "../src/lib/walkable-contours.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RASTER_DIR = join(ROOT, "public", "walkable", "raster");
@@ -192,7 +189,9 @@ for (const f of targets) {
   data.oBaked = 1;
   // 원본과 동일한 compact 포맷 (base64에는 공백·콜론이 없어 안전).
   const compact = JSON.stringify(data).replace(/": /g, '":').replace(/, /g, ",");
-  writeFileSync(join(RASTER_DIR, f), compact);
+  // 여러 개로 나눠 돌려도 옆 동을 읽다 만 파일을 보지 않게 바꿔 끼운다
+  writeFileSync(join(RASTER_DIR, `${f}.tmp`), compact);
+  renameSync(join(RASTER_DIR, `${f}.tmp`), join(RASTER_DIR, f));
   rasterCache.delete(dongId);
   done += 1;
   if (done % 200 === 0) console.log(`  ${done}/${targets.length} dongs`);

@@ -7,7 +7,7 @@
  */
 
 /** 구움 포맷이나 도로 자료가 바뀌면 올린다 (bake 스크립트·디코더와 함께). */
-export const WALKABLE_DATA_VERSION = "o2";
+export const WALKABLE_DATA_VERSION = "o3";
 
 const DB_NAME = "armission-walkable";
 const DB_VERSION = 1;
