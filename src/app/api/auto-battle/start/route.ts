@@ -17,6 +17,7 @@ import {
 } from "@/lib/battle-server";
 import { levelFromXp } from "@/lib/battle";
 import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M, SIEGE_ADJACENT_M } from "@/lib/auto-battle";
+import { haversineM } from "@/lib/geo";
 import { HARBOR_BY_KEY } from "@/lib/harbors";
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
@@ -87,16 +88,6 @@ function parseTarget(v: unknown): TargetInput | null {
     return { type: "castle", castleKey: r.castleKey.trim() };
   }
   return null;
-}
-
-function distM(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const rad = Math.PI / 180;
-  const dLat = (lat2 - lat1) * rad;
-  const dLon = (lon2 - lon1) * rad;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
 function tooFarMessage(d: number, max = BATTLE_PROXIMITY_M): string {
@@ -254,7 +245,7 @@ export async function POST(request: Request) {
           throw new BattleError("outlaw_busy", 409, "다른 영주가 이 무법자와 싸우고 있습니다.");
         }
         const pos = outlawPositionAt(row, now);
-        const dist = distM(atk.leadPos.lat, atk.leadPos.lon, pos.lat, pos.lon);
+        const dist = haversineM(atk.leadPos.lat, atk.leadPos.lon, pos.lat, pos.lon);
         if (dist > ATTACK_RANGE_M + ATTACK_RANGE_SLACK_M) {
           throw new BattleError("too_far", 400, tooFarMessage(dist, ATTACK_RANGE_M));
         }
@@ -291,7 +282,7 @@ export async function POST(request: Request) {
         if (aboard !== (sea ? atk.resolved.length : 0)) {
           throw new BattleError("aboard_ship", 409, sea ? "바다 위의 군선은 군선에 탄 부대만 공격할 수 있습니다." : "군선에 탄 부대는 뭍의 부대를 공격할 수 없습니다.");
         }
-        const dist = distM(atk.leadPos.lat, atk.leadPos.lon, snap.defender.lat, snap.defender.lon);
+        const dist = haversineM(atk.leadPos.lat, atk.leadPos.lon, snap.defender.lat, snap.defender.lon);
         if (dist > ATTACK_RANGE_M + ATTACK_RANGE_SLACK_M) {
           throw new BattleError("too_far", 400, tooFarMessage(dist, ATTACK_RANGE_M));
         }
@@ -313,7 +304,7 @@ export async function POST(request: Request) {
           const unit = units.find((u) => u.id === id);
           if (!unit) return false;
           const at = unit.moveTarget ? positionAtMoveTarget(unit.moveTarget, now) : unit;
-          return distM(at.lat, at.lon, snap.defender.lat, snap.defender.lon) <= SEA_FLEET_M;
+          return haversineM(at.lat, at.lon, snap.defender.lat, snap.defender.lon) <= SEA_FLEET_M;
         };
         if (sea) {
           const far = new Set(attackers.filter((c) => !nearFight(mineAfloat, c.commanderId)).map((c) => c.commanderId));
@@ -356,7 +347,7 @@ export async function POST(request: Request) {
       if ((await liegeCastleKey(tx, userId, ctx.missionKey)) === target.castleKey) throw new BattleError("liege_castle", 409, "섬기는 성은 공격할 수 없습니다.");
       // 배로 온 부대는 항구 앞바다까지의 거리로 본다
       const front = berth && loadUnits(data).some((u) => u.ship && u.id === atk.leadId) ? berth : castle;
-      const dist = distM(atk.leadPos.lat, atk.leadPos.lon, front.lat, front.lon);
+      const dist = haversineM(atk.leadPos.lat, atk.leadPos.lon, front.lat, front.lon);
       // 인접하지 않으면 too_far로 돌려보내 지도에서 먼저 행군하게 한다. 길이 성 바로 앞까지 없을 수 있어 행군을 마친 뒤에는 넉넉히 본다.
       const reach = body.marched === true ? BATTLE_PROXIMITY_M : SIEGE_ADJACENT_M;
       if (dist > reach) throw new BattleError("too_far", 400, tooFarMessage(dist, reach));
@@ -371,7 +362,7 @@ export async function POST(request: Request) {
           arrivesAt = at !== null && at > now ? at : null;
         } else {
           const mt = myUnits.find((u) => u.id === c.commanderId)?.moveTarget ?? null;
-          if (mt && mt.endsAt > now && Math.min(distM(mt.lat, mt.lon, castle.lat, castle.lon), berth ? distM(mt.lat, mt.lon, berth.lat, berth.lon) : Infinity) <= BATTLE_PROXIMITY_M * 2) arrivesAt = mt.endsAt;
+          if (mt && mt.endsAt > now && Math.min(haversineM(mt.lat, mt.lon, castle.lat, castle.lon), berth ? haversineM(mt.lat, mt.lon, berth.lat, berth.lon) : Infinity) <= BATTLE_PROXIMITY_M * 2) arrivesAt = mt.endsAt;
         }
         if (arrivesAt === null) continue;
         const sec = (arrivesAt - now) / 1000;

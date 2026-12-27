@@ -1,18 +1,9 @@
+import { haversineM } from "@/lib/geo";
 import { MAP_MOVEMENT_SPEED_MULTIPLIER, UNIT_SPEED_MPS } from "@/lib/map-movement";
 import { createRouteSampler } from "@/lib/route-sampler";
 
 import type { CastleClass } from "@/lib/territory";
 
-/** units 전용 하버사인 (territory.ts와 순환 import 방지). */
-function distM(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const rad = Math.PI / 180;
-  const dLat = (lat2 - lat1) * rad;
-  const dLon = (lon2 - lon1) * rad;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
-}
 
 // ---------------------------------------------------------------------------
 // 부대 (MissionUser.data.units JSON; legacy data.servants is still supported)
@@ -332,7 +323,7 @@ export function withUnits(
       ? { ...(data as { [key: string]: JsonValue }) }
       : {};
   base.units = units as unknown as JsonValue;
-  base.servants = units as unknown as JsonValue;
+  delete base.servants;
   return base;
 }
 
@@ -438,7 +429,7 @@ export function positionAtMoveTarget(
   if (!motion) {
     const line = movePolyline(target);
     if (line.length < 2) return { lat: target.lat, lon: target.lon, arrived: true };
-    motion = { sample: createRouteSampler(line, (a, b) => distM(a.lat, a.lon, b.lat, b.lon)), total: movePathLengthM(target) };
+    motion = { sample: createRouteSampler(line, (a, b) => haversineM(a.lat, a.lon, b.lat, b.lon)), total: movePathLengthM(target) };
     motionSamplers.set(target, motion);
   }
   const pos = motion.sample(travelledFraction(target, motion.total, now));
@@ -460,7 +451,7 @@ export function settleExpiredMoveTarget(
   if (target.defeated || (target.path && target.path.length > 0)) {
     return { lat: target.lat, lon: target.lon, lastMoveAt: now, moveTarget: null };
   }
-  const remaining = distM(storedLat, storedLon, target.lat, target.lon);
+  const remaining = haversineM(storedLat, storedLon, target.lat, target.lon);
   if (remaining < 500) {
     return { lat: target.lat, lon: target.lon, lastMoveAt: now, moveTarget: null };
   }
@@ -482,7 +473,7 @@ export function movePathLengthM(target: Pick<UnitMoveTarget, "fromLat" | "fromLo
     const a = line[i - 1];
     const b = line[i];
     if (!a || !b) continue;
-    total += distM(a.lat, a.lon, b.lat, b.lon);
+    total += haversineM(a.lat, a.lon, b.lat, b.lon);
   }
   return total;
 }

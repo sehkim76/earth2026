@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { errorCode } from "@/lib/api-error";
 import { approvedNation, getMyNation } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import { UNIT_GARRISON_CAP_PER_CASTLE, isDefeatReturning, loadUnits, withUnits } from "@/lib/units";
@@ -62,7 +63,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await withNamedLock(`reinforce:${allianceId}:${castleKey}`, async (tx) => {
+    // 원군 명단은 동맹 하나에 모여 있어 성이 아니라 동맹 단위로 잠근다 (파기와 같은 잠금)
+    const result = await withNamedLock(`diplomacy:${allianceId}`, async (tx) => {
       await acquirePgLock(tx, `unit:${userId}`);
       await acquirePgLock(tx, `castle:${castleKey}`);
       const alliance = await tx.territoryDiplomacy.findFirst({
@@ -130,7 +132,7 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
-    const code = error instanceof Error ? error.message : "failed";
+    const code = errorCode(error, "diplomacy/reinforce");
     const status =
       code === "not_found" || code === "castle_not_found" || code === "unit_not_found"
         ? 404
@@ -138,7 +140,9 @@ export async function POST(request: Request) {
           ? 403
           : code === "defeat_return" || code === "garrison_full" || code === "slot_filled" || code === "cap" || code === "not_active"
             ? 409
-            : 400;
+            : code === "failed"
+              ? 500
+              : 400;
     return NextResponse.json({ ok: false, code }, { status });
   }
 }

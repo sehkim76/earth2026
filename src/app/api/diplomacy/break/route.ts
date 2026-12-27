@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { errorCode } from "@/lib/api-error";
 import { getMyNation } from "@/lib/nations";
 import {
   clearAllianceReinforcements,
@@ -51,8 +52,8 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
-    const code = error instanceof Error ? error.message : "failed";
-    const status = code === "not_found" ? 404 : code === "forbidden" ? 403 : 400;
+    const code = errorCode(error, "diplomacy/break");
+    const status = code === "not_found" ? 404 : code === "forbidden" ? 403 : code === "failed" ? 500 : 400;
     return NextResponse.json({ ok: false, code }, { status });
   }
 }

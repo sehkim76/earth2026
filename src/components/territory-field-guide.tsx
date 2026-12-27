@@ -6,7 +6,7 @@ const steps = [
     text: "시작할 동네를 고르고 지도에서 자리를 정하세요. 성 안에서는 본관 레벨이 다른 건물의 한계를 정합니다." },
   { id: "gather", title: "자원 모으기", image: null, alt: "",
     text: "지도의 자원지를 눌러 일꾼을 보내세요. 일꾼은 길을 따라 걷고, 돌아와야 창고가 찹니다." },
-  { id: "battle", title: "사냥과 전투", image: "/guide/first-battle.webp", alt: "숲에서 아기 멧돼지와 마주 선 모의 전투",
+  { id: "battle", title: "사냥과 전투", image: "/guide/first-hunt.webp", alt: "보병 부대가 달려오는 멧돼지 무리와 맞붙는 첫 사냥",
     text: "처음에는 보병 100명이 함께합니다. 멧돼지(Lv.1)부터 잡아 식량을 모으세요. 다른 영주를 공격하려면 식량이 필요합니다." },
 ] as const;
 

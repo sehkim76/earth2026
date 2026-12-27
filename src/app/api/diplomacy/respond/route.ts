@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { errorCode } from "@/lib/api-error";
 import { approvedNation, ALLIANCE_CAP, allianceCount, expiryFor, getMyNation, parseTributePayload } from "@/lib/nations";
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import {
@@ -117,7 +118,7 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ ok: true, diplomacy: result });
   } catch (error) {
-    const code = error instanceof Error ? error.message : "failed";
+    const code = errorCode(error, "diplomacy/respond");
     const status =
       code === "not_found"
         ? 404
@@ -127,8 +128,9 @@ export async function POST(request: Request) {
             ? 409
             : code === "funds"
               ? 402
-              : 400;
-    if (code === "failed") console.error("[diplomacy] respond failed", error);
+              : code === "failed"
+                ? 500
+                : 400;
     return NextResponse.json({ ok: false, code }, { status });
   }
 }

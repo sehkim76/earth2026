@@ -37,7 +37,7 @@ docs/                    게임 규칙 설명
 site/                    oceanwalk.kr 소개 페이지 (정적 파일, Next.js와 따로)
 ```
 
-`src/app/api/servants/*`는 `units/*`의 예전 이름입니다. `ARMissionUserScore`, `LockTable` 같은 표는 예전 행사 앱의 것입니다.
+`ARMissionUserScore`, `LockTable` 같은 표는 예전 행사 앱의 것입니다.
 
 ## 명령어
 
@@ -46,6 +46,7 @@ npm run dev      # http://localhost:8798
 npm run build
 npm run lint
 npx tsc --noEmit
+npm test
 npx prisma generate
 ```
 
@@ -61,7 +62,7 @@ NEXT_PUBLIC_SST_AWS_PROFILE=sehkim76 npx sst deploy --stage production
 - **비밀값**: `.env` 파일은 커밋하지 않습니다.
 - **운영 DB**: 개발 서버가 운영 DB에 연결되어 있을 수 있습니다. 확인할 때 자료를 바꾸지 않습니다. `prisma db push`와 표 구조 변경은 허락을 받고 합니다.
 - **Prisma 생성 코드**: `src/generated/prisma/`는 직접 고치지 않고 `npx prisma generate`로만 바꿉니다.
-- **테스트**: 테스트 도구가 없습니다. 요청이 없으면 테스트를 추가하지 않습니다.
+- **테스트**: `tests/`에 Node 기본 테스트가 있고 `npm test`로 돌립니다. 요청이 없으면 테스트를 추가하지 않습니다.
 
 ## 서버 규칙
 

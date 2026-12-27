@@ -12,6 +12,7 @@ import {
   setRasterBaseUrl,
   snapToWalkableServer,
 } from "@/lib/server-walkable";
+import { haversineM } from "@/lib/geo";
 import { NEUTRAL_PATH_SNAP_MAX_M, neutralPositionAt, projectOntoPath } from "@/lib/neutral-leg";
 import { findServerRoute, setGraphBaseUrl } from "@/lib/server-graph";
 import { neutralTravelMs } from "@/lib/map-movement";
@@ -160,12 +161,12 @@ const pickFarthestDest = async (
       continue;
     }
     // 현재 위치(도착점) 근처(250m)는 제외한다 — 온 길 되돌아가기 방지.
-    if (avoid && distM(dest.lat, dest.lon, avoid.lat, avoid.lon) < 250) {
+    if (avoid && haversineM(dest.lat, dest.lon, avoid.lat, avoid.lon) < 250) {
       continue;
     }
     let sep = Number.POSITIVE_INFINITY;
     for (const o of others) {
-      const d = distM(dest.lat, dest.lon, o.lat, o.lon);
+      const d = haversineM(dest.lat, dest.lon, o.lat, o.lon);
       if (d < sep) {
         sep = d;
       }
@@ -187,7 +188,7 @@ const spreadGoals = (
 ): Array<{ lat: number; lon: number }> => {
   const out: Array<{ lat: number; lon: number }> = [];
   for (const g of goals) {
-    if (out.every((o) => distM(g.lat, g.lon, o.lat, o.lon) >= minSepM)) {
+    if (out.every((o) => haversineM(g.lat, g.lon, o.lat, o.lon) >= minSepM)) {
       out.push(g);
     }
   }
@@ -214,9 +215,9 @@ const filterAwayFromPaths = (
   radiusM = 300,
 ): Array<{ lat: number; lon: number }> => {
   const nearOwn = (g: { lat: number; lon: number }): boolean =>
-    !!ownPath && ownPath.length >= 2 && ownPath.some((p) => distM(g.lat, g.lon, p.lat, p.lon) < radiusM);
+    !!ownPath && ownPath.length >= 2 && ownPath.some((p) => haversineM(g.lat, g.lon, p.lat, p.lon) < radiusM);
   const nearOther = (g: { lat: number; lon: number }): boolean =>
-    otherPaths.some((path) => path.some((p) => distM(g.lat, g.lon, p.lat, p.lon) < radiusM));
+    otherPaths.some((path) => path.some((p) => haversineM(g.lat, g.lon, p.lat, p.lon) < radiusM));
   const away = goals.filter((g) => !nearOwn(g) && !nearOther(g));
   return away.length > 0 ? away : goals;
 };
@@ -339,7 +340,7 @@ const routeInDong = async (
       // 동 경계 데이터 없음(null)도 이탈로 취급한다 (fail-closed).
       const prev = excursion.length > 0 ? excursion[excursion.length - 1] : clipped[clipped.length - 1];
       if (prev) {
-        excursionM += distM(prev.lat, prev.lon, p.lat, p.lon);
+        excursionM += haversineM(prev.lat, prev.lon, p.lat, p.lon);
       }
       excursion.push(p);
       if (excursionM >= 80) {
@@ -407,7 +408,7 @@ const nextLegDest = (
       if (n1 > 0 && n2 > 0) {
         const cosA = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (n1 * n2)));
         if (Math.acos(cosA) >= (30 * Math.PI) / 180) {
-          if (distM(curLat, curLon, b.lat, b.lon) >= 20) {
+          if (haversineM(curLat, curLon, b.lat, b.lon) >= 20) {
             return { dest: { lat: b.lat, lon: b.lon }, idx: i };
           }
         }
@@ -422,14 +423,14 @@ const nextLegDest = (
       // 그대로 반환하면 10초짜리 제자리 다리가 무한 반복된다.
       // idx는 후보가 속한 구간 끝(i)으로 전진시킨다. bestIdx 그대로 두면
       // pathIdx가 갱신되지 않아 다음 다리에서 오래된 구간으로 역행한다.
-      if (distM(curLat, curLon, cand.lat, cand.lon) >= 20) {
+      if (haversineM(curLat, curLon, cand.lat, cand.lon) >= 20) {
         return { dest: cand, idx: i };
       }
     }
   }
   const last = path[path.length - 1] as { lat: number; lon: number };
   // 최종 목적지 근처(20m)면 도착으로 본다.
-  if (distM(curLat, curLon, last.lat, last.lon) < 20) {
+  if (haversineM(curLat, curLon, last.lat, last.lon) < 20) {
     return null;
   }
   return { dest: last, idx: path.length - 1 };
@@ -444,16 +445,6 @@ const trailCellOf = (lat: number, lon: number): { gx: number; gy: number } => ({
 const trailKeyOf = (lat: number, lon: number): string => {
   const c = trailCellOf(lat, lon);
   return `${c.gx},${c.gy}`;
-};
-
-const distM = (aLat: number, aLon: number, bLat: number, bLon: number): number => {
-  const rad = Math.PI / 180;
-  const dLat = (bLat - aLat) * rad;
-  const dLon = (bLon - aLon) * rad;
-  const h =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
 };
 
 /** DB 행의 현재 위치: 저장 경로를 따라 보간한다 (화면 애니메이션과 동일 수식). */
@@ -619,7 +610,7 @@ const planNeutralLeg = async (
           if (!p) {
             continue;
           }
-          const d0 = distM(baseLat, baseLon, p.lat, p.lon);
+          const d0 = haversineM(baseLat, baseLon, p.lat, p.lon);
           if (d0 < nearest) {
             nearest = d0;
           }
@@ -717,11 +708,11 @@ const planNeutralLeg = async (
           t < 4 &&
           storedPath &&
           storedPath.length >= 2 &&
-          storedPath.some((sp) => distM(near.lat, near.lon, sp.lat, sp.lon) < 150)
+          storedPath.some((sp) => haversineM(near.lat, near.lon, sp.lat, sp.lon) < 150)
         ) {
           continue;
         }
-        if (near && distM(baseLat, baseLon, near.lat, near.lon) > 50) {
+        if (near && haversineM(baseLat, baseLon, near.lat, near.lon) > 50) {
           console.debug(`[neutral] neargoal id=${r.id}`);
           const routed = await routeInDong(dong, baseLat, baseLon, near.lat, near.lon, r.id);
           if (routed && routed.length >= 2) {
@@ -761,7 +752,7 @@ const planNeutralLeg = async (
   }
   const dest = finalDest ?? { lat: baseLat, lon: baseLon };
   const waitMs = finalDest ? 0 : 60_000;
-  const legMs = finalDest ? neutralTravelMs(distM(baseLat, baseLon, dest.lat, dest.lon)) : STATIONARY_LEG_MS;
+  const legMs = finalDest ? neutralTravelMs(haversineM(baseLat, baseLon, dest.lat, dest.lon)) : STATIONARY_LEG_MS;
   return {
     baseLat,
     baseLon,
@@ -933,7 +924,7 @@ export const listNeutralUnits = async (
         rows.length < cap &&
         (!newest || now - Number(newest.createdAt) >= NEUTRAL_UNIT_SPAWN_INTERVAL_MS)
       ) {
-        const distanceM = distM(spawnPlan.at.lat, spawnPlan.at.lon, spawnPlan.dest.lat, spawnPlan.dest.lon);
+        const distanceM = haversineM(spawnPlan.at.lat, spawnPlan.at.lon, spawnPlan.dest.lat, spawnPlan.dest.lon);
         const legMs = distanceM > 0 ? neutralTravelMs(distanceM) : STATIONARY_LEG_MS;
         const created = await tx.territoryNeutralUnit.create({
           data: {

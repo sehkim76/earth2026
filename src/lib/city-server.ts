@@ -227,7 +227,7 @@ export interface HomeCastle {
 export async function findHomeCastle(db: Tx | typeof prisma, userId: string, missionKey: string): Promise<HomeCastle | null> {
   const client = db as typeof prisma;
   const events = await client.aRMissionEvent.findMany({
-    where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } },
+    where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" }, string_param1: { contains: userId } },
     select: { EventKey: true, string_param1: true },
   });
   const mine = events

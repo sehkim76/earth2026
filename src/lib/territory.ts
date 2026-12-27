@@ -129,16 +129,7 @@ export function parseLatLon(raw: string | null | undefined): { lat: number; lon:
   return { lat, lon };
 }
 
-export function haversineM(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const toRad = (deg: number): number => (deg * Math.PI) / 180;
-  const earth = 6371000;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * earth * Math.asin(Math.sqrt(a));
-}
+export { haversineM } from "@/lib/geo";
 
 // ---------------------------------------------------------------------------
 // 금 (옛 영향력, MissionUser.score 재활용, atomic). 함수 이름은 호환을 위해 유지.
@@ -284,7 +275,7 @@ export async function countOwnedCastles(
   missionKey: string,
 ): Promise<number> {
   const rows = await (db as typeof prisma).aRMissionEvent.findMany({
-    where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } },
+    where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" }, string_param1: { contains: userId } },
     select: { string_param1: true },
   });
   return rows.filter((row) => parseCastleMeta(row.string_param1)?.owner === userId).length;

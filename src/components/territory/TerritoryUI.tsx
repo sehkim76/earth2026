@@ -20,6 +20,7 @@ import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
 import { ATTACK_RANGE_M, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { estimateWinRate, recommendFormation, type EstimateCommander } from "@/lib/auto-battle-estimate";
+import { haversineM } from "@/lib/geo";
 import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS, type HarborSite } from "@/lib/harbors";
 import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
@@ -1537,18 +1538,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // 수확/관리는 주인 원격 허용이라 제한 없음.
   const castleDistM =
     playerLoc && detail && Number.isFinite(detail.lat) && Number.isFinite(detail.lon)
-      ? (() => {
-          const rad = Math.PI / 180;
-          const dLat = (detail.lat - playerLoc.lat) * rad;
-          const dLon = (detail.lon - playerLoc.lon) * rad;
-          const a =
-            Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(playerLoc.lat * rad) *
-              Math.cos(detail.lat * rad) *
-              Math.sin(dLon / 2) *
-              Math.sin(dLon / 2);
-          return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
-        })()
+      ? haversineM(playerLoc.lat, playerLoc.lon, detail.lat, detail.lon)
       : null;
   const canJoinHere = castleDistM !== null && castleDistM <= 100;
   const showMembershipActions = detail && !detail.myPending && detail.status === "active" && detail.myMemberCastle !== detail.castleKey &&
@@ -4571,12 +4561,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                       </button>
                       {(() => {
                         const owned = new Set(props.ownedCastleKeys ?? []);
-                        const nearby = props.castlePoints.filter(c => {
-                          const rad = Math.PI / 180;
-                          const a = Math.sin((c.lat - s.lat) * rad / 2) ** 2 +
-                            Math.cos(s.lat * rad) * Math.cos(c.lat * rad) * Math.sin((c.lon - s.lon) * rad / 2) ** 2;
-                          return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a))) <= 100;
-                        });
+                        const nearby = props.castlePoints.filter(c => haversineM(s.lat, s.lon, c.lat, c.lon) <= 100);
                         const joinable = nearby.filter(c => props.joinableCastleKeys.has(c.eventKey));
                         const off = busy || movingUnitIds.includes(s.id);
                         const needCastle = (fn: () => void) => () => {

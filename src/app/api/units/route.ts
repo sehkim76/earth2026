@@ -187,6 +187,5 @@ export async function GET(request: Request) {
     // 내 항구의 배와 바다에 나간 배
     fleets,
     units: unitList,
-    servants: unitList,
   });
 }

@@ -271,7 +271,6 @@ export async function POST(request: Request) {
           return { stale: true as const, code: "stale_order" };
         }
         if (arrived) {
-          console.error(`[unit-act] arrived unit=${unitId} action=${action} reorder=${String(body.reorder)} dist=${Math.round(dist)} effPos=${effPos.lat.toFixed(4)},${effPos.lon.toFixed(4)} dest=${destLat.toFixed(4)},${destLon.toFixed(4)}`);
           // 확정 위치: 목적지가 권위위치와 동떨어지면(>300m) 권위위치를 쓴다.
           const near = haversineM(destLat, destLon, effPos.lat, effPos.lon) <= 300;
           const fixLat = near ? destLat : effPos.lat;
@@ -414,7 +413,6 @@ export async function POST(request: Request) {
           where: { userId },
           data: { data: save(row?.data, moved) },
         });
-        console.error(`[unit-act] order unit=${unitId} action=${action} hasRealPath=${hasRealPath} pathLen=${orderPath ? orderPath.length : 0} durH=${(durationMs / 3600000).toFixed(1)} tripKm=${(tripDist / 1000).toFixed(1)}`);
         return {
           action,
           lat: fromLat,

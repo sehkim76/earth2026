@@ -90,6 +90,7 @@ import TerritoryUI, { LORD_UNIT_ID } from "@/components/territory/TerritoryUI";
 import { castleSheetImage, FORTRESS_IMAGE } from "@/components/territory/fortress-sheet";
 
 import type { CastleBlock } from "@/lib/castle-blocks";
+import { haversineM } from "@/lib/geo";
 import { BOARD_REACH_M, HARBOR_BY_KEY } from "@/lib/harbors";
 import { addCastleFire, castleBurn, markCastleSide, markUnitSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
 import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
@@ -719,21 +720,6 @@ const loadNeutralOffices = (): Promise<NeutralOfficeRow[]> => {
       .catch(() => []);
   }
   return neutralOfficeCache;
-};
-
-const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
-  const R = 6371000;
-  const φ1 = (lat1 * Math.PI) / 180;
-  const φ2 = (lat2 * Math.PI) / 180;
-  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
-  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return R * c;
 };
 
 const formatEdgeIndicatorDistance = (distanceMeters: number): string => {
@@ -1901,7 +1887,7 @@ interface UnitMoveAnimation {
         // 중립성 반경(20km) 밖이고 선택 동도 아니면 제외한다.
         const seedLat = (minLat + maxLat) / 2;
         const seedLon = (minLon + maxLon) / 2;
-        if (raw !== selectedAdminCode && calculateDistance(playerSeedLat, playerSeedLon, seedLat, seedLon) > 20000) {
+        if (raw !== selectedAdminCode && haversineM(playerSeedLat, playerSeedLon, seedLat, seedLon) > 20000) {
           continue;
         }
         seen.add(raw);
@@ -2200,7 +2186,7 @@ interface UnitMoveAnimation {
     const center = neutralCenterRef.current;
     if (
       center &&
-      calculateDistance(center.lat, center.lon, playerLocation.lat, playerLocation.lon) <
+      haversineM(center.lat, center.lon, playerLocation.lat, playerLocation.lon) <
         NEUTRAL_OFFICE_REFRESH_M
     ) {
       return;
@@ -2213,7 +2199,7 @@ interface UnitMoveAnimation {
       const nearby: MapPoint[] = [];
       offices.forEach((office, index) => {
         if (
-          calculateDistance(playerLocation.lat, playerLocation.lon, office.lat, office.lon) <=
+          haversineM(playerLocation.lat, playerLocation.lon, office.lat, office.lon) <=
           NEUTRAL_OFFICE_RADIUS_M
         ) {
           nearby.push({
@@ -3212,7 +3198,7 @@ interface UnitMoveAnimation {
       if (!key || !isNeutralEventKey(key)) {
         continue;
       }
-      const distance = calculateDistance(playerLat, playerLon, point.lat, point.lon);
+      const distance = haversineM(playerLat, playerLon, point.lat, point.lon);
       if (distance <= NEUTRAL_RANGE_RADIUS_M) {
         nearby.add(key);
         if (entered || nearbyNeutralCastleKeysRef.current.has(key)) continue;
@@ -3527,7 +3513,7 @@ interface UnitMoveAnimation {
       for (const point of candidates) {
         lat += point.lat;
         lon += point.lon;
-        if (playerLocation) nearest = Math.min(nearest, calculateDistance(playerLocation.lat, playerLocation.lon, point.lat, point.lon));
+        if (playerLocation) nearest = Math.min(nearest, haversineM(playerLocation.lat, playerLocation.lon, point.lat, point.lon));
       }
       return [{
         lat: lat / candidates.length, lon: lon / candidates.length, count: candidates.length,
@@ -3779,7 +3765,7 @@ interface UnitMoveAnimation {
       const previousWriteLocation = lastLocationWriteRef.current;
       const movedDistance =
         previousWriteLocation && baseLocation
-          ? calculateDistance(
+          ? haversineM(
               previousWriteLocation.lat,
               previousWriteLocation.lon,
               baseLocation.lat,
@@ -3916,7 +3902,7 @@ interface UnitMoveAnimation {
                 const injured = label.endsWith(" · 부상");
                 const name = label.replace(/ · 부상$/, "");
                 const me = getPlayerLocation();
-                const dist = me ? Math.round(calculateDistance(me.lat, me.lon, latest.lat, latest.lon)) : null;
+                const dist = me ? Math.round(haversineM(me.lat, me.lon, latest.lat, latest.lon)) : null;
                 showMarkerPanel({
                   title: name,
                   lines: [
@@ -4313,7 +4299,7 @@ interface UnitMoveAnimation {
           applyHostileInstant(marker, mark.id);
           const pos = getTrackTargetPosition(mark.id) ?? { lat: fresh.lat, lon: fresh.lon };
           const me = getPlayerLocation();
-          const dist = me ? Math.round(calculateDistance(me.lat, me.lon, pos.lat, pos.lon)) : null;
+          const dist = me ? Math.round(haversineM(me.lat, me.lon, pos.lat, pos.lon)) : null;
           showMarkerPanel({
             title: `${fresh.ownerName ? `${fresh.ownerName}의 ` : ""}${fresh.ship ? "군선" : fresh.name}`,
             lines: [
@@ -4370,7 +4356,7 @@ interface UnitMoveAnimation {
           const tapLoc = getPlayerLocation();
           const tapDist =
             tapLoc && Number.isFinite(tapLoc.lat) && Number.isFinite(tapLoc.lon)
-              ? Math.max(0, Math.round(calculateDistance(tapLoc.lat, tapLoc.lon, liveLat, liveLon)))
+              ? Math.max(0, Math.round(haversineM(tapLoc.lat, tapLoc.lon, liveLat, liveLon)))
               : null;
           const name = `${OUTLAW_TIER_LABEL[outlawTierForId(wildId)]} Lv.${OUTLAW_AUTO_LEVEL[outlawTierForId(wildId)]}`;
           showMarkerPanel({

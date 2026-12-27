@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실제 지도가 게임의 땅이 되기까지 | OceanWalk</title>
+<meta name="description" content="도로, 항구, KTX 시간표, 조류와 날씨 같은 실제 자료를 Tribes의 규칙으로 옮긴 방법과 그 과정에서 부딪힌 문제를 소개합니다.">
+<link rel="canonical" href="https://oceanwalk.kr/map.html">
+<link rel="icon" href="favicon.ico">
+<meta property="og:title" content="실제 지도가 게임의 땅이 되기까지">
+<meta property="og:description" content="도로, 항구, 기차 시간표를 게임의 규칙으로 옮긴 이야기.">
+<meta property="og:image" content="https://oceanwalk.kr/castle.webp">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4806127336114453" crossorigin="anonymous"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="article">
+  <div class="wrap">
+    <div class="bar"><b><a href="/">OceanWalk</a></b><nav aria-label="주요 메뉴"><a href="/#tribes">Tribes</a><a href="map.html" aria-current="page">지도 이야기</a><a href="/#guides">게임 안내</a><a href="/#contact">문의</a></nav></div>
+    <h1>실제 지도가 게임의 땅이 되기까지</h1>
+    <p>Tribes의 땅은 그려 낸 것이 아니라 실제 지도입니다. 도로와 바다, 기차 시간표를 게임의 규칙으로 옮기면서 정한 것들을 적었습니다.</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section>
+    <h2>부대는 도로로만 걷습니다</h2>
+    <p>지도 게임에서 가장 쉬운 방법은 두 점을 직선으로 잇는 것입니다. 하지만 그러면 산도 강도 아무 의미가 없습니다. Tribes에서는 부대와 일꾼이 도로를 따라서만 움직입니다. 강을 건너려면 다리로 돌아가야 하고, 고개가 하나뿐인 산에서는 그 고개를 지키는 성이 중요해집니다.</p>
+    <p>도로는 여러 사람이 함께 만드는 공개 지도인 OpenStreetMap에서 가져옵니다. 전국을 읍·면·동 3,504곳으로 나누어 저장해 두고, 화면에 보이는 곳과 길을 찾는 데 필요한 곳만 불러옵니다.</p>
+    <p>처음에는 고속도로가 빠져 있었습니다. 지금은 고속도로와 나들목도 들어 있어, 인천대교를 걸어서 건너 영종도로 갈 수도 있습니다.</p>
+  </section>
+
+  <section>
+    <h2>서울에서 부산까지 길 찾기</h2>
+    <p>서울에서 부산까지는 도로로 400km가 넘습니다. 모든 갈림길을 하나씩 따져 보면 너무 오래 걸리므로, 전국의 큰 길목 3,000여 곳을 미리 골라 서로 이어 두었습니다. 먼저 길목에서 길목으로 큰 흐름을 정하고, 그 사이만 자세히 찾습니다.</p>
+    <p>적의 성이 길을 막고 있으면 돌아가는 길을 찾습니다. 그래서 큰길이 만나는 곳에 세운 성 하나가 먼 도시의 행군까지 바꿔 놓습니다.</p>
+  </section>
+
+  <section>
+    <h2>항구 230곳과 섬으로 가는 배</h2>
+    <p>항구는 실제 자리에 230곳을 놓았습니다. 지도 자료의 항구 위치는 건물이나 마을 가운데를 가리킬 때가 많아, 배가 물 위에 닿도록 선착장 자리를 따로 맞추었습니다. 배가 다니는 길도 육지와 방파제를 피해 바다로만 이어집니다.</p>
+    <p>섬에는 걸어서 갈 수 없습니다. 부대를 섬으로 보내면 가까운 항구까지 걸어가 여객선을 기다렸다가 탑니다. 여객선은 실제 노선과 운항 시간을 바탕으로 다니므로, 하루에 몇 번 다니지 않는 섬은 게임에서도 가기 어렵습니다.</p>
+  </section>
+
+  <section>
+    <h2>KTX 시간표를 따르는 역마차</h2>
+    <p>먼 도시로 빨리 가는 방법도 필요했습니다. 순간 이동을 넣는 대신 KTX역 88곳을 역참으로 바꾸고, 역마차가 실제 KTX 시간표의 요일과 시각에 맞춰 달리게 했습니다. 막차가 끊긴 밤에는 다음 날 첫차를 기다립니다.</p>
+    <p>한 편에는 부대가 50개까지 탑니다. 목적지만 정하면 걷는 편이 빠른지, 역마차나 여객선을 타는 편이 빠른지 비교해서 알아서 갑니다.</p>
+  </section>
+
+  <section>
+    <h2>오늘의 바람과 조류</h2>
+    <p>바다의 바람, 조류, 파도, 비는 지금의 실제 기상 자료입니다. 같은 바닷길도 바람을 등지고 조류를 타면 빨라지고, 거스르면 느려집니다. 차이가 너무 커지지 않도록 배의 속력은 평소의 절반에서 한 배 반 사이로만 바뀌게 했습니다.</p>
+    <p>날씨는 해상전에도 이어집니다. 비가 오면 대포의 사거리가 줄고, 파도가 높으면 포탄이 빗나갑니다.</p>
+  </section>
+
+  <section>
+    <h2>실제와 다르게 만든 것</h2>
+    <p>모두 실제와 같게 하면 게임이 되지 않습니다. 부대는 사람이 걷는 것보다 훨씬 빠르게 움직이고, 자원지와 멧돼지는 게임을 위해 놓은 것입니다. 성과 배, 병사의 모습은 조선 시대에서 빌려 왔지만 역사를 그대로 옮기지는 않았습니다. 게임의 지도는 실제 길 안내에 쓰면 안 됩니다.</p>
+    <p>이용자의 실제 위치도 쓰지 않습니다. 걷기 운동 게임이 아니라, 익숙한 땅을 두고 머리를 쓰는 게임입니다.</p>
+  </section>
+
+  <section>
+    <h2>쓰고 있는 자료</h2>
+    <p>지도와 도로는 OpenStreetMap 기여자(ODbL), 바다의 조류와 날씨는 Open-Meteo(CC BY 4.0), KTX 시간표는 한국철도공사, 여객선 운항 정보는 한국해양교통안전공단, 위성 사진은 Esri의 자료입니다. 자료를 만들고 공개해 준 분들께 고맙습니다.</p>
+    <a class="play" href="https://tribes.oceanwalk.kr/">Tribes 시작하기</a>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <nav aria-label="약관과 안내"><a href="https://tribes.oceanwalk.kr/about">소개와 문의</a><a href="https://tribes.oceanwalk.kr/terms">이용약관</a><a href="https://tribes.oceanwalk.kr/privacy">개인정보처리방침</a></nav>
+    <p>이 사이트는 구글 광고(Google AdSense)를 씁니다. 구글은 쿠키로 방문 기록을 이용해 광고를 보여 줄 수 있고, 맞춤 광고는 <a href="https://adssettings.google.com/">구글 광고 설정</a>에서 끌 수 있습니다.</p>
+    <p>© 2026 OceanWalk</p>
+  </div>
+</footer>
+</body>
+</html>

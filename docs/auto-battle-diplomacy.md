@@ -8,7 +8,7 @@
 - 엔진: `src/lib/auto-battle.ts` — 전위3+후위2, 상성(보병>궁병>기병>공성>보병, +30%), 40틱, 스킬 1회, 시드 결정적.
 - 국가: `src/lib/nations.ts` — 1인 국가 자동 생성, 국가 선포/이적, 유지비(2개 무료·이후 제곱), 외교 게이트, 게이지 적립.
 - API:
-  - `GET/POST /api/nations`, `POST /api/nations/join`
+  - `GET/POST /api/nations`
   - `GET/POST /api/diplomacy`, `POST /api/diplomacy/respond`
   - `POST /api/auto-battle/resolve`, `GET/POST /api/siege/report`
 

@@ -151,8 +151,9 @@ export async function GET() {
         if (sg.attackerNationId === (myNationId ?? `solo:${userId}`)) cur.mine = sg.gauge;
         siegeByCastle.set(sg.castleKey, cur);
       }
-    } catch {
+    } catch (error) {
       // 국가 정보 없이 진행
+      console.error("[castles/list] nation info failed", error);
     }
     for (const { key, meta } of parsed) {
       const gps = gpsByKey.get(key);
@@ -190,7 +191,8 @@ export async function GET() {
     return NextResponse.json({ ok: true, now, castles, blocks, playerSides, myNationId, joinRequestCastle: joinRequest?.teamId ?? null, regions: regions.map(r => ({
       dong: r.dong, id: r.nationId, name: r.name, relation: relationByNation.get(r.nationId ?? "") ?? "none", foreign: foreignDongs.includes(r.dong),
     })) });
-  } catch {
+  } catch (error) {
+    console.error("[castles/list] failed", error);
     return NextResponse.json({ ok: false, code: "failed" }, { status: 500 });
   }
 }

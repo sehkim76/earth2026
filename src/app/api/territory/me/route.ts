@@ -56,7 +56,8 @@ export async function GET() {
       lordInjuredUntil,
       serverNow: Date.now(),
     });
-  } catch {
+  } catch (error) {
+    console.error("[territory/me] failed", error);
     return NextResponse.json({ ok: false, code: "failed" }, { status: 500 });
   }
 }

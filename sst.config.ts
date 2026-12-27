@@ -14,9 +14,9 @@ export default $config({
     },
 
     async run() {
-        // 키 없이 배포하면 아무도 로그인할 수 없으므로 배포를 멈춘다.
+        // 키 없이 배포하면 로그인이 안 되거나 로그인 표를 위조할 수 있으므로 배포를 멈춘다.
         const loginKeys = Object.fromEntries(
-            ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "KAKAO_CLIENT_ID", "KAKAO_CLIENT_SECRET"].map((name) => {
+            ["NEXTAUTH_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "KAKAO_CLIENT_ID", "KAKAO_CLIENT_SECRET"].map((name) => {
                 const value = process.env[name];
                 if (!value) throw new Error(`${name} 값이 없습니다. .env.production에 넣어 주세요.`);
                 return [name, value];
@@ -128,7 +128,6 @@ export default $config({
         environment: {
             NEXT_PUBLIC_STAGE: $app.stage,
             DATABASE_URL: process.env.DATABASE_URL!,
-            NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET!,
             ...loginKeys,
             // 카카오 연결 끊기 알림 확인용. 없으면 알림을 받지 않을 뿐 로그인은 된다.
             ...(process.env.KAKAO_ADMIN_KEY ? { KAKAO_ADMIN_KEY: process.env.KAKAO_ADMIN_KEY } : {}),

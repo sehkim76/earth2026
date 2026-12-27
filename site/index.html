@@ -11,43 +11,12 @@
 <meta property="og:description" content="실제 지도 위의 영토 게임 Tribes를 만듭니다.">
 <meta property="og:image" content="https://oceanwalk.kr/castle.webp">
 <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4806127336114453" crossorigin="anonymous"></script>
-<style>
-  :root { --sea: #0f3d4c; --foam: #e8f1ee; --ink: #17313a; --line: #a9c4c1; --seal: #b8321f; }
-  * { box-sizing: border-box; margin: 0; }
-  body { background: var(--foam); color: var(--ink); font: 17px/1.75 "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; word-break: keep-all; }
-  a { color: inherit; text-underline-offset: 4px; }
-  a:focus-visible { outline: 3px solid var(--seal); outline-offset: 3px; }
-  img { display: block; max-width: 100%; height: auto; }
-  .wrap { width: min(1080px, 100% - 40px); margin-inline: auto; }
-  header { background: var(--sea); color: #fff; padding-top: 28px; }
-  .bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; }
-  .bar b { font-size: 20px; }
-  .bar nav { display: flex; gap: 20px; }
-  h1 { max-width: 15em; margin: 72px 0 20px; font-size: clamp(34px, 6vw, 64px); line-height: 1.2; letter-spacing: -.03em; text-wrap: balance; }
-  header p { max-width: 36em; }
-  .play { display: inline-block; margin: 28px 0 48px; padding: 12px 26px; border-radius: 6px; background: var(--seal); color: #fff; font-weight: 700; text-decoration: none; }
-  .play:hover { background: #9c2818; }
-  .hero { background: linear-gradient(var(--sea) 50%, var(--foam) 50%); }
-  .hero img { width: 100%; border-radius: 10px; aspect-ratio: 2 / 1; object-fit: cover; }
-  section { padding: 64px 0 0; }
-  h2 { margin-bottom: 14px; font-size: clamp(24px, 3.4vw, 34px); line-height: 1.3; letter-spacing: -.02em; }
-  h3 { font-size: 20px; }
-  section p { max-width: 40em; }
-  p + p { margin-top: 12px; }
-  .places { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 32px; margin-top: 28px; }
-  .places img { width: 160px; height: 160px; object-fit: contain; }
-  .guides { list-style: none; padding: 0; margin-top: 20px; border-top: 1px solid var(--line); }
-  .guides a { display: grid; grid-template-columns: minmax(0, 17em) 1fr; gap: 2px 24px; padding: 14px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
-  .guides a:hover b { text-decoration: underline; }
-  footer { margin-top: 72px; padding: 32px 0 48px; border-top: 1px solid var(--line); font-size: 15px; }
-  footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 14px; }
-  @media (max-width: 640px) { h1 { margin-top: 48px; } .hero img { aspect-ratio: 4 / 3; } .guides a { grid-template-columns: 1fr; } }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <div class="wrap">
-    <div class="bar"><b>OceanWalk</b><nav aria-label="주요 메뉴"><a href="#tribes">Tribes</a><a href="#guides">게임 안내</a><a href="#contact">문의</a></nav></div>
+    <div class="bar"><b>OceanWalk</b><nav aria-label="주요 메뉴"><a href="#tribes">Tribes</a><a href="map.html">지도 이야기</a><a href="#guides">게임 안내</a><a href="#contact">문의</a></nav></div>
     <h1>우리 동네 지도가 그대로 게임의 땅이 됩니다</h1>
     <p>OceanWalk는 실제 지도 위에서 성을 짓고, 자원을 모으고, 이웃 영주와 겨루는 웹 게임 Tribes를 만들고 운영합니다.</p>
     <a class="play" href="https://tribes.oceanwalk.kr/">Tribes 시작하기</a>
@@ -63,8 +32,26 @@
   </section>
 
   <section>
+    <h2>첫날은 이렇게 흘러갑니다</h2>
+    <ol class="steps">
+      <li><b>동네를 고르고 성을 세웁니다</b>살고 있는 동네도 좋고, 가 보고 싶던 바닷가도 좋습니다. 부대와 일꾼은 도로로만 다니므로 큰길 가까이가 편합니다.</li>
+      <li><b>일꾼을 보내 자원을 모읍니다</b>지도에 있는 채석장, 숲길, 광산을 누르면 일꾼이 길을 따라 걸어갔다가 짐을 지고 돌아옵니다. 게임을 닫아 두어도 일은 계속됩니다.</li>
+      <li><b>보병 100명과 첫 사냥에 나섭니다</b>멧돼지 무리를 잡으면 식량을 얻습니다. 식량은 나중에 다른 영주의 성을 칠 때 군량이 됩니다.</li>
+      <li><b>이웃을 살핍니다</b>지도를 넓게 보면 다른 영주의 성과 나라가 보입니다. 싸울지, 손을 잡을지는 그때부터 정하면 됩니다.</li>
+    </ol>
+    <img class="shot" src="hunt.webp" width="1000" height="750" loading="lazy" alt="창을 든 보병 부대가 달려오는 멧돼지 무리와 맞붙기 직전의 게임 화면">
+  </section>
+
+  <section>
+    <h2>병사 한 명 한 명이 움직이는 전투</h2>
+    <p>전투가 시작되면 화면이 들판이나 성벽 앞으로 바뀝니다. 보병은 궁병에게, 궁병은 기병에게, 기병은 투석기와 대포에게 강해서 어떤 병사를 데려왔는지가 첫 번째 승부입니다. 두 번째 승부는 명령입니다. 부대를 골라 돌아가게 하거나, 버티게 하거나, 노릴 상대를 정해 줄 수 있습니다.</p>
+    <p>성을 칠 때는 길이 셋입니다. 투석기로 성벽을 무너뜨리거나, 성문을 부수거나, 사다리를 걸고 오릅니다. 주인이 있는 성은 한 번에 넘어가지 않고 여러 번 이겨야 차지할 수 있으므로, 지키는 쪽에도 성벽을 고치고 도움을 청할 시간이 있습니다.</p>
+    <img class="shot" src="siege.webp" width="1200" height="900" loading="lazy" alt="푸른 기와를 얹은 성문 앞에 보병이 늘어서고, 성벽 안에서 수비 병력이 기다리는 공성전 게임 화면">
+  </section>
+
+  <section>
     <h2>실제 세계에서 가져온 것들</h2>
-    <p>길과 바다, 기차 시간까지 실제 자료를 바탕으로 움직입니다.</p>
+    <p>길과 바다, 기차 시간까지 실제 자료를 바탕으로 움직입니다. 자료를 어떻게 게임으로 옮겼는지는 <a class="more" href="map.html">지도 이야기</a>에 적었습니다.</p>
     <div class="places">
       <article><img src="castle-t4.webp" width="320" height="320" loading="lazy" alt="높은 성벽을 두른 성"><h3>길 위의 성</h3><p>부대와 일꾼은 실제 도로를 따라 걷습니다. 길목에 세운 성은 다른 나라의 부대를 막는 관문이 됩니다.</p></article>
       <article><img src="harbor.webp" width="320" height="320" loading="lazy" alt="배가 드나드는 항구"><h3>230개 항구와 날씨</h3><p>항구를 차지하면 어선과 무역선, 군선을 띄웁니다. 배는 실제 조류와 바람을 받아 빨라지거나 느려집니다.</p></article>
@@ -85,6 +72,17 @@
       <li><a href="https://tribes.oceanwalk.kr/howto/travel"><b>역마차와 여객선으로 멀리 가기</b><span>타는 방법과 운임</span></a></li>
       <li><a href="https://tribes.oceanwalk.kr/howto/nation"><b>나라 세우기와 외교</b><span>이웃의 동의를 얻는 과정과 동맹</span></a></li>
     </ul>
+  </section>
+
+  <section>
+    <h2>자주 묻는 것</h2>
+    <dl class="faq">
+      <div><dt>돈을 내야 하나요?</dt><dd>아니요. Tribes는 무료이고, 화면에 광고가 보일 수 있습니다.</dd></div>
+      <div><dt>위치 정보를 가져가나요?</dt><dd>휴대전화의 실제 위치는 쓰지 않습니다. 지도에 보이는 자리는 모두 게임 속 위치입니다. 집이 아닌 곳에서 시작해도 됩니다.</dd></div>
+      <div><dt>하루에 얼마나 붙어 있어야 하나요?</dt><dd>짧게 자주 들르는 게임입니다. 공사, 훈련, 채집, 항해는 게임을 닫아도 이어지므로, 들어와서 다음 일을 맡기고 나가면 됩니다.</dd></div>
+      <div><dt>지면 모든 것을 잃나요?</dt><dd>아니요. 영주성이 무너져도 지은 건물과 남은 병력은 그대로이고, 새 자리에 다시 성을 세울 수 있습니다. 금의 일부는 잃습니다.</dd></div>
+      <div><dt>누가 가입할 수 있나요?</dt><dd>만 14세 이상이면 구글이나 카카오 계정으로 가입할 수 있습니다. 계정의 이름과 이메일은 받지 않습니다. 탈퇴하면 게임 기록은 바로 지워집니다.</dd></div>
+    </dl>
   </section>
 
   <section id="contact">
