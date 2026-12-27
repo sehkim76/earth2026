@@ -143,6 +143,14 @@ export default $config({
         permissions: voteSettle?.schedulePermissions,
         });
 
+        // oceanwalk.kr 소개 페이지. 인증서와 주소는 Route 53의 oceanwalk.kr에 SST가 만든다.
+        if ($app.stage === "production") {
+            new sst.aws.StaticSite("Home", {
+                path: "site",
+                domain: { name: "oceanwalk.kr", redirects: ["www.oceanwalk.kr"] },
+            });
+        }
+
         return {
         url: site.url,
         };
