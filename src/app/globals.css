@@ -333,6 +333,34 @@
   background-image: url("/markers/joseon-officer-walk.webp");
 }
 
+/* 군선 갑판과 역마차 지붕에 선 장수 */
+.ship-crew {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.ship-crew > .territory-soldier-idle,
+.wagon-riders > .territory-soldier-idle {
+  width: 36px;
+  height: 36px;
+  background-image: url("/markers/joseon-officer-idle.webp");
+}
+.wagon-riders {
+  position: absolute;
+  bottom: 60%;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.wagon-riders > .side-mark__ring { top: 24px; width: 40px; height: 12px; }
+.wagon-riders > .side-mark__badge { top: 12px; }
+.wagon-riders[hidden],
+.unit-riding {
+  display: none !important;
+}
+
 .outlaw-animal-sprite {
   background-repeat: no-repeat;
   background-size: 800% 100%;

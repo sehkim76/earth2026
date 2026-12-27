@@ -32,6 +32,8 @@ export interface MarkerPanel {
   bankMineId?: string;
   /** 바다에 나간 어선·무역선 (경로를 그린다) */
   voyageId?: string;
+  /** 역마차에 탄 부대들 (누르면 그 부대를 연다) */
+  riders?: { id: string; name: string; mine: boolean }[];
   eventKey?: string;
   isProximity?: boolean;
   lat?: number;

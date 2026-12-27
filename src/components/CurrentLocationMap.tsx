@@ -274,6 +274,9 @@ const turnShip = (root: HTMLElement | null | undefined, course: number): void =>
   const image = root?.querySelector<HTMLElement>(".map-ship");
   if (image) image.style.backgroundPositionX = `${((((Math.round(course / 22.5) % 16) + 16) % 16) * 100) / 15}%`;
 };
+/** 부대가 지금 타고 있는 역마차의 이름 (여객선에는 stops가 없다) */
+const ridingWagon = (mark: { moveTarget: UnitMoveTargetMark | null }, now: number): string | undefined =>
+  mark.moveTarget?.rides?.find((ride) => ride.stops && now >= ride.departAt && now < ride.arriveAt)?.ship;
 const courseOf = (from: { lat: number; lon: number }, to: { lat: number; lon: number }): number =>
   (Math.atan2((to.lon - from.lon) * Math.cos((to.lat * Math.PI) / 180), to.lat - from.lat) * 180) / Math.PI;
 
@@ -4268,7 +4271,9 @@ interface UnitMoveAnimation {
       const isNeutralMark = mark.id.startsWith("neutral-");
       const sprite = isNeutralMark
         ? territoryOutlawAnimationMarkup(mark.outlawTier ?? outlawTierForId(Number(mark.id.slice("neutral-".length))))
-        : mark.ship ? shipSprite("war", 72) : territorySoldierAnimationMarkup();
+        : !mark.ship ? territorySoldierAnimationMarkup()
+          // 부대가 탄 군선은 갑판에 장수가 서 있다
+          : `${shipSprite("war", 72)}${isWarshipId(mark.id) ? "" : `<span class="ship-crew">${territorySoldierAnimationMarkup()}</span>`}`;
       const icon = L.divIcon({
         className: "map-unit-marker",
         html: `<div class="unit-pin${isNeutralMark ? " unit-pin-enemy" : ""}${mark.selected ? " unit-pin-selected" : ""}${mark.injured ? " unit-injured" : ""}${isNeutralMark && outlawDiffClass(mark.outlawWinRate) ? ` ${outlawDiffClass(mark.outlawWinRate)}` : ""} map-rotation-upright">${sprite}<span class="unit-pin-label">${esc(mark.name)}</span></div>`,
@@ -4305,8 +4310,9 @@ interface UnitMoveAnimation {
           const me = getPlayerLocation();
           const dist = me ? Math.round(calculateDistance(me.lat, me.lon, pos.lat, pos.lon)) : null;
           showMarkerPanel({
-            title: fresh.ownerName ? `${fresh.ownerName}의 ${fresh.name}` : fresh.name,
+            title: `${fresh.ownerName ? `${fresh.ownerName}의 ` : ""}${fresh.ship ? "군선" : fresh.name}`,
             lines: [
+              ...(fresh.ship && !isWarshipId(mark.id) ? [`탄 부대: ${fresh.name}`] : []),
               `상태: ${fresh.injured ? "부상 중" : fresh.moving ? "이동 중" : "대기 중"}`,
               ...(isWarshipId(mark.id) ? ["부대가 타지 않은 빈 배입니다."] : []),
               ...(dist !== null ? [`거리: ${dist}m`] : []),
@@ -4946,13 +4952,30 @@ const isMapPerfEnabled = (): boolean => {
     if (!shipSize || !isMapReady || !map || !L) return;
     // berth는 머무는 배가 선 자리의 이름. 달리는 중이면 없고, 보이지 않으면 at이 null이다
     type Ride = { sheet: "ferry" | "wagon"; name: string; at: (now: number, berthM: number) => { lat: number; lon: number; course: number; path: { from: string; to: string }; berth?: string } | null };
-    const markers = new Map<Ride, { marker: L.Marker; image: HTMLElement; caption: HTMLElement }>();
+    const markers = new Map<Ride, { marker: L.Marker; image: HTMLElement; caption: HTMLElement; crew: HTMLElement }>();
     const rides: Ride[] = [];
+    const unitMarkers = unitMarkerMapRef.current;
+    const openWagon = (name: string): void => {
+      const riders = unitMarksRef.current.filter((mark) => ridingWagon(mark, serverNow()) === name).sort((a, b) => Number(b.mine) - Number(a.mine));
+      if (!riders.length) return;
+      showMarkerPanel({
+        title: name,
+        lines: [`탄 부대: ${riders.length}개`],
+        riders: riders.map((mark) => ({ id: mark.id, name: mark.ownerName ? `${mark.ownerName}의 ${mark.name}` : mark.name, mine: mark.mine })),
+      });
+    };
     let closed = false;
     const update = (): void => {
       const bounds = map.getBounds().pad(0.1);
       const now = serverNow();
       const docked = new Set<string>();
+      // 역마차마다 지금 타고 있는 부대 (내 부대부터)
+      const riding = new Map<string, typeof unitMarksRef.current>();
+      for (const mark of [...unitMarksRef.current].sort((a, b) => Number(b.mine) - Number(a.mine))) {
+        const wagon = ridingWagon(mark, now);
+        if (wagon) riding.set(wagon, [...(riding.get(wagon) ?? []), mark]);
+      }
+      const drawn = new Set<string>();
       // 머무는 배는 항구 그림을 덮지 않게 화면에서 60px 떨어진 뱃길 위에 댄다
       const berthM = (60 * 40_075_017 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / (256 * 2 ** map.getZoom());
       for (const ride of rides) {
@@ -4972,10 +4995,17 @@ const isMapPerfEnabled = (): boolean => {
           image.style.cssText = `width:${shipSize}px;height:${shipSize}px;background:url(/markers/${ride.sheet}.webp) 0 0/1600% 100%;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))`;
           const caption = document.createElement("span");
           caption.className = "map-poi-caption";
-          shell.append(image, caption);
+          const crew = document.createElement("button");
+          crew.type = "button";
+          crew.className = "unit-pin wagon-riders";
+          crew.hidden = true;
+          crew.innerHTML = `${territorySoldierAnimationMarkup()}<span class="unit-pin-label"></span>`;
+          L.DomEvent.disableClickPropagation(crew);
+          crew.addEventListener("click", () => openWagon(ride.name));
+          shell.append(image, caption, crew);
           const icon = L.divIcon({ className: "", html: shell, iconSize: [shipSize, shipSize] });
           // 항구보다 위, 성·부대보다 아래
-          entry = { image, caption, marker: L.marker([lat, lon], { icon, interactive: false, keyboard: false, zIndexOffset: -9_000 }).addTo(map) };
+          entry = { image, caption, crew, marker: L.marker([lat, lon], { icon, interactive: false, keyboard: false, zIndexOffset: -9_000 }).addTo(map) };
           markers.set(ride, entry);
         }
         entry.marker.setLatLng([lat, lon]);
@@ -4984,7 +5014,20 @@ const isMapPerfEnabled = (): boolean => {
         // 역마차는 많아서 가까이에서만 이름을 단다
         entry.caption.hidden = !!berth || shipSize < 96 || (ride.sheet === "wagon" && !railsNear);
         entry.caption.textContent = `${ride.name} · ${path.from} → ${path.to}`;
+        const riders = riding.get(ride.name);
+        entry.crew.hidden = !riders;
+        // 부대가 탄 역마차는 누를 수 있게 성·부대만큼 위로 올린다
+        entry.marker.setZIndexOffset(riders ? UNIT_MARKER_Z : -9_000);
+        if (riders) {
+          const [first] = riders;
+          markUnitSide(entry.crew, first.mine ? "mine" : playerSidesRef.current[first.ownerId ?? ""] ?? "foe");
+          entry.crew.querySelector(".unit-pin-label")!.textContent = riders.length > 1 ? `${first.name} 외 ${riders.length - 1}` : first.name;
+          entry.crew.ariaLabel = `${ride.name}에 탄 부대 ${riders.length}개 보기`;
+          for (const { id } of riders) drawn.add(id);
+        }
       }
+      // 역마차 위에 함께 보이는 부대는 따로 그리지 않는다
+      for (const [id, marker] of unitMarkers) marker.getElement()?.classList.toggle("unit-riding", drawn.has(id));
     };
     const add = (loaded: Ride[]): void => {
       if (closed) return;
@@ -5012,8 +5055,9 @@ const isMapPerfEnabled = (): boolean => {
       window.clearInterval(timer);
       map.off("moveend", update);
       markers.forEach(({ marker }) => marker.remove());
+      for (const marker of unitMarkers.values()) marker.getElement()?.classList.remove("unit-riding");
     };
-  }, [shipSize, railsNear, isMapReady]);
+  }, [shipSize, railsNear, isMapReady, showMarkerPanel]);
   // Production ticks change the city snapshot without changing any resource marker.
   const resourceStockKey = JSON.stringify([
     cityForMap?.state.nodeUsed ?? {},
@@ -6400,7 +6444,7 @@ const isMapPerfEnabled = (): boolean => {
               {markerPanel.wildId !== undefined ? (
                 <span aria-hidden="true" className="outlaw-animal-sprite" data-outlaw-tier={outlawTierForId(markerPanel.wildId)} style={{ width: 74, height: 74 }} />
               ) : markerPanel.resource ? <ResourceIcon kind={markerPanel.resource.kind} size={72} /> : markerPanel.image ? <UiImage src={markerPanel.image} size={74} /> :
-                markerPanel.pvpTarget ? <UnitImage kind="soldier" size={72} /> : <UiImage src="/markers/castle-t2.webp" size={74} />}
+                markerPanel.pvpTarget || markerPanel.riders ? <UnitImage kind="soldier" size={72} /> : <UiImage src="/markers/castle-t2.webp" size={74} />}
               {markerPanel.eventKey && showPanelEventKey ? (
                 <div className="absolute left-full top-1/2 z-10 ml-2 w-max max-w-[13rem] -translate-y-1/2 rounded-lg border border-slate-600/60 bg-slate-900/95 px-2.5 py-1.5 text-left shadow-xl">
                   <p className="break-all text-sm text-white">{markerPanel.eventKey}</p>
@@ -6430,6 +6474,19 @@ const isMapPerfEnabled = (): boolean => {
               );
             })}
           </dl>
+          {markerPanel.riders ? (
+            <ul aria-label="탄 부대 목록" className="mt-2 grid max-h-56 gap-1.5 overflow-y-auto">
+              {markerPanel.riders.map((rider) => (
+                <li key={rider.id}>
+                  <button type="button" className="gx-card flex min-h-11 w-full items-center gap-2 p-2 text-left text-base"
+                    onClick={() => unitMarkerMapRef.current.get(rider.id)?.fire("click")}>
+                    <span className="min-w-0 flex-1 truncate">{rider.name}</span>
+                    {rider.mine ? <span className="shrink-0 text-sm text-[#2f6b1f]">내 부대</span> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <div className="mt-2 flex items-center gap-2 empty:hidden [&>*:not(.gx-round)]:flex-1">
             {Number.isFinite(markerPanel.lat) && Number.isFinite(markerPanel.lon)
               ? (() => {
