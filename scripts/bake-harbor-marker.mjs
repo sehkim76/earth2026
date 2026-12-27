@@ -1,11 +1,13 @@
 // 지도 항구 마커를 굽는다 → public/markers/harbor.webp
 // 성 마커와 같은 각도에서, 성 안 창고·등롱 모델에 새로 만든 부두·돛배를 더해 찍는다.
-// 실행: node scripts/bake-harbor-marker.mjs (Playwright Chromium 필요, 또는 CHROMIUM_PATH)
+// --pier를 붙이면 부두와 나룻배만 있는 나루터를 찍는다 → public/markers/pier.webp
+// 실행: node scripts/bake-harbor-marker.mjs [--pier] (Playwright Chromium 필요, 또는 CHROMIUM_PATH)
 import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 import sharp from "sharp";
 
+const pier = process.argv.includes("--pier");
 const jsm = "node_modules/three/examples/jsm";
 const files = {
   "/three.js": "node_modules/three/build/three.module.js",
@@ -32,7 +34,7 @@ try {
     await route.fulfill({ contentType: name.endsWith(".js") ? "application/javascript" : "model/gltf-binary", body: await fs.readFile(file) });
   });
   await page.goto("http://harbor-bake.local/");
-  const png = await page.evaluate(async () => {
+  const png = await page.evaluate(async (pier) => {
     const T = await import("/three.js");
     const { GLTFLoader } = await import("/loaders/GLTFLoader.js");
     const { MeshoptDecoder } = await import("/libs/meshopt_decoder.module.js");
@@ -73,8 +75,10 @@ try {
       wave.rotation.x = -Math.PI / 2;
     }
 
+    // 나루터는 돌 안벽 대신 모래톱
+    if (pier) mesh(new T.CylinderGeometry(2.9, 3.5, 0.8, 40), paint(0xd8c49a), 0, 0.35, -1.6).scale.z = 0.7;
     // 돌로 쌓은 안벽
-    for (let row = 0; row < 3; row += 1) {
+    for (let row = 0; !pier && row < 3; row += 1) {
       for (let i = 0; i < 9; i += 1) {
         const x = -3.4 + i * 0.78 + (row % 2) * 0.2;
         box(0.74, 0.3, 0.5, STONE[(i * 2 + row) % 3], x, 0.12 + row * 0.31, -0.35);
@@ -83,8 +87,8 @@ try {
         for (const x of [-3.55, 3.2]) box(0.5, 0.3, 0.74, STONE[(i + row) % 3], x, 0.12 + row * 0.31, -0.75 - i * 0.76);
       }
     }
-    box(6.7, 0.92, 3.1, STONE[2], -0.17, 0.46, -1.95);
-    box(6.9, 0.1, 3.4, paint(0xd8c49a), -0.17, 0.97, -1.9);
+    if (!pier) box(6.7, 0.92, 3.1, STONE[2], -0.17, 0.46, -1.95);
+    if (!pier) box(6.9, 0.1, 3.4, paint(0xd8c49a), -0.17, 0.97, -1.9);
 
     // 나무 부두: 앞으로 뻗은 다리와 가로 끝
     const deck = (x, z, w, d, along) => {
@@ -147,8 +151,8 @@ try {
         mesh(new T.SphereGeometry(0.3, 14, 10), paint(0x4f8f86), 0.95, 0.68, 0, g).scale.y = 0.55;
       }
     };
-    boat(2.65, 1.45, 1.25, 1.1, true);
-    boat(-2.1, 1.35, 1.75, 0.8, false);
+    boat(2.65, 1.45, 1.25, 1.1, !pier);
+    if (!pier) boat(-2.1, 1.35, 1.75, 0.8, false);
 
     // 부두 짐
     const crate = (x, y, z, s, turn) => {
@@ -156,6 +160,7 @@ try {
       c.rotation.y = turn;
       for (const e of [-1, 1]) for (const f of [-1, 1]) box(s * 0.13, s * 1.04, s * 0.13, DARK, (e * s) / 2, 0, (f * s) / 2, c);
     };
+    if (!pier) {
     crate(2.75, 1.02, -0.75, 0.52, 0.2);
     crate(2.2, 1.02, -0.62, 0.42, -0.2);
     crate(2.7, 1.54, -0.75, 0.38, 0.6);
@@ -165,8 +170,9 @@ try {
     }
 
     await place("/models/city/storehouse-3.glb", 3.7, -1.5, 1.02, -1.95, 0);
-    await place("/models/props/pavilion.glb", 2.5, 1.75, 1.02, -2.2, 0);
-    await place("/models/props/lantern.glb", 0.6, 0.55, 1.02, -0.65, 0);
+    }
+    await place("/models/props/pavilion.glb", pier ? 3.2 : 2.5, pier ? -0.6 : 1.75, pier ? 0.75 : 1.02, -2.2, 0);
+    await place("/models/props/lantern.glb", 0.6, pier ? 1.4 : 0.55, pier ? 0.75 : 1.02, -0.65, 0);
 
     scene.add(new T.HemisphereLight(0xf2f6ff, 0xb39c86, 1.6));
     const sun = new T.DirectionalLight(0xfff0d8, 3.0);
@@ -186,10 +192,11 @@ try {
     camera.lookAt(0, 0.75, 0);
     renderer.render(scene, camera);
     return renderer.domElement.toDataURL("image/png").split(",")[1];
-  });
+  }, pier);
   // 네 배로 찍어 줄이면 가장자리가 매끈하다. 지도에서 160px로 보이므로 두 배로 남긴다
-  await sharp(Buffer.from(png, "base64")).resize(320, 320).webp({ quality: 90 }).toFile("public/markers/harbor.webp");
-  if (process.argv[2]) await fs.writeFile(process.argv[2], Buffer.from(png, "base64"));
+  await sharp(Buffer.from(png, "base64")).resize(320, 320).webp({ quality: 90 }).toFile(`public/markers/${pier ? "pier" : "harbor"}.webp`);
+  const raw = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
+  if (raw) await fs.writeFile(raw, Buffer.from(png, "base64"));
 } finally {
   await browser.close();
 }

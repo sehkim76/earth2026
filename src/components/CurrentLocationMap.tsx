@@ -51,7 +51,7 @@ import {
   type VisibleWorker,
   type Voyage,
 } from "@/lib/city";
-import { CITY_EVENT, cityAction, fetchCity, fmtRemain, lastCityView, type CityViewData } from "@/components/city/city-client";
+import { CITY_EVENT, cityAction, fetchCity, fmtRemain, lastCityView, whenLabel, type CityViewData } from "@/components/city/city-client";
 import { OUTLAW_AUTO_ADVICE, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { difficultyOf } from "@/lib/auto-battle-estimate";
 import { isFerryRide, isWarshipId, positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib/units";
@@ -62,7 +62,7 @@ import { AutoBattleHost, type SiegeMarchRequest } from "@/components/battle/Auto
 import { ReinforcementMarch } from "@/components/territory/reinforcement-march";
 import { GatherDispatch, WorkerPanel } from "@/components/territory/worker-panel";
 import { showsCastleMembership, type MapDialog, type MarkerPanel } from "@/components/territory/map-dialog";
-import { ferryPosition, loadFerryLines, loadFerryShips, loadRails, trainPosition } from "@/lib/ferries";
+import { ferryPosition, loadFerryLines, loadFerryPiers, loadFerryShips, loadRails, nextFerries, trainPosition } from "@/lib/ferries";
 import { TOWNS, townOf, type TownSite } from "@/lib/towns";
 import { serverNow } from "@/lib/server-clock";
 import {
@@ -4949,6 +4949,48 @@ const isMapPerfEnabled = (): boolean => {
       for (const line of drawn) line.remove();
     };
   }, [showFerries, railsNear, isMapReady]);
+  const pierSize = !showFerries || zoomLevel < 10 ? 0 : zoomLevel < 12 ? 28 : 56;
+  // 나루터: 항구 표시가 없어도 부대가 여객선을 탈 수 있는 선착장. 누르면 다음 배편을 보여준다
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    if (!pierSize || !isMapReady || !map || !L) return;
+    const drawn: L.Marker[] = [];
+    let closed = false;
+    loadFerryPiers().then((piers) => {
+      if (closed) return;
+      for (const pier of piers) {
+        const shell = document.createElement("div");
+        shell.className = "map-harbor map-rotation-upright";
+        appendBuildingMarkerImage(shell, "/markers/pier.webp", pierSize);
+        if (pierSize === 56) {
+          const caption = document.createElement("span");
+          caption.className = "map-poi-caption";
+          caption.textContent = pier.name;
+          shell.append(caption);
+        }
+        const icon = L.divIcon({ className: "", html: shell, iconSize: [pierSize, pierSize] });
+        // 항구와 같은 높이
+        drawn.push(L.marker([pier.lat, pier.lon], { icon, title: pier.name, zIndexOffset: -10_000 }).on("click", () => {
+          const now = serverNow();
+          const ferries = nextFerries(pier, now);
+          showMarkerPanel({
+            title: pier.name,
+            image: "/markers/pier.webp",
+            lines: [
+              "부대의 도착지를 배가 닿는 곳으로 정하면 여기서 여객선을 탑니다.",
+              ...ferries.slice(0, 6).map(({ to, departAt, minutes, fare }) => `${to}: ${whenLabel(departAt, now)} 출발 · ${minutes}분 · ${fare}금`),
+              ...(ferries.length > 6 ? [`그 밖에 ${ferries.length - 6}곳에 갑니다.`] : []),
+            ],
+          });
+        }).addTo(map));
+      }
+    }).catch((error: unknown) => console.error("[ferries] 나루터를 불러오지 못했습니다", error));
+    return () => {
+      closed = true;
+      for (const marker of drawn) marker.remove();
+    };
+  }, [pierSize, isMapReady, showMarkerPanel]);
   const shipSize = !showFerries ? 0 : zoomLevel < 10 ? 40 : zoomLevel < 12 ? 56 : 96;
   // 여객선과 역마차: 시간표대로 뱃길과 역참로를 오간다. 가까이에서는 항구에 머무는 배도 항구마다 한 척 보여준다
   useEffect(() => {

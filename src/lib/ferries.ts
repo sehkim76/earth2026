@@ -1,7 +1,7 @@
 /** 여객선 뱃길·역마차(KTX) 철로와 시간표. 위치는 시각만으로 정해져서 누구에게나 같은 곳에 보인다. */
 
 import { isHoliday } from "@/lib/holidays";
-import { STATIONS } from "@/lib/towns";
+import { STATIONS, TOWNS } from "@/lib/towns";
 import { UNIT_SPEED_MPS, movePathLengthM, type FerryRide } from "@/lib/units";
 
 type Point = { lat: number; lon: number };
@@ -263,6 +263,24 @@ const nextCrossing = (list: readonly Crossing[], readyAt: number, riders: readon
     return { ...c, departAt, arriveAt: departAt + c.durationMs };
   }).reduce((a, b) => (b.arriveAt < a.arriveAt ? b : a));
 };
+
+export type FerryPier = Point & { name: string; /** 갈 수 있는 항구마다 다니는 배편 */ lines: { to: string; list: Crossing[] }[] };
+
+/** 부대가 여객선을 탈 수 있지만 항구 표시가 없는 선착장 */
+export const loadFerryPiers = async (): Promise<FerryPier[]> => {
+  const { ports, crossings } = await loadFerryNetwork();
+  return [...crossings].map(([i, byPort]) => ({
+    name: `${ports[i].name.replace(/항$/, "")} 나루터`, lat: ports[i].lat, lon: ports[i].lon,
+    lines: [...byPort].map(([to, list]) => ({ to: ports[to].name, list })),
+  })).filter((pier) => !TOWNS.some((town) => metresBetween(town, pier) < 300));
+};
+
+/** 이 나루터에서 지금 탈 수 있는 다음 배편. 먼저 떠나는 차례로 준다. */
+export const nextFerries = (pier: FerryPier, nowMs: number): { to: string; departAt: number; minutes: number; fare: number }[] =>
+  pier.lines.map(({ to, list }) => {
+    const { departAt, durationMs, path, board, alight } = nextCrossing(list, nowMs);
+    return { to, departAt, minutes: Math.round(durationMs / 60_000), fare: rideFare(path.at[alight] - path.at[board]) };
+  }).sort((a, b) => a.departAt - b.departAt);
 
 /** 가장 일찍 도착하는 배편과 역마차 편들. 갈 수 없거나 걷는 편이 빠르면 null. 걷는 길이는 직선 거리로 어림한다. riders는 역마차에 자리를 잡은 부대들로, 자리가 찬 편 대신 다른 역이나 갈아타는 길도 찾는다. */
 export const planFerry = (net: FerryNetwork, from: Point, to: Point, now: number, banned: ReadonlySet<number> = new Set(), riders: readonly FerryRide[] = []): FerryVoyage["rides"] | null => {
