@@ -216,11 +216,15 @@ const loadServerGraphMany = async (dongIds: string[]): Promise<Map<string, Graph
   return out;
 };
 
+/** 동을 고를 때 두는 여유 (m) */
+const DONG_MARGIN_M = 2000;
+
 /** at에서 maxM 안의 도로 위 자리를 가까운 순서로 돌려준다 (도로 조각마다 하나). setGraphBaseUrl을 먼저 부른다. */
 export const roadsNear = async (at: { lat: number; lon: number }, maxM: number): Promise<Array<{ lat: number; lon: number }>> => {
   if (!(await ensureIndex())) throw new Error("index_load_failed");
   const ky = 110540, kx = 111320 * Math.cos((at.lat * Math.PI) / 180);
-  const graphs = await loadServerGraphMany(dongsInBbox(at.lat - maxM / ky, at.lon - maxM / kx, at.lat + maxM / ky, at.lon + maxM / kx));
+  // 도로는 색인에 적힌 동 네모 밖까지 뻗어 있어 길찾기와 같은 여유를 두고 동을 고른다
+  const graphs = await loadServerGraphMany(corridorDongs(at.lat, at.lon, at.lat, at.lon, DONG_MARGIN_M));
   const found: Array<{ lat: number; lon: number; d: number }> = [];
   for (const graph of graphs.values()) {
     for (const chain of graph?.chains ?? []) {
@@ -422,7 +426,7 @@ export const findServerRoute = async (
     for (let li = bi; li < Math.min(joints.length, bi + LEG_BATCH); li += 1) {
       const a = joints[li - 1] as { lat: number; lon: number };
       const b = joints[li] as { lat: number; lon: number };
-      for (const d of corridorDongs(a.lat, a.lon, b.lat, b.lon, 2000)) dongs.add(d);
+      for (const d of corridorDongs(a.lat, a.lon, b.lat, b.lon, DONG_MARGIN_M)) dongs.add(d);
     }
     batchDongs.push([...dongs]);
   }
