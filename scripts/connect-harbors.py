@@ -1,6 +1,6 @@
 """항구를 도로 옆으로 옮기고, 가까운 도로가 없으면 도로를 항구까지 늘린다.
 
-bake-harbors.py 다음에 실행한다. harbors.json, walkable/roads, walkable/index.json을 고치고
+bake-harbors.py 다음에 실행한다. 여객선 부두에 놓인 항구(bake-ferry-schedule.py)는 옮기지 않고, 되도록 땅을 따라 길을 낸다. harbors.json, walkable/roads, walkable/index.json을 고치고
 다시 구워야 할 동 번호를 출력한다. 이미 붙은 항구는 그대로 두므로 여러 번 실행해도 된다.
   python3 scripts/connect-harbors.py > dongs.txt
   python3 scripts/build-walkable-graph.py $(cat dongs.txt)
@@ -9,6 +9,7 @@ bake-harbors.py 다음에 실행한다. harbors.json, walkable/roads, walkable/i
 """
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import sys
@@ -69,6 +70,7 @@ def read_land() -> list:
 
 
 LAND = read_land()
+PIERS = {(lon, lat) for _, lat, lon in json.loads((PUBLIC / "map-assets/ferry-schedule.json").read_text())["ports"]}
 
 
 def dong_at(p: Point) -> str | None:
@@ -118,8 +120,7 @@ def nearest_road(p: Point) -> tuple[float, str, int, int, Point]:
 def add_road(line: list[Point], home: str) -> None:
     """지나는 동마다 같은 도로를 넣고, 동 범위도 도로가 들어가게 넓힌다."""
     rounded = [[round(x, 5), round(y, 5)] for x, y in line]
-    n = max(1, int(dist(line[0], line[-1]) / STEP_M))
-    crossed = {dong_at(toward(line[0], line[-1], i * STEP_M)) for i in range(n + 1)}
+    crossed = {dong_at(toward(a, b, i * STEP_M)) for a, b in zip(line, line[1:]) for i in range(max(1, int(dist(a, b) / STEP_M)) + 1)}
     for dong in {home, *crossed} - {None}:
         if dong not in index or not (ROADS / f"{dong}.json").exists():
             continue
@@ -130,8 +131,66 @@ def add_road(line: list[Point], home: str) -> None:
         changed.add(dong)
 
 
+def join_road(at: Point) -> list[float]:
+    """가장 가까운 도로 위에 이음점을 넣는다. 길찾기 그래프는 점이 똑같아야 이어진다."""
+    _, dong, li, i, road = nearest_road(at)
+    line, joint = load(dong)[li], [round(road[0], 5), round(road[1], 5)]
+    if joint not in line:
+        line.insert(i, joint)
+        changed.add(dong)
+    return joint
+
+
+def pave_pier(p: Point) -> None:
+    """부두에서 가장 가까운 도로까지 길을 낸다. 물 위는 5배 멀게 쳐서 되도록 땅을 따라간다."""
+    reach = 800 // STEP_M
+    kx = 111320 * math.cos(math.radians(p[1]))
+    spot = lambda c: (p[0] + c[0] * STEP_M / kx, p[1] + c[1] * STEP_M / 110540)
+    paved: set[tuple[int, int]] = set()
+    for dong, (w, s, e, n) in index.items():
+        if dist((min(max(p[0], w), e), min(max(p[1], s), n)), p) > 800 or not (ROADS / f"{dong}.json").exists():
+            continue
+        for line in load(dong):
+            for a, b in zip(line, line[1:]):
+                for i in range(int(dist(a, b) / STEP_M) + 1):
+                    x, y = flat(toward(a, b, i * STEP_M), p)
+                    paved.add((round(x / STEP_M), round(y / STEP_M)))
+    wet: dict[tuple[int, int], float] = {}
+    cost, came, queue, end = {(0, 0): 0.0}, {}, [(0.0, (0, 0))], None
+    while queue:
+        spent, at = heapq.heappop(queue)
+        if at in paved:
+            end = at
+            break
+        if spent > cost[at]:
+            continue
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            to = at[0] + dx, at[1] + dy
+            if max(abs(to[0]), abs(to[1])) > reach:
+                continue
+            if to not in wet:
+                wet[to] = 1 if dong_at(spot(to)) else 5
+            total = spent + math.hypot(dx, dy) * wet[to]
+            if total < cost.get(to, math.inf):
+                cost[to], came[to] = total, at
+                heapq.heappush(queue, (total, to))
+    if end is None:
+        raise ValueError(f"부두 가까이에 도로가 없습니다: {p}")
+    cells = [end]
+    while cells[-1] in came:
+        cells.append(came[cells[-1]])
+    # 한 방향으로 이어지는 칸은 양 끝만 남긴다
+    turns = [c for k, c in enumerate(cells) if k in (0, len(cells) - 1) or (c[0] - cells[k - 1][0], c[1] - cells[k - 1][1]) != (cells[k + 1][0] - c[0], cells[k + 1][1] - c[1])]
+    add_road([join_road(spot(end)), *(spot(c) for c in turns[1:-1]), p], home_dong(p))
+
+
 def connect(p: Point) -> tuple[str, Point]:
-    d, home, li, i, road = nearest_road(p)
+    if p in PIERS:
+        if nearest_road(p)[0] <= BESIDE_M + 5:
+            return "그대로", p
+        pave_pier(p)
+        return "부두 길", p
+    d, home, _, _, road = nearest_road(p)
     if d <= BESIDE_M + 5:
         return "그대로", p
     if d <= NEAR_M:
@@ -149,11 +208,7 @@ def connect(p: Point) -> tuple[str, Point]:
         return "옮김", toward(road, p, BESIDE_M)
     water = on_land[first:].count(False) * STEP_M
     if left <= REACH_M and water <= BRIDGE_M:
-        line = load(home)[li]
-        joint = [round(road[0], 5), round(road[1], 5)]
-        if joint not in line:
-            line.insert(i, joint)  # 길찾기 그래프는 점이 똑같아야 이어진다
-        add_road([joint, shore], home)
+        add_road([join_road(road), shore], home)
         return "도로 연장", shore
     # 외딴 섬: 땅이 가장 길게 이어지는 쪽으로 250m까지 길을 낸다
     best: list[Point] = []
