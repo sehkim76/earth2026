@@ -41,7 +41,7 @@ import {
 } from "@/lib/mass-battle/armies";
 import { beginMassEncounter, resumeMassEncounter, type MassSetup } from "@/lib/mass-battle/server";
 import type { SeaCrew } from "@/lib/mass-battle/sea-settle";
-import { shipSpecs } from "@/lib/mass-battle/ships";
+import { SEA_FLEET_M, shipSpecs } from "@/lib/mass-battle/ships";
 import { SIEGE_SAFETY_SECONDS, type MassBattleSpec } from "@/lib/mass-battle/sim";
 import { weatherAt } from "@/lib/sea-weather";
 import { loadSeaWeather } from "@/lib/sea-weather-server";
@@ -59,9 +59,6 @@ import {
   withNamedLock,
   type Tx,
 } from "@/lib/territory";
-
-/** 이 거리 안의 군선은 해상전에 함께 싸운다 */
-const SEA_FLEET_M = 1000;
 
 type TargetInput =
   | { type: "outlaw"; wildId: number }

@@ -3,8 +3,10 @@ import { NextResponse } from "next/server";
 import { loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { findFerryVoyage } from "@/lib/ferry-route";
 import { findServerRoute, setGraphBaseUrl } from "@/lib/server-graph";
+import prisma from "@/lib/prismadb";
 import { findSeaPath } from "@/lib/sea-route";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
+import { loadTrainRiders } from "@/lib/train-riders";
 
 type RouteBody = {
   fromLat?: unknown;
@@ -53,7 +55,7 @@ export async function POST(request: Request) {
     setGraphBaseUrl(new URL(request.url).origin);
     const castles = await loadCastleBlocks(userId, ctx.missionKey);
     if (body.ferry === true) {
-      const voyage = await findFerryVoyage(new URL(request.url).origin, { lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon }, castles);
+      const voyage = await findFerryVoyage(new URL(request.url).origin, { lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon }, castles, await loadTrainRiders(prisma, ctx.missionKey, Date.now()));
       return NextResponse.json({ ok: true, voyage });
     }
     const result = await findServerRoute(fromLat, fromLon, toLat, toLon, castles);

@@ -1,8 +1,8 @@
 import { parseTownCity, settleCity } from "@/lib/city";
 import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS } from "@/lib/harbors";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
-import { countReinforced, ensureCastleSeason, haversineM, JOIN_RADIUS_M, serializeCastleMeta, type Tx } from "@/lib/territory";
-import { castleDefenderIds, makeWarship, stationedCommanderIds, CASTLE_DEFENDER_CAP, positionAtMoveTarget, UNIT_GARRISON_CAP_PER_CASTLE, type Unit } from "@/lib/units";
+import { countReinforced, ensureCastleSeason, grantInfluence, haversineM, JOIN_RADIUS_M, serializeCastleMeta, type Tx } from "@/lib/territory";
+import { castleDefenderIds, makeWarship, stationedCommanderIds, CASTLE_DEFENDER_CAP, positionAtMoveTarget, UNIT_GARRISON_CAP_PER_CASTLE, unusedFare, type Unit } from "@/lib/units";
 
 interface GarrisonChange {
   userId: string;
@@ -127,6 +127,8 @@ export async function changeCastleGarrison(tx: Tx, input: GarrisonChange) {
     ...item, state: entering ? "garrisoned" : "field", castleKey: nextCastle,
     lat: castle.lat, lon: castle.lon, ...(mode === "board" ? harbor?.berth : {}), ship: mode === "board" ? castleKey : null, moveTarget: null, lastMoveAt: Date.now(),
   } : item);
+  // 타려던 배나 역마차를 두고 성에 들어가면 운임을 돌려준다
+  await grantInfluence(tx, input.userId, unusedFare(unit?.moveTarget?.rides, Date.now()));
   const garrison = stationedCommanderIds(nextUnits, nextLord, castleKey).length;
   if (entering && current !== castleKey && defenderIds.length < CASTLE_DEFENDER_CAP) defenderIds.push(unitId);
   if (!entering) defenderIds = defenderIds.filter(id => id !== unitId);

@@ -1,6 +1,7 @@
 import { castleAtDestination, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { loadFerryNetwork, planFerry, type FerryVoyage } from "@/lib/ferries";
 import { findServerRoute } from "@/lib/server-graph";
+import type { FerryRide } from "@/lib/units";
 
 type Point = { lat: number; lon: number };
 
@@ -8,12 +9,12 @@ type Point = { lat: number; lon: number };
 const RETRY_WITHIN_MS = 5000;
 
 /** 배나 역마차를 타고 가는 길 (서버 전용). 걷는 편이 빠르거나 갈 수 없으면 null. */
-export async function findFerryVoyage(origin: string, from: Point, to: Point, castles: readonly CastleBlock[]): Promise<FerryVoyage | null> {
+export async function findFerryVoyage(origin: string, from: Point, to: Point, castles: readonly CastleBlock[], riders: readonly FerryRide[]): Promise<FerryVoyage | null> {
   const net = await loadFerryNetwork(origin);
   const startedAt = Date.now();
   const banned = new Set<number>();
   do {
-    const rides = planFerry(net, from, to, Date.now(), banned);
+    const rides = planFerry(net, from, to, Date.now(), banned, riders);
     if (!rides) return null;
     const walks = await Promise.all([...rides, null].map(async (next, i): Promise<Point[] | null> => {
       const landed = i > 0 ? net.ports[rides[i - 1][1]] : null;

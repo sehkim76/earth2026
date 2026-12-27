@@ -48,7 +48,14 @@ export interface FerryRide {
   arriveAt: number;
   /** 역마차면 지나는 역마다 [거리, 시각]. 배에는 없다. */
   stops?: Array<[m: number, at: number]>;
+  /** 이 편을 타려고 낸 운임 (금). 떠날 때 모두 내고, 타기 전에 그만두면 돌려받는다. */
+  fare?: number;
 }
+
+/** 낸 운임의 합 */
+export const totalFare = (rides: readonly Pick<FerryRide, "fare">[] | undefined): number => (rides ?? []).reduce((sum, ride) => sum + (ride.fare ?? 0), 0);
+/** 아직 타지 않은 편에 낸 운임. 이동을 그만두거나 바꾸면 돌려준다. */
+export const unusedFare = (rides: readonly Pick<FerryRide, "fare" | "departAt">[] | undefined, now: number): number => totalFare(rides?.filter((ride) => ride.departAt > now));
 
 /** 진행 중인 이동 지시 (서버 저장, 새로고침·타인 화면에서도 이어진다).
  *  path: 목적지 설정 시 확정된 전체 행군 경로. 서버는 위치를 틱으로 전진시키지 않고
@@ -208,6 +215,7 @@ export function isFerryRide(v: unknown): v is FerryRide {
   const r = v as Record<string, unknown>;
   return [r.ship, r.from, r.to].every((name) => typeof name === "string") &&
     [r.startM, r.endM, r.dockAt, r.departAt, r.arriveAt].every(isFiniteNumber) &&
+    (r.fare === undefined || isFiniteNumber(r.fare)) &&
     (r.stops === undefined || (Array.isArray(r.stops) && r.stops.every((stop) => Array.isArray(stop) && stop.length === 2 && stop.every(isFiniteNumber))));
 }
 
@@ -260,6 +268,17 @@ export function loadWarships(data: unknown, now: number): Unit[] {
 
 export const withWarships = (data: unknown, warships: Unit[]): { [key: string]: JsonValue } =>
   ({ ...(data as { [key: string]: JsonValue }), warships: warships as unknown as JsonValue });
+
+/** 접속하지 않은 사이 군선을 잃은 소식 (MissionUser.data.shipLosses). 최근 10건만 둔다. */
+export interface ShipLoss { at: number; message: string }
+
+export function loadShipLosses(data: unknown): ShipLoss[] {
+  const raw = data && typeof data === "object" && "shipLosses" in data ? data.shipLosses : null;
+  return Array.isArray(raw) ? raw.filter((loss): loss is ShipLoss => isFiniteNumber(loss?.at) && typeof loss.message === "string") : [];
+}
+
+export const withShipLosses = (data: unknown, losses: ShipLoss[]): { [key: string]: JsonValue } =>
+  ({ ...(data as { [key: string]: JsonValue }), shipLosses: [...loadShipLosses(data), ...losses].slice(-10) as unknown as JsonValue });
 
 function readUnits(raw: unknown): Unit[] {
   if (!Array.isArray(raw)) {

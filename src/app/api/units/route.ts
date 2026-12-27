@@ -6,6 +6,7 @@ import { storedUnitArray } from "@/lib/unit-query";
 import {
   UNIT_CAP_BY_CLASS,
   loadUnits,
+  loadShipLosses,
   loadWarships,
   lordGarrisonCastle,
   positionAtMoveTarget,
@@ -15,7 +16,7 @@ import {
   withUnits,
   withWarships,
 } from "@/lib/units";
-import type { Unit } from "@/lib/units";
+import type { ShipLoss, Unit } from "@/lib/units";
 import {
   getUserClass,
   requireSessionUserId,
@@ -41,9 +42,9 @@ export async function GET(request: Request) {
 
   // 락 없이 먼저 읽고, 확정(훈련 완료·만료 주문서)할 부대가 있을 때만 락을 잡는다.
   // 확정 대상이 없으면 락 안 경로도 쓰기 없이 같은 목록을 돌려주므로 응답이 동일하다.
-  const loadSettledUnits = async (): Promise<{ units: Unit[]; warships: Unit[]; lordCastle: string | null; pendingReturns: string[]; lordReturnUntil: number | null }> => {
-    const [snapshot] = await prisma.$queryRaw<{ units: unknown; warships: unknown; lordGarrisonCastle: string | null; pendingReturns: unknown; lordReturnUntil: unknown }[]>`
-      SELECT ${storedUnitArray} AS units, data->'warships' AS warships, data->>'lordGarrisonCastle' AS "lordGarrisonCastle", data->'pendingReturns' AS "pendingReturns", data->'lordReturnUntil' AS "lordReturnUntil" FROM "MissionUser" WHERE "userId" = ${userId}
+  const loadSettledUnits = async (): Promise<{ units: Unit[]; warships: Unit[]; lordCastle: string | null; pendingReturns: string[]; lordReturnUntil: number | null; shipLosses: ShipLoss[] }> => {
+    const [snapshot] = await prisma.$queryRaw<{ units: unknown; warships: unknown; lordGarrisonCastle: string | null; pendingReturns: unknown; lordReturnUntil: unknown; shipLosses: unknown }[]>`
+      SELECT ${storedUnitArray} AS units, data->'warships' AS warships, data->>'lordGarrisonCastle' AS "lordGarrisonCastle", data->'pendingReturns' AS "pendingReturns", data->'lordReturnUntil' AS "lordReturnUntil", data->'shipLosses' AS "shipLosses" FROM "MissionUser" WHERE "userId" = ${userId}
     `;
     const pendingReturns = readPendingReturns(snapshot);
     const snapUnits = loadUnits(snapshot);
@@ -56,7 +57,7 @@ export async function GET(request: Request) {
         (!!unit.moveTarget && unit.moveTarget.endsAt <= snapNow),
     );
     if (!needsSettle) {
-      return { units: snapUnits, warships: loadWarships(snapshot, snapNow), lordCastle: lordGarrisonCastle(snapshot), pendingReturns, lordReturnUntil: readLordReturnUntil(snapshot) };
+      return { units: snapUnits, warships: loadWarships(snapshot, snapNow), lordCastle: lordGarrisonCastle(snapshot), pendingReturns, lordReturnUntil: readLordReturnUntil(snapshot), shipLosses: loadShipLosses(snapshot) };
     }
     return withNamedLock(`unit:${userId}`, async (tx) => {
       const row = await tx.missionUser.findUnique({
@@ -126,11 +127,11 @@ export async function GET(request: Request) {
           select: { userId: true },
         });
       }
-      return { units: updatedUnits, warships, lordCastle, pendingReturns: readPendingReturns(row?.data), lordReturnUntil: readLordReturnUntil(row?.data) };
+      return { units: updatedUnits, warships, lordCastle, pendingReturns: readPendingReturns(row?.data), lordReturnUntil: readLordReturnUntil(row?.data), shipLosses: loadShipLosses(row?.data) };
     });
   };
 
-  const [klass, { units, warships, lordCastle, pendingReturns, lordReturnUntil }] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);
+  const [klass, { units, warships, lordCastle, pendingReturns, lordReturnUntil, shipLosses }] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);
   const now = Date.now();
   let harbors = await ownedHarbors(prisma, userId, ctx.missionKey);
   // 돌아온 배가 있는 항구만 정산해 짐을 내리고 다시 내보낸다
@@ -181,6 +182,8 @@ export async function GET(request: Request) {
     // 진 영주가 성에 도착할 때까지 남은 시간(ms)
     lordReturnMs: lordCastle ? 0 : Math.max(0, (lordReturnUntil ?? 0) - Date.now()),
     cap: UNIT_CAP_BY_CLASS[klass],
+    // 다른 영주에게 군선을 잃은 소식
+    shipLosses,
     // 내 항구의 배와 바다에 나간 배
     fleets,
     units: unitList,

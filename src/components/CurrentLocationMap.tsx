@@ -54,7 +54,7 @@ import {
 import { CITY_EVENT, cityAction, fetchCity, fmtRemain, lastCityView, type CityViewData } from "@/components/city/city-client";
 import { OUTLAW_AUTO_ADVICE, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { difficultyOf } from "@/lib/auto-battle-estimate";
-import { isFerryRide, positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib/units";
+import { isFerryRide, isWarshipId, positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib/units";
 import { neutralLegSubpath } from "@/lib/neutral-leg";
 import { OUTLAW_TIER_LABEL, OUTLAW_TIER_STARS, outlawTierForId } from "@/lib/battle/outlaw";
 import { GameResultPanel } from "@/components/game-result-panel";
@@ -4308,6 +4308,7 @@ interface UnitMoveAnimation {
             title: fresh.ownerName ? `${fresh.ownerName}의 ${fresh.name}` : fresh.name,
             lines: [
               `상태: ${fresh.injured ? "부상 중" : fresh.moving ? "이동 중" : "대기 중"}`,
+              ...(isWarshipId(mark.id) ? ["부대가 타지 않은 빈 배입니다."] : []),
               ...(dist !== null ? [`거리: ${dist}m`] : []),
             ],
             pvpTarget: { type: "unit", ownerId, targetId: mark.id, name: fresh.name, ship: fresh.ship },

@@ -17,6 +17,8 @@ import {
 } from "./sim";
 import { rainLevel, sailFactor, waveLevel, type SeaWeather } from "../sea-weather";
 
+/** 이 거리 안의 군선은 해상전에 함께 싸운다 (m) */
+export const SEA_FLEET_M = 1000;
 /** 갑판의 반 길이(x)와 반 폭(z). 배 안의 좌표는 +x가 이물, z가 뱃전이다. */
 export const SHIP_HALF_X = 21;
 export const SHIP_HALF_Z = 6.5;

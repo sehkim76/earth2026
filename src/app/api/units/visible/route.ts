@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 
 import { RESOURCE_KINDS, type GatherJob, type VisibleWorker } from "@/lib/city";
 import prisma from "@/lib/prismadb";
-import { storedUnitArray } from "@/lib/unit-query";
-import { loadUnits, positionAtMoveTarget } from "@/lib/units";
+import { storedUnitArray, storedWarshipArray } from "@/lib/unit-query";
+import { isWarshipId, loadUnits, loadWarships, positionAtMoveTarget } from "@/lib/units";
 import { hasArrivedReturn, settleReturnArrivalsFor } from "@/lib/unit-returns";
 import {
   parseLatLon,
@@ -64,7 +64,7 @@ export async function GET(request: Request) {
                  'injuredUntil', u->'injuredUntil', 'ship', u->'ship'
                ) ORDER BY slot) AS units
         FROM (SELECT "userId", nickname, u, slot
-              FROM "MissionUser" CROSS JOIN LATERAL jsonb_array_elements(${storedUnitArray}) WITH ORDINALITY AS roster(u, slot)
+              FROM "MissionUser" CROSS JOIN LATERAL jsonb_array_elements((${storedUnitArray}) || (${storedWarshipArray})) WITH ORDINALITY AS roster(u, slot)
               WHERE "ARMissionKey" = ${ctx.missionKey} AND "userId" <> ${userId} AND u->>'state' = 'field'
                 AND jsonb_typeof(u->'lat') = 'number' AND jsonb_typeof(u->'lon') = 'number'
               ORDER BY ((u->>'lat')::float8 - ${near.lat}::float8) ^ 2
@@ -75,13 +75,14 @@ export async function GET(request: Request) {
     const [firstRows, workers] = await Promise.all([readUnits(), readVisibleWorkers(userId, ctx.missionKey, now)]);
     let rows = firstRows;
     // 영주성 귀환을 마친 다른 플레이어 부대는 주인이 접속하지 않아도 여기서 주둔시킨다
-    const arrivedOwners = rows.filter((row) => loadUnits(row).some((unit) => hasArrivedReturn(unit, now))).map((row) => row.userId);
+    const arrivedOwners = rows.filter((row) => loadUnits(row).some((unit) => !isWarshipId(unit.id) && hasArrivedReturn(unit, now))).map((row) => row.userId);
     if (arrivedOwners.length) {
       await settleReturnArrivalsFor(arrivedOwners, ctx.missionKey);
       rows = await readUnits();
     }
     const units = rows.flatMap((row) =>
-      loadUnits(row)
+      // 항구로 돌아가 정박한 빈 군선은 loadWarships가 뺀다
+      [...loadUnits(row).filter((unit) => !isWarshipId(unit.id)), ...loadWarships({ warships: row.units }, now).filter((unit) => isWarshipId(unit.id))]
         .filter(
           (unit) =>
             Number.isFinite(unit.lat) &&

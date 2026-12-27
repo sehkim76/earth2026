@@ -25,8 +25,8 @@ import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type Ca
 import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
 import { FASTEST_SAIL, fetchSeaWeather, voyageTimeFactor } from "@/lib/sea-weather";
 import { loadFerryNetwork, loadRails, needsFerry, nextTrains, planFerry, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
-import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, activeUnits, armyCount, isAboardFerry, isFerryRide, isWarshipId, movePolyline, positionAtMoveTarget } from "@/lib/units";
-import type { ArmyCount, FerryRide, HomeSite, UnitMoveTarget } from "@/lib/units";
+import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, activeUnits, armyCount, isAboardFerry, isFerryRide, isWarshipId, movePolyline, positionAtMoveTarget, totalFare, unusedFare } from "@/lib/units";
+import type { ArmyCount, FerryRide, HomeSite, ShipLoss, UnitMoveTarget } from "@/lib/units";
 import {
   ensureWalkableData,
   findWalkablePathRecursive,
@@ -338,10 +338,17 @@ const CODE_MESSAGE: Record<string, string> = {
   too_fast: "너무 빠릅니다. 천천히 이동하세요.",
   unit_full: "부하 수가 가득 찼습니다.",
   unit_dead: "사망한 부대입니다.",
+  too_far: "상대가 멀어졌습니다. 다시 공격하세요.",
+  target_unavailable: "그 군선은 이미 떠났거나 부대가 탔습니다.",
+  guarded: "가까이에 부대가 탄 적 군선이 있습니다. 그 군선을 먼저 물리쳐야 합니다.",
+  aboard_ship: "바다 위의 군선은 군선에 탄 부대만 공격할 수 있습니다.",
+  no_troops: "병사가 없는 부대입니다. 병사를 배치해야 합니다.",
+  blocked: "외교 관계상 공격할 수 없습니다.",
   defeat_return: "져서 성으로 돌아가는 중입니다. 도착할 때까지 명령할 수 없습니다.",
   unit_garrisoned: "주둔 중입니다. 해제 후 조작하세요.",
   castle_not_found: "성을 찾을 수 없습니다.",
   castle_pending: "아직 짓고 있는 성입니다.",
+  fare: "운임을 낼 금이 모자랍니다. 금을 모은 뒤 다시 출발하세요.",
   no_owner: "주인 없는 성에는 신하로 들어갈 수 없습니다.",
   aboard: "배나 역마차를 타고 있습니다. 내린 뒤에 명령할 수 있습니다.",
   no_sea: "군선은 바다로만 갈 수 있습니다.",
@@ -396,13 +403,15 @@ async function requestRoute<T>(from: { lat: number; lon: number }, to: { lat: nu
   }
 }
 
-/** 바다를 건너야 하거나 역마차가 걷기보다 빠르면 타고 가는 길을 찾는다. sea인데 voyage가 null이면 탈 배가 없다. */
-async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: number; lon: number }): Promise<{ sea: boolean; voyage: FerryVoyage | null }> {
+/** 바다를 건너야 하거나 역마차가 걷기보다 빠르면 타고 가는 길을 찾는다. sea인데 voyage가 null이면 탈 배가 없다. 운임을 낼 금(gold)이 모자라면 걷는다. */
+async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: number; lon: number }, gold: number): Promise<{ sea: boolean; voyage: FerryVoyage | null }> {
   const net = await loadFerryNetwork().catch(() => null);
   if (!net) return { sea: false, voyage: null };
   const sea = needsFerry(net, from, to);
   if (!sea && !planFerry(net, from, to, Date.now())) return { sea, voyage: null };
-  return { sea, voyage: (await requestRoute<{ voyage: FerryVoyage | null }>(from, to, "ferry"))?.voyage ?? null };
+  const voyage = (await requestRoute<{ voyage: FerryVoyage | null }>(from, to, "ferry"))?.voyage ?? null;
+  const poor = !sea && voyage && totalFare(scheduleVoyage(net, voyage, Date.now())?.rides) > gold;
+  return { sea, voyage: poor ? null : voyage };
 }
 
 /** 시각: "오후 3:20", "내일 오전 9:05", "12월 28일 오전 9:05" */
@@ -422,6 +431,9 @@ const ferryLabel = (rides: readonly FerryRide[] | undefined, now: number): strin
   if (now >= ride.departAt) return `${ride.ship} 타고 ${ride.to} 가는 중 · ${whenLabel(ride.arriveAt, now)} 내림`;
   return `${ride.from} ${now >= ride.dockAt ? "대기 중" : "가는 중"} · ${whenLabel(ride.departAt, now)} ${ride.ship} ${ride.stops ? "탑승" : "승선"}`;
 };
+
+/** 떠날 때 알리는 글: 탈 편과 낸 운임 */
+const departLabel = (rides: readonly FerryRide[]): string => `${ferryLabel(rides, Date.now()) ?? ""} · 운임 ${fmtNum(totalFare(rides))}금`;
 
 /** 역참 창: 다음에 떠나는 역마차들 */
 function TrainBoard({ castleKey }: { castleKey: string }): React.ReactNode {
@@ -444,7 +456,7 @@ function TrainBoard({ castleKey }: { castleKey: string }): React.ReactNode {
   if (!board) return null;
   return (
     <section aria-label="다음 역마차" className="text-base">
-      <h3 className="text-[#7a5a34]">다음 역마차</h3>
+      <h3 className="text-[#7a5a34]">다음 역마차 <span className="text-sm">(운임 5금 + 10km마다 1금)</span></h3>
       <ul>
         {board.trains.map(({ name, to, departAt }) => (
           <li key={`${name}-${departAt}`} className="flex justify-between gap-2"><span className="truncate">{to} · {name.replace("역마차 ", "")}</span><span className="shrink-0">{whenLabel(departAt, board.now)}</span></li>
@@ -460,7 +472,7 @@ function MoveSchedule({ endsAt, rides, now }: { endsAt: number; rides?: readonly
   return (
     <div className="mb-1.5 text-base text-[#7a5a34]">
       {ferry ? <p className="text-[#1f5f86]">{ferry}</p> : null}
-      <p>{whenLabel(endsAt, now)} 도착</p>
+      <p>{whenLabel(endsAt, now)} 도착{totalFare(rides) ? ` · 운임 ${fmtNum(totalFare(rides))}금` : ""}</p>
     </div>
   );
 }
@@ -646,6 +658,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const scoutResult = dialog?.kind === "scout" ? dialog.result : null;
   const [units, setUnits] = useState<UnitInfo[]>([]);
   const [fleets, setFleets] = useState<HarborFleet[]>([]);
+  const [shipLosses, setShipLosses] = useState<ShipLoss[]>([]);
   const [unitTrainingName, setUnitTrainingName] = useState("");
   const [trainingNow, setTrainingNow] = useState<number | null>(null);
   const [selectedUnit, setSelectedUnit] = useState<string | null>(null);
@@ -757,7 +770,27 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const [lordReturnUntil, setLordReturnUntil] = useState(0);
   /** 마지막으로 건 영주 이동 주문 (상태 반영을 기다리지 않고 도착 시각을 서버에 알린다) */
   const lordOrderRef = useRef<UnitMoveTarget | null>(null);
+  const lordFareRef = useRef<Promise<unknown>>(Promise.resolve());
+  /** 영주가 타는 편의 운임을 내고 그 편들을 받는다. null이면 그만둔 이동의 타지 않은 운임만 돌려받는다. */
+  const payLordFare = (voyage: FerryVoyage | null): Promise<ReturnType<typeof scheduleVoyage>> => {
+    // 앞선 환불이 새로 낸 운임까지 돌려주지 않게 차례로 보낸다
+    const paid = lordFareRef.current.then(async () => {
+      const { sailing } = await callApi<{ sailing: ReturnType<typeof scheduleVoyage> }>("/api/units/fare", { voyage });
+      void fetchCity();
+      return sailing;
+    });
+    lordFareRef.current = paid.catch(() => null);
+    return paid;
+  };
+  const refundLordFare = (): void => {
+    if (unusedFare(props.lordMoveTarget?.rides, Date.now()) > 0) {
+      payLordFare(null).catch((error: unknown) => console.error("[fare] 영주 운임을 돌려받지 못했습니다", error));
+    }
+  };
+  /** 운임으로 낼 수 있는 금. 지금 이동에서 돌려받을 운임도 센다. */
+  const spendable = (target: { rides?: FerryRide[] } | null | undefined): number => (props.workerCity?.gold ?? 0) + unusedFare(target?.rides, Date.now());
   const orderLord = (order: UnitMoveTarget): void => {
+    if (!order.rides) refundLordFare();
     if (props.lordMoveTarget?.buildHome && !order.buildHome) flash("성 짓기를 멈췄습니다.");
     lordOrderRef.current = order;
     props.onLordMoveOrder?.(order);
@@ -797,7 +830,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const center = getMapCenter();
     try {
       const [own, others] = await Promise.all([
-        callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null; pendingReturns?: unknown; lordReturnMs?: number; fleets?: HarborFleet[] }>("/api/units"),
+        callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null; pendingReturns?: unknown; lordReturnMs?: number; shipLosses?: ShipLoss[]; fleets?: HarborFleet[] }>("/api/units"),
         callApi<{ units?: unknown; workers?: VisibleWorker[]; serverNow?: number }>(`/api/units/visible${center ? `?lat=${center.lat}&lon=${center.lon}` : ""}`)
           .then((snapshot) => {
             if (request === workerRequestRef.current && Array.isArray(snapshot.workers)) {
@@ -812,6 +845,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       onLordGarrisonChange(data.lordGarrisonCastle ?? null);
       onFleets(data.fleets ?? []);
       setFleets(data.fleets ?? []);
+      setShipLosses(data.shipLosses ?? []);
       const pending = Array.isArray(data.pendingReturns) ? data.pendingReturns.filter((id): id is string => typeof id === "string") : [];
       setPendingReturns((cur) => (cur.join(",") === pending.join(",") ? cur : pending));
       const until = data.lordReturnMs ? Date.now() + data.lordReturnMs : 0;
@@ -1012,6 +1046,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const [nextOrder, setNextOrder] = useState("");
   const [enrolled, setEnrolled] = useState(false);
   const [recap, setRecap] = useState("");
+  const addRecap = (news: string): void => setRecap((old) => (old ? `${old} · ${news}` : news));
   useEffect(() => {
     const url = new URL(window.location.href);
     const next = url.searchParams.get("next");
@@ -1038,10 +1073,20 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     try {
       const key = "tribes:receipt:" + props.guideKey;
       if (Number(localStorage.getItem(key)) >= receipt.at) return;
-      setRecap(receipt.messages.join(" · "));
+      addRecap(receipt.messages.join(" · "));
       localStorage.setItem(key, String(receipt.at));
     } catch {}
   }, [receipt, props.guideKey]);
+  useEffect(() => {
+    if (!shipLosses.length) return;
+    try {
+      const key = "tribes:ship-losses:" + props.guideKey, seen = Number(localStorage.getItem(key));
+      const news = shipLosses.filter((loss) => loss.at > seen);
+      if (!news.length) return;
+      addRecap(news.map((loss) => loss.message).join(" · "));
+      localStorage.setItem(key, String(Math.max(...news.map((loss) => loss.at))));
+    } catch {}
+  }, [shipLosses, props.guideKey]);
   const defaultHomeName = `${props.playerNickname}의 성`;
   const [homeName, setHomeName] = useState(defaultHomeName);
   useEffect(() => {
@@ -1903,6 +1948,13 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         await callApi("/api/player-location", { lat: pos.lat, lon: pos.lon, source: "gps", accuracy: null });
       }
       if (sequence !== preparation.current) return;
+      // 부대가 타지 않은 군선은 싸울 상대가 없어 바로 잡는다
+      if (target.type === "unit" && isWarshipId(target.targetId)) {
+        const { message } = await callApi<{ message: string }>("/api/units/seize", { unitId: cid, targetOwnerId: target.ownerId, targetId: target.targetId });
+        showActionDialog({ title: "빈 군선", message });
+        await refreshUnits();
+        return;
+      }
       let approachHold;
       if (target.type === "outlaw") {
         const id = crypto.randomUUID();
@@ -2246,6 +2298,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       return;
     }
     if (props.lordMoveTarget?.buildHome) flash("성 짓기를 멈췄습니다.");
+    refundLordFare();
     clearRoute(LORD_UNIT_ID);
     props.onLordMoveStop?.();
   };
@@ -2367,10 +2420,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         return out.some((p, i) => i > 0 && segmentBlocked(blocks, out[i - 1]!, p)) ? pts : out;
       };
       const lordTo = { lat: toLat, lon: toLon };
-      const { sea, voyage } = await findSeaRoute(lordFrom, lordTo);
+      const { sea, voyage } = await findSeaRoute(lordFrom, lordTo, spendable(props.lordMoveTarget));
       // 진 영주는 배나 역마차를 기다리지 않는다 (길이 없으면 곧장 돌아온다)
       if (sea && opts?.defeated) return "fail";
-      const sailing = voyage && !opts?.defeated ? scheduleVoyage(await loadFerryNetwork(), voyage, Date.now()) : null;
+      const sailing = voyage && !opts?.defeated ? await payLordFare(voyage) : null;
       let path: Array<{ lat: number; lon: number }> | null = sailing?.path ?? null;
       if (!path && distM > 20000) {
         const routed = await requestRoute<{ path?: Array<{ lat: number; lon: number }> }>(lordFrom, lordTo);
@@ -2403,7 +2456,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         });
         return "fail";
       }
-      if (sailing && !quiet) flash(ferryLabel(sailing.rides, Date.now()) ?? "");
+      if (sailing && !quiet) flash(departLabel(sailing.rides));
       if (gate && !sailing) {
         path = stopAtCastle([lordFrom, ...path, { lat: toLat, lon: toLon }], gate);
         if (!quiet) flash(`${gate.name} 앞에서 멈춥니다`);
@@ -3090,7 +3143,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         if (target.rides && target.path) {
           rides = target.rides;
           finalPath = target.path;
-          flash(ferryLabel(rides, Date.now()) ?? "");
+          flash(departLabel(rides));
+          void fetchCity();
         }
       } catch (error) {
         await refreshUnits();
@@ -3223,7 +3277,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       let presetPath: Array<{ lat: number; lon: number }> | undefined;
       const unitFrom = { lat: fromLat, lon: fromLon };
       const unitTo = { lat: toLat, lon: toLon };
-      const { sea, voyage } = await findSeaRoute(unitFrom, unitTo);
+      const { sea, voyage } = await findSeaRoute(unitFrom, unitTo, spendable(activeUnitRoutes.current.get(unitId)));
       if (sea && !voyage) {
         if (!quiet) showActionDialog({ title: "부대를 이동할 수 없습니다", message: NO_FERRY_MESSAGE });
         return;
@@ -3411,6 +3465,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         destLon: unit.lon,
         action: "move",
       });
+      if (unusedFare(activeUnitRoutes.current.get(unitId)?.rides, Date.now()) > 0) void fetchCity();
     } catch (error) {
       showActionDialog({ title: "이동 중지를 실패했습니다", message: messageOf(error) });
       return false;
@@ -4094,7 +4149,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               })()}
               <CloseButton onClick={() => closeDialog("sheet")} />
             </header>
-            {isWarshipId(selectedUnit) ? <p className="gx-card mb-2 p-2.5 text-base text-[#7a5a34]">부대가 타지 않은 군선입니다. 움직일 수 있지만 싸우지는 못합니다.</p> : <CommanderInfoCard
+            {isWarshipId(selectedUnit) ? <p className="gx-card mb-2 p-2.5 text-base text-[#7a5a34]">부대가 타지 않은 군선입니다. 움직일 수 있지만 싸우지 못하고, 다른 영주의 군선이 다가오면 빼앗기거나 가라앉습니다. 항구에 대 놓으면 안전합니다.</p> : <CommanderInfoCard
               key={selectedUnit}
               commanderId={isLordSelected ? "lord" : selectedUnit}
               lordCharacter={props.selectedCharacter}

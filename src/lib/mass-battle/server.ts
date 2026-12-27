@@ -421,7 +421,7 @@ async function settle(
     await recordBattleResult(tx, { missionKey, seasonId, userId: defOwner, won: winner === 1, outlaw: false });
   }
   if (setup.crews && outcome.ships && defOwner) {
-    await settleShips(tx, missionKey, [userId, defOwner], setup.crews, outcome.ships, now);
+    await settleShips(tx, missionKey, [userId, defOwner], me.nickname?.trim() || "다른", setup.crews, outcome.ships, now);
     reward.push(...shipNews(spec.ships ?? [], outcome.ships));
   }
   for (const rec of setup.reinforced) {

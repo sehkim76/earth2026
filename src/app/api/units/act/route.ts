@@ -4,7 +4,7 @@ import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
 
 import { castleOnPath } from "@/lib/castle-blocks";
-import { loadFerryNetwork, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
+import { loadFerryNetwork, scheduleVoyage } from "@/lib/ferries";
 import { liegeCastleKey, loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { isSeaPath } from "@/lib/sea-route";
 import { FASTEST_SAIL, voyageTimeFactor } from "@/lib/sea-weather";
@@ -13,27 +13,30 @@ import {
   UNIT_SPEED_MPS,
   isAboardFerry,
   isDefeatReturning,
-  isFerryRide,
   isWarshipId,
   loadUnits,
   loadWarships,
   movePathLengthM,
   positionAtMoveTarget,
   settleExpiredMoveTarget,
+  totalFare,
+  unusedFare,
   withUnits,
   withWarships,
-  type FerryRide,
   type Unit,
 } from "@/lib/units";
-import { storedUnitArray } from "@/lib/unit-query";
+import { parseOrderPath, parseVoyage } from "@/lib/order-path";
+import { loadTrainRiders } from "@/lib/train-riders";
 import {
   ensureCastleSeason,
+  grantInfluence,
   haversineM,
   parseLatLon,
   performJoin,
   refreshUserClass,
   requireSessionUserId,
   resolveTerritoryContext,
+  spendInfluence,
   territoryDisabledResponse,
   withNamedLock,
   type Tx,
@@ -84,52 +87,6 @@ function settleExpiredMove(
     return null;
   }
   return settleExpiredMoveTarget(unit.moveTarget, unit.lat, unit.lon, now);
-}
-
-/** 주문서 검증된 경로 파싱 (path 우선, 없으면 via). 상한 5000점. */
-function parseOrderPath(via: unknown, path: unknown): Array<{ lat: number; lon: number }> | null {
-  const pick = (v: unknown): Array<{ lat: number; lon: number }> | null => {
-    if (!Array.isArray(v)) {
-      return null;
-    }
-    const pts = v
-      .filter(
-        (point): point is { lat: number; lon: number } =>
-          typeof point === "object" &&
-          point !== null &&
-          Number.isFinite((point as { lat?: unknown }).lat) &&
-          Number.isFinite((point as { lon?: unknown }).lon),
-      )
-      .slice(0, 5000)
-      .map((point) => ({ lat: point.lat, lon: point.lon }));
-    return pts.length > 0 ? pts : null;
-  };
-  return pick(path) ?? pick(via);
-}
-
-/** 역마차에 자리를 잡은 다른 부대들의 구간. 동시에 주문해도 정원을 넘지 않게 저장이 끝날 때까지 잠근다 (늘 마지막에 잡는 잠금). */
-async function trainRiders(tx: Tx, missionKey: string, userId: string, unitId: string, now: number): Promise<FerryRide[]> {
-  await acquirePgLock(tx, `train:${missionKey}`);
-  const rows = await tx.$queryRaw<{ ride: unknown }[]>`
-    SELECT ride FROM "MissionUser"
-    CROSS JOIN LATERAL jsonb_array_elements(${storedUnitArray}) AS u
-    CROSS JOIN LATERAL jsonb_array_elements(
-      CASE WHEN jsonb_typeof(u #> '{moveTarget,rides}') = 'array' THEN u #> '{moveTarget,rides}' ELSE '[]'::jsonb END) AS ride
-    WHERE "ARMissionKey" = ${missionKey} AND u->>'state' = 'field' AND NOT ("userId" = ${userId} AND u->>'id' = ${unitId})
-      AND ride ? 'stops' AND (ride->>'arriveAt')::float8 > ${now}::float8
-  `;
-  return rows.map(({ ride }) => ride).filter(isFerryRide);
-}
-
-/** 배를 타는 이동 파싱. 점은 모두 합쳐 4000개, 배는 8번까지만 받는다 (뱃길 점까지 더해 경로 상한 5000). */
-function parseVoyage(value: unknown): FerryVoyage | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { walks, rides } = value as Record<string, unknown>;
-  if (!Array.isArray(walks) || !Array.isArray(rides) || rides.length === 0 || rides.length > 8 || walks.length !== rides.length + 1) return null;
-  if (!rides.every((ride): ride is [number, number] => Array.isArray(ride) && ride.length === 2 && ride.every(Number.isInteger))) return null;
-  const parsed = walks.map((walk) => parseOrderPath(null, walk) ?? []);
-  if (parsed.some((walk) => walk.length === 0) || parsed.reduce((sum, walk) => sum + walk.length, 0) > 4000) return null;
-  return { walks: parsed, rides };
 }
 
 /**
@@ -276,7 +233,11 @@ export async function POST(request: Request) {
       // HQ 반경 제한은 폐지했다. 반경을 넘긴 행군·주둔도 정상으로 취급한다.
       // 순간이동 치트는 위 속도 검증이 막는다.
 
+      // 이 명령으로 지금 이동이 끝나면, 아직 타지 않은 편의 운임을 돌려준다
+      const refund = unusedFare(activeTarget?.rides, now);
+
       const persist = async (): Promise<void> => {
+        await grantInfluence(tx, userId, refund);
         // 행동 위치는 권위 위치로 확정하고 이동 주문은 종료한다 (기존 의미 유지).
         const next = units.map((s) =>
           s.id === unitId
@@ -315,6 +276,7 @@ export async function POST(request: Request) {
           const near = haversineM(destLat, destLon, effPos.lat, effPos.lon) <= 300;
           const fixLat = near ? destLat : effPos.lat;
           const fixLon = near ? destLon : effPos.lon;
+          await grantInfluence(tx, userId, refund);
           const moved = units.map((s) =>
             s.id === unitId
               ? { ...s, lat: fixLat, lon: fixLon, lastMoveAt: now, moveTarget: null }
@@ -331,7 +293,9 @@ export async function POST(request: Request) {
           !!activeTarget &&
           haversineM(destLat, destLon, activeTarget.lat, activeTarget.lon) < 1;
         if (voyage && unit.ship) throw new Error("no_sea");
-        const sailing = voyage && ferries ? scheduleVoyage(ferries, voyage, now, await trainRiders(tx, ctx.missionKey, userId, unitId, now)) : null;
+        // 동시에 주문해도 역마차 정원을 넘지 않게 저장이 끝날 때까지 잠근다 (늘 마지막에 잡는 잠금)
+        if (voyage) await acquirePgLock(tx, `train:${ctx.missionKey}`);
+        const sailing = voyage && ferries ? scheduleVoyage(ferries, voyage, now, await loadTrainRiders(tx, ctx.missionKey, now, { userId, unitId })) : null;
         if (voyage && !sailing) throw new Error("no_ferry");
         const submittedPath = sailing ? sailing.path : parseOrderPath(body.via, body.path);
         // path(확정 경로)와 via(구 경유점 joints)를 구분해 저장한다.
@@ -426,6 +390,9 @@ export async function POST(request: Request) {
           : Math.max(straightFloorMs, pathFloorMs, clientCappedMs);
         const startedAt = now;
         const endsAt = sailing ? sailing.endsAt : now + durationMs;
+        const due = totalFare(sailing?.rides) - refund;
+        if (!(await spendInfluence(tx, userId, due))) throw new Error("fare");
+        await grantInfluence(tx, userId, -due);
         const newTarget = {
           ...(typeof body.returnCastleKey === "string" && body.returnCastleKey ? { returnCastleKey: body.returnCastleKey } : {}),
           fromLat,
@@ -593,6 +560,7 @@ export async function POST(request: Request) {
         "defeat_return",
         "aboard",
         "no_ferry",
+        "fare",
         "no_sea",
         "too_fast",
         "recall",
@@ -615,7 +583,7 @@ export async function POST(request: Request) {
     const status =
       code === "unit_not_found" || code === "castle_not_found"
         ? 404
-        : code === "funds"
+        : code === "funds" || code === "fare"
           ? 402
           : ["defeat_return", "aboard", "already_member", "defend_cooldown", "transfer_cooldown"].includes(code)
             ? 409

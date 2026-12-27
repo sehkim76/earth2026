@@ -1,5 +1,6 @@
 /** 여객선 뱃길·역마차(KTX) 철로와 시간표. 위치는 시각만으로 정해져서 누구에게나 같은 곳에 보인다. */
 
+import { isHoliday } from "@/lib/holidays";
 import { STATIONS } from "@/lib/towns";
 import { UNIT_SPEED_MPS, movePathLengthM, type FerryRide } from "@/lib/units";
 
@@ -113,16 +114,19 @@ export const loadRails = loadOnce("/map-assets/rails.json", (data): { lines: Lat
   };
 });
 
-/** 한국 시각의 요일 (월 0 … 일 6). 1970년 1월 1일은 목요일이다. */
-const weekdayOf = (ms: number): number => (Math.floor((ms / 60_000 + KST_OFFSET_MINUTES) / DAY_MINUTES) + 3) % 7;
+/** 역마차가 따르는 요일 (월 0 … 일 6, 한국 시각). 1970년 1월 1일은 목요일이다. 시간표에 공휴일 운행이 따로 없어 일요일로 본다. */
+const serviceDayOf = (ms: number): number => {
+  const day = Math.floor((ms / 60_000 + KST_OFFSET_MINUTES) / DAY_MINUTES);
+  return isHoliday(day) ? 6 : (day + 3) % 7;
+};
 
 /** 지금 달리는 역마차의 자리. 달리지 않으면 null. */
 export const trainPosition = ({ days, path, minutes }: Train, nowMs: number): { lat: number; lon: number; course: number } | null => {
-  const today = weekdayOf(nowMs), minute = (nowMs / 60_000 + KST_OFFSET_MINUTES) % DAY_MINUTES;
+  const minute = (nowMs / 60_000 + KST_OFFSET_MINUTES) % DAY_MINUTES;
   // 자정을 넘겨 달리는 어제 편도 본다
   for (const back of [0, 1]) {
     const at = minute + back * DAY_MINUTES;
-    if (!((days >> ((today - back + 7) % 7)) & 1) || at < minutes[0] || at >= minutes[minutes.length - 1]) continue;
+    if (at < minutes[0] || at >= minutes[minutes.length - 1] || !((days >> serviceDayOf(nowMs - back * DAY_MS)) & 1)) continue;
     const i = minutes.findIndex((m) => m > at);
     const [a, b] = [path.at[path.halts[i - 1].point], path.at[path.halts[i].point]];
     return poseAt(path, a + ((b - a) * (at - minutes[i - 1])) / (minutes[i] - minutes[i - 1]));
@@ -149,7 +153,7 @@ const nextDeparture = (readyAt: number, departMs: number, days: number): number 
   const late = Math.floor(departMs / DAY_MS);
   const clock = (readyAt + KST_OFFSET_MINUTES * 60_000) % DAY_MS;
   let departAt = readyAt + ((departMs - clock) % DAY_MS + DAY_MS) % DAY_MS;
-  while (!((days >> ((weekdayOf(departAt) - late + 7) % 7)) & 1)) departAt += DAY_MS;
+  while (!((days >> serviceDayOf(departAt - late * DAY_MS)) & 1)) departAt += DAY_MS;
   return departAt;
 };
 
@@ -212,6 +216,9 @@ export const needsFerry = (net: FerryNetwork, from: Point, to: Point): boolean =
 
 const metresBetween = (a: Point, b: Point): number => distanceM([a.lat, a.lon], [b.lat, b.lon]);
 
+/** 배나 역마차를 한 번 타는 운임 (금): 5금에 10km마다 1금을 더한다. 부산~서울이 47금쯤이다. */
+export const rideFare = (metres: number): number => 5 + Math.round(metres / 10_000);
+
 /** 역마차 한 편에 함께 탈 수 있는 부대 수 */
 export const TRAIN_UNIT_CAP = 50;
 
@@ -233,8 +240,8 @@ const nextCrossing = (list: readonly Crossing[], readyAt: number, riders: readon
   }).reduce((a, b) => (b.arriveAt < a.arriveAt ? b : a));
 };
 
-/** 가장 일찍 도착하는 배편과 역마차 편들. 갈 수 없거나 걷는 편이 빠르면 null. 걷는 길이는 직선 거리로 어림한다. */
-export const planFerry = (net: FerryNetwork, from: Point, to: Point, now: number, banned: ReadonlySet<number> = new Set()): FerryVoyage["rides"] | null => {
+/** 가장 일찍 도착하는 배편과 역마차 편들. 갈 수 없거나 걷는 편이 빠르면 null. 걷는 길이는 직선 거리로 어림한다. riders는 역마차에 자리를 잡은 부대들로, 자리가 찬 편 대신 다른 역이나 갈아타는 길도 찾는다. */
+export const planFerry = (net: FerryNetwork, from: Point, to: Point, now: number, banned: ReadonlySet<number> = new Set(), riders: readonly FerryRide[] = []): FerryVoyage["rides"] | null => {
   const walkMs = (a: Point, b: Point): number => (metresBetween(a, b) * 1.4 / UNIT_SPEED_MPS) * 1000;
   const fromLand = landAt(net, from), toLand = landAt(net, to);
   const at = net.ports.map((port, i) => (port.land === fromLand && !banned.has(i) ? now + walkMs(from, port) : Infinity));
@@ -256,7 +263,7 @@ export const planFerry = (net: FerryNetwork, from: Point, to: Point, now: number
       const arriveAt = at[port] + walkMs(here, to);
       if (arriveAt < best.at) best = { port, at: arriveAt };
     }
-    net.crossings.get(port)?.forEach((list, next) => relax(next, nextCrossing(list, at[port]).arriveAt, true));
+    net.crossings.get(port)?.forEach((list, next) => relax(next, nextCrossing(list, at[port], riders).arriveAt, true));
     net.ports.forEach((other, next) => { if (other.land === here.land) relax(next, at[port] + walkMs(here, other), false); });
   }
   if (best.port < 0) return null;
@@ -291,7 +298,7 @@ export const scheduleVoyage = (net: FerryNetwork, voyage: FerryVoyage, startedAt
     path.push(...ship.path.points.slice(ship.board, ship.alight + 1).map(([lat, lon]) => ({ lat, lon })));
     metres = lengthM();
     const along = (point: number): number => walkedM + ((metres - walkedM) * (ship.path.at[point] - ship.path.at[ship.board])) / (ship.path.at[ship.alight] - ship.path.at[ship.board]);
-    out.push({ ship: ship.ship, from: net.ports[next[0]].name, to: net.ports[next[1]].name, startM: walkedM, endM: metres, dockAt: now, departAt: ship.departAt, arriveAt: ship.arriveAt, ...(ship.stops ? { stops: ship.stops.map(([point, ms]) => [along(point), ship.departAt + ms]) } : {}) });
+    out.push({ ship: ship.ship, from: net.ports[next[0]].name, to: net.ports[next[1]].name, startM: walkedM, endM: metres, dockAt: now, departAt: ship.departAt, arriveAt: ship.arriveAt, fare: rideFare(metres - walkedM), ...(ship.stops ? { stops: ship.stops.map(([point, ms]) => [along(point), ship.departAt + ms]) } : {}) });
     now = ship.arriveAt;
   }
   return { path, rides: out, endsAt: now };
