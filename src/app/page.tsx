@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import type { Metadata } from "next";
+import { SiteLinks } from "@/components/article-page";
 import TerritoryFieldGuide from "@/components/territory-field-guide";
 import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
 import { isTerritoryEnabled } from "@/lib/territory-gate";
@@ -69,7 +69,7 @@ export default async function Home({ searchParams }: HomeProps) {
                         <Suspense fallback={<p className="text-center text-lg">준비 중…</p>}>
                             <NicknameInput signedIn={Boolean(session?.user?.social)} trackTerritoryVisit={trackTerritoryVisit} initialMissionKey={initialMissionKey.trim()} />
                         </Suspense>
-                        <p className="mt-3 text-center text-base text-white [text-shadow:0_2px_4px_#000]"><Link href="/privacy" className="underline">개인정보처리방침</Link></p>
+                        <SiteLinks className="mt-3 justify-center text-base text-white [text-shadow:0_2px_4px_#000]" />
                     </div>
                 </section>
                 <TerritoryFieldGuide />
