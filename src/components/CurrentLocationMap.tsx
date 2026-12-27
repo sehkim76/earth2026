@@ -258,6 +258,16 @@ const territorySpritePhaseDelay = (): string => {
 /** 배 그림: 16방향을 가로로 이은 시트 (scripts/bake-ship-markers.mjs). 뱃머리 방향은 turnShip이 맞춘다. */
 const shipSprite = (kind: ShipKind, size: number): string =>
   `<span class="map-ship" aria-hidden="true" style="display:block;width:${size}px;height:${size}px;background:url(/markers/ship-${kind}.webp) 26.6667% 0/1600% 100%;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.55))"></span>`;
+/** 조업하는 모습: 고물에 선 어부가 그물을 던지고 끌어 올린다. 배 시트의 옆모습 칸(144px)에 맞춘 좌표이고, 움직임은 globals.css의 .map-fishing. */
+const FISHING_COURSE = 90;
+const FISHING_SCENE = `<svg class="map-fishing" viewBox="0 0 144 144" aria-hidden="true">
+  <g fill="none" stroke="#e8fbff" stroke-width="2.5"><ellipse class="ripple" cx="-14" cy="112" rx="30" ry="13"/><ellipse class="ripple" cx="-14" cy="112" rx="30" ry="13"/></g>
+  <path class="rope" d="M24 56Q2 70-14 108" pathLength="1" fill="none" stroke="#f3dfae" stroke-width="2.2"/>
+  <g class="net" stroke="#d6fff0" stroke-width="1.6"><ellipse cx="0" cy="0" rx="28" ry="12" fill="#35c795" fill-opacity=".6" stroke-width="2.6"/><path fill="none" d="M-28 0H28M0-12V12M-15-10Q-20 0-15 10M15-10Q20 0 15 10M-24-6Q0-2 24-6M-24 6Q0 2 24 6"/></g>
+  <g class="catch" fill="#cfe6ee" stroke="#33505c" stroke-width="1.6"><path d="M-9 0Q0-7 9 0L15-5V5L9 0Q0 7-9 0Z"/></g>
+  <g class="catch" fill="#ffd38a" stroke="#7a4a1c" stroke-width="1.6"><path d="M-9 0Q0-7 9 0L15-5V5L9 0Q0 7-9 0Z"/></g>
+  <g class="fisher" stroke="#35200f" stroke-width="2" stroke-linejoin="round"><path d="M30 82V66H44V82H38V74H36V82Z" fill="#8a6a45"/><path d="M28 70Q28 50 37 50T46 70Z" fill="#fff6e2"/><path class="arms" d="M38 55L23 52M40 58L24 57" fill="none" stroke="#f0bf92" stroke-width="5" stroke-linecap="round"/><circle cx="36" cy="43" r="7.5" fill="#f0bf92"/><path d="M22 42Q36 24 50 42Q36 47 22 42Z" fill="#e8bd62"/></g>
+</svg>`;
 /** course: 북쪽에서 시계 방향 각도 */
 const turnShip = (root: HTMLElement | null | undefined, course: number): void => {
   const image = root?.querySelector<HTMLElement>(".map-ship");
@@ -5141,7 +5151,7 @@ const isMapPerfEnabled = (): boolean => {
     const L = leafletRef.current;
     if (!voyageSize || !isMapReady || !map || !L) return;
     const ships = (JSON.parse(voyageKey) as Voyage[]).filter((v) => v.returnAt > serverNow()).map((v) => {
-      const icon = L.divIcon({ className: "", html: `<div class="map-rotation-upright">${shipSprite(v.ship, voyageSize)}</div>`, iconSize: [voyageSize, voyageSize] });
+      const icon = L.divIcon({ className: "", html: `<div class="map-rotation-upright">${shipSprite(v.ship, voyageSize)}${v.ship === "fishing" ? FISHING_SCENE : ""}</div>`, iconSize: [voyageSize, voyageSize] });
       const at = gatherPhase(v, serverNow());
       const marker = L.marker([at.lat, at.lon], { icon, title: SHIP_LABEL[v.ship], alt: SHIP_LABEL[v.ship], zIndexOffset: 100 }).addTo(map);
       marker.on("click", () => {
@@ -5168,7 +5178,10 @@ const isMapPerfEnabled = (): boolean => {
         }
         const at = gatherPhase(v, now), before = gatherPhase(v, now - 3000);
         marker.setLatLng([at.lat, at.lon]);
-        if (at.lat !== before.lat || at.lon !== before.lon) turnShip(marker.getElement(), courseOf(before, at) + (map.getBearing?.() ?? 0));
+        const fishing = v.ship === "fishing" && at.phase === "gathering";
+        marker.getElement()?.toggleAttribute("data-fishing", fishing);
+        if (fishing) turnShip(marker.getElement(), FISHING_COURSE);
+        else if (at.lat !== before.lat || at.lon !== before.lon) turnShip(marker.getElement(), courseOf(before, at) + (map.getBearing?.() ?? 0));
       }
     };
     update();

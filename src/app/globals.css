@@ -685,6 +685,48 @@
   .castle-fire i, .castle-fire b { animation: none; }
 }
 
+/* 조업하는 어선: 그물을 던지고 끌어 올리는 5초 반복 (CurrentLocationMap의 FISHING_SCENE) */
+.map-fishing { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; display: none; pointer-events: none; }
+[data-fishing] .map-fishing { display: block; }
+[data-fishing] .map-ship, .map-fishing .fisher { animation: fishing-sway 2.5s ease-in-out infinite; transform-origin: 50% 75%; }
+.map-fishing .fisher { transform-origin: 72px 108px; }
+.map-fishing .arms { transform-origin: 39px 57px; animation: fishing-arms 5s ease-in-out infinite; }
+.map-fishing .rope { stroke-dasharray: 1; animation: fishing-rope 5s ease-in-out infinite; }
+.map-fishing .net { transform: translate(-14px, 112px); animation: fishing-net 5s ease-in-out infinite; }
+.map-fishing .ripple { transform-origin: -14px 112px; opacity: 0; animation: fishing-ripple 5s ease-out infinite; }
+.map-fishing .ripple + .ripple { animation-delay: .6s; }
+.map-fishing .catch { opacity: 0; animation: fishing-catch 5s linear infinite; }
+.map-fishing .catch + .catch { animation-delay: .35s; }
+@keyframes fishing-sway { 0%, 100% { transform: rotate(-1.5deg); } 50% { transform: translateY(-1.5px) rotate(1.5deg); } }
+@keyframes fishing-arms {
+  0%, 100% { transform: rotate(0); }
+  10% { transform: rotate(75deg); }
+  20%, 55% { transform: rotate(-18deg); }
+  62%, 74% { transform: rotate(12deg); }
+  68%, 80% { transform: rotate(-14deg); }
+}
+@keyframes fishing-rope { 0%, 14% { stroke-dashoffset: 1; opacity: 1; } 32%, 60% { stroke-dashoffset: 0; } 82% { opacity: 1; } 84%, 100% { stroke-dashoffset: 1; opacity: 0; } }
+@keyframes fishing-net {
+  0%, 12% { transform: translate(26px, 50px) scale(.15); opacity: 0; }
+  15% { opacity: 1; }
+  23% { transform: translate(-2px, 52px) scale(.7) rotate(-20deg); }
+  32% { transform: translate(-14px, 112px) scale(1); }
+  58% { transform: translate(-14px, 114px) scale(.95); opacity: .75; }
+  84% { transform: translate(20px, 78px) scale(.35); opacity: 1; }
+  90%, 100% { transform: translate(30px, 74px) scale(.2); opacity: 0; }
+}
+@keyframes fishing-ripple { 0%, 31% { transform: scale(.4); opacity: 0; } 34% { opacity: .95; } 62%, 100% { transform: scale(1.5); opacity: 0; } }
+@keyframes fishing-catch {
+  0%, 62% { transform: translate(-10px, 108px) rotate(60deg); opacity: 0; }
+  64% { opacity: 1; }
+  73% { transform: translate(14px, 48px) rotate(10deg); }
+  83% { transform: translate(54px, 78px) rotate(-60deg); opacity: 1; }
+  86%, 100% { transform: translate(54px, 80px) rotate(-60deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-fishing] .map-ship, .map-fishing * { animation: none !important; }
+}
+
 .leaflet-tooltip.map-player-label {
   border: 1px solid rgba(125, 211, 252, 0.45);
   border-radius: 0.25rem;
