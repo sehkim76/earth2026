@@ -29,7 +29,7 @@ export interface SceneLotState {
   chi?: number;
 }
 
-/** 누를 수 있는 곳: 건물과 항구의 배 */
+/** 누를 수 있는 곳: 건물과 항구의 부두 */
 export type CitySpotKey = CityLotKey | ShipSpotKey;
 const SPOTS: Readonly<Record<CitySpotKey, { x: number; z: number; w: number; d: number }>> = { ...LOTS, ...SHIP_PIER };
 
@@ -327,6 +327,14 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     pb.position.set(lot.x, 4.5, lot.z);
     pb.userData.key = key;
     pickRoot.add(pb);
+  }
+
+  // 배가 모두 나가 있어도 부두를 눌러 명령할 수 있다
+  if (opts.harbor) for (const [key, pier] of Object.entries(SHIP_PIER)) {
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(pier.w, 2.5, 13), pickMat);
+    deck.position.set(pier.x, 0.5, pier.z);
+    deck.userData.key = key;
+    pickRoot.add(deck);
   }
 
   // 정문 표지 외에도 실제 성곽의 네 면을 눌러 배치 창을 열 수 있다.
@@ -874,8 +882,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     if (lot.key === "wall" || lot.key === "keep") return;
     if (lot.operating && lot.level > 0) {
       if (!entry.operation) {
-        // 항구의 부두·교역소에는 대장장이나 석공 대신 짐꾼이 다닌다
-        const porter = opts.harbor && ["sawmill", "quarry", "forge"].includes(lot.key);
+        // 항구의 건어장·교역소에는 대장장이나 석공 대신 짐꾼이 다닌다
+        const porter = opts.harbor && ["sawmill", "quarry"].includes(lot.key);
         entry.operation = createCityOperation(porter ? "camp" : lot.key, mats, addBlobShadow);
         entry.group.add(entry.operation.group);
       }

@@ -50,8 +50,9 @@ export function cityTestTasks(state: CityState, now: number): TimedTask[] {
     });
   }
   for (const job of state.voyages ?? []) {
+    if (job.waitUntil) continue;
     tasks.push({
-      id: `voyage:${job.id}`, label: `${SHIP_LABEL[job.ship]} ${job.ship === "fishing" ? "채집" : "무역"}·귀환`, endsAt: job.returnAt,
+      id: `voyage:${job.id}:${job.startedAt}`, label: `${SHIP_LABEL[job.ship]} ${job.ship === "fishing" ? "채집" : "무역"}·귀환`, endsAt: job.returnAt,
       finish: (at) => {
         job.arriveAt = Math.min(at, job.arriveAt);
         job.doneAt = Math.min(at, job.doneAt);

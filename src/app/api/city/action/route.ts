@@ -29,6 +29,8 @@ function parseAction(body: unknown): CityAction | null {
       const want = RESOURCE_KINDS.find((kind) => kind === (b.want ?? "gold"));
       return b.ship === "trade" && resource && want && want !== resource && typeof b.to === "string" ? { type: "voyage", ship: "trade", resource, want, to: b.to.slice(0, 64) } : null;
     }
+    case "voyageRepeat":
+      return typeof b.id === "string" && typeof b.on === "boolean" ? { type: "voyageRepeat", id: b.id.slice(0, 64), on: b.on } : null;
     case "research":
       return isTechKey(b.tech) ? { type: "research", tech: b.tech } : null;
     case "train":

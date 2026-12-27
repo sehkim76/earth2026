@@ -25,9 +25,9 @@ interface CityDemoProps {
 
 /** 순찰 확인용: 성벽 위 병사 둘, 마당의 병사 하나와 영주 하나 */
 const DEMO_FLEET: CitySceneFleet[] = [
-  { key: "ship-fishing", name: "어선", docked: 4, owned: 5 },
-  { key: "ship-trade", name: "무역선", docked: 2, owned: 2 },
-  { key: "ship-war", name: "군선", docked: 3, owned: 3 },
+  { key: "ship-fishing", name: "어선 부두", docked: 4, owned: 5 },
+  { key: "ship-trade", name: "무역선 부두", docked: 2, owned: 2 },
+  { key: "ship-war", name: "군선 부두", docked: 3, owned: 3 },
 ];
 const DEMO_PATROL: CityPatrolMember[] = [
   { id: "demo-wall-1", name: "병사", defending: true },

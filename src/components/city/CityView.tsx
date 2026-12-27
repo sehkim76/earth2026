@@ -329,7 +329,7 @@ export function CityView({ open, harborKey, crew, onCrew, patrol, onClose, onRei
   const docked = (ship: ShipKind): number => (s?.ships?.[ship] ?? 0) - (ship === "war"
     ? crew.filter((unit) => unit.ship === harborKey).length : (s?.voyages ?? []).filter((v) => v.ship === ship).length);
   const fleet: CitySceneFleet[] = s?.ships
-    ? SHIP_KINDS.map((ship) => ({ key: `ship-${ship}` as const, name: SHIP_LABEL[ship], docked: Math.max(0, docked(ship)), owned: s.ships?.[ship] ?? 0 })) : [];
+    ? SHIP_KINDS.map((ship) => ({ key: `ship-${ship}` as const, name: `${SHIP_LABEL[ship]} 부두`, docked: Math.max(0, docked(ship)), owned: s.ships?.[ship] ?? 0 })) : [];
   const selectedShip = SHIP_KINDS.find((ship) => selected === `ship-${ship}`);
   const shipCard = (ship: ShipKind, action?: ReactNode): ReactElement | null => s?.ships ? (
     <ShipCard key={ship} ship={ship} owned={s.ships[ship]} docked={Math.max(0, docked(ship))} level={s.buildings.camp} job={s.shipJob ?? null}
@@ -371,7 +371,7 @@ export function CityView({ open, harborKey, crew, onCrew, patrol, onClose, onRei
                     <GameBar value={s ? liveRes(k) / cap * 100 : 0} tone={full ? "red" : k === "gold" ? "gold" : "green"}
                       label={`${RESOURCE_LABEL[k]} 저장량, 한도 ${fmtNum(cap)}`} className="h-[26px] w-full min-w-0 shrink-0 sm:w-auto sm:flex-1">{fmtNum(liveRes(k))}</GameBar>
                   </span>
-                  <span className="text-[13px] leading-none text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : k === "food" ? "사냥·조업" : harborKey && k === "gold" ? "무역" : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
+                  <span className="text-[13px] leading-none text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : k === "food" ? "사냥·조업" : harborKey ? "무역" : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
                 </dd>
               </div>
             );
@@ -441,10 +441,10 @@ export function CityView({ open, harborKey, crew, onCrew, patrol, onClose, onRei
               </section>
             )}
             {tab === "buildings" && selectedShip && harborKey ? (
-              <section key={selectedShip} aria-label={SHIP_LABEL[selectedShip]} data-city-surface="sheet" data-city-blocker data-city-scroll className={PANEL_CLASS}>
+              <section key={selectedShip} aria-label={`${SHIP_LABEL[selectedShip]} 부두`} data-city-surface="sheet" data-city-blocker data-city-scroll className={PANEL_CLASS}>
                 <header className="gx-title">
                   <span className="gx-slot size-[4.5rem]"><UiImage src={SHIP_IMAGE[selectedShip]} size={66} /></span>
-                  <h2>{SHIP_LABEL[selectedShip]}</h2>
+                  <h2>{SHIP_LABEL[selectedShip]} 부두</h2>
                   <HelpTip>{SHIP_HELP[selectedShip]}</HelpTip>
                   <CloseButton onClick={() => setSelected(null)} />
                 </header>
@@ -624,8 +624,8 @@ const isBuildingSpot = (key: CitySpotKey): key is BuildingKey => key !== "gyeong
 
 export const SHIP_IMAGE: Readonly<Record<ShipKind, string>> = { fishing: "/ui/units/fishing.webp", trade: "/ui/units/trade.webp", war: "/ui/units/warship.webp" };
 const SHIP_HELP: Readonly<Record<ShipKind, string>> = {
-  fishing: "바다에 나가 식량을 잡아 옵니다. 일꾼 부대 수만큼 만들 수 있습니다.",
-  trade: "자원을 싣고 다른 항구에 가서 원하는 자원으로 바꿔 옵니다. 먼 항구일수록 많이 받습니다. 돌아왔을 때 창고 한도를 넘는 자원은 버려집니다.",
+  fishing: "바다에 나가 식량을 잡아 옵니다. 그만 보낼 때까지 조업을 되풀이합니다. 일꾼 부대 수만큼 만들 수 있습니다.",
+  trade: "자원을 싣고 다른 항구에 가서 원하는 자원으로 바꿔 옵니다. 먼 항구일수록 많이 받습니다. 그만 보낼 때까지 같은 양을 되풀이해 바꾸며, 줄 자원이 모자라거나 받을 자원의 창고가 가득 차면 항구에서 기다립니다. 돌아왔을 때 창고 한도를 넘는 자원은 버려집니다.",
   war: "한 척에 부대 하나를 태웁니다. 탄 부대는 지도에서 바다로 움직이며 다른 군선과 항구를 공격합니다. 해상전에서 대포병은 배를 가라앉히고, 보병은 건너가 배를 빼앗습니다. 아무 항구 앞바다나 도로가 가까운 바닷가에서 내릴 수 있습니다.",
 };
 
@@ -728,17 +728,21 @@ function Voyages({ ship, harborKey, voyages, docked, buildings, stock, now, busy
         </GameButton>
       </div>
       {voyages.filter((v) => v.ship === ship).map((v) => {
-        const phase = gatherPhase(v, now).phase;
+        const status = !v.waitUntil ? `${v.to ? `${v.to} · ` : ""}${VOYAGE_PHASE_LABEL[ship][gatherPhase(v, now).phase]}`
+          : v.sold && stock(v.sold.kind) < v.sold.amount ? `${RESOURCE_LABEL[v.sold.kind]} ${fmtNum(v.sold.amount)} 모으는 중` : "창고 자리를 기다리는 중";
         return (
           <div key={v.id} className="gx-card mb-2 flex items-center gap-3 p-2">
             <span className="gx-slot size-14"><UiImage src={SHIP_IMAGE[ship]} size={50} /></span>
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1 text-base">
                 <ResourceIcon kind={v.kind} size={30} /><span className="sr-only">{RESOURCE_LABEL[v.kind]}</span>{fmtNum(v.amount)}
-                <span className="ml-auto truncate text-sm text-[#7a5a34]">{v.to ? `${v.to} · ` : ""}{VOYAGE_PHASE_LABEL[ship][phase]}</span>
+                <span className="ml-auto truncate text-sm text-[#7a5a34]">{status}</span>
               </p>
-              <GameBar value={progress(v.startedAt, v.returnAt)} label="항해 진행률" tone="blue" busy>{fmtRemain(v.returnAt - now)}</GameBar>
+              {v.waitUntil ? null : <GameBar value={progress(v.startedAt, v.returnAt)} label="항해 진행률" tone="blue" busy>{fmtRemain(v.returnAt - now)}</GameBar>}
             </div>
+            <GameButton size="sm" tone={v.once ? "green" : "red"} disabled={busy} onClick={() => onSend({ type: "voyageRepeat", id: v.id, on: !!v.once })}>
+              {v.once ? "계속 보내기" : "그만 보내기"}
+            </GameButton>
           </div>
         );
       })}
@@ -829,12 +833,12 @@ function BuildingSheet({
     const at = { ...s, buildings: { ...s.buildings, [k]: level } };
     if (def.produces) {
       const made: Effect = [`시간당 ${RESOURCE_LABEL[def.produces]}`, `+${fmtNum(productionPerHour(at)[def.produces])}`];
-      return k === "forge" && !harbor ? [made, ["병력 공격", `+${level * FORGE_ATK_PCT}%`]] : [made];
+      return k === "forge" ? [made, ["병력 공격", `+${level * FORGE_ATK_PCT}%`]] : [made];
     }
     if (k === "storehouse") return [["저장 한도", fmtNum(storageCap(level))]];
     // 연구와 지휘 병력·강화 효과는 영주성 건물만 준다
     if (harbor && k === "camp") return SHIP_KINDS.map((ship) => [`${SHIP_LABEL[ship]} 최대`, `${shipLimit(ship, level)}척`]);
-    if (harbor && k === "academy") return [["철광석 생산", `+${level * HARBOR_BOOST_PCT}%`]];
+    if (harbor && k === "academy") return [["어선·무역선 빠르기", `+${level * HARBOR_BOOST_PCT}%`]];
     if (harbor && k === "sawmill") return [["어선이 잡는 식량", `+${level * VOYAGE_BOOST_PCT}%`]];
     if (harbor && k === "quarry") return [["무역선이 받는 자원", `+${level * VOYAGE_BOOST_PCT}%`]];
     if (harbor && k === "keep") return [["건물 최대 레벨", `${level}`]];

@@ -105,22 +105,21 @@ export const BUILDINGS: readonly BuildingDef[] = [
 const HARBOR_BUILDINGS: Partial<Record<BuildingKey, Pick<BuildingDef, "name" | "desc" | "trains" | "produces">>> = {
   keep: { name: "항만 관아", desc: "항구의 중심. 다른 건물은 관아 레벨까지만 올릴 수 있습니다." },
   wall: { name: "성벽", desc: "항구를 두른 성벽. 공격받을 때 성벽과 성문이 더 오래 버팁니다. 목책 → 토성 → 석성으로 바뀌고, 토성부터 치를 세울 수 있습니다." },
-  storehouse: { name: "어물 창고", desc: "항구를 비운 동안 생산한 물자를 쌓아 두는 양이 늘어납니다. 항구에 들어오면 쌓인 물자가 영주성 창고로 옮겨집니다." },
+  storehouse: { name: "어물 창고", desc: "배들이 벌어 온 물자를 항구에 쌓아 두는 양이 늘어납니다. 쌓인 물자는 영주성 창고로 옮겨집니다." },
   sawmill: { name: "건어장", desc: "잡은 생선을 말려 버리는 것 없이 갈무리합니다. 레벨이 오르면 어선이 싣고 오는 식량이 늘어납니다.", produces: undefined },
   quarry: { name: "교역소", desc: "상단과 흥정해 좋은 값을 받습니다. 레벨이 오르면 무역선이 바꿔 오는 자원이 늘어납니다.", produces: undefined },
-  forge: { name: "무역 부두", desc: "무역선이 시간마다 철광석을 실어 옵니다." },
   camp: { name: "조선소", desc: "배를 만듭니다. 어선은 바다에서 식량을 잡아 오고, 무역선은 다른 항구에서 자원을 원하는 자원으로 바꿔 오고, 군선은 한 척에 부대 하나를 태워 바다로 나갑니다." },
   tower: { name: "대포 공방", desc: "대포를 만들고 대포병을 훈련합니다.", trains: "cannon" },
   barracks: { name: "병영", desc: "보병을 훈련합니다. 레벨이 오르면 한 번에 더 많이, 더 빨리 훈련합니다.", trains: "infantry" },
   range: { name: "궁술장", desc: "궁병을 훈련합니다. 레벨이 오르면 한 번에 더 많이, 더 빨리 훈련합니다.", trains: "archer" },
-  academy: { name: "등대", desc: "뱃길을 밝혀 무역 부두의 철광석 생산량을 높입니다." },
+  academy: { name: "등대", desc: "뱃길을 밝힙니다. 레벨이 오르면 어선과 무역선이 더 빨리 다닙니다." },
 };
-/** 항구에 없는 건물. 예전 어선 부두(mint)의 레벨은 저장된 값에만 남아 있다. */
-export const NOT_IN_HARBOR: ReadonlySet<string> = new Set(["stable", "mint"]);
+/** 항구에 없는 건물. 예전 어선 부두(mint)와 무역 부두(forge)의 레벨은 저장된 값에만 남아 있다. */
+export const NOT_IN_HARBOR: ReadonlySet<string> = new Set(["stable", "mint", "forge"]);
 /** 이 성에 있는 건물 */
 export const buildingsOf = (harbor: boolean): readonly BuildingDef[] =>
   harbor ? BUILDINGS.filter((b) => !NOT_IN_HARBOR.has(b.key)).map((b) => buildingDef(b.key, true)) : BUILDINGS;
-/** 등대 레벨마다 늘어나는 생산량(%) */
+/** 등대 레벨마다 빨라지는 어선·무역선의 속력(%) */
 export const HARBOR_BOOST_PCT = 5;
 /** 건어장·교역소 레벨마다 늘어나는 어선·무역선의 벌이(%) */
 export const VOYAGE_BOOST_PCT = 10;
@@ -435,7 +434,14 @@ export interface Voyage extends GatherMovement {
   ship: "fishing" | "trade";
   amount: number;
   to?: string;
-  sold?: { kind: ResourceKind; amount: number };
+  sold?: { kind: keyof Stock; amount: number };
+  /** 등대가 없을 때 가는 시간과 오는 시간. 다시 나갈 때도 그대로 쓴다. */
+  outMs: number;
+  backMs: number;
+  /** 돌아오면 쉰다. 없으면 같은 일을 되풀이한다. */
+  once?: true;
+  /** 짐을 내렸지만 실을 자원이나 창고 자리가 없어 항구에서 기다린다. 이때 다시 살핀다. */
+  waitUntil?: number;
 }
 export const VOYAGE_PHASE_LABEL: Readonly<Record<Voyage["ship"], Record<GatherPhaseKind, string>>> = {
   fishing: { going: "어장으로 가는 중", gathering: "조업 중", building: "", waiting: "", returning: "돌아오는 중" },
@@ -450,6 +456,62 @@ export const tradeFor = (kind: ResourceKind, amount: number, want: ResourceKind,
   Math.floor(amount * (TRADE_PRICE[kind] / TRADE_PRICE[want]) * (0.7 + 0.8 * Math.min(1, distance / 150_000)));
 /** 무역선이 항구에서 물건을 내리고 싣는 시간 */
 export const TRADE_STAY_MS = 60_000;
+/** 항구에서 기다리는 무역선을 다시 살피는 간격 */
+const TRADE_RETRY_MS = 60_000;
+
+/** at에 떠나는 항해. 싣고 올 양과 빠르기는 떠날 때의 건물 레벨로 정한다. */
+export function departVoyage(
+  s: CityState, order: Omit<Voyage, "amount" | "startedAt" | "arriveAt" | "doneAt" | "returnAt">, at: number,
+): Voyage {
+  const { sold } = order, load = gatherLoad(s.buildings.camp);
+  const amount = sold ? tradeFor(sold.kind, sold.amount, order.kind, pathLengthM(order.path ?? [])) : load;
+  const speed = 1 + (s.buildings.academy * HARBOR_BOOST_PCT) / 100;
+  const arriveAt = at + Math.round(order.outMs / speed);
+  const doneAt = arriveAt + (sold ? TRADE_STAY_MS : Math.round((load / gatherRatePerSec(s)) * 1000));
+  return { ...order, amount: voyageIncome(order.ship, amount, s.buildings), startedAt: at, arriveAt, doneAt, returnAt: doneAt + Math.round(order.backMs / speed), waitUntil: undefined };
+}
+
+/** 무역선이 실을 자원을 꺼내고 벌이를 옮겨 둘 영주성 창고 */
+export interface HomeStore {
+  res: Stock;
+  gold: number;
+  cap: number;
+}
+
+/** 돌아온 배의 짐을 내리고 다시 내보낸다. 오래 비웠으면 그동안의 항해를 모두 센다. 번 금을 돌려준다. */
+function settleVoyages(s: CityState, home: HomeStore, now: number, events: string[]): number {
+  const cap = storageCap(s.buildings.storehouse);
+  const landed = new Map<string, { ship: Voyage["ship"]; kind: ResourceKind; amount: number }>();
+  const due = (s.voyages ?? []).filter((v) => v.returnAt <= now);
+  const kept = (s.voyages ?? []).filter((v) => v.returnAt > now);
+  let gold = 0;
+  while (due.length) {
+    // 배들이 같은 창고를 쓰므로 먼저 돌아온 배부터 본다
+    const v = due.splice(due.reduce((first, other, i) => (other.returnAt < due[first]!.returnAt ? i : first), 0), 1)[0]!;
+    if (!v.waitUntil) {
+      if (v.kind === "gold") gold += v.amount;
+      else s.res[v.kind] = Math.min(Math.max(cap, s.res[v.kind]), s.res[v.kind] + v.amount);
+      const key = `${v.ship}:${v.kind}`;
+      landed.set(key, { ship: v.ship, kind: v.kind, amount: (landed.get(key)?.amount ?? 0) + v.amount });
+    }
+    if (v.once) continue;
+    if (v.sold) {
+      const got = v.kind === "gold" ? gold : s.res[v.kind], had = v.kind === "gold" ? home.gold : home.res[v.kind];
+      if (home.res[v.sold.kind] < v.sold.amount || got >= cap || had + got >= home.cap) {
+        kept.push({ ...v, waitUntil: now + TRADE_RETRY_MS });
+        continue;
+      }
+      home.res[v.sold.kind] -= v.sold.amount;
+    }
+    const next = departVoyage(s, v, v.waitUntil ? now : v.returnAt);
+    (next.returnAt <= now ? due : kept).push(next);
+  }
+  s.voyages = kept;
+  for (const { ship, kind, amount } of landed.values()) {
+    events.push(`${SHIP_LABEL[ship]}이 ${RESOURCE_LABEL[kind]} ${amount.toLocaleString("ko-KR")}${kind === "stone" || kind === "wood" ? "를" : "을"} 싣고 돌아왔습니다.`);
+  }
+  return gold;
+}
 
 export interface VisibleWorker extends GatherMovement {
   id: string;
@@ -634,11 +696,12 @@ export function parseHarborCity(raw: string | null | undefined, now: number): Ci
   return {
     ...state,
     harbor: true,
-    // 없어진 어선 부두의 공사가 다른 공사를 막지 않게 한다
-    build: state.build?.key === "mint" ? null : state.build,
+    // 없어진 건물의 공사가 다른 공사를 막지 않게 한다
+    build: state.build && NOT_IN_HARBOR.has(state.build.key) ? null : state.build,
     ships: { fishing: num(ships?.fishing), trade: num(ships?.trade), war: num(ships?.war) },
     shipJob: shipJob ?? null,
-    voyages: Array.isArray(voyages) ? voyages : [],
+    // 되풀이가 생기기 전에 떠난 배에는 outMs·backMs가 없다
+    voyages: Array.isArray(voyages) ? voyages.map((v) => ({ ...v, outMs: v.outMs ?? v.arriveAt - v.startedAt, backMs: v.backMs ?? v.returnAt - v.doneAt })) : [],
   };
 }
 
@@ -676,14 +739,13 @@ export const storageCap = (storehouseLevel: number): number => STORAGE_BASE + Ma
 /** 시간당 생산량 */
 export function productionPerHour(state: Pick<CityState, "buildings" | "tech" | "harbor">): Record<ResourceKind, number> {
   const mult = 1 + (state.tech.husbandry * TECH_BY_KEY.husbandry.perLevel) / 100;
-  const boost = state.harbor ? 1 + (state.buildings.academy * HARBOR_BOOST_PCT) / 100 : 1;
-  const per = (lv: number, base: number): number => Math.round(lv * base * boost * mult);
-  // 항구에서는 무역 부두의 철광석만 나온다
+  const per = (lv: number, base: number): number => Math.round(lv * base * mult);
+  // 항구의 자원은 배가 벌어 온다
   const city = state.harbor ? 0 : 1;
   return {
     wood: city * per(state.buildings.sawmill, 120),
     stone: city * per(state.buildings.quarry, 100),
-    iron: per(state.buildings.forge, 60),
+    iron: city * per(state.buildings.forge, 60),
     gold: city * per(state.buildings.mint, 40),
     // 식량은 사냥·조업·수확으로만 얻는다
     food: 0,
@@ -705,8 +767,9 @@ export function workerSpeedMps(state: Pick<CityState, "tech">): number {
 /**
  * 시간 경과 정산: 생산, 완료된 건설·연구·훈련, 귀환한 채집.
  * 금은 MissionUser.score라 따로 돌려준다 (goldGain).
+ * 항구의 배는 home이 있을 때만 정산하고, 무역선이 실은 자원은 home.res에서 바로 뺀다.
  */
-export function settleCity(state: CityState, now: number): { state: CityState; goldGain: number; events: string[] } {
+export function settleCity(state: CityState, now: number, home?: HomeStore): { state: CityState; goldGain: number; events: string[] } {
   const s: CityState = structuredClone(state);
   const events: string[] = [];
   let goldGain = 0;
@@ -770,13 +833,7 @@ export function settleCity(state: CityState, now: number): { state: CityState; g
       keep.push(g);
     }
   }
-  s.voyages = s.voyages?.filter((v) => {
-    if (v.returnAt > now) return true;
-    if (v.kind === "gold") goldGain += v.amount;
-    else s.res[v.kind] = Math.min(Math.max(cap, s.res[v.kind]), s.res[v.kind] + v.amount);
-    events.push(`${SHIP_LABEL[v.ship]}이 ${RESOURCE_LABEL[v.kind]} ${v.amount.toLocaleString("ko-KR")}${v.kind === "stone" || v.kind === "wood" ? "를" : "을"} 싣고 돌아왔습니다.`);
-    return false;
-  });
+  if (home) goldGain += settleVoyages(s, home, now, events);
   if (events.length) s.lastCompletion = { at: now, messages: events.slice(-6) };
   s.gathers = keep;
   return { state: s, goldGain, events };

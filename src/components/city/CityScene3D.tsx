@@ -189,7 +189,7 @@ export default function CityScene3D({ lots, fleet, harbor = false, place = null,
             </button>
           </div>
         ))}
-        {fleet.filter((f) => f.owned > 0).map((f) => (
+        {fleet.map((f) => (
           <div
             key={f.key}
             ref={(el) => {
