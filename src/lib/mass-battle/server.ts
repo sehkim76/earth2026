@@ -126,23 +126,26 @@ function present(fight: MassEncounter, battleId: string): MassEncounterView {
   };
 }
 
-/** 진행 중인 전투가 있으면 그 전투로 보낸다. 기한이 지난 전투는 자동 전투 결과로 정산한다. */
+/** 기한이 지난 전투를 자동 전투 결과로 정산한다. 새 전투와 한 묶음이면 새 전투가 거절될 때 정산까지 취소되어, 따로 먼저 부른다. */
+export async function settleExpiredEncounter(userId: string, missionKey: string): Promise<void> {
+  const row = await prisma.territoryEncounter.findUnique({ where: { userId } });
+  const fight = row?.missionKey === missionKey ? parse(row.state) : null;
+  if (row && fight && !fight.result && fight.expiresAt <= Date.now()) await readMassEncounter(userId, missionKey, row.battleId);
+}
+
+/** 정산하지 않은 전투가 있으면 그 전투로 보낸다. */
 export async function resumeMassEncounter(
   tx: Tx,
   userId: string,
   missionKey: string,
   requestId: string,
-  now: number,
 ): Promise<{ battleId: string } | null> {
   const row = await tx.territoryEncounter.findUnique({ where: { userId } });
   if (!row || row.missionKey !== missionKey) return null;
   const fight = parse(row.state);
   if (!fight) return null;
   if (requestId && requestId === fight.requestId) return { battleId: row.battleId };
-  if (fight.result) return null;
-  if (fight.expiresAt > now) return { battleId: row.battleId };
-  await settleAndStore(tx, userId, missionKey, row.battleId, fight, fight.spec.armies[0].formation, [], now, true);
-  return null;
+  return fight.result ? null : { battleId: row.battleId };
 }
 
 export async function beginMassEncounter(

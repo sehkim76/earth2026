@@ -39,7 +39,7 @@ import {
   type ArmyCommander,
   type CommanderKind,
 } from "@/lib/mass-battle/armies";
-import { beginMassEncounter, resumeMassEncounter, type MassSetup } from "@/lib/mass-battle/server";
+import { beginMassEncounter, resumeMassEncounter, settleExpiredEncounter, type MassSetup } from "@/lib/mass-battle/server";
 import type { SeaCrew } from "@/lib/mass-battle/sea-settle";
 import { SEA_FLEET_M, shipSpecs } from "@/lib/mass-battle/ships";
 import { SIEGE_SAFETY_SECONDS, type MassBattleSpec } from "@/lib/mass-battle/sim";
@@ -48,6 +48,8 @@ import { loadSeaWeather } from "@/lib/sea-weather-server";
 import { approvedNation, canAttack, siegeFaction } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
+import { setGraphBaseUrl } from "@/lib/server-graph";
+import { setRasterBaseUrl } from "@/lib/server-walkable";
 import { CASTLE_DEFENDER_CAP, castleDefenderIds, loadUnits, lordGarrisonCastle, positionAtMoveTarget, stationedCommanderIds, type Unit } from "@/lib/units";
 import {
   ensureCastleSeason,
@@ -166,6 +168,11 @@ export async function POST(request: Request) {
   }
 
   try {
+    // 지난 전투에서 진 부대를 귀환시킬 때 서버 길찾기가 그래프 파일을 받아 온다
+    const origin = new URL(request.url).origin;
+    setGraphBaseUrl(origin);
+    setRasterBaseUrl(origin);
+    await settleExpiredEncounter(userId, ctx.missionKey);
     // 영주성 귀환을 마친 상대 부대는 먼저 주둔시킨다 (성에 들어간 부대는 들판에서 공격할 수 없다)
     if (target.type === "unit") await settleReturnArrivalOf(target.targetOwnerId, ctx.missionKey, target.targetId);
     // 바다 위의 싸움이면 그 바다의 날씨를 잠금 밖에서 먼저 받아 둔다
@@ -174,7 +181,7 @@ export async function POST(request: Request) {
     const battleId = await withNamedLock(`autobattle:${userId}`, async (tx: Tx) => {
       const now = Date.now();
       const requestId = typeof body.requestId === "string" ? body.requestId.slice(0, 64) : "";
-      const previous = await resumeMassEncounter(tx, userId, ctx.missionKey, requestId, now);
+      const previous = await resumeMassEncounter(tx, userId, ctx.missionKey, requestId);
       if (previous) return previous.battleId;
       const user = await tx.missionUser.findUnique({
         where: { userId },

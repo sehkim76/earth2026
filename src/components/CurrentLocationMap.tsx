@@ -3803,12 +3803,20 @@ interface UnitMoveAnimation {
             headers: {
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({
-              lat: baseLocation.lat,
-              lon: baseLocation.lon,
-            }),
+            // 제자리면 좌표를 빼서, 다른 창에서 옮긴 영주를 되돌리지 않는다
+            body: JSON.stringify(movedDistance >= PLAYER_LOCATION_MIN_MOVE_METERS ? { lat: baseLocation.lat, lon: baseLocation.lon } : {}),
           });
 
+          if (response.status === 409) {
+            // 서버가 아는 위치와 맞지 않으면 서버가 알려 준 이동을 따른다
+            const { order } = (await response.json()) as { order?: UnitMoveTarget };
+            if (order && !cancelled) {
+              try {
+                window.sessionStorage.setItem(LORD_ORDER_STORAGE_KEY, JSON.stringify(order));
+              } catch { /* 저장소가 비활성화되어도 이동은 따른다. */ }
+              setPlayerMoveTarget(order);
+            }
+          }
           if (response.ok) {
             lastWriteAt = Date.now();
             lastLocationWriteRef.current = {
@@ -3966,7 +3974,7 @@ interface UnitMoveAnimation {
       });
       markerMap.clear();
     };
-  }, [createNearbyPlayerMarkerVisual, ensureNearbyPlayerLayer, isMapReady]);
+  }, [createNearbyPlayerMarkerVisual, ensureNearbyPlayerLayer, isMapReady, LORD_ORDER_STORAGE_KEY]);
 
   const getTerritoryCenter = useCallback((): { lat: number; lon: number } | null => {
     try {

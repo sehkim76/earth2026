@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { changeCastleGarrison, GarrisonError, launchWarship } from "@/lib/castle-garrison";
 import { findHomeCastle } from "@/lib/city-server";
+import { checkLordPosition } from "@/lib/lord-position";
 import prisma from "@/lib/prismadb";
 import { findShoreRoad } from "@/lib/shore-landing";
 import { isDefeatReturning, isWarshipId, lordGarrisonCastle, loadUnits, loadWarships, positionAtMoveTarget, withUnits, withWarships } from "@/lib/units";
@@ -65,6 +66,11 @@ export async function POST(request: Request) {
         shore = await findShoreRoad(new URL(request.url).origin, userId, ctx.missionKey, at);
       }
     }
+    // 영주는 지도에서 이동하므로 도착 좌표를 같은 요청으로 받되, 제시간에 갈 수 없는 곳이면 저장된 위치로 본다
+    const claimed = unitId === "lord" && typeof body.lat === "number" && Number.isFinite(body.lat) && Math.abs(body.lat) <= 90 &&
+      typeof body.lon === "number" && Number.isFinite(body.lon) && Math.abs(body.lon) <= 180
+      ? { lat: body.lat, lon: body.lon } : null;
+    const arrived = claimed && "at" in (await checkLordPosition(userId, ctx.missionKey, claimed)) ? claimed : null;
     const result = await withNamedLock(`unit:${userId}`, async (tx: Tx) => {
       const row = await tx.missionUser.findUniqueOrThrow({
         where: { userId }, select: { data: true, lat: true, lon: true },
@@ -85,11 +91,8 @@ export async function POST(request: Request) {
         await tx.missionUser.update({ where: { userId }, data: { data: withWarships(row.data, next) } });
         return { shipId: ship?.id, ...berth!, lordGarrisonCastle: lordGarrisonCastle(row.data) };
       }
-      // 영주는 지도에서 이동하므로 도착 좌표를 위치 갱신과 같은 요청으로 확정한다.
-      const lordPosition = typeof body.lat === "number" && Number.isFinite(body.lat) && Math.abs(body.lat) <= 90 &&
-        typeof body.lon === "number" && Number.isFinite(body.lon) && Math.abs(body.lon) <= 180
-        ? { lat: body.lat, lon: body.lon }
-        : row.lat !== null && row.lon !== null ? { lat: Number(row.lat), lon: Number(row.lon) } : null;
+      const lordPosition = arrived
+        ?? (row.lat !== null && row.lon !== null ? { lat: Number(row.lat), lon: Number(row.lon) } : null);
       // 져서 돌아가는 지휘관은 영주성에만, 군선은 돌아가던 항구에만 들어갈 수 있다
       const returnKey = loadUnits(row.data).find((unit) => unit.id === unitId)?.moveTarget?.returnCastleKey;
       if (isDefeatReturning(row.data, unitId, Date.now()) && (mode !== "in" || (returnKey !== castleKey && (await findHomeCastle(tx, userId, ctx.missionKey))?.castleKey !== castleKey))) {
@@ -103,7 +106,7 @@ export async function POST(request: Request) {
       if (mode !== "defend" && mode !== "reserve") await tx.missionUser.update({
         where: { userId },
         data: {
-          data: { ...withWarships(withUnits(row.data, units), nextWarships), lordGarrisonCastle: lordCastle, ...(unitId === "lord" ? { lordReturnUntil: null } : {}) },
+          data: { ...withWarships(withUnits(row.data, units), nextWarships), lordGarrisonCastle: lordCastle, ...(unitId === "lord" ? { lordReturnUntil: null, lordVoyage: null } : {}) },
           ...(unitId === "lord" ? { lat: status.lat, lon: status.lon, location: `${status.lat},${status.lon}`, location_updated_at: new Date() } : {}),
         },
       });

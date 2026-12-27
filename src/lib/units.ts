@@ -359,6 +359,11 @@ export function readLordReturnUntil(data: unknown): number | null {
   return isFiniteNumber(until) ? until : null;
 }
 
+/** 영주가 운임을 내고 떠난 이동 전체. 배나 역마차에 탄 영주의 위치를 서버가 확인할 때 쓴다. */
+export function readLordVoyage(data: unknown): UnitMoveTarget | null {
+  return data && typeof data === "object" && "lordVoyage" in data ? normalizeMoveTarget(data.lordVoyage) : null;
+}
+
 /** 전투에서 져서 성으로 돌아가는 중인지 ("lord" 또는 부하 id). 이때는 귀환 말고 다른 명령을 받지 않는다. */
 export function isDefeatReturning(data: unknown, commanderId: string, now: number): boolean {
   const pending = readPendingReturns(data).includes(commanderId);

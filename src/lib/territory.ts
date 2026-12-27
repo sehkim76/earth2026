@@ -54,7 +54,6 @@ export const CASTLE_MEMBER_CAP: Record<CastleKind, number> = {
 export const JOIN_RADIUS_M = 100;
 export const TRANSFER_COOLDOWN_DAYS = 30;
 export const JOIN_APPROVAL_EXPIRE_HOURS = 48;
-export const INACTIVITY_DEMOTE_DAYS = 7;
 export const CONQUEST_INFLUENCE_SHARE = 0.2;
 
 // 시즌: 4주. 시작일은 운영 확정 전까지 상수.
@@ -251,14 +250,12 @@ interface UserStats {
   wins: number;
   /** 지휘관 중 최고 레벨 (전투 기록이 없으면 1) */
   maxCommanderLevel: number;
-  lastActiveAt: number | null;
 }
 
 /** MissionUser.data.commanders(지휘관 성장 기록)에서 승리 합계·최고 레벨을 읽는다. */
-export function readBattleProgress(data: unknown): { wins: number; maxCommanderLevel: number; lastBattleAt: number | null } {
+export function readBattleProgress(data: unknown): { wins: number; maxCommanderLevel: number } {
   let wins = 0;
   let maxCommanderLevel = 1;
-  let lastBattleAt: number | null = null;
   if (data && typeof data === "object" && !Array.isArray(data)) {
     const record = data as Record<string, unknown>;
     const commanders = record.commanders;
@@ -276,38 +273,13 @@ export function readBattleProgress(data: unknown): { wins: number; maxCommanderL
         }
       }
     }
-    if (typeof record.lastBattleAt === "number" && Number.isFinite(record.lastBattleAt)) {
-      lastBattleAt = record.lastBattleAt;
-    }
   }
-  return { wins, maxCommanderLevel, lastBattleAt };
+  return { wins, maxCommanderLevel };
 }
 
-export async function getUserStats(
-  db: Tx | typeof prisma,
-  userId: string,
-  missionKey: string,
-): Promise<UserStats> {
-  const client = db as typeof prisma;
-  // 활동 시각: 점수 기록(공성·수비·이적 기록 등)과 마지막 전투 중 늦은 쪽.
-  const [aggRows, userRow] = await Promise.all([
-    client.$queryRaw<Array<{ lastActive: Date | null }>>`
-      SELECT MAX(s.scoredate) AS "lastActive"
-      FROM "ARMissionUserScore" s
-      WHERE s."UserId" = ${userId}
-        AND TRIM(COALESCE(s."ARMissionKey", '')) = ${missionKey}
-    `,
-    client.missionUser.findUnique({ where: { userId }, select: { data: true } }),
-  ]);
-  const progress = readBattleProgress(userRow?.data);
-  const scoreActive = aggRows[0]?.lastActive instanceof Date ? aggRows[0].lastActive.getTime() : null;
-  const lastActiveAt =
-    scoreActive === null ? progress.lastBattleAt : progress.lastBattleAt === null ? scoreActive : Math.max(scoreActive, progress.lastBattleAt);
-  return {
-    wins: progress.wins,
-    maxCommanderLevel: progress.maxCommanderLevel,
-    lastActiveAt,
-  };
+export async function getUserStats(db: Tx | typeof prisma, userId: string): Promise<UserStats> {
+  const row = await db.missionUser.findUnique({ where: { userId }, select: { data: true } });
+  return readBattleProgress(row?.data);
 }
 
 /** 계급 승급·영주성 창시 조건 (전투 기록 기준). */
@@ -330,11 +302,10 @@ export async function countOwnedCastles(
 }
 
 /**
- * Lazy 승급/강등. 액션 시점에 호출한다. 조건은 전투 기록 기준 (PROMOTION_RULES).
+ * Lazy 승급. 액션 시점에 호출한다. 조건은 전투 기록 기준 (PROMOTION_RULES).
  * - commoner: 승리 3 + 지휘관 2레벨 / knight: 성 1 + 승리 10
  * - noble: 승리 30 + 지휘관 5레벨 + (성 3 or 승리 상위 10%)
  * - lord는 정복 경로로만 부여, 여기서는 유지조건(보유 1+) 미달 시 noble로
- * - 7일 무활동 시 1단계 강등 (slave 제외)
  */
 export async function refreshUserClass(
   db: Tx | typeof prisma,
@@ -343,18 +314,12 @@ export async function refreshUserClass(
 ): Promise<CastleClass> {
   const client = db as typeof prisma;
   const current = await getUserClass(client, userId);
-  const stats = await getUserStats(client, userId, missionKey);
+  const stats = await getUserStats(client, userId);
   const owned = await countOwnedCastles(client, userId, missionKey);
 
   let next: CastleClass = current;
 
-  const inactive =
-    stats.lastActiveAt !== null &&
-    Date.now() - stats.lastActiveAt > INACTIVITY_DEMOTE_DAYS * 24 * 3600 * 1000;
-  if (inactive && current !== "slave") {
-    const order: CastleClass[] = ["slave", "commoner", "knight", "noble", "lord"];
-    next = order[Math.max(0, CLASS_ORDER[current] - 1)];
-  } else if (
+  if (
     current === "slave" &&
     stats.wins >= PROMOTION_RULES.commoner.wins &&
     stats.maxCommanderLevel >= PROMOTION_RULES.commoner.level
@@ -603,6 +568,7 @@ export async function ensureCastleSeason(
   });
   if (castle.meta.owner && castle.meta.garrison > 0) await returnGarrisonedUnitsHome(tx, castle.meta.owner, castleKey);
   await releaseVassals(tx, castleKey);
+  await clearSiegeGauges(tx, missionKey, castleKey);
   return { ...castle, meta: reset, hpMirrored: reset.maxHp };
 }
 

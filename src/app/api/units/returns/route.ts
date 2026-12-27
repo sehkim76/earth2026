@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 
 import { findHomeCastle } from "@/lib/city-server";
 import { marchDefeatedHome } from "@/lib/mass-battle/retreat";
+import { unitTravelMs } from "@/lib/map-movement";
 import prisma from "@/lib/prismadb";
-import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse, withNamedLock } from "@/lib/territory";
+import { haversineM, requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse, withNamedLock } from "@/lib/territory";
 import { isDefeatReturning, lordGarrisonCastle, readPendingReturns, withPendingReturns } from "@/lib/units";
 
 /** 영주 귀환 잠금의 최대 길이 (부대 행군 상한과 같은 3일) */
@@ -49,12 +50,14 @@ export async function POST(request: Request) {
     await marchDefeatedHome(userId, ctx.missionKey, marching);
     if (home && ids.includes("lord") && pendingLord(row?.data)) {
       await withNamedLock(`unit:${userId}`, async (tx) => {
-        const fresh = await tx.missionUser.findUnique({ where: { userId }, select: { data: true } });
+        const fresh = await tx.missionUser.findUnique({ where: { userId }, select: { data: true, lat: true, lon: true } });
         const inside = !!lordGarrisonCastle(fresh?.data);
         // 행군을 걸지 않았으면 귀환 표시를 그대로 둔다
         if (!inside && lordMs === null) return;
         const data = withPendingReturns(fresh?.data, readPendingReturns(fresh?.data).filter((id) => id !== "lord"));
-        data.lordReturnUntil = inside ? null : Date.now() + (lordMs ?? 0);
+        // 화면이 알린 시간이 저장된 위치에서 곧장 가는 시간보다 짧을 수는 없다. 성 앞 도로에서 멈추므로 500m는 뺀다.
+        const away = fresh && fresh.lat !== null && fresh.lon !== null ? haversineM(Number(fresh.lat), Number(fresh.lon), home.lat, home.lon) : 0;
+        data.lordReturnUntil = inside ? null : Date.now() + Math.max(lordMs ?? 0, unitTravelMs(Math.max(0, away - 500), true));
         await tx.missionUser.update({ where: { userId }, data: { data }, select: { userId: true } });
       });
     }

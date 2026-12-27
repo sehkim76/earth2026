@@ -36,7 +36,12 @@ export async function POST(request: Request) {
       if (!(await spendInfluence(tx, userId, due))) return "fare";
       await grantInfluence(tx, userId, -due);
       const lordRides = (sailing?.rides ?? []) as unknown as Prisma.JsonArray;
-      await tx.missionUser.update({ where: { userId }, data: { data: { ...data, lordRides } as Prisma.InputJsonObject }, select: { userId: true } });
+      // 배나 역마차에 탄 영주의 위치를 확인할 수 있게 떠난 이동을 남긴다
+      const start = sailing?.path[0];
+      const lordVoyage = sailing && start
+        ? { fromLat: start.lat, fromLon: start.lon, ...sailing.path[sailing.path.length - 1], startedAt: now, endsAt: sailing.endsAt, path: sailing.path, rides: sailing.rides } as unknown as Prisma.JsonObject
+        : null;
+      await tx.missionUser.update({ where: { userId }, data: { data: { ...data, lordRides, lordVoyage } as Prisma.InputJsonObject }, select: { userId: true } });
       return { sailing };
     });
     if (typeof result === "string") return NextResponse.json({ ok: false, code: result }, { status: result === "fare" ? 402 : 400 });

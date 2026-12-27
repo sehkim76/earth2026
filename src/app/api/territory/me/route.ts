@@ -26,7 +26,7 @@ export async function GET() {
     const [klass, influence, stats, userRow] = await Promise.all([
       getUserClass(prisma, userId),
       getInfluence(prisma, userId),
-      getUserStats(prisma, userId, ctx.missionKey),
+      getUserStats(prisma, userId),
       prisma.missionUser.findUnique({ where: { userId }, select: { data: true, nickname: true } }),
     ]);
     const units = loadUnits(userRow?.data);

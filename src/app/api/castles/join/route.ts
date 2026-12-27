@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
+import { checkLordPosition } from "@/lib/lord-position";
 import prisma from "@/lib/prismadb";
 import {
   JOIN_RADIUS_M,
@@ -58,6 +59,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, code: "invalid" }, { status: 400 });
   }
 
+  if ("order" in (await checkLordPosition(userId, ctx.missionKey, { lat, lon }))) {
+    return NextResponse.json({ ok: false, code: "too_fast" }, { status: 409 });
+  }
   const klass = await refreshUserClass(prisma, userId, ctx.missionKey);
   if (klass === "slave") {
     // 노예는 입성 불가. 용병(고용) 루트는 시즌2.
