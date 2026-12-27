@@ -20,7 +20,7 @@ model ARMissionEvent {
   int_param1    Int?
   string_param1 String? @db.VarChar(1255)
   string_param2 String? @db.VarChar(1255)
-  string_param3 String? @db.VarChar(1255)
+  string_param3 String?
   string_param4 String? @db.VarChar(255)
   id            Int     @id @default(autoincrement())
   string_param5 String  @db.VarChar(255)
