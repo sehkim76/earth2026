@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OceanWalk | 실제 지도 위의 영토 게임 Tribes를 만듭니다</title>
+<meta name="description" content="OceanWalk는 우리 동네의 실제 지도에서 성을 짓고 이웃과 겨루는 웹 게임 Tribes를 만들고 운영합니다.">
+<link rel="canonical" href="https://oceanwalk.kr/">
+<link rel="icon" href="favicon.ico">
+<meta property="og:title" content="OceanWalk">
+<meta property="og:description" content="실제 지도 위의 영토 게임 Tribes를 만듭니다.">
+<meta property="og:image" content="https://oceanwalk.kr/castle.webp">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4806127336114453" crossorigin="anonymous"></script>
+<style>
+  :root { --sea: #0f3d4c; --foam: #e8f1ee; --ink: #17313a; --line: #a9c4c1; --seal: #b8321f; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--foam); color: var(--ink); font: 17px/1.75 "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; word-break: keep-all; }
+  a { color: inherit; text-underline-offset: 4px; }
+  a:focus-visible { outline: 3px solid var(--seal); outline-offset: 3px; }
+  img { display: block; max-width: 100%; height: auto; }
+  .wrap { width: min(1080px, 100% - 40px); margin-inline: auto; }
+  header { background: var(--sea); color: #fff; padding-top: 28px; }
+  .bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; }
+  .bar b { font-size: 20px; }
+  .bar nav { display: flex; gap: 20px; }
+  h1 { max-width: 15em; margin: 72px 0 20px; font-size: clamp(34px, 6vw, 64px); line-height: 1.2; letter-spacing: -.03em; text-wrap: balance; }
+  header p { max-width: 36em; }
+  .play { display: inline-block; margin: 28px 0 48px; padding: 12px 26px; border-radius: 6px; background: var(--seal); color: #fff; font-weight: 700; text-decoration: none; }
+  .play:hover { background: #9c2818; }
+  .hero { background: linear-gradient(var(--sea) 50%, var(--foam) 50%); }
+  .hero img { width: 100%; border-radius: 10px; aspect-ratio: 2 / 1; object-fit: cover; }
+  section { padding: 64px 0 0; }
+  h2 { margin-bottom: 14px; font-size: clamp(24px, 3.4vw, 34px); line-height: 1.3; letter-spacing: -.02em; }
+  h3 { font-size: 20px; }
+  section p { max-width: 40em; }
+  p + p { margin-top: 12px; }
+  .places { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 32px; margin-top: 28px; }
+  .places img { width: 160px; height: 160px; object-fit: contain; }
+  .guides { list-style: none; padding: 0; margin-top: 20px; border-top: 1px solid var(--line); }
+  .guides a { display: grid; grid-template-columns: minmax(0, 17em) 1fr; gap: 2px 24px; padding: 14px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
+  .guides a:hover b { text-decoration: underline; }
+  footer { margin-top: 72px; padding: 32px 0 48px; border-top: 1px solid var(--line); font-size: 15px; }
+  footer nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 14px; }
+  @media (max-width: 640px) { h1 { margin-top: 48px; } .hero img { aspect-ratio: 4 / 3; } .guides a { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="bar"><b>OceanWalk</b><nav aria-label="주요 메뉴"><a href="#tribes">Tribes</a><a href="#guides">게임 안내</a><a href="#contact">문의</a></nav></div>
+    <h1>우리 동네 지도가 그대로 게임의 땅이 됩니다</h1>
+    <p>OceanWalk는 실제 지도 위에서 성을 짓고, 자원을 모으고, 이웃 영주와 겨루는 웹 게임 Tribes를 만들고 운영합니다.</p>
+    <a class="play" href="https://tribes.oceanwalk.kr/">Tribes 시작하기</a>
+  </div>
+</header>
+<div class="hero"><div class="wrap"><img src="castle.webp" width="1400" height="933" alt="산과 소나무로 둘러싸인 조선풍의 성. 돌다리를 건너면 붉은 깃발이 달린 성문이 나온다."></div></div>
+
+<main class="wrap">
+  <section id="tribes">
+    <h2>Tribes는 이런 게임입니다</h2>
+    <p>늘 지나던 큰길로 부대가 행군하고, 집 근처 네거리에 성이 섭니다. 이용자는 한 동네를 골라 작은 성에서 시작해 건물을 올리고, 일꾼을 보내 자원을 모으고, 병사를 훈련해 땅을 넓힙니다. 이웃의 동의를 얻으면 나라를 세워 동맹을 맺거나 전쟁을 벌일 수도 있습니다.</p>
+    <p>설치할 것은 없습니다. 휴대전화나 컴퓨터의 웹 브라우저에서 구글 또는 카카오 계정으로 바로 시작합니다. 휴대전화의 실제 위치는 쓰지 않으므로 밖에 나가지 않아도 됩니다.</p>
+  </section>
+
+  <section>
+    <h2>실제 세계에서 가져온 것들</h2>
+    <p>길과 바다, 기차 시간까지 실제 자료를 바탕으로 움직입니다.</p>
+    <div class="places">
+      <article><img src="castle-t4.webp" width="320" height="320" loading="lazy" alt="높은 성벽을 두른 성"><h3>길 위의 성</h3><p>부대와 일꾼은 실제 도로를 따라 걷습니다. 길목에 세운 성은 다른 나라의 부대를 막는 관문이 됩니다.</p></article>
+      <article><img src="harbor.webp" width="320" height="320" loading="lazy" alt="배가 드나드는 항구"><h3>230개 항구와 날씨</h3><p>항구를 차지하면 어선과 무역선, 군선을 띄웁니다. 배는 실제 조류와 바람을 받아 빨라지거나 느려집니다.</p></article>
+      <article><img src="station.webp" width="320" height="320" loading="lazy" alt="역마차가 멈춰 선 역참"><h3>KTX 시간표로 달리는 역마차</h3><p>KTX역 88곳은 역참이 됩니다. 부대는 실제 시간표에 맞춰 달리는 역마차를 타고 먼 도시로 갑니다.</p></article>
+    </div>
+  </section>
+
+  <section id="guides">
+    <h2>처음 하는 분을 위한 게임 안내</h2>
+    <p>가입하지 않아도 읽을 수 있습니다.</p>
+    <ul class="guides">
+      <li><a href="https://tribes.oceanwalk.kr/howto/start"><b>처음 시작하는 영주에게</b><span>성터를 고르고 첫 사냥에 나서기까지</span></a></li>
+      <li><a href="https://tribes.oceanwalk.kr/howto/castle"><b>영주성과 건물</b><span>건물마다 하는 일과 요새를 짓는 조건</span></a></li>
+      <li><a href="https://tribes.oceanwalk.kr/howto/resources"><b>다섯 가지 자원 모으기</b><span>어디서 얻고 어디에 쓰는지</span></a></li>
+      <li><a href="https://tribes.oceanwalk.kr/howto/battle"><b>병종 상성과 진형</b><span>물고 물리는 병종과 네 가지 진형</span></a></li>
+      <li><a href="https://tribes.oceanwalk.kr/howto/siege"><b>공성전과 성 지키기</b><span>성벽을 넘는 방법과 막는 준비</span></a></li>
+      <li><a href="https://tribes.oceanwalk.kr/howto/harbor"><b>항구와 배</b><span>조업과 무역, 바다에서 벌이는 싸움</span></a></li>
+      <li><a href="https://tribes.oceanwalk.kr/howto/travel"><b>역마차와 여객선으로 멀리 가기</b><span>타는 방법과 운임</span></a></li>
+      <li><a href="https://tribes.oceanwalk.kr/howto/nation"><b>나라 세우기와 외교</b><span>이웃의 동의를 얻는 과정과 동맹</span></a></li>
+    </ul>
+  </section>
+
+  <section id="contact">
+    <h2>문의</h2>
+    <p>게임에 대한 질문, 오류 신고, 제안은 <a href="https://tribes.oceanwalk.kr/about">소개와 문의</a> 페이지에 있는 이메일로 보내 주세요. 오류는 닉네임과 일어난 시각, 화면 사진을 함께 보내 주시면 빨리 찾을 수 있습니다.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <nav aria-label="약관과 안내"><a href="https://tribes.oceanwalk.kr/about">소개와 문의</a><a href="https://tribes.oceanwalk.kr/terms">이용약관</a><a href="https://tribes.oceanwalk.kr/privacy">개인정보처리방침</a></nav>
+    <p>이 사이트는 구글 광고(Google AdSense)를 씁니다. 구글은 쿠키로 방문 기록을 이용해 광고를 보여 줄 수 있고, 맞춤 광고는 <a href="https://adssettings.google.com/">구글 광고 설정</a>에서 끌 수 있습니다.</p>
+    <p>© 2026 OceanWalk</p>
+  </div>
+</footer>
+</body>
+</html>
