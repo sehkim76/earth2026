@@ -1,14 +1,13 @@
 import { approvedNation } from "@/lib/nations";
 import type prisma from "@/lib/prismadb";
-import type { Tx } from "@/lib/territory";
+import { SEASON_ID, type Tx } from "@/lib/territory";
 
 // ---------------------------------------------------------------------------
-// 시즌 전적 (개인 단위 기록, 국가 랭킹은 구성원 합산)
+// 전적 (개인 단위 기록, 국가 랭킹은 구성원 합산)
 // ---------------------------------------------------------------------------
 
 export interface BattleRecordInput {
   missionKey: string;
-  seasonId: number;
   userId: string;
   won: boolean;
   outlaw: boolean;
@@ -21,11 +20,11 @@ export async function recordBattleResult(db: Db, input: BattleRecordInput): Prom
   const client = db as typeof prisma;
   await client.territorySeasonRecord.upsert({
     where: {
-      missionKey_seasonId_userId: { missionKey: input.missionKey, seasonId: input.seasonId, userId: input.userId },
+      missionKey_seasonId_userId: { missionKey: input.missionKey, seasonId: SEASON_ID, userId: input.userId },
     },
     create: {
       missionKey: input.missionKey,
-      seasonId: input.seasonId,
+      seasonId: SEASON_ID,
       userId: input.userId,
       wins: input.won ? 1 : 0,
       losses: input.won ? 0 : 1,
@@ -42,11 +41,11 @@ export async function recordBattleResult(db: Db, input: BattleRecordInput): Prom
 }
 
 /** 정복 1회 기록 (conquerCastle 정복 경로에서 호출). */
-export async function recordConquest(db: Db, missionKey: string, seasonId: number, userId: string): Promise<void> {
+export async function recordConquest(db: Db, missionKey: string, userId: string): Promise<void> {
   const client = db as typeof prisma;
   await client.territorySeasonRecord.upsert({
-    where: { missionKey_seasonId_userId: { missionKey, seasonId, userId } },
-    create: { missionKey, seasonId, userId, wins: 0, losses: 0, outlawWins: 0, conquests: 1 },
+    where: { missionKey_seasonId_userId: { missionKey, seasonId: SEASON_ID, userId } },
+    create: { missionKey, seasonId: SEASON_ID, userId, wins: 0, losses: 0, outlawWins: 0, conquests: 1 },
     update: { conquests: { increment: 1 }, updatedAt: new Date() },
   });
 }
@@ -76,12 +75,11 @@ export interface NationRankingRow {
 export async function getUserRankings(
   db: Db,
   missionKey: string,
-  seasonId: number,
   limit: number,
 ): Promise<UserRankingRow[]> {
   const client = db as typeof prisma;
   const records = await client.territorySeasonRecord.findMany({
-    where: { missionKey, seasonId },
+    where: { missionKey, seasonId: SEASON_ID },
     orderBy: [{ wins: "desc" }, { conquests: "desc" }],
     take: Math.max(1, Math.min(50, limit)),
   });
@@ -90,7 +88,7 @@ export async function getUserRankings(
   const [users, memberships] = await Promise.all([
     client.missionUser.findMany({ where: { userId: { in: userIds } }, select: { userId: true, nickname: true } }),
     client.territoryNationMember.findMany({
-      where: { userId: { in: userIds }, nation: approvedNation(missionKey, seasonId) },
+      where: { userId: { in: userIds }, nation: approvedNation(missionKey) },
       select: { userId: true, nationId: true, nation: { select: { name: true } } },
     }),
   ]);
@@ -115,16 +113,15 @@ export async function getUserRankings(
 export async function getNationRankings(
   db: Db,
   missionKey: string,
-  seasonId: number,
   limit: number,
 ): Promise<NationRankingRow[]> {
   const client = db as typeof prisma;
   const [nations, records] = await Promise.all([
     client.territoryNation.findMany({
-      where: approvedNation(missionKey, seasonId),
+      where: approvedNation(missionKey),
       select: { id: true, name: true, members: { select: { userId: true } } },
     }),
-    client.territorySeasonRecord.findMany({ where: { missionKey, seasonId } }),
+    client.territorySeasonRecord.findMany({ where: { missionKey, seasonId: SEASON_ID } }),
   ]);
   const byUser = new Map(records.map((r) => [r.userId, r]));
   const rows: NationRankingRow[] = nations.map((n) => {

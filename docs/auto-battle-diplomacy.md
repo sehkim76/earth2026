@@ -45,13 +45,13 @@
 - 공성 결과(게이지·점령)는 `ResultPanel`에 표시, 종료 후 성 상세 자동 갱신 (`castleRefreshNonce`).
 - 지도 30초 폴링에도 점령 결과가 자동 반영됨.
 
-## 5단계 완료 (수비 원군 + 시즌 랭킹)
+## 5단계 완료 (수비 원군 + 랭킹)
 
 - 수비 편성에 원군 합류: 성주 편성이 5기 미만이면 빈 칸을 원군으로 채움 (`listReinforcements`).
   원군은 참가 XP +10만 (승수·부상 없음). 결과 화면에 `원군 N기 참전` 표시.
-- 시즌 전적: `TerritorySeasonRecord` (개인 단위, 승/패/토벌/점령).
+- 전적: `TerritorySeasonRecord` (개인 단위, 승/패/토벌/점령).
   - 오토배틀 종료 시 공격자·수비 선두 기록, 정복 시(`conquerCastle` 전 경로) 점령 기록.
-- `GET /api/rankings?scope=user|nation` — 개인 TOP / 국가 합산 TOP (시즌별).
+- `GET /api/rankings?scope=user|nation` — 개인 TOP / 국가 합산 TOP. 시즌은 없앴고 DB의 `seasonId`는 `SEASON_ID`로 고정했다.
 - 하단 메뉴에 랭킹 추가 (개인/국가 탭, 20위).
 
 ## 다음 단계 (운영 조정)

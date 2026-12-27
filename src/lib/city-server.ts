@@ -101,12 +101,10 @@ import {
 import {
   clearSiegeGauges,
   createCastle,
-  ensureCastleSeason,
   getInfluence,
   loadCastle,
   lockCastleSites,
   parseCastleMeta,
-  seasonEndsAt,
   serializeCastleMeta,
   parseLatLon,
   spendInfluence,
@@ -502,7 +500,6 @@ async function buildFortress(
   const travelMs = Math.round((pathLengthM(path) / workerSpeedMps(state)) * 1000);
   const arriveAt = now + travelMs;
   const doneAt = arriveAt + fortressMs(owned);
-  if (doneAt >= seasonEndsAt()) throw new CityError("season", 409, "시즌이 곧 끝나 완공할 수 없습니다. 새 시즌에 지으세요.");
   const gold = charge(state, fortressCost(owned));
   const castleKey = await createCastle(tx, missionKey, sites, {
     owner: userId, kind: "noble", dong: order.dong, name: order.name, lat: order.lat, lon: order.lon, readyAt: doneAt,
@@ -576,7 +573,7 @@ export async function runHarbor(userId: string, missionKey: string, castleKey: s
   // 뱃길은 잠금 밖에서 먼저 찾는다
   const voyagePlan = action?.type === "voyage" ? await planVoyage(castleKey, action) : null;
   return withNamedLock(`castle:${castleKey}`, async (tx) => {
-    const castle = await ensureCastleSeason(tx, castleKey, missionKey);
+    const castle = await loadCastle(tx, castleKey, missionKey);
     const town = townOf(castleKey);
     if (!castle || !town || castle.meta.owner !== userId) throw new CityError("not_owner", 403, "내가 점령한 곳이 아닙니다.");
     await acquirePgLock(tx, `city:${userId}`);

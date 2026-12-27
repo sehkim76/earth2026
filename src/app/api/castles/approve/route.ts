@@ -4,7 +4,7 @@ import {
   activeCastleMembers,
   CASTLE_MEMBER_CAP,
   JOIN_APPROVAL_EXPIRE_HOURS,
-  ensureCastleSeason,
+  loadCastle,
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
@@ -40,7 +40,7 @@ export async function GET(request: Request) {
 
   try {
     const result = await withCastleLock(castleKey, async (tx: Tx) => {
-      const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
+      const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle) {
         throw new Error("castle_not_found");
       }
@@ -111,7 +111,7 @@ export async function POST(request: Request) {
 
   try {
     const result = await withCastleLock(castleKey, async (tx: Tx) => {
-      const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
+      const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle) {
         throw new Error("castle_not_found");
       }

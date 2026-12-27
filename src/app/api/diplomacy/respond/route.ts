@@ -6,7 +6,7 @@ import {
   clearSiegeGauges,
   castleTroopOwners,
   conquerCastle,
-  ensureCastleSeason,
+  loadCastle,
   grantInfluence,
   requireSessionUserId,
   resolveTerritoryContext,
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
           await grantInfluence(tx, toNation.leaderUserId, tribute.influence);
         }
         if (tribute.castleKey) {
-          const castle = await ensureCastleSeason(tx, tribute.castleKey, ctx.missionKey);
+          const castle = await loadCastle(tx, tribute.castleKey, ctx.missionKey);
           if (!castle) throw new Error("castle_not_found");
           // 다 지은 요새만 넘긴다: 영주성은 한 사람의 본거지라 넘기면 무너진다
           if (castle.meta.kind === "lord" || castle.meta.status !== "active") throw new Error("not_held");

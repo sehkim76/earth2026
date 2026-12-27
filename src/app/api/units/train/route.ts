@@ -14,7 +14,7 @@ import {
   requireSessionUserId,
   resolveTerritoryContext,
   spendInfluence,
-  ensureCastleSeason,
+  loadCastle,
   territoryDisabledResponse,
   UNIT_TRAINING_COST,
   withNamedLock,
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
 
   try {
     const unit = await withNamedLock(`unit:${userId}`, async (tx) => {
-      const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
+      const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle) {
         throw new Error("castle_not_found");
       }

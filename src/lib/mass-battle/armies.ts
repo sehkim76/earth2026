@@ -205,7 +205,7 @@ export interface CastleLook {
   fort?: true;
   /** 항구: 무역·어업 건물로 그린다 */
   harbor?: true;
-  /** 역참: 역참 건물로 그리고 옆에 철로를 놓는다 */
+  /** 역참: 역참 건물로 그리고 옆에 마차길을 놓는다 */
   station?: true;
 }
 

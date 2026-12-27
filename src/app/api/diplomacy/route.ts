@@ -16,7 +16,7 @@ import { requireSessionUserId, resolveTerritoryContext, territoryDisabledRespons
 const isDiplomacyType = (v: unknown): v is DiplomacyType =>
   v === "nap" || v === "alliance" || v === "tribute" || v === "war";
 
-/** GET /api/diplomacy — 이번 시즌의 다른 나라와, 우리와 맺었거나 답을 기다리는 외교 (만료 lazy 정산 포함). */
+/** GET /api/diplomacy — 다른 나라와, 우리와 맺었거나 답을 기다리는 외교 (만료 lazy 정산 포함). */
 export async function GET() {
   const userId = await requireSessionUserId();
   if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });

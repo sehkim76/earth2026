@@ -52,7 +52,7 @@ import { setGraphBaseUrl } from "@/lib/server-graph";
 import { setRasterBaseUrl } from "@/lib/server-walkable";
 import { CASTLE_DEFENDER_CAP, castleDefenderIds, loadUnits, lordGarrisonCastle, positionAtMoveTarget, stationedCommanderIds, type Unit } from "@/lib/units";
 import {
-  ensureCastleSeason,
+  loadCastle,
   ensureTownRow,
   listReinforcements,
   requireSessionUserId,
@@ -349,7 +349,7 @@ export async function POST(request: Request) {
       // 성벽 배치와 같은 시점의 주둔 명단으로 공성을 시작한다.
       await acquirePgLock(tx, `castle:${target.castleKey}`);
       await ensureTownRow(tx, ctx.missionKey, target.castleKey);
-      const castle = await ensureCastleSeason(tx, target.castleKey, ctx.missionKey);
+      const castle = await loadCastle(tx, target.castleKey, ctx.missionKey);
       if (!castle) throw new BattleError("not_found", 404, "성을 찾을 수 없습니다.");
       if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 짓고 있는 성입니다.");
       if (castle.meta.owner === userId) throw new BattleError("own_castle", 409, "내 성은 공격할 수 없습니다.");

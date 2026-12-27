@@ -45,7 +45,7 @@ export async function collect(db: Tx | typeof prisma, userId: string) {
     ["국가 선포", "territoryDeclaration", { OR: [{ proposerId: userId }, { nationId: { in: nationIds } }] }],
     ["다스리는 국가 (외교·구성원 포함)", "territoryNation", { leaderUserId: userId }],
     ["국가 가입", "territoryNationMember", { userId }],
-    ["시즌 전적", "territorySeasonRecord", { userId }],
+    ["전적", "territorySeasonRecord", { userId }],
     ["성 위치", "aRMissionGPS", sites],
     ["성 정보", "aRMissionEvent", sites],
     ["소속", "missionTeam", { userId }],

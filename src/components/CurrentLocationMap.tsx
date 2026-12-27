@@ -1189,7 +1189,6 @@ export default function CurrentLocationMap({
     mySiegeGauge: number;
   }
   const [regions, setRegions] = useState<Array<{ dong: string; id: string; name: string; relation: TerritoryRelation; foreign: boolean }>>([]);
-  const [seasonEndsAt, setSeasonEndsAt] = useState<number | null>(null);
   const [joinRequestCastle, setJoinRequestCastle] = useState<string | null>(null);
   const [territoryCastles, setTerritoryCastles] = useState<TerritoryOwnedCastle[]>([]);
   // 성은 접속한 뒤에도 생기고 무너지므로, 첫 화면의 지점 대신 성 목록의 자리를 그린다.
@@ -1231,7 +1230,6 @@ export default function CurrentLocationMap({
           ok?: unknown;
           now?: number;
           castles?: unknown;
-          seasonEndsAt?: number;
           joinRequestCastle?: string | null;
           blocks?: CastleBlock[] | null;
           playerSides?: Record<string, "friend" | "war"> | null;
@@ -1246,7 +1244,6 @@ export default function CurrentLocationMap({
         if (Array.isArray(blocks)) setCastleBlocks(prev => JSON.stringify(prev) === JSON.stringify(blocks) ? prev : blocks);
         const people = data.playerSides;
         if (people) setPlayerSides(prev => JSON.stringify(prev) === JSON.stringify(people) ? prev : people);
-        setSeasonEndsAt(data.seasonEndsAt ?? null);
         setJoinRequestCastle(data.joinRequestCastle ?? null);
         const next: TerritoryOwnedCastle[] = [];
         const nextPoints: MapPoint[] = [];
@@ -4928,7 +4925,7 @@ const isMapPerfEnabled = (): boolean => {
   }, [harborSize, isMapReady, heldTowns, castleKindMap, openCastle]);
   const showFerries = harborSize > 0;
   const railsNear = zoomLevel >= 13;
-  // 국내 여객선 뱃길(점선)과 역마차 철로(침목 위의 두 가닥 레일). 보기만 한다
+  // 국내 여객선 뱃길(점선)과 역마차가 다니는 흙길. 보기만 한다
   useEffect(() => {
     const map = mapInstanceRef.current;
     const L = leafletRef.current;
@@ -4941,19 +4938,19 @@ const isMapPerfEnabled = (): boolean => {
     }).catch((error: unknown) => console.error("[ferries] 여객선 노선을 불러오지 못했습니다", error));
     loadRails().then(({ lines }) => {
       if (closed) return;
-      // 아래부터 흙길, 침목, 레일, 레일 사이로 보이는 흙. 멀리서는 가는 두 겹만 그린다
+      // 아래부터 길섶, 흙길, 바큇자국, 바퀴 사이의 흙. 멀리서는 가는 두 겹만 그린다
       const strokes: L.PolylineOptions[] = railsNear
-        ? [{ color: "#c9ad7c", weight: 13, opacity: 0.9 }, { color: "#5f3b20", weight: 11, dashArray: "3 6", lineCap: "butt" }, { color: "#3d3a36", weight: 6 }, { color: "#c9ad7c", weight: 3 }, { color: "#5f3b20", weight: 3, dashArray: "3 6", lineCap: "butt" }]
-        : [{ color: "#5f3b20", weight: 4, opacity: 0.85 }, { color: "#e2c48c", weight: 2, dashArray: "4 4", lineCap: "butt" }];
+        ? [{ color: "#8a6a3f", weight: 13, opacity: 0.7 }, { color: "#cfb27e", weight: 11 }, { color: "#ab8a57", weight: 7 }, { color: "#cfb27e", weight: 3 }]
+        : [{ color: "#8a6a3f", weight: 5, opacity: 0.8 }, { color: "#dcc08c", weight: 3 }];
       for (const stroke of strokes) drawn.push(L.polyline(lines, { ...stroke, interactive: false }).addTo(map));
-    }).catch((error: unknown) => console.error("[rails] 철로를 불러오지 못했습니다", error));
+    }).catch((error: unknown) => console.error("[rails] 역참로를 불러오지 못했습니다", error));
     return () => {
       closed = true;
       for (const line of drawn) line.remove();
     };
   }, [showFerries, railsNear, isMapReady]);
   const shipSize = !showFerries ? 0 : zoomLevel < 10 ? 40 : zoomLevel < 12 ? 56 : 96;
-  // 여객선과 역마차: 시간표대로 뱃길과 철로를 오간다. 가까이에서는 항구에 머무는 배도 항구마다 한 척 보여준다
+  // 여객선과 역마차: 시간표대로 뱃길과 역참로를 오간다. 가까이에서는 항구에 머무는 배도 항구마다 한 척 보여준다
   useEffect(() => {
     const map = mapInstanceRef.current;
     const L = leafletRef.current;
@@ -7006,7 +7003,6 @@ className="gx-round pointer-events-auto"
           }}
           placingCastle={castlePlacement !== null}
           fortressCount={fortressCount}
-          seasonEndsAt={seasonEndsAt}
           onStartPlacement={(draft) => {
             closeMarkerPanel();
             // 자리마다 어느 동인지 확인해야 한다

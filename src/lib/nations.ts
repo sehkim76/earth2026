@@ -1,5 +1,5 @@
 import prisma from "@/lib/prismadb";
-import { currentSeasonId, type Tx } from "@/lib/territory";
+import { SEASON_ID, type Tx } from "@/lib/territory";
 
 // ---------------------------------------------------------------------------
 // 동의 절차로 성립한 국가와 외교
@@ -27,8 +27,8 @@ export interface NationSummary {
   myRole: string | null;
 }
 
-export const approvedNation = (missionKey: string, seasonId = currentSeasonId()) => ({
-  missionKey, seasonId, declaration: { is: { status: "approved" } },
+export const approvedNation = (missionKey: string) => ({
+  missionKey, seasonId: SEASON_ID, declaration: { is: { status: "approved" } },
 });
 
 export async function playerTitles(db: Tx | typeof prisma, missionKey: string, userIds: string[]): Promise<Map<string, string>> {

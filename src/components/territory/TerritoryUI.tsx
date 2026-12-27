@@ -131,7 +131,6 @@ interface TerritoryUIProps {
   placingCastle: boolean;
   /** 내 요새 수 (짓고 있는 곳 포함) */
   fortressCount: number;
-  seasonEndsAt: number | null;
   onStartPlacement: (draft: CastleBuildDraft) => void;
   /** 위치 지정 완료/실패 알림 (표시용). */
   placementNotice: { id: number; message: string } | null;
@@ -600,7 +599,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     meNation: { rank: number; row: RankNationRow } | null;
     myUserId: string | null;
     myNationId: string | null;
-    seasonId: number | null;
   } | null>(null);
   const [rankLoading, setRankLoading] = useState(false);
 
@@ -609,7 +607,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     try {
       const data = await callApi<{
         rows: unknown[];
-        seasonId?: number;
         myUserId?: string;
         myNationId?: string | null;
         me?: { rank: number; row: unknown } | null;
@@ -622,12 +619,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           scope === "nation" ? ((data.me as { rank: number; row: RankNationRow } | null | undefined) ?? null) : (prev?.meNation ?? null),
         myUserId: data.myUserId ?? prev?.myUserId ?? null,
         myNationId: data.myNationId !== undefined ? data.myNationId : (prev?.myNationId ?? null),
-        seasonId: data.seasonId ?? prev?.seasonId ?? null,
       }));
     } catch {
       setRankRows(
         (prev) =>
-          prev ?? { users: [], nations: [], meUser: null, meNation: null, myUserId: null, myNationId: null, seasonId: null },
+          prev ?? { users: [], nations: [], meUser: null, meNation: null, myUserId: null, myNationId: null },
       );
     } finally {
       setRankLoading(false);
@@ -4353,7 +4349,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
         />
       )}
       {sheet === "build" && props.workerCity ? (
-        <FortressSheet className={sheetStyle} view={props.workerCity} nickname={props.playerNickname} owned={props.fortressCount} seasonEndsAt={props.seasonEndsAt}
+        <FortressSheet className={sheetStyle} view={props.workerCity} nickname={props.playerNickname} owned={props.fortressCount}
           onClose={() => closeDialog("sheet")}
           onOpenKeep={() => openCity("keep")}
           onStart={(name) => {
@@ -4382,7 +4378,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
         <div className={sheetStyle}>
           <header className="gx-title">
             <Trophy aria-hidden="true" size={34} className="fill-[#ffcb45] text-[#a86a10]" /><h2>랭킹</h2>
-            <HelpTip>{rankRows?.seasonId ? `${rankRows.seasonId} 시즌. ` : ""}승리가 많은 순서이고, 같으면 점령이 많은 순서입니다. 색 띠는 지도의 영토 색입니다.</HelpTip>
+            <HelpTip>승리가 많은 순서이고, 같으면 점령이 많은 순서입니다. 색 띠는 지도의 영토 색입니다.</HelpTip>
             <CloseButton onClick={() => closeDialog("sheet")} />
           </header>
           <div className="mb-2 grid grid-cols-2 gap-2">

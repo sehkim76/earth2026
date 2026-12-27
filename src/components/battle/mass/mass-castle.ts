@@ -24,7 +24,7 @@ import {
   type SceneTextures,
 } from "@/components/city/city-scene-models";
 import { buildHarborDock, HARBOR_WATER_Y, shipSpot, type ShipSpotKey } from "@/components/city/harbor-dock";
-import { buildStationYard, RAIL_TOP, RAIL_X } from "@/components/city/station-yard";
+import { buildStationYard, ROAD_TOP, ROAD_X } from "@/components/city/station-yard";
 import type { CastleLook } from "@/lib/mass-battle/armies";
 import { segmentCenter, WALL_WALK, type MassWall } from "@/lib/mass-battle/sim";
 import { isBuiltIn, type Town } from "@/lib/city";
@@ -71,7 +71,7 @@ export class MassCastle {
       void ensureWagon().then((ok) => {
         const wagon = ok && !this.disposed ? wagonModel() : null;
         if (!wagon) return;
-        wagon.position.set(RAIL_X, RAIL_TOP, this.dz);
+        wagon.position.set(ROAD_X, ROAD_TOP, this.dz);
         wagon.rotation.y = -Math.PI / 2;
         this.group.add(wagon);
       });

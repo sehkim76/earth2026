@@ -1,7 +1,7 @@
 import { parseTownCity, settleCity } from "@/lib/city";
 import { BOARD_REACH_M, HARBOR_BY_KEY, HARBORS } from "@/lib/harbors";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
-import { countReinforced, ensureCastleSeason, grantInfluence, haversineM, JOIN_RADIUS_M, serializeCastleMeta, type Tx } from "@/lib/territory";
+import { countReinforced, loadCastle, grantInfluence, haversineM, JOIN_RADIUS_M, serializeCastleMeta, type Tx } from "@/lib/territory";
 import { castleDefenderIds, makeWarship, stationedCommanderIds, CASTLE_DEFENDER_CAP, positionAtMoveTarget, UNIT_GARRISON_CAP_PER_CASTLE, unusedFare, type Unit } from "@/lib/units";
 
 interface GarrisonChange {
@@ -43,7 +43,7 @@ export async function launchWarship(tx: Tx, input: { userId: string; missionKey:
   const berth = HARBOR_BY_KEY.get(castleKey)?.berth;
   if (!berth) throw new GarrisonError("no_ship");
   await acquirePgLock(tx, `castle:${castleKey}`);
-  const castle = await ensureCastleSeason(tx, castleKey, input.missionKey);
+  const castle = await loadCastle(tx, castleKey, input.missionKey);
   if (castle?.meta.owner !== input.userId) throw new GarrisonError("not_owner");
   if (dockedWarships(castle.townCity, castleKey, units, warships) < 1) throw new GarrisonError("no_ship");
   return makeWarship(castleKey, berth, Date.now());
@@ -83,7 +83,7 @@ export async function changeCastleGarrison(tx: Tx, input: GarrisonChange) {
     return { units: units.map((item) => (item.id === unitId ? aboard : item)), warships: warships.filter((item) => item !== ship), lordCastle, garrison: 0, defenderIds: [], lat, lon };
   }
   await acquirePgLock(tx, `castle:${castleKey}`);
-  const castle = await ensureCastleSeason(tx, castleKey, input.missionKey);
+  const castle = await loadCastle(tx, castleKey, input.missionKey);
   if (!castle) throw new GarrisonError("castle_not_found");
   if (castle.meta.owner !== input.userId) throw new GarrisonError("not_owner");
   const isLord = unitId === "lord";

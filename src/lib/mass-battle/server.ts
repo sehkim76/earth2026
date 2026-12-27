@@ -38,8 +38,7 @@ import {
   castleTroopOwners,
   clearSiegeGauges,
   conquerCastle,
-  currentSeasonId,
-  ensureCastleSeason,
+  loadCastle,
   grantInfluence,
   withNamedLock,
   type Tx,
@@ -325,7 +324,7 @@ async function settle(
   let castle = null;
   if (target.type === "castle") {
     await acquirePgLock(tx, `castle:${target.castleKey}`);
-    castle = await ensureCastleSeason(tx, target.castleKey, missionKey);
+    castle = await loadCastle(tx, target.castleKey, missionKey);
     if (!castle || (castle.meta.owner ?? null) !== defOwner) {
       reward.push("성의 소유권이 바뀌어 교전을 종료했습니다.");
       return "draw";
@@ -336,7 +335,6 @@ async function settle(
   await acquireUserLocks(tx, "city", [userId, defOwner]);
   const winner = outcome.winner;
   const won = winner === 0;
-  const seasonId = currentSeasonId();
   const me = await tx.missionUser.findUniqueOrThrow({ where: { userId }, select: { data: true, nickname: true } });
   const settled = settleAutoBattle({
     data: toJsonObject(me.data),
@@ -418,10 +416,10 @@ async function settle(
       reward.push(food ? `식량 +${food}` : "창고가 가득 차 식량을 얻지 못했습니다");
     }
   }
-  await recordBattleResult(tx, { missionKey, seasonId, userId, won, outlaw: target.type === "outlaw" });
+  await recordBattleResult(tx, { missionKey, userId, won, outlaw: target.type === "outlaw" });
   if (defOwner && setup.defLead) {
     await settleDefenderLead(tx, defOwner, setup.defLead, winner === 1, Math.min(5, outcome.routed[1]), now);
-    await recordBattleResult(tx, { missionKey, seasonId, userId: defOwner, won: winner === 1, outlaw: false });
+    await recordBattleResult(tx, { missionKey, userId: defOwner, won: winner === 1, outlaw: false });
   }
   if (setup.crews && outcome.ships && defOwner) {
     await settleShips(tx, missionKey, [userId, defOwner], me.nickname?.trim() || "다른", setup.crews, outcome.ships, now);

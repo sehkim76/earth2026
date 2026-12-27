@@ -1,7 +1,7 @@
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
-import { activeCastleMembers, currentSeasonId, isCastleInSeason, loadCastle, parseCastleThisSeason, parseLatLon, type CastleMeta, type Tx } from "@/lib/territory";
+import { activeCastleMembers, loadCastle, parseCastleMeta, parseLatLon, SEASON_ID, type CastleMeta, type Tx } from "@/lib/territory";
 
 interface PlacedCastle {
   key: string;
@@ -28,8 +28,8 @@ export function castleBlocksFor(
 }
 
 /** 같은 국가·동맹국 사람은 friend, 전쟁 중인 나라 사람은 war (그 외는 없음). 두 나라의 가장 최근 관계를 따른다 (canAttack과 같은 기준). */
-export async function loadPlayerSides(userId: string, missionKey: string, seasonId = currentSeasonId()): Promise<Map<string, "friend" | "war">> {
-  const nation = approvedNation(missionKey, seasonId);
+export async function loadPlayerSides(userId: string, missionKey: string): Promise<Map<string, "friend" | "war">> {
+  const nation = approvedNation(missionKey);
   const mine = (await prisma.territoryNationMember.findMany({ where: { userId, nation }, select: { nationId: true } }))
     .map((row) => row.nationId);
   if (!mine.length) return new Map();
@@ -72,7 +72,7 @@ export const isForeignLeader = (leader: string | undefined, userId: string, side
 export async function isForeignLand(userId: string, missionKey: string, dong: string): Promise<boolean> {
   const [land, sides] = await Promise.all([
     prisma.territoryDeclaration.findFirst({
-      where: { missionKey, seasonId: currentSeasonId(), dong, status: "approved" },
+      where: { missionKey, seasonId: SEASON_ID, dong, status: "approved" },
       select: { nation: { select: { leaderUserId: true } } },
     }),
     loadPlayerSides(userId, missionKey),
@@ -86,26 +86,25 @@ export async function memberCastleKey(userId: string, db: Tx | typeof prisma = p
   return activeCastleMembers(rows)[0]?.teamId ?? null;
 }
 
-/** 신하로 섬기는 남의 성 키. 시즌이 끝나 주인이 사라진 성과, 예전에 성을 세우며 소속으로 남은 자기 성은 뺀다. */
+/** 신하로 섬기는 남의 성 키. 주인이 사라진 성과, 예전에 성을 세우며 소속으로 남은 자기 성은 뺀다. */
 export async function liegeCastleKey(tx: Tx, userId: string, missionKey: string): Promise<string | null> {
   const key = await memberCastleKey(userId, tx);
   const castle = key ? await loadCastle(tx, key, missionKey) : null;
-  return castle?.meta.owner && castle.meta.owner !== userId && isCastleInSeason(castle.meta, currentSeasonId()) ? key : null;
+  return castle?.meta.owner && castle.meta.owner !== userId ? key : null;
 }
 
 export async function loadCastleBlocks(userId: string, missionKey: string): Promise<CastleBlock[]> {
-  const seasonId = currentSeasonId();
   const where = { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } };
   const [events, gps, sides, home] = await Promise.all([
     prisma.aRMissionEvent.findMany({ where, select: { EventKey: true, string_param1: true } }),
     prisma.aRMissionGPS.findMany({ where, select: { EventKey: true, location: true, locationname: true } }),
-    loadPlayerSides(userId, missionKey, seasonId),
+    loadPlayerSides(userId, missionKey),
     memberCastleKey(userId),
   ]);
   const placed = new Map(gps.map((g) => [g.EventKey ?? "", g]));
   const castles = events.flatMap((e): PlacedCastle[] => {
     const key = e.EventKey ?? "";
-    const meta = parseCastleThisSeason(e.string_param1);
+    const meta = parseCastleMeta(e.string_param1);
     const at = placed.get(key);
     return key && meta && at ? [{ key, meta, name: at.locationname?.trim() || "성", location: at.location }] : [];
   });

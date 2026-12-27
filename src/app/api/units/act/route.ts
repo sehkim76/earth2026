@@ -28,7 +28,7 @@ import {
 import { parseOrderPath, parseVoyage } from "@/lib/order-path";
 import { loadTrainRiders } from "@/lib/train-riders";
 import {
-  ensureCastleSeason,
+  loadCastle,
   grantInfluence,
   haversineM,
   parseLatLon,
@@ -474,7 +474,7 @@ export async function POST(request: Request) {
       // 직접 가입 및 승인과 같은 성 잠금 안에서 신하 정원을 검사한다.
       if (action === "join") await acquirePgLock(tx, `castle:${castleKey}`);
       // defend / join: 성 필요
-      const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
+      const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle) {
         throw new Error("castle_not_found");
       }

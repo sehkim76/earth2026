@@ -1892,7 +1892,7 @@ export interface CityProps {
   fallback: Record<CityPropKind, THREE.Group>;
 }
 
-/** 항구는 땅과 성 밖 풍경을 실제 지형(buildMassTerrain)으로 그리므로 성 안 장식만 만든다. 역참은 철로 자리의 나무를 비운다. */
+/** 항구는 땅과 성 밖 풍경을 실제 지형(buildMassTerrain)으로 그리므로 성 안 장식만 만든다. 역참은 마차길 자리의 나무를 비운다. */
 export function buildStaticWorld(m: Mats, town?: Town): { group: THREE.Group; flags: THREE.Group; smoke: THREE.Vector3[]; props: CityProps } {
   const harbor = town === "harbor";
   const out = new THREE.Group();

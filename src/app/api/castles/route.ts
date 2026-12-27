@@ -9,7 +9,7 @@ import {
   activeCastleMembers,
   CASTLE_MEMBER_CAP,
   createCastle,
-  ensureCastleSeason,
+  loadCastle,
   listReinforcements,
   lockCastleSites,
   requireSessionUserId,
@@ -94,7 +94,7 @@ export async function GET(request: Request) {
 
   try {
     const result = await withNamedLock(`castle-read:${castleKey}`, async (tx: Tx) => {
-      const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
+      const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle) {
         throw new Error("castle_not_found");
       }

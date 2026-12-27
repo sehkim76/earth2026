@@ -8,7 +8,7 @@ import type { CityPatrolMember } from "@/components/city/CityScene3D";
 import { isBuiltIn, SHIP_KINDS, wallStage, type Town } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { ensureCityGlb, ensureShips, shipModel, ensureWagon, wagonModel } from "@/components/city/city-glb";
-import { buildStationYard, RAIL_TOP, RAIL_X, wagonZ } from "@/components/city/station-yard";
+import { buildStationYard, ROAD_TOP, ROAD_X, wagonZ } from "@/components/city/station-yard";
 import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
 import { buildMassTerrain } from "@/components/battle/mass/mass-terrain";
 import { HARBOR_SEA, HARBOR_WATER_Y, SHIP_PIER, buildFerryPier, buildHarborDock, shipSpot, type DockShip, type ShipSpotKey } from "@/components/city/harbor-dock";
@@ -39,7 +39,7 @@ export interface CityWorldOptions {
   /** 건물 이름표 요소 (엔진이 매 프레임 위치를 옮긴다) */
   patrolLabelFor: (id: string) => HTMLElement | null;
   labelFor: (key: CitySpotKey) => HTMLElement | null;
-  /** 항구는 실제 지형의 바닷가에 선착장을, 역참은 성벽을 튼 쪽에 철로와 승강장을 둔다 */
+  /** 항구는 실제 지형의 바닷가에 선착장을, 역참은 성벽을 튼 쪽에 마차길과 승강장을 둔다 */
   town?: Town;
   /** 항구 둘레의 실제 지형 */
   place: BattlePlace | null;
@@ -740,7 +740,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
     last = now;
     const t = (now - clock0) / 1000;
     siege?.animate(t);
-    if (wagon) wagon.position.set(RAIL_X, RAIL_TOP, reducedMotion.matches ? 0 : wagonZ(t));
+    if (wagon) wagon.position.set(ROAD_X, ROAD_TOP, reducedMotion.matches ? 0 : wagonZ(t));
     // 영주 glb는 늦게 붙으므로 주기적으로 그림자 지도에서 뺀다.
     if (now - lastNoCast > 500) {
       lastNoCast = now;

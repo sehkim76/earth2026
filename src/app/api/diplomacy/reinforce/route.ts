@@ -5,7 +5,7 @@ import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import { UNIT_GARRISON_CAP_PER_CASTLE, isDefeatReturning, loadUnits, withUnits } from "@/lib/units";
 import {
   countReinforced,
-  ensureCastleSeason,
+  loadCastle,
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
@@ -101,7 +101,7 @@ export async function POST(request: Request) {
       if (alliance.fromNationId !== mine.id && alliance.toNationId !== mine.id) throw new Error("forbidden");
       if (unit.state !== "field" || unit.ship) throw new Error("unit_busy");
       if (isDefeatReturning(me?.data, unitId, Date.now())) throw new Error("defeat_return");
-      const castle = await ensureCastleSeason(tx, castleKey, ctx.missionKey);
+      const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle || castle.meta.status !== "active") throw new Error("castle_not_found");
       // 상대방 국가 소속 성에만 파견 (내 성·내 국가 성은 기존 주둔 이용).
       const holder = castle.meta.owner

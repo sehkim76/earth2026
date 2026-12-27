@@ -3,31 +3,30 @@ import { scheduleDeclarationDeadline } from "@/lib/nation-vote-schedule";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 import { dongBboxServer, isInDongServer } from "@/lib/server-walkable";
-import { clearAllianceReinforcements, currentSeasonId, isCastleInSeason, parseCastleMeta, withNamedLock } from "@/lib/territory";
+import { clearAllianceReinforcements, parseCastleMeta, SEASON_ID, withNamedLock } from "@/lib/territory";
 
 export class DeclarationError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
 export async function proposeNation(userId: string, missionKey: string, castleKey: string, name: string): Promise<void> {
-  const seasonId = currentSeasonId();
-  const pending = await withNamedLock(proclamationLock(missionKey, seasonId), async tx => {
-    if (await hasFoundedNation(tx, missionKey, seasonId, userId))
+  const pending = await withNamedLock(proclamationLock(missionKey, SEASON_ID), async tx => {
+    if (await hasFoundedNation(tx, missionKey, SEASON_ID, userId))
       throw new DeclarationError(409, "국왕은 현재 국가를 해체한 뒤 새 국가를 선포할 수 있습니다.");
     const events = await tx.aRMissionEvent.findMany({
       where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } },
       select: { EventKey: true, string_param1: true },
     });
     const castles = events.map(e => ({ key: e.EventKey, meta: parseCastleMeta(e.string_param1) }))
-      .filter(c => c.meta && isCastleInSeason(c.meta, seasonId) && c.meta.status === "active");
+      .filter(c => c.meta?.status === "active");
     const castle = castles.find(c => c.key === castleKey)?.meta;
     if (!castle || castle.owner !== userId) throw new DeclarationError(403, "자신이 보유한 성에서 선포할 수 있습니다.");
     const dong = castle.dong;
     const active = await tx.territoryDeclaration.findFirst({
-      where: { missionKey, seasonId, dong, status: { in: ["pending", "approved"] } },
+      where: { missionKey, seasonId: SEASON_ID, dong, status: { in: ["pending", "approved"] } },
     });
     if (active) throw new DeclarationError(409, active.status === "pending" ? "이미 이 지역에서 동의를 받고 있습니다." : "이미 국가가 선포된 지역입니다.");
-    // 국호는 시즌이나 동이 바뀌어도 같은 미션에서만 유일하다. 부결된 선포는 이름을 반환한다.
+    // 국호는 동이 바뀌어도 같은 미션에서만 유일하다. 부결된 선포는 이름을 반환한다.
     const duplicates = await tx.$queryRaw<{ taken: boolean }[]>`
       SELECT EXISTS (
         SELECT 1 FROM "TerritoryNation"
@@ -54,7 +53,7 @@ export async function proposeNation(userId: string, missionKey: string, castleKe
       (r.lat !== null && r.lon !== null && isInDongServer(dong, Number(r.lat), Number(r.lon))));
     if (!voters.some(v => v.userId === userId)) throw new DeclarationError(409, "현재 미션 소속을 확인해 주세요.");
     const proposal = await tx.territoryDeclaration.create({ data: {
-      missionKey, seasonId, dong, castleKey, proposerId: userId, name,
+      missionKey, seasonId: SEASON_ID, dong, castleKey, proposerId: userId, name,
       votes: { create: voters.map(v => ({ userId: v.userId, consent: v.userId === userId ? true : null })) },
     } });
     if (voters.length === 1) {
@@ -71,10 +70,9 @@ export async function proposeNation(userId: string, missionKey: string, castleKe
 }
 
 export async function dissolveNation(userId: string, missionKey: string, nationId: string): Promise<void> {
-  const seasonId = currentSeasonId();
-  await withNamedLock(proclamationLock(missionKey, seasonId), async tx => {
+  await withNamedLock(proclamationLock(missionKey, SEASON_ID), async tx => {
     const nation = await tx.territoryNation.findFirst({
-      where: { ...approvedNation(missionKey, seasonId), id: nationId, leaderUserId: userId },
+      where: { ...approvedNation(missionKey), id: nationId, leaderUserId: userId },
       select: { id: true },
     });
     if (!nation) throw new DeclarationError(403, "현재 자신이 다스리는 국가만 해체할 수 있습니다.");
@@ -90,12 +88,11 @@ export async function dissolveNation(userId: string, missionKey: string, nationI
 }
 
 export async function voteOnNation(userId: string, missionKey: string, id: string, consent: boolean): Promise<void> {
-  const seasonId = currentSeasonId();
-  const expired = await withNamedLock(proclamationLock(missionKey, seasonId), async tx => {
+  const expired = await withNamedLock(proclamationLock(missionKey, SEASON_ID), async tx => {
     const vote = await tx.territoryDeclarationVote.findUnique({
       where: { declarationId_userId: { declarationId: id, userId } }, include: { declaration: true },
     });
-    if (!vote || vote.declaration.missionKey !== missionKey || vote.declaration.seasonId !== seasonId)
+    if (!vote || vote.declaration.missionKey !== missionKey || vote.declaration.seasonId !== SEASON_ID)
       throw new DeclarationError(404, "응답할 수 있는 선포가 없습니다.");
     if (vote.consent === consent) return false;
     if (vote.declaration.status === "pending" && votingClosed(vote.declaration.createdAt)) {
@@ -115,7 +112,7 @@ export async function voteOnNation(userId: string, missionKey: string, id: strin
 }
 
 export async function declarationInbox(userId: string, missionKey: string) {
-  const where = { missionKey, seasonId: currentSeasonId(), votes: { some: { userId } } };
+  const where = { missionKey, seasonId: SEASON_ID, votes: { some: { userId } } };
   const select = {
     id: true, createdAt: true, name: true, dong: true, castleKey: true, proposerId: true, status: true,
     votes: { where: { userId }, select: { consent: true } },

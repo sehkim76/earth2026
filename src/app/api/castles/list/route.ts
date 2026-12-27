@@ -3,20 +3,14 @@ import { NextResponse } from "next/server";
 import { castleBlocksFor, friendsOf, isForeignLeader, isFriendlyCastle, loadPlayerSides, memberCastleKey } from "@/lib/castle-blocks-server";
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
-import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
 import {
-  currentSeasonId,
-  ensureCastleSeason,
-  isCastleInSeason,
   parseCastleMeta,
-  parseCastleThisSeason,
   parseLatLon,
   requireSessionUserId,
   resolveTerritoryContext,
-  seasonEndsAt,
+  SEASON_ID,
   territoryDisabledResponse,
-  withNamedLock,
   type CastleMeta,
 } from "@/lib/territory";
 
@@ -32,7 +26,6 @@ export async function GET() {
   }
 
   try {
-    const seasonId = currentSeasonId();
     const [events, gpsRows, regions] = await Promise.all([
       prisma.aRMissionEvent.findMany({
         where: { ARMissionKey: ctx.missionKey, EventKey: { startsWith: "castle-" } },
@@ -43,7 +36,7 @@ export async function GET() {
         select: { id: true, EventKey: true, locationname: true, location: true },
       }),
       prisma.territoryDeclaration.findMany({
-        where: { missionKey: ctx.missionKey, seasonId, status: "approved" },
+        where: { missionKey: ctx.missionKey, seasonId: SEASON_ID, status: "approved" },
         select: { dong: true, nationId: true, name: true, nation: { select: { leaderUserId: true } } },
       }),
     ]);
@@ -53,18 +46,10 @@ export async function GET() {
     const parsed: Array<{ key: string; meta: CastleMeta }> = [];
     for (const event of events) {
       const key = event.EventKey ?? "";
-      const stored = parseCastleMeta(event.string_param1);
-      if (!key || !stored) {
+      const meta = parseCastleMeta(event.string_param1);
+      if (!key || !meta) {
         continue;
       }
-      // 시즌이 끝난 내 요새를 비운다. 이때 주둔 부대가 영주성으로 돌아온다.
-      if (stored.owner === userId && !isCastleInSeason(stored, seasonId)) {
-        await withNamedLock(`unit:${userId}`, async (tx) => {
-          await acquirePgLock(tx, `castle:${key}`);
-          await ensureCastleSeason(tx, key, ctx.missionKey);
-        });
-      }
-      const meta = parseCastleThisSeason(event.string_param1)!;
       parsed.push({ key, meta });
       if (meta.owner) {
         ownerIds.add(meta.owner);
@@ -115,16 +100,15 @@ export async function GET() {
     // 우리 편이 아닌 나라가 선포한 동 (요새를 지을 수 없다)
     let foreignDongs: string[] = [];
     try {
-      const seasonFilter = approvedNation(ctx.missionKey, seasonId);
       const memberRows = await prisma.territoryNationMember.findMany({
-        where: { userId: { in: [...ownerIds, userId] }, nation: seasonFilter },
+        where: { userId: { in: [...ownerIds, userId] }, nation: approvedNation(ctx.missionKey) },
         select: { userId: true, nation: { select: { id: true, name: true, _count: { select: { members: true } } } } },
       });
       for (const row of memberRows) {
         nationByUser.set(row.userId, { id: row.nation.id, name: row.nation.name, solo: row.nation._count.members <= 1 });
       }
       myNationId = nationByUser.get(userId)?.id ?? null;
-      const [sides, home] = await Promise.all([loadPlayerSides(userId, ctx.missionKey, seasonId), memberCastleKey(userId)]);
+      const [sides, home] = await Promise.all([loadPlayerSides(userId, ctx.missionKey), memberCastleKey(userId)]);
       const friends = friendsOf(sides);
       foreignDongs = regions.filter((r) => isForeignLeader(r.nation?.leaderUserId, userId, sides)).map((r) => r.dong);
       const liege = parsed.find(({ key }) => key === home)?.meta.owner;
@@ -203,7 +187,7 @@ export async function GET() {
         mySiegeGauge: siegeByCastle.get(key)?.mine ?? 0,
       });
     }
-    return NextResponse.json({ ok: true, now, castles, blocks, playerSides, myNationId, seasonEndsAt: seasonEndsAt(), joinRequestCastle: joinRequest?.teamId ?? null, regions: regions.map(r => ({
+    return NextResponse.json({ ok: true, now, castles, blocks, playerSides, myNationId, joinRequestCastle: joinRequest?.teamId ?? null, regions: regions.map(r => ({
       dong: r.dong, id: r.nationId, name: r.name, relation: relationByNation.get(r.nationId ?? "") ?? "none", foreign: foreignDongs.includes(r.dong),
     })) });
   } catch {

@@ -56,19 +56,8 @@ export const TRANSFER_COOLDOWN_DAYS = 30;
 export const JOIN_APPROVAL_EXPIRE_HOURS = 48;
 export const CONQUEST_INFLUENCE_SHARE = 0.2;
 
-// 시즌: 4주. 시작일은 운영 확정 전까지 상수.
-export const SEASON_START_MS = Date.parse("2026-11-02T00:00:00+09:00");
-export const SEASON_MS = 28 * 24 * 3600 * 1000;
-
-export function currentSeasonId(now = Date.now()): number {
-  if (!Number.isFinite(SEASON_START_MS)) {
-    return 1;
-  }
-  return Math.max(1, Math.floor((now - SEASON_START_MS) / SEASON_MS) + 1);
-}
-
-/** 이번 시즌이 끝나는 시각. 그때 요새는 주인 없는 성이 된다. */
-export const seasonEndsAt = (): number => SEASON_START_MS + currentSeasonId() * SEASON_MS;
+/** 시즌은 없앴다. DB의 seasonId 칸은 마지막 시즌 번호로 고정해 그때의 국가와 순위를 이어 간다 (1은 지난 시즌 기록). */
+export const SEASON_ID = 2;
 
 // ---------------------------------------------------------------------------
 // 트랜잭션/락
@@ -298,7 +287,7 @@ export async function countOwnedCastles(
     where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } },
     select: { string_param1: true },
   });
-  return rows.filter((row) => parseCastleThisSeason(row.string_param1)?.owner === userId).length;
+  return rows.filter((row) => parseCastleMeta(row.string_param1)?.owner === userId).length;
 }
 
 /**
@@ -394,7 +383,6 @@ export interface CastleMeta {
   garrison: number;
   defenderIds?: string[];
   siegeWins: number;
-  seasonId: number;
   /** 공사가 끝나는 시각(ms). 공사 없이 세운 성에는 없다. */
   readyAt?: number;
   /** readyAt에서 정해진다: 공사 중이면 pending */
@@ -431,7 +419,6 @@ export function parseCastleMeta(raw: string | null | undefined): CastleMeta | nu
       garrison: Math.max(0, Math.trunc(Number(v.garrison ?? 0))),
       defenderIds: Array.isArray(v.defenderIds) ? v.defenderIds.filter((id): id is string => typeof id === "string").slice(0, CASTLE_DEFENDER_CAP) : undefined,
       siegeWins: Math.max(0, Math.trunc(Number(v.siegeWins ?? 0))),
-      seasonId: Math.max(1, Math.trunc(Number(v.seasonId ?? currentSeasonId()))),
       readyAt,
       status: readyAt !== undefined && readyAt > Date.now() ? "pending" : "active",
       createdAt: typeof v.createdAt === "string" ? v.createdAt : new Date().toISOString(),
@@ -439,23 +426,6 @@ export function parseCastleMeta(raw: string | null | undefined): CastleMeta | nu
   } catch {
     return null;
   }
-}
-
-/** 영주성은 다음 시즌에도 같은 소유권과 주둔 상태로 존속한다. */
-export function isCastleInSeason(meta: CastleMeta, seasonId: number): boolean {
-  return meta.kind === "lord" || meta.seasonId === seasonId;
-}
-
-/** 지난 시즌의 요새와 항구는 주인 없는 성이 된다. */
-const abandonedCastle = (meta: CastleMeta, seasonId: number): CastleMeta => ({
-  ...meta, owner: null, hp: meta.maxHp, garrison: 0, defenderIds: [], siegeWins: 0, seasonId, readyAt: undefined, status: "active",
-});
-
-/** 지난 시즌의 요새를 주인 없는 성으로 읽는다 (저장은 ensureCastleSeason이 한다). */
-export function parseCastleThisSeason(raw: string | null | undefined): CastleMeta | null {
-  const meta = parseCastleMeta(raw);
-  const seasonId = currentSeasonId();
-  return !meta || isCastleInSeason(meta, seasonId) ? meta : abandonedCastle(meta, seasonId);
 }
 
 export function serializeCastleMeta(meta: CastleMeta): string {
@@ -480,7 +450,7 @@ export function parseCastleSettings(raw: string | null | undefined): CastleSetti
 }
 
 const newCastleMeta = (owner: string | null, kind: CastleKind, dong: string, readyAt?: number): CastleMeta => ({
-  owner, kind, dong, hp: CASTLE_HP[kind], maxHp: CASTLE_HP[kind], garrison: 0, siegeWins: 0, seasonId: currentSeasonId(),
+  owner, kind, dong, hp: CASTLE_HP[kind], maxHp: CASTLE_HP[kind], garrison: 0, siegeWins: 0,
   readyAt, status: readyAt ? "pending" : "active", createdAt: new Date().toISOString(),
 });
 const neutralTownMeta = (town: TownSite): CastleMeta => newCastleMeta(null, town.kind, town.dong);
@@ -547,31 +517,6 @@ export async function loadCastle(
 const releaseVassals = (tx: Tx, castleKey: string): Promise<unknown> =>
   tx.missionTeam.updateMany({ where: { teamId: castleKey }, data: { teamId: null, Features: "" } });
 
-/** 이전 시즌의 요새는 처음 조회할 때 중립화한다. */
-export async function ensureCastleSeason(
-  tx: Tx,
-  castleKey: string,
-  missionKey: string,
-): Promise<LoadedCastle | null> {
-  const castle = await loadCastle(tx, castleKey, missionKey);
-  if (!castle) {
-    return null;
-  }
-  const seasonId = currentSeasonId();
-  if (isCastleInSeason(castle.meta, seasonId)) {
-    return castle;
-  }
-  const reset = abandonedCastle(castle.meta, seasonId);
-  await tx.aRMissionEvent.updateMany({
-    where: { EventKey: castleKey, ARMissionKey: missionKey },
-    data: { int_param1: reset.maxHp, string_param1: serializeCastleMeta(reset) },
-  });
-  if (castle.meta.owner && castle.meta.garrison > 0) await returnGarrisonedUnitsHome(tx, castle.meta.owner, castleKey);
-  await releaseVassals(tx, castleKey);
-  await clearSiegeGauges(tx, missionKey, castleKey);
-  return { ...castle, meta: reset, hpMirrored: reset.maxHp };
-}
-
 // ---------------------------------------------------------------------------
 // 축성 (본거지 영주성·요새 공통)
 // ---------------------------------------------------------------------------
@@ -593,7 +538,7 @@ export async function lockCastleSites(tx: Tx, missionKey: string): Promise<Castl
   ]);
   const placed = new Map(gps.map((row) => [row.EventKey, parseLatLon(row.location)]));
   const sites = events.flatMap((row): CastleSite[] => {
-    const meta = parseCastleThisSeason(row.string_param1);
+    const meta = parseCastleMeta(row.string_param1);
     const at = placed.get(row.EventKey);
     return row.EventKey && meta && at ? [{ key: row.EventKey, meta, ...at }] : [];
   });
@@ -926,7 +871,7 @@ export async function countReinforced(db: Tx | typeof prisma, missionKey: string
   return (await listReinforcements(db, missionKey, castleKey)).length;
 }
 
-/** 해당 성의 모든 공성 게이지 초기화 (정복·시즌 리셋용). */
+/** 해당 성의 모든 공성 게이지 초기화 (정복용). */
 export async function clearSiegeGauges(tx: Tx, missionKey: string, castleKey: string): Promise<void> {
   await tx.territorySiege.deleteMany({ where: { missionKey, castleKey } });
 }
@@ -973,8 +918,8 @@ async function razeLordCastle(
   }
   await releaseVassals(tx, key);
 
-  // 시즌 전적: 정복 1회. 영주성을 함락한 공격자는 영주 계급을 얻는다 (소속 성은 그대로).
-  await recordConquest(tx, missionKey, currentSeasonId(), attackerId);
+  // 전적: 정복 1회. 영주성을 함락한 공격자는 영주 계급을 얻는다 (소속 성은 그대로).
+  await recordConquest(tx, missionKey, attackerId);
   const attackerRow = await tx.missionTeam.findFirst({ where: { userId: attackerId }, select: { id: true } });
   if (attackerRow) {
     await tx.missionTeam.updateMany({ where: { userId: attackerId }, data: { classId: "lord" } });
@@ -1018,7 +963,6 @@ export async function conquerCastle(
     garrison: 0,
     defenderIds: [],
     siegeWins: 0,
-    seasonId: currentSeasonId(),
     status: "active" as const,
   };
   await tx.aRMissionEvent.updateMany({
@@ -1050,8 +994,8 @@ export async function conquerCastle(
   }
   await releaseVassals(tx, castle.castleKey);
   await returnReinforcedUnitsHome(tx, missionKey, castle.castleKey);
-  // 시즌 전적: 정복 1회 (HP 공성·게이지·조공 공통).
-  await recordConquest(tx, missionKey, currentSeasonId(), attackerId);
+  // 전적: 정복 1회 (HP 공성·게이지·조공 공통).
+  await recordConquest(tx, missionKey, attackerId);
 
   const attackerClass = await getUserClass(tx, attackerId);
   // 여기까지 오는 성은 요새와 항구뿐이다 (영주성은 razeLordCastle에서 무너뜨린다).

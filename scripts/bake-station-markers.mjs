@@ -77,7 +77,7 @@ try {
       return shoot(512, scene, view(9.5, 2.2, 2.6, 5, top / 2));
     });
 
-    // 지도의 역참: 둥근 흙마당 위 역참과 그 앞의 철로, 멈춰 선 역마차
+    // 지도의 역참: 둥근 흙마당 위 역참과 그 앞의 마차길, 멈춰 선 역마차
     const scene = lit(16);
     const block = (w, h, d, color, x, y, z) => {
       const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshStandardMaterial({ color, roughness: 0.85 }));
@@ -89,14 +89,14 @@ try {
     yard.position.y = -0.4;
     yard.receiveShadow = true;
     scene.add(yard);
-    const railZ = 6.2, half = Math.sqrt(11 ** 2 - railZ ** 2) - 0.8;
-    for (let x = -half; x <= half; x += 1.15) block(0.55, 0.25, 3.4, 0x6b4226, x, 0.12, railZ);
-    for (const side of [-1, 1]) block(half * 2 + 0.6, 0.2, 0.24, 0x57524b, 0, 0.34, railZ + side * 1.05);
+    const roadZ = 6.2, half = Math.sqrt(11 ** 2 - roadZ ** 2) - 0.8;
+    block(half * 2, 0.12, 3.8, 0xa98d5f, 0, 0.02, roadZ);
+    for (const side of [-1, 1]) block(half * 2, 0.12, 0.5, 0x7d5f38, 0, 0.05, roadZ + side * 1);
     const { object } = cityGlbModel("keep", 1, 17, 12, "station");
     object.position.set(0, 0, -2.4);
     const parked = wagonModel();
     parked.scale.multiplyScalar(0.85);
-    parked.position.set(1.2, 0.44, railZ);
+    parked.position.set(1.2, 0.12, roadZ);
     scene.add(object, parked);
     return { frames, icons, marker: shoot(1024, scene, view(11.6, 2.6, 3.7, 4.6, 2.4)) };
   }, KINDS);
