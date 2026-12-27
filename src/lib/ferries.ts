@@ -212,11 +212,23 @@ export const needsFerry = (net: FerryNetwork, from: Point, to: Point): boolean =
 
 const metresBetween = (a: Point, b: Point): number => distanceM([a.lat, a.lon], [b.lat, b.lon]);
 
-/** 항구나 역에 닿은 뒤 가장 먼저 저쪽에 내려 주는 편 */
-const nextCrossing = (list: readonly Crossing[], readyAt: number): Crossing & { departAt: number; arriveAt: number } => {
+/** 역마차 한 편에 함께 탈 수 있는 부대 수 */
+export const TRAIN_UNIT_CAP = 50;
+
+/** 이 구간을 타고 가는 동안 한순간이라도 자리가 모두 차는가. riders는 다른 부대들이 타는 구간이다. */
+export const isTrainFull = (riders: readonly FerryRide[], ship: string, departAt: number, arriveAt: number): boolean => {
+  // 같은 이름의 편은 하루에 한 번 다녀서 시간이 겹치면 같은 역마차다
+  const aboard = riders.filter((ride) => ride.ship === ship && ride.departAt < arriveAt && ride.arriveAt > departAt);
+  return [departAt, ...aboard.map((ride) => ride.departAt)].some((at) =>
+    at >= departAt && aboard.filter((ride) => ride.departAt <= at && ride.arriveAt > at).length >= TRAIN_UNIT_CAP);
+};
+
+/** 항구나 역에 닿은 뒤 가장 먼저 저쪽에 내려 주는 편. 자리가 찬 역마차는 건너뛴다. */
+const nextCrossing = (list: readonly Crossing[], readyAt: number, riders: readonly FerryRide[] = []): Crossing & { departAt: number; arriveAt: number } => {
   const boardAt = readyAt + BOARDING_MS;
   return list.map((c) => {
-    const departAt = nextDeparture(boardAt, c.departMs, c.days);
+    let departAt = nextDeparture(boardAt, c.departMs, c.days);
+    while (c.stops && isTrainFull(riders, c.ship, departAt, departAt + c.durationMs)) departAt = nextDeparture(departAt + 1, c.departMs, c.days);
     return { ...c, departAt, arriveAt: departAt + c.durationMs };
   }).reduce((a, b) => (b.arriveAt < a.arriveAt ? b : a));
 };
@@ -253,8 +265,8 @@ export const planFerry = (net: FerryNetwork, from: Point, to: Point, now: number
   return rides.length ? rides : null;
 };
 
-/** 걷는 길과 배편·역마차 편을 이어 이동 주문의 경로와 시각을 만든다. 걷는 길이 항구에 닿지 않거나 없는 배편이면 null. */
-export const scheduleVoyage = (net: FerryNetwork, voyage: FerryVoyage, startedAt: number): { path: Point[]; rides: FerryRide[]; endsAt: number } | null => {
+/** 걷는 길과 배편·역마차 편을 이어 이동 주문의 경로와 시각을 만든다. 걷는 길이 항구에 닿지 않거나 없는 배편이면 null. riders는 역마차에 자리를 잡은 다른 부대들이다. */
+export const scheduleVoyage = (net: FerryNetwork, voyage: FerryVoyage, startedAt: number, riders: readonly FerryRide[] = []): { path: Point[]; rides: FerryRide[]; endsAt: number } | null => {
   const { walks, rides } = voyage;
   const start = walks[0]?.[0];
   if (!start || rides.length === 0 || walks.length !== rides.length + 1 || walks.some((walk) => walk.length === 0)) return null;
@@ -275,7 +287,7 @@ export const scheduleVoyage = (net: FerryNetwork, voyage: FerryVoyage, startedAt
     if (!next) break;
     const list = net.crossings.get(next[0])?.get(next[1]);
     if (!list || metresBetween(net.ports[next[0]], walk[walk.length - 1]) > 100) return null;
-    const ship = nextCrossing(list, now);
+    const ship = nextCrossing(list, now, riders);
     path.push(...ship.path.points.slice(ship.board, ship.alight + 1).map(([lat, lon]) => ({ lat, lon })));
     metres = lengthM();
     const along = (point: number): number => walkedM + ((metres - walkedM) * (ship.path.at[point] - ship.path.at[ship.board])) / (ship.path.at[ship.alight] - ship.path.at[ship.board]);

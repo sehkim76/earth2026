@@ -13,6 +13,7 @@ import {
   UNIT_SPEED_MPS,
   isAboardFerry,
   isDefeatReturning,
+  isFerryRide,
   isWarshipId,
   loadUnits,
   loadWarships,
@@ -21,8 +22,10 @@ import {
   settleExpiredMoveTarget,
   withUnits,
   withWarships,
+  type FerryRide,
   type Unit,
 } from "@/lib/units";
+import { storedUnitArray } from "@/lib/unit-query";
 import {
   ensureCastleSeason,
   haversineM,
@@ -102,6 +105,20 @@ function parseOrderPath(via: unknown, path: unknown): Array<{ lat: number; lon: 
     return pts.length > 0 ? pts : null;
   };
   return pick(path) ?? pick(via);
+}
+
+/** 역마차에 자리를 잡은 다른 부대들의 구간. 동시에 주문해도 정원을 넘지 않게 저장이 끝날 때까지 잠근다 (늘 마지막에 잡는 잠금). */
+async function trainRiders(tx: Tx, missionKey: string, userId: string, unitId: string, now: number): Promise<FerryRide[]> {
+  await acquirePgLock(tx, `train:${missionKey}`);
+  const rows = await tx.$queryRaw<{ ride: unknown }[]>`
+    SELECT ride FROM "MissionUser"
+    CROSS JOIN LATERAL jsonb_array_elements(${storedUnitArray}) AS u
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(u #> '{moveTarget,rides}') = 'array' THEN u #> '{moveTarget,rides}' ELSE '[]'::jsonb END) AS ride
+    WHERE "ARMissionKey" = ${missionKey} AND u->>'state' = 'field' AND NOT ("userId" = ${userId} AND u->>'id' = ${unitId})
+      AND ride ? 'stops' AND (ride->>'arriveAt')::float8 > ${now}::float8
+  `;
+  return rows.map(({ ride }) => ride).filter(isFerryRide);
 }
 
 /** 배를 타는 이동 파싱. 점은 모두 합쳐 4000개, 배는 8번까지만 받는다 (뱃길 점까지 더해 경로 상한 5000). */
@@ -314,7 +331,7 @@ export async function POST(request: Request) {
           !!activeTarget &&
           haversineM(destLat, destLon, activeTarget.lat, activeTarget.lon) < 1;
         if (voyage && unit.ship) throw new Error("no_sea");
-        const sailing = voyage && ferries ? scheduleVoyage(ferries, voyage, now) : null;
+        const sailing = voyage && ferries ? scheduleVoyage(ferries, voyage, now, await trainRiders(tx, ctx.missionKey, userId, unitId, now)) : null;
         if (voyage && !sailing) throw new Error("no_ferry");
         const submittedPath = sailing ? sailing.path : parseOrderPath(body.via, body.path);
         // path(확정 경로)와 via(구 경유점 joints)를 구분해 저장한다.
