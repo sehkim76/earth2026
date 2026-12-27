@@ -7,7 +7,7 @@
  */
 
 /** 구움 포맷이나 도로 자료가 바뀌면 올린다 (bake 스크립트·디코더와 함께). */
-export const WALKABLE_DATA_VERSION = "o3";
+export const WALKABLE_DATA_VERSION = "o4";
 
 const DB_NAME = "armission-walkable";
 const DB_VERSION = 1;
@@ -123,7 +123,8 @@ export const fetchWithTimeout = async (
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetch(url, { ...(init ?? {}), signal: controller.signal });
+      // 브라우저에 남은 옛 파일이 새 버전으로 저장되지 않게 서버에 바뀌었는지 묻는다
+      return await fetch(url, { cache: "no-cache", ...(init ?? {}), signal: controller.signal });
     } finally {
       clearTimeout(timer);
     }
