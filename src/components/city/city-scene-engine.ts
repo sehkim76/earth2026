@@ -5,13 +5,13 @@ import { toonMaterial } from "@/lib/toon-lighting";
 
 import { makeLord } from "@/components/battle/lord-model";
 import type { CityPatrolMember } from "@/components/city/CityScene3D";
-import { isBuiltIn, SHIP_KINDS, wallStage, type ShipKind, type Town } from "@/lib/city";
+import { isBuiltIn, SHIP_KINDS, wallStage, type Town } from "@/lib/city";
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { ensureCityGlb, ensureShips, shipModel, ensureWagon, wagonModel } from "@/components/city/city-glb";
 import { buildStationYard, RAIL_TOP, RAIL_X, wagonZ } from "@/components/city/station-yard";
 import { loadCityCharacter, loadVillager, type VillagerRig } from "@/components/city/villager-glb";
 import { buildMassTerrain } from "@/components/battle/mass/mass-terrain";
-import { HARBOR_SEA, HARBOR_WATER_Y, SHIP_PIER, buildHarborDock, shipSpot, type ShipSpotKey } from "@/components/city/harbor-dock";
+import { HARBOR_SEA, HARBOR_WATER_Y, SHIP_PIER, buildFerryPier, buildHarborDock, shipSpot, type DockShip, type ShipSpotKey } from "@/components/city/harbor-dock";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import { LOTS, WALK_PATHS, WALL, buildLot, buildStaticWorld, createMaterials, patrolPosts, tierOf, type CityPropKind, type Mats } from "@/components/city/city-scene-models";
 import { buildCityProps } from "@/components/city/city-props";
@@ -60,7 +60,8 @@ export interface CityWorld {
   setLots: (lots: SceneLotState[]) => void;
   setSelected: (key: CitySpotKey | null) => void;
   /** 항구에 머무는 배의 수 */
-  setFleet: (fleet: Readonly<Record<ShipSpotKey, number>>) => void;
+  /** 부두마다 대 놓은 배의 수. ship-ferry가 있으면 여객선 부두도 놓는다 */
+  setFleet: (fleet: Readonly<Partial<Record<ShipSpotKey, number>>>) => void;
   /** 그 건물로 카메라를 옮긴다 */
   focus: (key: CityLotKey) => void;
   dispose: () => void;
@@ -344,12 +345,15 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
   }
 
   // 배가 모두 나가 있어도 부두를 눌러 명령할 수 있다
-  if (harbor) for (const [key, pier] of Object.entries(SHIP_PIER)) {
+  const addPierPick = (key: ShipSpotKey): void => {
+    const pier = SHIP_PIER[key];
     const deck = new THREE.Mesh(new THREE.BoxGeometry(pier.w, 2.5, 13), pickMat);
     deck.position.set(pier.x, 0.5, pier.z);
     deck.userData.key = key;
     pickRoot.add(deck);
-  }
+  };
+  if (harbor) (["ship-fishing", "ship-trade", "ship-war"] as const).forEach(addPierPick);
+  let ferryPier = false;
 
   // 정문 표지 외에도 실제 성곽의 네 면을 눌러 배치 창을 열 수 있다.
   for (const [x, z, width, depth] of [
@@ -1082,13 +1086,18 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       }
     },
     setFleet(next) {
+      if ("ship-ferry" in next && !ferryPier) {
+        ferryPier = true;
+        scene.add(buildFerryPier(tex.gradient));
+        addPierPick("ship-ferry");
+      }
       const place = (): void => {
         clearFleet();
         renderer.shadowMap.needsUpdate = true;
         for (const [key, count] of Object.entries(next) as Array<[ShipSpotKey, number]>) {
           for (let i = 0; i < count; i += 1) {
             const { x, z, turn } = shipSpot(key, i);
-            const ship = shipModel(key.slice("ship-".length) as ShipKind);
+            const ship = shipModel(key.slice("ship-".length) as DockShip);
             if (!ship) continue;
             ship.position.set(x, HARBOR_WATER_Y - 0.2, z);
             ship.rotation.y = turn;
@@ -1101,7 +1110,7 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
           }
         }
       };
-      const kinds = SHIP_KINDS.filter((kind) => next[`ship-${kind}`] > 0);
+      const kinds = ([...SHIP_KINDS, "ferry"] as const).filter((kind) => (next[`ship-${kind}`] ?? 0) > 0);
       place();
       const token = (fleetToken = {});
       void ensureShips(kinds).then(() => {

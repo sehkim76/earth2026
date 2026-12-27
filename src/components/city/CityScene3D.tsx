@@ -113,8 +113,7 @@ export default function CityScene3D({ lots, fleet, town, place = null, patrol, d
   const fleetSig = fleet.map((f) => `${f.key}:${f.docked}`).join(",");
   useEffect(() => {
     if (!fleetSig) return;
-    const docked = Object.fromEntries(fleet.map((f) => [f.key, f.docked]));
-    worldRef.current?.setFleet({ "ship-fishing": 0, "ship-trade": 0, "ship-war": 0, ...docked });
+    worldRef.current?.setFleet(Object.fromEntries(fleet.map((f) => [f.key, f.docked])));
     // fleetSig가 바뀔 때만 다시 띄운다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fleetSig]);

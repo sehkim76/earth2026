@@ -82,6 +82,31 @@ export const ferryPosition = (ship: FerryShip, nowMs: number, berthM = 0): Ferry
   return { sailing, ...poseAt(trip.path, meters), path: trip.path };
 };
 
+/** 배가 그 뱃길 점을 지나는 시각 (떠난 날 0시부터 ms) */
+const passMs = ({ depart, minutes, path }: FerryTrip, point: number): number => (depart + (path.at[point] / path.at[path.at.length - 1]) * minutes) * 60_000;
+
+export type HarborFerries = { /** 이 항구에 오는 여객선 */ ships: number; /** 지금 머무는 여객선 */ docked: number; next: { name: string; /** 그 뒤에 서는 항구들 */ stops: string[]; departAt: number }[] };
+
+/** 이 항구에 서는 여객선. 여객선이 다니지 않는 항구면 null. */
+export const harborFerries = async (site: Point, nowMs: number, count: number): Promise<HarborFerries | null> => {
+  const { ports, ships } = await loadSchedule();
+  // 시간표의 항구는 전국 항구와 같은 자리다. 없는 항구는 가장 가까운 것도 500m 넘게 떨어져 있다
+  const port = ports.findIndex(([, lat, lon]) => distanceM([site.lat, site.lon], [lat, lon]) < 300);
+  const next = ships.flatMap(({ name, trips }) => trips.flatMap((trip) => trip.path.halts.slice(0, -1).flatMap((halt, i) => halt.port !== port ? [] : [{
+    name, departAt: nextDeparture(nowMs, passMs(trip, halt.point), 127),
+    stops: [...new Set(trip.path.halts.slice(i + 1).filter((stop) => stop.port !== port).map((stop) => ports[stop.port][0]))],
+  }]))).sort((a, b) => a.departAt - b.departAt);
+  if (!next.length) return null;
+  return {
+    ships: new Set(next.map(({ name }) => name)).size,
+    docked: ships.filter((ship) => {
+      const { sailing, path } = ferryPosition(ship, nowMs);
+      return !sailing && path.halts[path.halts.length - 1].port === port;
+    }).length,
+    next: next.slice(0, count),
+  };
+};
+
 /** 역마차 한 편. days는 첫 역을 떠나는 요일(월=1 … 일=64), minutes는 path.halts의 역마다 지나는 분(떠난 날 0시부터). */
 export type Train = { name: string; days: number; path: FerryPath; minutes: number[] };
 
@@ -181,12 +206,11 @@ export const loadFerryNetwork = async (origin?: string): Promise<FerryNetwork> =
     byPort.set(to, list);
     list.push(crossing);
   };
-  for (const { name, trips } of ships) for (const { depart, minutes, path } of trips) {
-    const total = path.at[path.at.length - 1];
+  for (const { name, trips } of ships) for (const trip of trips) {
+    const { path } = trip;
     path.halts.forEach((from, i) => path.halts.slice(i + 1).forEach((to) => {
       if (from.port === to.port || !roads[from.port] || !roads[to.port]) return;
-      const share = (point: number): number => (path.at[point] / total) * minutes * 60_000;
-      addCrossing(from.port, to.port, { ship: name, path, board: from.point, alight: to.point, departMs: depart * 60_000 + share(from.point), durationMs: share(to.point) - share(from.point), days: 127 });
+      addCrossing(from.port, to.port, { ship: name, path, board: from.point, alight: to.point, departMs: passMs(trip, from.point), durationMs: passMs(trip, to.point) - passMs(trip, from.point), days: 127 });
     }));
   }
   // 역은 항구 뒤에 이어 번호를 매긴다. 역참은 길가에 있어 바로 걸어 닿는다

@@ -4,7 +4,8 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 
 import type { CityLotKey } from "@/components/city/city-scene-models";
 import { woodWallPieces } from "@/components/city/wood-wall";
-import type { ShipKind, Town } from "@/lib/city";
+import type { DockShip } from "@/components/city/harbor-dock";
+import type { Town } from "@/lib/city";
 
 /**
  * Tripo로 만든 성 안 건물 모델. 레벨 단계(1~4)별 glb가 있으면 절차 모델 대신 쓴다.
@@ -115,15 +116,17 @@ export const ensureFortTower = (): Promise<boolean> | null => loadUrl(wallUrl("c
 export const fortTower = (): THREE.Object3D | null => scenes.get(wallUrl("corner", 4)) ?? null;
 
 /** 항구의 배: 길이(성 화면 단위)와 뱃머리를 +X로 돌리는 각도 */
-const SHIPS: Readonly<Record<ShipKind, { length: number; yaw: number }>> = {
+const SHIPS: Readonly<Record<DockShip, { length: number; yaw: number }>> = {
   fishing: { length: 8, yaw: 0 },
   trade: { length: 11, yaw: Math.PI / 2 },
   war: { length: 12, yaw: 0 },
+  // shortcut: 무역선 모양을 키워 쓴다, 여객선 모델을 만들면 바꾼다
+  ferry: { length: 14, yaw: Math.PI / 2 },
 };
-const shipUrl = (kind: ShipKind): string => `/models/city/${kind === "war" ? "warship" : kind}.glb`;
-export const ensureShips = (kinds: readonly ShipKind[]): Promise<unknown> => Promise.all(kinds.map((kind) => loadUrl(shipUrl(kind))));
+const shipUrl = (kind: DockShip): string => `/models/city/${kind === "war" ? "warship" : kind === "ferry" ? "trade" : kind}.glb`;
+export const ensureShips = (kinds: readonly DockShip[]): Promise<unknown> => Promise.all(kinds.map((kind) => loadUrl(shipUrl(kind))));
 /** 배 하나 (뱃머리 +X, 물에 닿는 높이가 0). 아직 받지 않았으면 null. */
-export const shipModel = (kind: ShipKind): THREE.Object3D | null => vehicle(shipUrl(kind), SHIPS[kind], 0.07);
+export const shipModel = (kind: DockShip): THREE.Object3D | null => vehicle(shipUrl(kind), SHIPS[kind], 0.07);
 
 const WAGON_URL = "/models/city/wagon.glb";
 export const ensureWagon = async (): Promise<boolean> => (await loadUrl(WAGON_URL)) ?? true;

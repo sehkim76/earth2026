@@ -72,6 +72,7 @@ import {
 } from "@/lib/city";
 
 import { HARBOR_BY_KEY, HARBORS } from "@/lib/harbors";
+import { harborFerries, type HarborFerries } from "@/lib/ferries";
 import { townOf } from "@/lib/towns";
 import { castleBurn, type CastleBurn } from "@/lib/castle-side";
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
@@ -80,7 +81,7 @@ import { BuildingIcon, ResourceIcon, TroopIcon, UiImage, UnitImage } from "@/com
 import { SiegeReport } from "@/components/city/siege-report";
 import { CloseButton, GameBar, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
 import { coverMap, mapPollingActive, pollActiveMap } from "@/lib/map-polling";
-import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, lastCityView, lastHarborView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
+import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, whenLabel, lastCityView, lastHarborView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
 import type { CityPatrolMember, CitySceneFleet, CitySceneLot } from "@/components/city/CityScene3D";
 import type { CityDistrict, CitySpotKey } from "@/components/city/city-scene-engine";
 
@@ -121,7 +122,8 @@ interface CityViewProps {
   /** 점령한 항구의 내정을 열 때. 없으면 영주성 */
   townKey?: string;
   patrol: CityPatrolMember[];
-  initialOffice?: CityOffice;
+  /** 열자마자 고를 건물이나 부두 */
+  initialOffice?: CitySpotKey;
   offices: Record<CityOffice, ReactNode>;
   keepFooter: ReactNode;
   notice: string | null;
@@ -154,6 +156,23 @@ export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinf
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [, setTick] = useState(0);
+
+  const [ferries, setFerries] = useState<HarborFerries | null>(null);
+  useEffect(() => {
+    const site = HARBOR_BY_KEY.get(townKey ?? "");
+    let alive = true;
+    const show = (): void => {
+      if (site && townKey) harborFerries(site, serverNow(lastHarborView(townKey)), 6).then((loaded) => { if (alive) setFerries(loaded); })
+        .catch((error: unknown) => console.error("[ferries] 여객선 시간표를 불러오지 못했습니다", error));
+      else setFerries(null);
+    };
+    show();
+    const timer = window.setInterval(show, 30_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [townKey]);
 
   const selectBuilding = useCallback((key: CitySpotKey): void => {
     setTab("buildings");
@@ -328,11 +347,12 @@ export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinf
       progress: recruiting ? progress(recruitEndsAt - UNIT_TRAINING_DURATION_MS, recruitEndsAt) : 0,
       remain: recruiting ? fmtRemain(recruitEndsAt - now) : null });
   }
-  // 바다에 나간 배를 뺀 나머지가 항구에 머문다
+  // 바다에 나간 배를 뺀 나머지가 항구에 머문다. 자원을 기다리는 무역선도 항구에 있다 (지도와 같게)
   const docked = (ship: ShipKind): number => (s?.ships?.[ship] ?? 0) - (ship === "war"
-    ? crew.filter((unit) => unit.ship === townKey).length : (s?.voyages ?? []).filter((v) => v.ship === ship).length);
+    ? crew.filter((unit) => unit.ship === townKey).length : (s?.voyages ?? []).filter((v) => v.ship === ship && !v.waitUntil).length);
   const fleet: CitySceneFleet[] = s?.ships
     ? SHIP_KINDS.map((ship) => ({ key: `ship-${ship}` as const, name: `${SHIP_LABEL[ship]} 부두`, docked: Math.max(0, docked(ship)), owned: s.ships?.[ship] ?? 0 })) : [];
+  if (s?.ships && ferries) fleet.push({ key: "ship-ferry", name: "여객선 부두", docked: ferries.docked, owned: ferries.ships });
   const selectedShip = SHIP_KINDS.find((ship) => selected === `ship-${ship}`);
   const shipCard = (ship: ShipKind, action?: ReactNode): ReactElement | null => s?.ships ? (
     <ShipCard key={ship} ship={ship} owned={s.ships[ship]} docked={Math.max(0, docked(ship))} level={s.buildings.camp} job={s.shipJob ?? null}
@@ -456,6 +476,27 @@ export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinf
                     stock={liveRes} now={now} busy={busy} progress={progress} onSend={(body) => void act(body)} />
                 )}
                 {shipCard(selectedShip)}
+              </section>
+            ) : null}
+            {tab === "buildings" && selected === "ship-ferry" && ferries ? (
+              <section aria-label="여객선 부두" data-city-surface="sheet" data-city-blocker data-city-scroll className={PANEL_CLASS}>
+                <header className="gx-title">
+                  <span className="gx-slot size-[4.5rem]"><UiImage src="/ui/units/ship.webp" size={66} /></span>
+                  <h2>여객선 부두</h2>
+                  <HelpTip>시간표대로 다니는 여객선이 서는 곳입니다. 부대를 섬으로 보내면 여기서 배를 탑니다. 운임은 5금에 10km마다 1금을 더합니다.</HelpTip>
+                  <CloseButton onClick={() => setSelected(null)} />
+                </header>
+                <div className="gx-card p-2.5 text-base">
+                  <h3 className="text-[#7a5a34]">다음 배</h3>
+                  <ul>
+                    {ferries.next.map(({ name, stops, departAt }) => (
+                      <li key={`${name}-${departAt}`} className="flex justify-between gap-2 py-1">
+                        <span className="min-w-0">{stops.join(" · ")}<span className="block text-sm text-[#7a5a34]">{name}</span></span>
+                        <span className="shrink-0">{whenLabel(departAt, now)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </section>
             ) : null}
             {tab === "buildings" && selected && !selectedShip && isBuildingSpot(selected) ? (
@@ -699,6 +740,8 @@ function Voyages({ ship, harborKey, voyages, docked, buildings, stock, now, busy
   // 팔 자원과 같은 자원은 받을 수 없으니 금으로 되돌린다
   const want = wanted === resource ? "gold" : wanted;
   const income = (kind: ResourceKind, away: number): number => voyageIncome("trade", tradeFor(resource, load(resource), kind, away), buildings);
+  // 자원을 기다리는 배는 항구에 있어도 이미 맡은 일이 있다
+  const idle = docked - voyages.filter((v) => v.ship === ship && v.waitUntil).length;
   const away = ports.find((port) => port.key === to)?.away ?? 0;
   const pick = (kind: ResourceKind, amount: number, on: boolean, onPick: () => void): ReactElement => (
     <button key={kind} type="button" aria-pressed={on} aria-label={`${RESOURCE_LABEL[kind]} ${fmtNum(amount)}`} data-on={on}
@@ -725,9 +768,9 @@ function Voyages({ ship, harborKey, voyages, docked, buildings, stock, now, busy
             </select>
           </label>
         </>) : null}
-        <GameButton shine className="mt-2 w-full" disabled={busy || docked < 1 || load(resource) < 1}
+        <GameButton shine className="mt-2 w-full" disabled={busy || idle < 1 || load(resource) < 1}
           onClick={() => onSend(ship === "fishing" ? { type: "voyage", ship } : { type: "voyage", ship, resource, want, to })}>
-          <Sailboat aria-hidden="true" size={24} />{docked < 1 ? "항구에 배가 없습니다" : ship === "fishing" ? "조업 보내기" : "바꾸러 보내기"}
+          <Sailboat aria-hidden="true" size={24} />{idle < 1 ? (docked < 1 ? "항구에 배가 없습니다" : "쉬는 배가 없습니다") : ship === "fishing" ? "조업 보내기" : "바꾸러 보내기"}
         </GameButton>
       </div>
       {voyages.filter((v) => v.ship === ship).map((v) => {

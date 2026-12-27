@@ -29,6 +29,7 @@ const DEMO_FLEET: CitySceneFleet[] = [
   { key: "ship-fishing", name: "어선 부두", docked: 4, owned: 5 },
   { key: "ship-trade", name: "무역선 부두", docked: 2, owned: 2 },
   { key: "ship-war", name: "군선 부두", docked: 3, owned: 3 },
+  { key: "ship-ferry", name: "여객선 부두", docked: 4, owned: 5 },
 ];
 const DEMO_PATROL: CityPatrolMember[] = [
   { id: "demo-wall-1", name: "병사", defending: true },

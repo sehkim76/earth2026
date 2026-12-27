@@ -1,5 +1,5 @@
 import type { ResourceKind, ShipKind } from "@/lib/city";
-import type { CityOffice } from "@/components/city/CityView";
+import type { CitySpotKey } from "@/components/city/city-scene-engine";
 import type { CastleBattleRequest } from "@/components/battle/AutoBattleHost";
 /** 지도에서 고른 전투 상대 */
 export type BattleTargetRequest =
@@ -60,7 +60,7 @@ type MapDialogView =
   | { kind: "scout"; result: ScoutResult }
   | { kind: "outlawFormation"; request: OutlawBattleRequest }
   | { kind: "castleFormation"; request: CastleBattleRequest }
-  | { kind: "city"; office?: CityOffice; castleKey?: string }
+  | { kind: "city"; office?: CitySpotKey; castleKey?: string }
   | { kind: "homePrompt" | "settings" | "start" | "battle" };
 
 /** 목록에서 연 상세 화면만 닫을 때 돌아갈 화면을 가진다. */

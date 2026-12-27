@@ -142,3 +142,11 @@ export function fmtRemain(ms: number): string {
   if (m > 0) return `${m}분 ${sec}초`;
   return `${sec}초`;
 }
+
+/** 시각: "오후 3:20", "내일 오전 9:05", "12월 28일 오전 9:05" */
+export const whenLabel = (at: number, now: number): string => {
+  const clock = new Date(at).toLocaleTimeString("ko-KR", { timeStyle: "short" });
+  const days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days === 0) return clock;
+  return `${days === 1 ? "내일" : new Date(at).toLocaleDateString("ko-KR", { month: "long", day: "numeric" })} ${clock}`;
+};

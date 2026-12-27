@@ -5,15 +5,16 @@ import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, F
 
 import { FirstOrders } from "@/components/territory/first-orders";
 import { castleSheetImage, FortressProgress, FortressSheet } from "@/components/territory/fortress-sheet";
-import { availableGatherWorkers, RESOURCE_LABEL, SHIP_LABEL, TOWN_LABEL, gatherParties, gatherPhase, isBuildingFortress, WORKER_PHASE_LABEL, type VisibleWorker, type Voyage, type ShipKind, type LordReinforcement, type Town, type TroopCounts } from "@/lib/city";
+import { availableGatherWorkers, RESOURCE_LABEL, SHIP_LABEL, TOWN_LABEL, gatherParties, gatherPhase, isBuildingFortress, VOYAGE_PHASE_LABEL, WORKER_PHASE_LABEL, type VisibleWorker, type Voyage, type ShipKind, type LordReinforcement, type Town, type TroopCounts } from "@/lib/city";
 import { STATIONS, townOf } from "@/lib/towns";
 import type { LordId } from "@/lib/lord-roster";
 import { noteServerTime, serverNow } from "@/lib/server-clock";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
 import { territoryOwnerColor } from "@/lib/territory-colors";
 import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
-import { CITY_EVENT, fetchCity, fmtRemain, type CityHome, type CityViewData, fmtNum } from "@/components/city/city-client";
-import { CityView, SHIP_IMAGE, Warships, type CityCrewUnit, type CityOffice } from "@/components/city/CityView";
+import { CITY_EVENT, fetchCity, fmtRemain, whenLabel, type CityHome, type CityViewData, fmtNum } from "@/components/city/city-client";
+import { CityView, SHIP_IMAGE, Warships, type CityCrewUnit } from "@/components/city/CityView";
+import type { CitySpotKey } from "@/components/city/city-scene-engine";
 import type { BattleTargetRequest } from "@/components/territory/map-dialog";
 import type { SiegeMarchRequest } from "@/components/battle/AutoBattleHost";
 import { startFieldBattle } from "@/components/battle/auto-battle-api";
@@ -413,14 +414,6 @@ async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: numbe
   const poor = !sea && voyage && totalFare(scheduleVoyage(net, voyage, Date.now())?.rides) > gold;
   return { sea, voyage: poor ? null : voyage };
 }
-
-/** 시각: "오후 3:20", "내일 오전 9:05", "12월 28일 오전 9:05" */
-const whenLabel = (at: number, now: number): string => {
-  const clock = new Date(at).toLocaleTimeString("ko-KR", { timeStyle: "short" });
-  const days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
-  if (days === 0) return clock;
-  return `${days === 1 ? "내일" : new Date(at).toLocaleDateString("ko-KR", { month: "long", day: "numeric" })} ${clock}`;
-};
 
 const NO_FERRY_MESSAGE = "그곳까지 가는 배가 없거나 항구까지 길이 막혔습니다.";
 
@@ -1114,7 +1107,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const timer = window.setTimeout(() => void fetchCity(), Math.max(0, wait) + 50);
     return () => window.clearTimeout(timer);
   }, [cityOpen, props.workerCity]);
-  const openCity = (office?: CityOffice, targetCastle?: string): void => {
+  const openCity = (office?: CitySpotKey, targetCastle?: string): void => {
     if (!office && cityLoaded && !cityHome && !ownedKeys.length && !props.council.snapshot?.nation) openDialog({ kind: "homePrompt" });
     else openDialog({ kind: "city", office, castleKey: targetCastle });
   };
@@ -4624,6 +4617,41 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               ))}
             </ul>
           )}
+              {fleets.some(({ voyages, docked }) => voyages.length + docked.trade + docked.fishing > 0) ? (
+                <section className="mt-3 grid gap-1.5" aria-label="무역선과 어선 목록">
+                  {fleets.flatMap(({ castleKey: harborKey, voyages, docked }) => {
+                    const now = serverNow();
+                    const harbor = HARBOR_BY_KEY.get(harborKey);
+                    return (["trade", "fishing"] as const).flatMap((ship) => [
+                      // 항구에서 다음 일을 기다리는 배는 정박한 배로 센다
+                      ...voyages.filter((v) => v.ship === ship && !v.waitUntil).map((v) => {
+                        const at = gatherPhase(v, now);
+                        return (
+                          <button key={v.id} type="button" className="worker-roster-row" onClick={() => panToLocation(at.lat, at.lon)}>
+                            <UiImage src={SHIP_IMAGE[ship]} size={48} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-base">{SHIP_LABEL[ship]} <span className="text-sm text-[#7a5a34]">{harbor?.name}</span></span>
+                              <span className="block text-sm text-[#7a5a34]">{RESOURCE_LABEL[v.kind]} {fmtNum(v.amount)} · {fmtRemain(Math.max(0, v.returnAt - now))} 뒤 귀항</span>
+                            </span>
+                            <span className="ml-auto shrink-0 text-base text-[#7a5a34]">{VOYAGE_PHASE_LABEL[ship][at.phase]}</span>
+                          </button>
+                        );
+                      }),
+                      ...(docked[ship] > 0 ? [
+                        <button key={`${harborKey}-${ship}`} type="button" className="worker-roster-row" onClick={() => {
+                          if (harbor) panToLocation(harbor.lat, harbor.lon);
+                          openDialog({ kind: "dock", castleKey: harborKey, ship, count: docked[ship], parent: unitList });
+                        }}>
+                          <UiImage src={SHIP_IMAGE[ship]} size={48} />
+                          <span className="min-w-0 flex-1 truncate text-base">{SHIP_LABEL[ship]} {docked[ship]}척 <span className="text-sm text-[#7a5a34]">{harbor?.name}</span></span>
+                          <span className="ml-auto shrink-0 text-base text-[#7a5a34]">정박 중</span>
+                          <ChevronRight aria-hidden="true" size={22} />
+                        </button>,
+                      ] : []),
+                    ]);
+                  })}
+                </section>
+              ) : null}
               {props.workerCity?.home && <section className="mt-3 grid gap-1.5" aria-label="일꾼 부대 목록">
                 {Array.from({ length: gatherParties(props.workerCity.state.buildings.camp) }, (_, slot) => {
                   const now = serverNow();
@@ -4674,7 +4702,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               return null;
             })}><Sailboat aria-hidden="true" size={22} />빈 배로 출항</GameButton>
           ) : null}
-          <GameButton tone="paper" className="w-full" onClick={() => openCity(undefined, dialog.castleKey)}><Castle aria-hidden="true" size={22} />항구 안으로</GameButton>
+          <GameButton tone="paper" className="w-full" onClick={() => openCity(`ship-${dialog.ship}`, dialog.castleKey)}><Castle aria-hidden="true" size={22} />항구 안으로</GameButton>
         </section>
       ) : null}
 
