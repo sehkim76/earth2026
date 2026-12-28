@@ -4020,7 +4020,7 @@ interface UnitMoveAnimation {
     return { lat: mark.lat, lon: mark.lon };
   }, []);
 
-  // 화면 중앙(목적지 조준점) 가까이에 있는 추적 대상이나 내 성·항구(주둔할 곳)를 찾는다. 화면 픽셀 기준 반경 안의 가장 가까운 것.
+  // 화면 중앙(목적지 조준점) 가까이에 있는 추적 대상이나 내 성·항구(주둔할 곳), 동맹국 성(원군을 보낼 곳)을 찾는다. 화면 픽셀 기준 반경 안의 가장 가까운 것.
   const findTrackTargetAtCenter = useCallback((): TrackTarget | null => {
     const map = mapInstanceRef.current;
     if (!map) {
@@ -4039,7 +4039,7 @@ interface UnitMoveAnimation {
     const cy = size.y / 2;
     const LOCK_RADIUS_PX = 34;
     let best: (TrackTarget & { d: number }) | null = null;
-    const consider = (id: string, name: string, castle?: { lat: number; lon: number }): void => {
+    const consider = (id: string, name: string, castle?: { lat: number; lon: number; ally: boolean }): void => {
       const pos = castle ?? getTrackTargetPosition(id);
       if (!pos) {
         return;
@@ -4053,7 +4053,7 @@ interface UnitMoveAnimation {
       // 마커 기준점(캐릭터 몸통 가운데)과 조준점(역삼각형 가운데) 사이 화면 거리.
       const d = Math.hypot(pt.x - cx, pt.y - cy);
       if (d <= LOCK_RADIUS_PX && (!best || d < best.d)) {
-        best = { id, name, lat: pos.lat, lon: pos.lon, d, ...(castle ? { castleKey: id } : {}) };
+        best = { id, name, lat: pos.lat, lon: pos.lon, d, ...(castle ? { castleKey: id, ally: castle.ally } : {}) };
       }
     };
     for (const mark of unitMarksRef.current) {
@@ -4066,8 +4066,9 @@ interface UnitMoveAnimation {
       const raw = typeof content === "string" ? content.replace(/ · 부상$/, "") : "";
       consider(`player:${userId}`, raw ? `영주 ${raw}` : "영주");
     });
-    for (const { castleKey, name, mine, building, lat, lon } of territoryCastles) {
-      if (mine && !building && lat !== null && lon !== null) consider(castleKey, name, { lat, lon });
+    for (const { castleKey, name, mine, relation, building, lat, lon } of territoryCastles) {
+      const ally = !mine && relation === "alliance";
+      if ((mine || ally) && !building && lat !== null && lon !== null) consider(castleKey, name, { lat, lon, ally });
     }
     return best;
   }, [getTrackTargetPosition, territoryCastles]);

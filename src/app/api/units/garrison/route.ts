@@ -4,12 +4,14 @@ import { changeCastleGarrison, GarrisonError, launchWarship } from "@/lib/castle
 import { findHomeCastle } from "@/lib/city-server";
 import { checkLordPosition } from "@/lib/lord-position";
 import prisma from "@/lib/prismadb";
+import { lendUnit, recallUnit } from "@/lib/reinforcements";
 import { findShoreRoad } from "@/lib/shore-landing";
 import { isDefeatReturning, isWarshipId, lordGarrisonCastle, loadUnits, loadWarships, positionAtMoveTarget, withUnits, withWarships } from "@/lib/units";
 import { HARBOR_BY_KEY } from "@/lib/harbors";
 import {
   haversineM,
   JOIN_RADIUS_M,
+  loadCastle,
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
@@ -56,6 +58,14 @@ export async function POST(request: Request) {
   }
 
   try {
+    // 동맹국 성에는 원군으로 드나든다. 잠금 순서가 달라(동맹 → 부대 → 성) 내 성이 아닌 것을 안 뒤에 따로 잠근다.
+    if ((mode === "in" || mode === "out") && unitId && unitId !== "lord" && !isWarshipId(unitId)) {
+      const castle = await loadCastle(prisma, castleKey, ctx.missionKey);
+      if (castle?.meta.owner && castle.meta.owner !== userId) {
+        const spot = await (mode === "in" ? lendUnit : recallUnit)({ userId, missionKey: ctx.missionKey, castleKey, unitId });
+        return NextResponse.json({ ok: true, unitId, castleKey, mode, reinforcement: true, ...spot });
+      }
+    }
     let shore: { lat: number; lon: number } | null = null;
     if (!castleKey && mode === "land") {
       // 도로 찾기는 오래 걸릴 수 있어 잠금 밖에서 한다. 거리는 잠금 안에서 다시 잰다.

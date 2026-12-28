@@ -3,6 +3,7 @@
 
 import { changeCastleGarrison, GarrisonError } from "@/lib/castle-garrison";
 import prisma from "@/lib/prismadb";
+import { lendArrivals } from "@/lib/reinforcements";
 import { withNamedLock } from "@/lib/territory";
 import { loadUnits, loadWarships, lordGarrisonCastle, settleExpiredMoveTarget, withUnits, withWarships, type Unit } from "@/lib/units";
 
@@ -10,9 +11,10 @@ import { loadUnits, loadWarships, lordGarrisonCastle, settleExpiredMoveTarget, w
 export const hasArrivedReturn = (unit: Unit, now: number): boolean =>
   unit.state === "field" && !!unit.moveTarget?.returnCastleKey && unit.moveTarget.endsAt <= now;
 
-/** 한 플레이어의 귀환 도착 부대를 성에 주둔시킨다. 성을 잃었거나 정원이 찼으면 성 앞 야전에 선다. 주둔시킨 부대 수를 돌려준다. */
+/** 한 플레이어의 귀환 도착 부대를 성에 주둔시킨다. 동맹국 성이면 원군으로 들어간다. 성을 잃었거나 정원이 찼으면 성 앞 야전에 선다. 주둔시킨 부대 수를 돌려준다. */
 export async function settleReturnArrivals(ownerId: string, missionKey: string): Promise<number> {
-  return withNamedLock(`unit:${ownerId}`, async (tx) => {
+  const allied: { unitId: string; castleKey: string }[] = [];
+  const stationed = await withNamedLock(`unit:${ownerId}`, async (tx) => {
     const row = await tx.missionUser.findUnique({ where: { userId: ownerId }, select: { data: true } });
     const now = Date.now();
     const lordCastle = lordGarrisonCastle(row?.data);
@@ -33,11 +35,13 @@ export async function settleReturnArrivals(ownerId: string, missionKey: string):
         garrisoned += 1;
       } catch (error) {
         if (!(error instanceof GarrisonError)) throw error;
+        if (error.message === "not_owner") allied.push(arrival);
       }
     }
     await tx.missionUser.update({ where: { userId: ownerId }, data: { data: withWarships(withUnits(row?.data, units), warships) }, select: { userId: true } });
     return garrisoned;
   });
+  return stationed + await lendArrivals(ownerId, missionKey, allied);
 }
 
 /** 여러 플레이어의 귀환 도착을 정리한다 (실패는 기록만, 한 번에 최대 limit명). */

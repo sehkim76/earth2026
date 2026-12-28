@@ -420,7 +420,7 @@ export async function POST(request: Request) {
           if (defenders.length < CASTLE_DEFENDER_CAP) {
             for (const rec of await listReinforcements(tx, ctx.missionKey, target.castleKey)) {
               if (defenders.length >= CASTLE_DEFENDER_CAP) break;
-              const lender = await lenderCommander(tx, rec.lenderUserId, rec.unitId, target.castleKey);
+              const lender = await lenderCommander(tx, rec.lenderUserId, ctx.missionKey, rec.unitId, target.castleKey);
               if (!lender) continue;
               defenders.push(lender);
               reinforced.push({ lenderUserId: rec.lenderUserId, unitId: rec.unitId });
@@ -475,12 +475,14 @@ function selectedLordId(data: unknown): string {
 }
 
 /** 원군 부대 (주둔 상태·성이 일치할 때만). 병력 손실은 기록하지 않는다. */
-async function lenderCommander(tx: Tx, lenderUserId: string, unitId: string, castleKey: string): Promise<ArmyCommander | null> {
+async function lenderCommander(tx: Tx, lenderUserId: string, missionKey: string, unitId: string, castleKey: string): Promise<ArmyCommander | null> {
   const lender = await tx.missionUser.findUnique({ where: { userId: lenderUserId }, select: { data: true } });
   if (!lender) return null;
   const data = toJsonObject(lender.data);
   const unit = loadUnits(data).find((u) => u.id === unitId);
   if (!unit || unit.state !== "garrisoned" || unit.castleKey !== castleKey) return null;
+  // 보낸 뒤에 병력을 모두 빼낸 부대는 싸우지 않는다
+  if (!troopTotal((await readTroopBonuses(tx, lenderUserId, missionKey)).troops[unitId])) return null;
   const progress = readCommanders(data)[unitId];
   const kind = toAutoBattleKind(typeof progress?.kind === "string" ? progress.kind : "infantry");
   const level = levelFromXp(typeof progress?.xp === "number" ? progress.xp : 0);

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { changeCastleGarrison, GarrisonError } from "@/lib/castle-garrison";
 import prisma from "@/lib/prismadb";
+import { lendArrivals } from "@/lib/reinforcements";
 import { storedUnitArray } from "@/lib/unit-query";
 import {
   UNIT_CAP_BY_CLASS,
@@ -59,7 +60,8 @@ export async function GET(request: Request) {
     if (!needsSettle) {
       return { units: snapUnits, warships: loadWarships(snapshot, snapNow), lordCastle: lordGarrisonCastle(snapshot), pendingReturns, lordReturnUntil: readLordReturnUntil(snapshot), shipLosses: loadShipLosses(snapshot) };
     }
-    return withNamedLock(`unit:${userId}`, async (tx) => {
+    const allied: { unitId: string; castleKey: string }[] = [];
+    const settledUnits = await withNamedLock(`unit:${userId}`, async (tx) => {
       const row = await tx.missionUser.findUnique({
         where: { userId },
         select: { data: true },
@@ -118,6 +120,7 @@ export async function GET(request: Request) {
         } catch (error) {
           // 성을 잃었거나 정원이 찼으면 성 앞 야전에 도착한다.
           if (!(error instanceof GarrisonError)) throw error;
+          if (error.message === "not_owner") allied.push(arrival);
         }
       }
       if (changed) {
@@ -129,6 +132,8 @@ export async function GET(request: Request) {
       }
       return { units: updatedUnits, warships, lordCastle, pendingReturns: readPendingReturns(row?.data), lordReturnUntil: readLordReturnUntil(row?.data), shipLosses: loadShipLosses(row?.data) };
     });
+    // 동맹국 성에 도착한 부대는 원군으로 들어간다
+    return await lendArrivals(userId, ctx.missionKey, allied) ? loadSettledUnits() : settledUnits;
   };
 
   const [klass, { units, warships, lordCastle, pendingReturns, lordReturnUntil, shipLosses }] = await Promise.all([getUserClass(prisma, userId), loadSettledUnits()]);

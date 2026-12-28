@@ -4,6 +4,7 @@ import { CASTLE_DEFENDER_CAP, loadUnits } from "@/lib/units";
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { castleSiteProblem } from "@/lib/city";
 import { playerTitles } from "@/lib/nations";
+import { reinforcementSlot } from "@/lib/reinforcements";
 import { confirmDong, setRasterBaseUrl } from "@/lib/server-walkable";
 import {
   activeCastleMembers,
@@ -98,13 +99,14 @@ export async function GET(request: Request) {
       if (!castle) {
         throw new Error("castle_not_found");
       }
-      const [members, liege, reinforcements] = await Promise.all([
+      const [members, liege, reinforcements, slot] = await Promise.all([
         tx.missionTeam.findMany({
           where: { teamId: castleKey },
           select: { userId: true, Features: true },
         }),
         liegeCastleKey(tx, userId, ctx.missionKey),
         listReinforcements(tx, ctx.missionKey, castleKey),
+        reinforcementSlot(tx, userId, ctx.missionKey, castle),
       ]);
       const isOwner = castle.meta.owner === userId;
       const lenders = isOwner && reinforcements.length ? await tx.missionUser.findMany({
@@ -144,6 +146,8 @@ export async function GET(request: Request) {
         readyAt: castle.meta.readyAt ?? null,
         garrison: castle.meta.garrison + alliedUnits.length,
         defenderCount: Math.min(CASTLE_DEFENDER_CAP, ownDefenders + alliedUnits.length),
+        // 동맹국 성이면 원군을 보낼 수 있는지 (problem: 못 보내는 까닭)
+        reinforce: slot && { problem: slot.problem },
         alliedUnits: isOwner ? alliedUnits : undefined,
         defenderIds: castle.meta.owner === userId ? castle.meta.defenderIds : undefined,
         joinMode: castle.settings.joinMode,

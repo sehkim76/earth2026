@@ -726,7 +726,7 @@ export async function returnGarrisonedUnitsHome(tx: Tx, ownerId: string, castleK
 }
 
 /** 원군 기록 파싱 (동맹 payload JSON). */
-function parseReinforcements(raw: string | null | undefined): Array<{ castleKey: string; unitId: string; lenderUserId: string }> {
+export function parseReinforcements(raw: string | null | undefined): Array<{ castleKey: string; unitId: string; lenderUserId: string }> {
   if (!raw) return [];
   try {
     const v = JSON.parse(raw) as { reinforcements?: unknown };
