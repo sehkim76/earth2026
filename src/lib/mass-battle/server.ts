@@ -361,8 +361,10 @@ async function settle(
   await applyTroopLossesInTx(tx, userId, missionKey, losses);
   const defLosses = lossesOf(spec, 1, setup.sources[1], outcome.survivors[1]);
   // 원군이 잃은 병력은 성주가 아니라 보낸 사람에게서 뺀다
+  const allyLost: number[] = [];
   for (const rec of setup.reinforced) {
     const id = allyCommanderId(rec);
+    allyLost.push(troopTotal(defLosses[id]));
     if (defLosses[id]) await applyTroopLossesInTx(tx, rec.lenderUserId, missionKey, { [rec.unitId]: defLosses[id] });
     delete defLosses[id];
   }
@@ -431,8 +433,9 @@ async function settle(
     await settleShips(tx, missionKey, [userId, defOwner], me.nickname?.trim() || "다른", setup.crews, outcome.ships, now);
     reward.push(...shipNews(spec.ships ?? [], outcome.ships));
   }
-  for (const rec of setup.reinforced) {
-    await settleReinforcement(tx, rec.lenderUserId, rec.unitId, now);
+  for (const [i, rec] of setup.reinforced.entries()) {
+    const lostNews = allyLost[i] ? `병력 ${allyLost[i]}명을 잃었습니다.` : "잃은 병력은 없습니다.";
+    await settleReinforcement(tx, rec.lenderUserId, rec.unitId, now, `${castle?.name ?? "동맹국 성"}에서 ${me.nickname?.trim() || "다른"} 영주의 공격을 ${won ? "막지 못했습니다" : "막아냈습니다"}. ${lostNews}`);
   }
   return winner;
 }

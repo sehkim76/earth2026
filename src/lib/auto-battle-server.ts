@@ -23,7 +23,7 @@ import {
   type AutoUnitKind,
 } from "@/lib/auto-battle";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
-import { isDefeatReturning, loadUnits, withUnits } from "@/lib/units";
+import { isDefeatReturning, loadUnits, withShipLosses, withUnits } from "@/lib/units";
 
 import type { Tx } from "@/lib/territory";
 
@@ -193,17 +193,19 @@ export function settleAutoBattle(input: AutoSettleInput): {
 export { BattleError, makeBattleId, makeBattleSeed, effectiveOutlawTier, outlawTierForId, OUTLAW_TIER_LABEL };
 export type { Tx };
 
-/** 원군 참전 정산: 참가 XP +10만 (승수·부상 없음). */
+/** 원군 참전 정산: 참가 XP +10만 (승수·부상 없음). 전투 결과(report)는 보낸 사람이 접속하면 소식으로 보여 준다. */
 export async function settleReinforcement(
   tx: Tx,
   lenderUserId: string,
   unitId: string,
   now: number,
+  report: string,
 ): Promise<void> {
   const row = await tx.missionUser.findUnique({ where: { userId: lenderUserId }, select: { data: true } });
   if (!row) return;
   const units = loadUnits(toJsonObject(row.data));
-  if (!units.some((u) => u.id === unitId)) return;
+  const unit = units.find((u) => u.id === unitId);
+  if (!unit) return;
   const data = toJsonObject(row.data);
   const commanders = { ...((data.commanders ?? {}) as Record<string, { xp?: unknown; kind?: unknown; wins?: unknown; battles?: unknown }>) };
   const prev = commanders[unitId] ?? {};
@@ -215,7 +217,7 @@ export async function settleReinforcement(
     battles: (typeof prev.battles === "number" ? prev.battles : 0) + 1,
   };
   const out: JsonObject = { ...data, commanders: commanders as unknown as JsonObject[string], lastBattleAt: now };
-  await tx.missionUser.update({ where: { userId: lenderUserId }, data: { data: out } });
+  await tx.missionUser.update({ where: { userId: lenderUserId }, data: { data: withShipLosses(out, [{ at: now, message: `원군 ${unit.name}: ${report}` }]) } });
 }
 
 /** 대인전 수비 측 선두 정산 (공격자 트랜잭션과 분리 — 교착 방지). */

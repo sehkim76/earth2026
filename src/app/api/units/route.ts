@@ -187,7 +187,7 @@ export async function GET(request: Request) {
     // 진 영주가 성에 도착할 때까지 남은 시간(ms)
     lordReturnMs: lordCastle ? 0 : Math.max(0, (lordReturnUntil ?? 0) - Date.now()),
     cap: UNIT_CAP_BY_CLASS[klass],
-    // 다른 영주에게 군선을 잃은 소식
+    // 군선을 잃거나 보낸 원군이 싸운 소식
     shipLosses,
     // 내 항구의 배와 바다에 나간 배
     fleets,

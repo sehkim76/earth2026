@@ -260,7 +260,7 @@ export function loadWarships(data: unknown, now: number): Unit[] {
 export const withWarships = (data: unknown, warships: Unit[]): { [key: string]: JsonValue } =>
   ({ ...(data as { [key: string]: JsonValue }), warships: warships as unknown as JsonValue });
 
-/** 접속하지 않은 사이 군선을 잃은 소식 (MissionUser.data.shipLosses). 최근 10건만 둔다. */
+/** 접속하지 않은 사이 군선을 잃거나 원군이 싸운 소식 (MissionUser.data.shipLosses). 최근 10건만 둔다. */
 export interface ShipLoss { at: number; message: string }
 
 export function loadShipLosses(data: unknown): ShipLoss[] {
