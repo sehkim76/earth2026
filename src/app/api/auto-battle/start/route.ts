@@ -22,9 +22,10 @@ import { HARBOR_BY_KEY } from "@/lib/harbors";
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
-import { emptyTroops, parseTownCity, troopTotal, type TroopCounts } from "@/lib/city";
+import { parseTownCity, troopTotal, type TroopCounts } from "@/lib/city";
 import { CityError, findHomeCastle, readTroopBonuses, spendFoodInTx } from "@/lib/city-server";
 import {
+  allyCommanderId,
   battleScale,
   buildArmy,
   castleWallLevel,
@@ -474,25 +475,23 @@ function selectedLordId(data: unknown): string {
   return extractMapUserSettingsFromData(data).selectedCharacter;
 }
 
-/** 원군 부대 (주둔 상태·성이 일치할 때만). 병력 손실은 기록하지 않는다. */
+/** 원군 부대 (주둔 상태·성이 일치할 때만). 보낸 사람의 실제 병력과 연구로 싸우고, 잃은 병력은 보낸 사람에게서 뺀다. */
 async function lenderCommander(tx: Tx, lenderUserId: string, missionKey: string, unitId: string, castleKey: string): Promise<ArmyCommander | null> {
   const lender = await tx.missionUser.findUnique({ where: { userId: lenderUserId }, select: { data: true } });
   if (!lender) return null;
   const data = toJsonObject(lender.data);
   const unit = loadUnits(data).find((u) => u.id === unitId);
   if (!unit || unit.state !== "garrisoned" || unit.castleKey !== castleKey) return null;
+  const { troops, mult } = await readTroopBonuses(tx, lenderUserId, missionKey);
   // 보낸 뒤에 병력을 모두 빼낸 부대는 싸우지 않는다
-  if (!troopTotal((await readTroopBonuses(tx, lenderUserId, missionKey)).troops[unitId])) return null;
+  if (!troopTotal(troops[unitId])) return null;
   const progress = readCommanders(data)[unitId];
-  const kind = toAutoBattleKind(typeof progress?.kind === "string" ? progress.kind : "infantry");
-  const level = levelFromXp(typeof progress?.xp === "number" ? progress.xp : 0);
-  const troopKind = kind === "lord" ? "infantry" : kind;
   return {
-    commanderId: null,
+    commanderId: allyCommanderId({ lenderUserId, unitId }),
     name: `원군 ${unit.name}`,
-    kind,
-    level,
-    troops: { ...emptyTroops(), [troopKind]: troopKind === "mage" || troopKind === "cannon" ? 30 : 40 },
-    mult: null,
+    kind: toAutoBattleKind(typeof progress?.kind === "string" ? progress.kind : "infantry"),
+    level: levelFromXp(typeof progress?.xp === "number" ? progress.xp : 0),
+    troops: troops[unitId]!,
+    mult,
   };
 }

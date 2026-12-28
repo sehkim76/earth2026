@@ -35,7 +35,7 @@ const SQUAD_MAX = 120;
 const GUARD_TROOPS = 12;
 
 export interface ArmyCommander {
-  /** null이면 병력 손실을 기록하지 않는 부대 (원군·의용군) */
+  /** null이면 병력 손실을 기록하지 않는 부대 (의용군·수비대). 원군은 allyCommanderId */
   commanderId: string | null;
   name: string;
   kind: CommanderKind;
@@ -47,6 +47,9 @@ export interface ArmyCommander {
   /** 전장에 도착하기까지 남은 초 (행군 중인 원군). 없으면 처음부터 전장에 있다 */
   arriveIn?: number;
 }
+
+/** 원군의 지휘관 번호. 성주의 부대와 섞이지 않게 보낸 사람까지 적는다. */
+export const allyCommanderId = (rec: { lenderUserId: string; unitId: string }): string => `ally:${rec.lenderUserId}:${rec.unitId}`;
 
 /** 부대 하나가 어느 지휘관의 어떤 병력인지 (손실 계산용) */
 export interface SquadSource {

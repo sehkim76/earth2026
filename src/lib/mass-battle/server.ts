@@ -13,7 +13,7 @@ import {
 import { BattleError, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
 import { HUNT_FOOD, emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
 import { applyTroopLossesInTx, findHomeCastle, grantFoodInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
-import { defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
+import { allyCommanderId, defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
 import {
   FORMATION_KEYS,
   runMassBattle,
@@ -332,7 +332,7 @@ async function settle(
   }
   for (const key of [...new Set(setup.crews?.map((crew) => crew.harborKey))].sort()) await acquirePgLock(tx, `castle:${key}`);
   // 금을 고치기 전에 잡는다. 성 정산(city → 금)과 순서가 같아야 서로 막히지 않는다.
-  await acquireUserLocks(tx, "city", [userId, defOwner]);
+  await acquireUserLocks(tx, "city", [userId, defOwner, ...setup.reinforced.map((rec) => rec.lenderUserId)]);
   const winner = outcome.winner;
   const won = winner === 0;
   const me = await tx.missionUser.findUniqueOrThrow({ where: { userId }, select: { data: true, nickname: true } });
@@ -360,6 +360,12 @@ async function settle(
   if (lost) reward.push(`병력 손실 ${lost}명 (쓰러진 병사의 절반은 부상병으로 돌아옵니다)`);
   await applyTroopLossesInTx(tx, userId, missionKey, losses);
   const defLosses = lossesOf(spec, 1, setup.sources[1], outcome.survivors[1]);
+  // 원군이 잃은 병력은 성주가 아니라 보낸 사람에게서 뺀다
+  for (const rec of setup.reinforced) {
+    const id = allyCommanderId(rec);
+    if (defLosses[id]) await applyTroopLossesInTx(tx, rec.lenderUserId, missionKey, { [rec.unitId]: defLosses[id] });
+    delete defLosses[id];
+  }
   if (defOwner && defOwner !== userId) {
     await applyTroopLossesInTx(tx, defOwner, missionKey, defLosses);
   }
