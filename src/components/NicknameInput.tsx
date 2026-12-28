@@ -4,7 +4,8 @@ import { watchFirstPlay } from "@/lib/first-play";
 import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Dices, Swords } from "lucide-react";
+import { Dices, Mail, Swords } from "lucide-react";
+import { EmailLogin } from "@/components/email-login";
 import { GameButton } from "@/components/ui/game-ui";
 import { getSession, signIn, signOut } from 'next-auth/react';
 import { LORDS, lordDesign, lordImage, type LordId } from "@/lib/lord-roster";
@@ -18,7 +19,7 @@ import {
 
 
 type NicknameInputProps = {
-  /** 구글·카카오 로그인은 했지만 아직 영주가 없는 상태 */
+  /** 로그인은 했지만 아직 영주가 없는 상태 */
   signedIn: boolean;
   title?: string;
   subtitle?: string;
@@ -111,6 +112,7 @@ export default function NicknameInput({
 
     const [isOver14, setIsOver14] = useState(false);
     const [busy, setBusy] = useState(false);
+    const [isEmailOpen, setIsEmailOpen] = useState(false);
 
     const ensureDeviceId = useCallback((): string => {
         if (deviceIdRef.current) {
@@ -152,7 +154,9 @@ export default function NicknameInput({
                 window.location.href = safeCallbackUrl;
                 return;
             }
-            setAuthError(res.status === 409 ? DUPLICATE_MESSAGE
+            const { result } = await res.json().catch(() => ({})) as { result?: string };
+            setAuthError(result === 'taken' ? '그사이 다른 사람이 이 이메일로 가입했어요. 다른 계정으로 로그인해 주세요.'
+                : res.status === 409 ? DUPLICATE_MESSAGE
                 : res.status === 401 ? '로그인이 풀렸어요. 새로고침한 뒤 다시 로그인해 주세요.'
                 : '영주를 만들지 못했어요. 다시 시도해 주세요.');
         } catch {
@@ -266,6 +270,12 @@ export default function NicknameInput({
                     </svg>
                     Google로 시작하기
                 </button>
+                {isEmailOpen ? <EmailLogin /> : (
+                    <button type="button" onClick={() => setIsEmailOpen(true)} className={`${SOCIAL_BUTTON} border border-[#b98a45] bg-[#fffdf4] text-[#43290f]`}>
+                        <Mail className="size-6" aria-hidden="true" />
+                        이메일로 시작하기
+                    </button>
+                )}
                 {searchParams?.get('error') && <p role="alert" className="gx-lack text-center text-base">로그인하지 못했어요. 다시 시도해 주세요.</p>}
             </div>
         );

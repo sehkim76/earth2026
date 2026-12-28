@@ -2,7 +2,7 @@
 
 ## 프로젝트 개요
 
-Tribes(https://tribes.oceanwalk.kr)는 실제 지도 위에서 하는 영토 게임입니다. 구글·카카오로 로그인해 영주를 만들고, 성을 짓고, 자원을 모으고, 부대를 보내 싸우고, 나라를 세웁니다. 게임은 `MissionTable.hasTerritory`가 켜진 미션(`ARMissionKey`)에서만 열립니다. 기본 키는 `FIRST_TRIBES`입니다(`src/lib/mission-key.ts`).
+Tribes(https://tribes.oceanwalk.kr)는 실제 지도 위에서 하는 영토 게임입니다. 구글·카카오·이메일로 로그인해 영주를 만들고, 성을 짓고, 자원을 모으고, 부대를 보내 싸우고, 나라를 세웁니다. 게임은 `MissionTable.hasTerritory`가 켜진 미션(`ARMissionKey`)에서만 열립니다. 기본 키는 `FIRST_TRIBES`입니다(`src/lib/mission-key.ts`).
 
 휴대전화의 실제 위치(GPS)는 쓰지 않습니다. 지도의 위치는 모두 게임 속 위치입니다.
 
@@ -10,7 +10,7 @@ Tribes(https://tribes.oceanwalk.kr)는 실제 지도 위에서 하는 영토 게
 
 - **Next.js 16** (App Router, React Compiler), **React 19**, **TypeScript** strict, **Tailwind CSS v4**
 - **PostgreSQL**(Neon, 싱가포르) + **Prisma 6**. 생성 코드는 `src/generated/prisma`
-- **next-auth 4** (JWT 30일, 구글·카카오). 회원번호만 저장
+- **next-auth 4** (JWT 30일, 구글·카카오·이메일). 구글·카카오는 회원번호만 저장, 이메일은 `src/lib/email-login.ts`
 - 지도 **Leaflet**, 전투·성 내부 **three.js**
 - 배포 **SST 3** + OpenNext (AWS Lambda Node 22)
 

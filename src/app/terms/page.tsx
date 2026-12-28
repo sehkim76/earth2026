@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   description: "Tribes를 이용할 때의 약속과 이용자·운영자의 권리와 책임을 알려 드립니다.",
 };
 
-const EFFECTIVE_DATE = "2026년 12월 28일";
+const EFFECTIVE_DATE = "2026년 12월 29일";
 
 export default function TermsPage(): ReactElement {
   return (
@@ -16,7 +16,8 @@ export default function TermsPage(): ReactElement {
       <p className="mt-3">이 약관은 OceanWalk(이하 “운영자”)가 제공하는 게임 Tribes(https://tribes.oceanwalk.kr)를 이용할 때 이용자와 운영자가 지킬 내용을 정합니다. 가입하면 이 약관에 동의한 것으로 봅니다.</p>
       <Section title="1. 가입과 계정">
         <ul className={LIST}>
-          <li>만 14세 이상이면 구글 또는 카카오 계정으로 가입할 수 있습니다.</li>
+          <li>만 14세 이상이면 구글·카카오 계정이나 이메일로 가입할 수 있습니다.</li>
+          <li>이메일은 본인의 것만 쓸 수 있습니다. 비밀번호는 이용자가 직접 관리합니다.</li>
           <li>계정은 본인만 쓸 수 있고, 다른 사람에게 팔거나 빌려줄 수 없습니다.</li>
           <li>닉네임에 욕설, 차별하는 말, 다른 사람이나 회사로 오해할 수 있는 이름을 쓸 수 없습니다.</li>
         </ul>

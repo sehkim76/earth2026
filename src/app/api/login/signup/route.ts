@@ -1,8 +1,9 @@
-import { getServerSession } from "next-auth";
-import { NextResponse } from "next/server";
+import { getToken } from "next-auth/jwt";
+import { NextResponse, type NextRequest } from "next/server";
 
 import { authOptions } from "@/lib/auth";
 import { isValidNickname } from "@/lib/auth-claim";
+import { EMAIL_PROVIDER, isSamePassword } from "@/lib/email-login";
 import { mergeMapUserSettingsIntoData, sanitizeMapUserSettings } from "@/lib/map-settings";
 import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
 import { findNicknameOwner } from "@/lib/social-signup";
@@ -18,11 +19,14 @@ type RequestBody = {
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
-/** 구글·카카오로 처음 들어온 사람의 영주를 만들거나, 이 기기의 예전 닉네임 계정을 이어 준다. */
-export async function POST(request: Request) {
+/** 로그인하고 처음 들어온 사람의 영주를 만들거나, 이 기기의 예전 닉네임 계정을 이어 준다. */
+export async function POST(request: NextRequest) {
   try {
-    const social = (await getServerSession(authOptions))?.user.social;
-    if (!social) {
+    const token = await getToken({ req: request, secret: authOptions.secret });
+    const social = token?.social;
+    const email = social?.startsWith(`${EMAIL_PROVIDER}:`) ? social.slice(EMAIL_PROVIDER.length + 1) : "";
+    const passwordHash = token?.passwordHash;
+    if (!social || (email && !passwordHash)) {
       return NextResponse.json({ result: "unauthorized" }, { status: 401 });
     }
 
@@ -39,7 +43,13 @@ export async function POST(request: Request) {
 
     const result = await withNamedLock([`social:${social}`, `nickname:${nickname}`], async (tx) => {
       // 버튼을 두 번 눌렀거나 다른 창에서 이미 만들었으면 그 계정을 그대로 쓴다.
-      if (await tx.socialAccount.findUnique({ where: { id: social } })) return "success";
+      const link = await tx.socialAccount.findUnique({ where: { id: social } });
+      if (link) {
+        if (!email) return "success";
+        // 그사이 다른 사람이 같은 이메일로 먼저 가입했으면 그 계정에 이어 주지 않는다.
+        const made = await tx.missionUser.findUnique({ where: { userId: link.userId }, select: { password: true } });
+        return made && isSamePassword(made.password, passwordHash) ? "success" : "taken";
+      }
 
       const owner = await findNicknameOwner(tx, nickname, deviceId);
       if (owner.result === "duplicate") return "duplicate";
@@ -87,6 +97,7 @@ export async function POST(request: Request) {
           },
         });
       }
+      if (email) await tx.missionUser.update({ where: { userId }, data: { email, password: passwordHash } });
       await tx.socialAccount.create({ data: { id: social, userId } });
       return "success";
     });
