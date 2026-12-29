@@ -13,6 +13,16 @@ export type FerryPosition = { sailing: boolean; lat: number; lon: number; /** �
 
 const DAY_MINUTES = 1440;
 const KST_OFFSET_MINUTES = 540;
+/** 밤에는 실제 편이 없어, 낮 편을 12시간 뒤에 한 번 더 보낸다 */
+const NIGHT_SHIFT_MINUTES = 720;
+
+/** 배가 하루 일을 마친 뒤부터 다음 날 첫 편 전까지 들어가는 밤 편 */
+const nightTrips = (trips: readonly FerryTrip[]): FerryTrip[] => {
+  const first = Math.min(...trips.map((trip) => trip.depart)), last = Math.max(...trips.map((trip) => trip.depart + trip.minutes));
+  return trips.map((trip) => ({ ...trip, depart: trip.depart + NIGHT_SHIFT_MINUTES }))
+    .filter((trip) => trip.depart >= last && trip.depart + trip.minutes <= first + DAY_MINUTES)
+    .map((trip) => ({ ...trip, depart: trip.depart % DAY_MINUTES }));
+};
 
 const distanceM = (a: LatLon, b: LatLon): number =>
   Math.hypot((b[0] - a[0]) * 110_540, (b[1] - a[1]) * 111_320 * Math.cos((a[0] * Math.PI) / 180));
@@ -47,10 +57,10 @@ const loadSchedule = loadOnce("/map-assets/ferry-schedule.json", (data): { ports
   });
   return {
     ports: raw.ports,
-    ships: raw.ships.map(([name, trips]) => ({
-      name,
-      trips: trips.map(([depart, minutes, path]) => ({ depart, minutes, path: paths[path] })),
-    })),
+    ships: raw.ships.map(([name, rows]) => {
+      const trips = rows.map(([depart, minutes, path]) => ({ depart, minutes, path: paths[path] }));
+      return { name, trips: [...trips, ...nightTrips(trips)] };
+    }),
   };
 });
 
@@ -128,15 +138,16 @@ export const loadRails = loadOnce("/map-assets/rails.json", (data): { lines: Lat
     }
     return { from: STATIONS[stops[0]].name, to: STATIONS[stops[stops.length - 1]].name, points, at: metersAlong(points), halts };
   };
-  return {
-    lines: raw.lines,
-    trains: raw.trains.map(([name, days, times]) => {
-      const stops = times.filter((_, i) => i % 2 === 0), key = stops.join();
-      const path = paths.get(key) ?? pathOf(stops);
-      paths.set(key, path);
-      return { name: `역마차 ${name}`, days, path, minutes: times.filter((_, i) => i % 2 === 1) };
-    }),
-  };
+  const trains = raw.trains.map(([name, days, times]) => {
+    const stops = times.filter((_, i) => i % 2 === 0), key = stops.join();
+    const path = paths.get(key) ?? pathOf(stops);
+    paths.set(key, path);
+    return { name: `역마차 ${name}`, days, path, minutes: times.filter((_, i) => i % 2 === 1) };
+  });
+  // 밤 11시부터 새벽 5시 사이에 떠나는 밤 편
+  const night = trains.filter(({ minutes: [start] }) => start >= 11 * 60 && start < 17 * 60)
+    .map((train) => ({ ...train, name: `${train.name} 밤편`, minutes: train.minutes.map((minute) => minute + NIGHT_SHIFT_MINUTES) }));
+  return { lines: raw.lines, trains: [...trains, ...night] };
 });
 
 /** 역마차가 따르는 요일 (월 0 … 일 6, 한국 시각). 1970년 1월 1일은 목요일이다. 시간표에 공휴일 운행이 따로 없어 일요일로 본다. */
@@ -312,6 +323,24 @@ export const planFerry = (net: FerryNetwork, from: Point, to: Point, now: number
   const rides: FerryVoyage["rides"] = [];
   for (let port = best.port, step = came.get(port); step; port = step.port, step = came.get(port)) if (step.ride) rides.unshift([step.port, port]);
   return rides.length ? rides : null;
+};
+
+/** 떠나기 전에 보여 주는 어림: 도착 시각과 운임. 걷는 길이는 planFerry처럼 직선 거리로 어림한다. 갈 수 없으면 null. */
+export const estimateTrip = (net: FerryNetwork, from: Point, to: Point, now: number, gold: number): { arriveAt: number; fare: number } | null => {
+  const walkMs = (a: Point, b: Point): number => (metresBetween(a, b) * 1.4 / UNIT_SPEED_MPS) * 1000;
+  const sea = needsFerry(net, from, to);
+  const rides = planFerry(net, from, to, now);
+  const walk = sea ? null : { arriveAt: now + walkMs(from, to), fare: 0 };
+  if (!rides) return walk;
+  let at = now, fare = 0, here = from;
+  for (const [board, alight] of rides) {
+    const ride = nextCrossing(net.crossings.get(board)!.get(alight)!, at + walkMs(here, net.ports[board]));
+    at = ride.arriveAt;
+    fare += rideFare(ride.path.at[ride.alight] - ride.path.at[ride.board]);
+    here = net.ports[alight];
+  }
+  // 금이 모자라면 뭍에서는 걸어간다
+  return !sea && fare > gold ? walk : { arriveAt: at + walkMs(here, to), fare };
 };
 
 /** 걷는 길과 배편·역마차 편을 이어 이동 주문의 경로와 시각을 만든다. 걷는 길이 항구에 닿지 않거나 없는 배편이면 null. riders는 역마차에 자리를 잡은 다른 부대들이다. */

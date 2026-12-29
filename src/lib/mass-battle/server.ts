@@ -11,7 +11,7 @@ import {
   settleReinforcement,
 } from "@/lib/auto-battle-server";
 import { BattleError, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
-import { HUNT_FOOD, emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
+import { HUNT_FOOD, HUNT_GOLD, emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
 import { applyTroopLossesInTx, findHomeCastle, grantFoodInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
 import { allyCommanderId, defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
 import {
@@ -70,6 +70,8 @@ export interface MassSetup {
   sea?: true;
   /** 해상전의 배마다 탄 부대 (예전 전투 기록에는 없다) */
   crews?: SeaCrew[];
+  /** 출전할 때 낸 식량. 싸우기 전에 돌아가면 돌려준다. */
+  food?: number;
 }
 
 export interface MassResult {
@@ -89,6 +91,8 @@ interface MassEncounter {
   requestId: string;
   createdAt: number;
   expiresAt: number;
+  /** 「전투 시작」을 눌렀나. 그 뒤로는 취소할 수 없다. */
+  begun?: true;
   result: MassResult | null;
 }
 
@@ -102,6 +106,7 @@ export interface MassEncounterView {
   place: BattlePlace | null;
   expiresAt: number;
   serverNow: number;
+  begun?: true;
   result: MassResult | null;
 }
 
@@ -121,6 +126,7 @@ function present(fight: MassEncounter, battleId: string): MassEncounterView {
     place: fight.setup.at ? { ...placeAt(fight.setup.at.lat, fight.setup.at.lon), ...(fight.setup.sea ? { sea: true as const } : {}) } : null,
     expiresAt: fight.expiresAt,
     serverNow: Date.now(),
+    begun: fight.begun,
     result: fight.result,
   };
 }
@@ -132,7 +138,42 @@ export async function settleExpiredEncounter(userId: string, missionKey: string)
   if (row && fight && !fight.result && fight.expiresAt <= Date.now()) await readMassEncounter(userId, missionKey, row.battleId);
 }
 
-/** 정산하지 않은 전투가 있으면 그 전투로 보낸다. */
+/** 「전투 시작」을 눌렀다고 남긴다. */
+export async function markEncounterBegun(userId: string, missionKey: string, battleId: string): Promise<void> {
+  await withNamedLock(`autobattle:${userId}`, async (tx) => {
+    const fight = await load(tx, userId, missionKey, battleId);
+    if (fight.begun || fight.result) return;
+    fight.begun = true;
+    await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
+  });
+}
+
+/**
+ * 아직 시작하지 않은 전투를 없던 일로 하고 식량을 돌려준다. 시작한 전투는 그대로 둔다.
+ * city 잠금을 먼저 잡게 되므로 castle 잠금을 잡는 새 전투와 한 묶음으로 부르지 않는다.
+ */
+export async function cancelUnbegunEncounter(userId: string, missionKey: string, only: { battleId?: string; notRequestId?: string }): Promise<void> {
+  await withNamedLock(`autobattle:${userId}`, async (tx) => {
+    const row = await tx.territoryEncounter.findUnique({ where: { userId } });
+    const fight = row?.missionKey === missionKey ? parse(row.state) : null;
+    if (!row || !fight || fight.begun || fight.result) return;
+    if ((only.battleId && only.battleId !== row.battleId) || (only.notRequestId && only.notRequestId === fight.requestId)) return;
+    const { target, food } = fight.setup;
+    if (target.type === "outlaw") {
+      const wild = await tx.territoryNeutralUnit.findUnique({ where: { id: target.wildId }, select: { dong: true } });
+      if (wild) await acquirePgLock(tx, `neutral:${wild.dong.trim()}`);
+      const held = await tx.territoryNeutralUnit.findUnique({ where: { id: target.wildId }, select: { quizKey: true } });
+      if (parseClaim(held?.quizKey)?.battleId === row.battleId) {
+        const now = BigInt(Date.now());
+        await tx.territoryNeutralUnit.update({ where: { id: target.wildId }, data: { quizKey: "", updatedAt: now, legEndsAt: now } });
+      }
+    }
+    if (food) await grantFoodInTx(tx, userId, missionKey, food);
+    await tx.territoryEncounter.delete({ where: { userId } });
+  });
+}
+
+/** 시작하고 끝내지 않은 전투가 있으면 그 전투로 보낸다. */
 export async function resumeMassEncounter(
   tx: Tx,
   userId: string,
@@ -335,13 +376,14 @@ async function settle(
   await acquireUserLocks(tx, "city", [userId, defOwner, ...setup.reinforced.map((rec) => rec.lenderUserId)]);
   const winner = outcome.winner;
   const won = winner === 0;
+  const outlawTier = target.type === "outlaw" ? (setup.tier ?? 1) as 1 | 2 | 3 : null;
   const me = await tx.missionUser.findUniqueOrThrow({ where: { userId }, select: { data: true, nickname: true } });
   const settled = settleAutoBattle({
     data: toJsonObject(me.data),
     resolved: setup.resolved,
     winner,
     kills: Math.min(5, outcome.routed[0]),
-    vsOutlaw: target.type === "outlaw",
+    outlawTier,
     now,
   });
   // 진 부대에 귀환 표시를 남긴다 (행군이 걸리기 전에도 다른 명령을 막는다). 돌아갈 영주성이 없으면 그 자리에 남는다.
@@ -416,11 +458,11 @@ async function settle(
         },
       });
   } else if (won) {
-    const gold = target.type === "outlaw" ? 20 : 10;
+    const gold = outlawTier ? HUNT_GOLD[outlawTier] : 10;
     await grantInfluence(tx, userId, gold);
     reward.push(`금 +${gold}`);
-    if (target.type === "outlaw") {
-      const food = await grantFoodInTx(tx, userId, missionKey, HUNT_FOOD[(setup.tier ?? 1) as 1 | 2 | 3]);
+    if (outlawTier) {
+      const food = await grantFoodInTx(tx, userId, missionKey, HUNT_FOOD[outlawTier]);
       reward.push(food ? `식량 +${food}` : "창고가 가득 차 식량을 얻지 못했습니다");
     }
   }

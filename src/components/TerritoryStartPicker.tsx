@@ -130,7 +130,9 @@ export default function TerritoryStartPicker({
     const q = query.trim();
     if (q.length > 0) {
       return regions.dong
-        .filter(d => { const parent = regions.sigungu[Number(d.parentCode)]; return `${regions.sido[Number(parent.parentCode)].name} ${parent.name} ${d.name}`.includes(q); })
+        .filter(d => { const parent = regions.sigungu[Number(d.parentCode)]; const full = `${regions.sido[Number(parent.parentCode)].name} ${parent.name} ${d.name}`;
+          // "망원동"으로 망원1동도 찾는다
+          return full.includes(q) || full.replace(/[\d·.,]+(동|가)$/, "$1").includes(q); })
         .sort((a, b) => a.name.localeCompare(b.name, "ko"))
         .slice(0, 200);
     }
@@ -195,6 +197,7 @@ export default function TerritoryStartPicker({
                 ))}
               </div>
               <div className={listClass} aria-label="동·읍·면">
+                {dongList.length === 0 && <p className="p-2 text-base">찾는 동네가 없어요.</p>}
                 {dongList.map((d) => (
                   <button key={d.code} type="button" aria-pressed={selectedDong?.code === d.code} onClick={() => setSelection({ level: "dong", region: d })} className={rowClass}>
                     {query.trim() ? [address(d).sido, address(d).sigungu, d.name].join(" ") : d.name}

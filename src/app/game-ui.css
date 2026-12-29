@@ -341,7 +341,7 @@ button.gx-card:active { transform: scale(.97); }
   text-shadow: 0 1.5px 2px #0009;
   animation: gx-toast .35s cubic-bezier(.2, .9, .3, 1.5) both;
 }
-.gx-alert { animation: gx-alert 1s ease-in-out infinite; }
+.gx-alert:not(:has(> .gx-round)), .gx-alert > .gx-round { animation: gx-alert 1s ease-in-out infinite; }
 .gx-bob { animation: gx-bob 2.2s ease-in-out infinite; }
 .gx-stagger > * { animation: gx-pop .28s ease-out both; }
 .gx-stagger > :nth-child(2) { animation-delay: .04s; }
@@ -357,5 +357,5 @@ button.gx-card:active { transform: scale(.97); }
 @keyframes gx-bob { 50% { translate: 0 -5px; } }
 @keyframes gx-alert { 50% { box-shadow: inset 0 0 0 2px #fff, 0 0 18px 4px #ff4b35; } }
 @media (prefers-reduced-motion: reduce) {
-  .gx-panel, .joseon-sheet, .gx-help-text, .gx-toast, .gx-alert, .gx-bob, .gx-stagger > *, .gx-shine::after, .gx-bar > i::after { animation: none !important; }
+  .gx-panel, .joseon-sheet, .gx-help-text, .gx-toast, .gx-alert, .gx-alert > .gx-round, .gx-bob, .gx-stagger > *, .gx-shine::after, .gx-bar > i::after { animation: none !important; }
 }

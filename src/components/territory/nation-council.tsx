@@ -25,6 +25,8 @@ interface CouncilSnapshot {
   nation: { id: string; name: string; myRole: string } | null;
   /** 국왕이 답해야 할 외교 제안 수 */
   proposals: number;
+  /** 우리가 보낸 제안에 온 답 (오래된 것부터) */
+  diplomacyNews: { type: string; accepted: boolean; at: number; nation: string }[];
 }
 
 export function useNationCouncil(enabled: boolean) {
@@ -40,7 +42,7 @@ export function useNationCouncil(enabled: boolean) {
       const data = await res.json();
       if (seq !== sequence.current) return;
       if (!Array.isArray(data.declarations)) throw new Error();
-      setSnapshot({ declarations: data.declarations, nation: data.nation ?? null, proposals: Number(data.proposals) || 0 });
+      setSnapshot({ declarations: data.declarations, nation: data.nation ?? null, proposals: Number(data.proposals) || 0, diplomacyNews: Array.isArray(data.diplomacyNews) ? data.diplomacyNews : [] });
       setLoadError(false);
     } catch {
       if (seq === sequence.current) setLoadError(true);

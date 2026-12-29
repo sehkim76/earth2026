@@ -26,8 +26,8 @@ import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import { castleAtDestination, routeBlocks, segmentBlocked, stopAtCastle, type CastleBlock } from "@/lib/castle-blocks";
 import { DEFEAT_RETURN_SPEED_MULTIPLIER, unitTravelMs } from "@/lib/map-movement";
 import { FASTEST_SAIL, fetchSeaWeather, voyageTimeFactor } from "@/lib/sea-weather";
-import { loadFerryNetwork, loadRails, needsFerry, nextTrains, planFerry, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
-import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, UNIT_TRAINING_DURATION_MS, activeUnits, armyCount, isAboardFerry, isFerryRide, isWarshipId, movePolyline, positionAtMoveTarget, totalFare, unusedFare } from "@/lib/units";
+import { estimateTrip, loadFerryNetwork, loadRails, needsFerry, nextTrains, planFerry, scheduleVoyage, type FerryVoyage } from "@/lib/ferries";
+import { castleDefenderIds, CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE, UNIT_GARRISON_DEFENSE_EACH, unitTrainingMs, activeUnits, armyCount, isAboardFerry, isFerryRide, isWarshipId, movePolyline, positionAtMoveTarget, totalFare, unusedFare } from "@/lib/units";
 import type { ArmyCount, FerryRide, HomeSite, ShipLoss, UnitMoveTarget } from "@/lib/units";
 import {
   ensureWalkableData,
@@ -162,7 +162,7 @@ interface TerritoryUIProps {
   /** 영주 선택 상태 변경 알림 (플레이어 마커 선택 테두리용). */
   onLordSelectedChange?: (selected: boolean) => void;
   /** 성 공성 전투 진입 (오토배틀). */
-  onCastleBattle?: (castleKey: string, name: string) => void;
+  onCastleBattle?: (castleKey: string, name: string, defenders?: number) => void;
   /** 값이 바뀌면 열린 성 상세 정보를 다시 조회한다 (전투 결과 반영용). */
   castleRefreshNonce?: number;
 }
@@ -233,6 +233,8 @@ interface CastleDetail {
   garrison: number;
   defenderIds?: string[];
   defenderCount: number;
+  /** 남의 성을 지키는 병력 어림 */
+  defenderTroops?: number;
   alliedUnits?: { id: string; name: string }[];
   /** 동맹국 성이면 원군을 보낼 수 있는지 */
   reinforce: { problem: string | null } | null;
@@ -420,6 +422,8 @@ async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: numbe
   const poor = !sea && voyage && totalFare(scheduleVoyage(net, voyage, Date.now())?.rides) > gold;
   return { sea, voyage: poor ? null : voyage };
 }
+
+const DIPLOMACY_LABEL: Readonly<Record<string, string>> = { alliance: "동맹", nap: "불가침", tribute: "조공", war: "전쟁" };
 
 const NO_FERRY_MESSAGE = "그곳까지 가는 배가 없거나 항구까지 길이 막혔습니다.";
 
@@ -808,6 +812,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   /** 지금 귀환 명령을 처리 중인 지휘관 */
   const returningRef = useRef(new Set<string>());
   const lastMoveRef = useRef(0);
+  const trainingMs = unitTrainingMs(units);
+  const trainingLabel = trainingMs < 60_000 ? `${trainingMs / 1000}초` : `${trainingMs / 60_000}분`;
   const hasUnitTraining = units.some((unit) => unit.state === "training");
   const trainingUnit = units.find((unit) => unit.state === "training") ?? null;
 
@@ -1025,13 +1031,14 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       const res = await fetch("/api/battle/heal-lord", { method: "POST", credentials: "include", cache: "no-store" });
       const body = (await res.json().catch(() => null)) as { ok?: boolean; healed?: boolean; message?: string } | null;
       if (!res.ok || !body?.ok) {
-        flash(body?.message ?? "영주를 치료하지 못했습니다.");
+        flash(body?.message ?? "치료하지 못했습니다.");
         return;
       }
-      flash(body.healed ? "영주가 다 나았습니다!" : "영주는 다치지 않았습니다.");
+      flash(body.healed ? "영주와 부하가 다 나았습니다!" : "다친 사람이 없습니다.");
       setCommandersNonce((n) => n + 1);
+      if (body.healed) await refreshUnits();
     } catch {
-      flash("영주를 치료하지 못했습니다.");
+      flash("치료하지 못했습니다.");
     } finally {
       setHealingLord(false);
     }
@@ -1083,6 +1090,17 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       localStorage.setItem(key, String(Math.max(...news.map((loss) => loss.at))));
     } catch {}
   }, [shipLosses, props.guideKey]);
+  const diplomacyNews = props.council.snapshot?.diplomacyNews;
+  useEffect(() => {
+    if (!diplomacyNews?.length) return;
+    try {
+      const key = "tribes:diplomacy-news:" + props.guideKey, seen = Number(localStorage.getItem(key));
+      const news = diplomacyNews.filter((item) => item.at > seen);
+      if (!news.length) return;
+      addRecap(news.map(({ nation, type, accepted }) => `${nation}에서 ${DIPLOMACY_LABEL[type] ?? "외교"} 제안을 ${accepted ? "받아들였습니다" : "거절했습니다"}`).join(" · "));
+      localStorage.setItem(key, String(news[news.length - 1].at));
+    } catch {}
+  }, [diplomacyNews, props.guideKey]);
   const defaultHomeName = `${props.playerNickname}의 성`;
   const [homeName, setHomeName] = useState(defaultHomeName);
   useEffect(() => {
@@ -1316,7 +1334,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // 부대 조회는 이동 중이면 입력이 없어도 계속한다 (다른 조회는 2분 입력이 없으면 멈춘다).
   useEffect(() => pollActiveMap(refreshUnits, 15_000, true, "travel"), [refreshUnits]);
 
-  // 훈련 중이면 별도 폴링 대신 가장 이른 훈련 완료 시각에 맞춰 1회 갱신한다.
+  // 훈련 중이면 별도 폴링 대신 가장 이른 훈련 완료 시각에 맞춰 갱신한다.
   const earliestTrainingCompleteAt = units.reduce<number | null>((earliest, unit) => {
     if (unit.state !== "training" || typeof unit.trainingCompleteAt !== "number") {
       return earliest;
@@ -1338,8 +1356,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       }
       const delay = Math.max(0, earliestTrainingCompleteAt - Date.now()) + 500;
       timerId = window.setTimeout(() => {
-        timerId = null;
-        if (mapPollingActive("travel")) void refreshUnits();
+        // 성 안에서는 지도 조회가 쉬므로 여기서 직접 부른다. 기기 시계가 빨라 아직 훈련 중이면 다시 묻는다.
+        timerId = window.setInterval(() => void refreshUnits(), 5000);
+        void refreshUnits();
       }, delay);
     };
     // 숨김 중에는 예약하지 않는다 (다시 보이면 15초 폴링 effect가 즉시 갱신한다).
@@ -1646,7 +1665,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       setUnitTrainingName("");
       await refreshUnits();
       await fetchCity();
-      flash(`${castleName} · 부하 육성 시작! (30분)`);
+      flash(`${castleName} · 부하 육성 시작! (${trainingLabel})`);
     } catch (error) {
       showActionDialog({ title: "부하 육성을 시작할 수 없습니다", message: messageOf(error) });
     } finally {
@@ -2283,6 +2302,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       flash(CODE_MESSAGE.aboard!);
       return;
     }
+    endChase(LORD_UNIT_ID);
     if (props.lordMoveTarget?.buildHome) flash("성 짓기를 멈췄습니다.");
     refundLordFare();
     clearRoute(LORD_UNIT_ID);
@@ -2350,6 +2370,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (busy) {
       return "skip";
     }
+    if (opts?.buildHome) endChase(LORD_UNIT_ID);
     setBusy(true);
     setFindingPathUnitId(LORD_UNIT_ID);
     // 추적 재계산(quiet)은 새 경로를 찾을 때까지 지금 경로를 그대로 보여 준다.
@@ -3780,7 +3801,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const trainingProgress =
     trainingRemainingMs === null
       ? 0
-      : Math.min(100, Math.max(0, (1 - trainingRemainingMs / UNIT_TRAINING_DURATION_MS) * 100));
+      : Math.min(100, Math.max(0, (1 - trainingRemainingMs / trainingMs) * 100));
   const trainingSecondsRemaining =
     trainingRemainingMs === null ? null : Math.ceil(trainingRemainingMs / 1000);
   const trainingCountdownLabel =
@@ -3956,6 +3977,27 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     !(selectedUnit === LORD_UNIT_ID && lordActive);
   const aimOriginLat = aimPicking ? (aimOrigin?.lat ?? null) : null;
   const aimOriginLon = aimPicking ? (aimOrigin?.lon ?? null) : null;
+  // 떠나기 전에 도착 시각과 운임을 어림해 보여 준다. 군선은 바닷길이라 빼고, 지도가 멈춘 뒤에 한 번만 센다.
+  const tripTo = aimPicking && !isWarshipId(selectedUnit) && !units.find((unit) => unit.id === selectedUnit)?.ship ? aimLock ?? targetCenter : null;
+  const tripKey = tripTo && aimOriginLat !== null && aimOriginLon !== null
+    ? [aimOriginLat, aimOriginLon, tripTo.lat, tripTo.lon].map((n) => n.toFixed(4)).join() : null;
+  const [trip, setTrip] = useState<{ key: string; label: string } | null>(null);
+  const tripGold = props.workerCity?.gold ?? 0;
+  useEffect(() => {
+    if (!tripKey) return;
+    let alive = true;
+    const [fromLat, fromLon, toLat, toLon] = tripKey.split(",").map(Number);
+    const timer = window.setTimeout(() => {
+      loadFerryNetwork().then((net) => {
+        if (!alive) return;
+        const now = Date.now();
+        const found = estimateTrip(net, { lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon }, now, tripGold);
+        setTrip({ key: tripKey, label: !found ? "그곳까지 가는 배가 없습니다"
+          : `약 ${whenLabel(found.arriveAt, now)} 도착${found.fare ? ` · 운임 ${fmtNum(found.fare)}금` : ""}` });
+      }).catch((error: unknown) => console.error("[ferries] 이동 시간을 어림하지 못했습니다", error));
+    }, 400);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [tripKey, tripGold]);
   const { onMoveAimOrigin } = props;
   useEffect(() => {
     onMoveAimOrigin?.(aimOriginLat !== null && aimOriginLon !== null ? { lat: aimOriginLat, lon: aimOriginLon } : null);
@@ -4027,22 +4069,36 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   );
 
   // 지도 또는 전투 화면이 현재 창을 그리는 동안에도 부대 이동과 폴링은 계속 처리한다.
-  if (props.choosingStart || dialog?.kind === "worker" || dialog?.kind === "marker" || dialog?.kind === "settings" || dialog?.kind === "start" ||
+  // 첫 채집 뒤에 이어서 알려 줄 일. 공사 중에는 다음 공사를 권하지 않는다.
+  const growing = props.workerCity?.state;
+  const growthStep = !cityHome || !growing?.gatheredBefore ? null
+    : !growing.build && growing.buildings.keep < 2 ? "keep"
+    : !growing.build && growing.buildings.barracks < 1 ? "barracks"
+    : props.army?.unitsAlive === 0 && !hasUnitTraining ? "gyeongdang" : null;
+  const noticeBox = notice ? (
+    <div className="pointer-events-none fixed inset-x-4 top-36 z-[1300] grid place-items-center">
+      <div role="status" className="gx-toast">{notice}</div>
+    </div>
+  ) : null;
+  // 자원지·사냥감 창의 버튼은 안 되는 까닭을 이 안내로 알린다
+  if (dialog?.kind === "marker") return noticeBox;
+  if (props.choosingStart || dialog?.kind === "worker" || dialog?.kind === "settings" || dialog?.kind === "start" ||
       dialog?.kind === "outlawFormation" || dialog?.kind === "castleFormation" || dialog?.kind === "battle") {
     return null;
   }
 
   return (
     <>
-      {!dialog && recap && <aside role="status" className="gx-panel-dark fixed inset-x-3 top-36 z-[1100] mx-auto flex max-w-sm items-center gap-2 p-2">
+      {!dialog && recap && <aside role="status" className="gx-panel-dark fixed top-56 right-[4.5rem] left-3 z-[1250] flex max-h-40 max-w-sm items-center gap-2 overflow-y-auto p-2 sm:mx-auto">
         <DashboardIcon kind="scroll" size={40} />
         <p className="min-w-0 flex-1 text-base">{recap}</p>
         <CloseButton onClick={() => setRecap("")} label="영지 소식 닫기" className="ml-0" />
       </aside>}
       {!dialog && !props.placingCastle && cityLoaded && props.workerCity && (cityHome || props.firstLord !== null) && (enrolled || nextOrder === "gather" || (!cityHome && !props.firstLord)) &&
-        (!cityHome || (!props.workerCity.state.gatheredBefore && availableGatherWorkers(props.workerCity.state, serverNow()).length > 0)) && (
-        <FirstOrders key={cityHome ? "gather" : props.firstLord ? "sortie" : "castle"} scope={props.guideKey}
-          stage={cityHome ? "gather" : props.firstLord && (props.workerCity.state.assigned.lord?.infantry ?? 0) > 0 && !props.lordGarrisonCastle && (lordInjuredUntilRef.current ?? 0) <= Date.now() ? "sortie" : "castle"}
+        (!cityHome || growthStep || (!props.workerCity.state.gatheredBefore && availableGatherWorkers(props.workerCity.state, serverNow()).length > 0)) && (
+        <FirstOrders key={cityHome ? growthStep ?? "gather" : props.firstLord ? "sortie" : "castle"} scope={props.guideKey}
+          onGrow={(step) => openCity(step)}
+          stage={cityHome ? growthStep ?? "gather" : props.firstLord && (props.workerCity.state.assigned.lord?.infantry ?? 0) > 0 && !props.lordGarrisonCastle && (lordInjuredUntilRef.current ?? 0) <= Date.now() ? "sortie" : "castle"}
           requested={nextOrder === "gather"} troops={props.workerCity.state.assigned.lord?.infantry ?? 0}
           origin={cityHome ? () => cityHome : props.getPlayerLocation}
           boars={neutralUnits.filter(u => outlawTierForId(u.id) === 1)}
@@ -4063,27 +4119,17 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
       {!dialog && !props.placingCastle && (
         <div className="fixed bottom-32 left-3 z-[1101] grid gap-2">
           {props.joinRequestCastle ? (
-            <button type="button" aria-label="신하 신청" onClick={() => openCity("keep", props.joinRequestCastle!)} className="gx-round gx-alert">
-              <DashboardIcon kind="vassal" size={34} />
-            </button>
+            <RoundButton label="신하 신청" className="gx-alert" onClick={() => openCity("keep", props.joinRequestCastle!)}><DashboardIcon kind="vassal" size={34} /></RoundButton>
           ) : null}
           {props.council.snapshot?.declarations.some(d => d.status === "pending" && d.consent === null) ? (
-            <button type="button" aria-label="국가 선포 동의 요청" onClick={() => openCity("keep")} className="gx-round gx-alert">
-              <DashboardIcon kind="king" size={34} />
-            </button>
+            <RoundButton label="건국 동의" className="gx-alert" onClick={() => openCity("keep")}><DashboardIcon kind="king" size={34} /></RoundButton>
           ) : null}
           {props.council.snapshot?.proposals ? (
-            <button type="button" aria-label="외교 제안" onClick={() => openCity("keep")} className="gx-round gx-alert">
-              <Handshake aria-hidden="true" size={34} />
-            </button>
+            <RoundButton label="외교 제안" className="gx-alert" onClick={() => openCity("keep")}><Handshake aria-hidden="true" size={34} /></RoundButton>
           ) : null}
         </div>
       )}
-      {notice ? (
-        <div className="pointer-events-none fixed inset-x-4 top-36 z-[1300] grid place-items-center">
-          <div role="status" className="gx-toast">{notice}</div>
-        </div>
-      ) : null}
+      {noticeBox}
 
       {actionDialog ? (
         <div className={modalStyle}>
@@ -4182,7 +4228,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
             {isLordSelected && lordActive ? (
               <div aria-live="polite" className="flex items-center gap-2">
                 <GameBar value={lordProgressPct} label="영주 이동 진행도" busy className="h-7 flex-1">{lordCountdownLabel}</GameBar>
-                {returningIn(units, LORD_UNIT_ID) ? returningBadge : <GameButton tone="red" onClick={() => { endChase(LORD_UNIT_ID); stopLordMovement(); }}><Octagon aria-hidden="true" size={20} />정지</GameButton>}
+                {returningIn(units, LORD_UNIT_ID) ? returningBadge : <GameButton tone="red" onClick={() => stopLordMovement()}><Octagon aria-hidden="true" size={20} />정지</GameButton>}
               </div>
             ) : isFindingPath ? (
               <div aria-live="polite" className="flex items-center justify-center gap-2 py-2 text-lg">
@@ -4200,6 +4246,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               <p aria-live="polite" className="flex items-center justify-center gap-2 py-2 text-lg"><House aria-hidden="true" size={28} className="text-[#8a5a1c]" />성으로 귀환 중</p>
             ) : (
               <div className="flex flex-wrap gap-2">
+                {trip && trip.key === tripKey ? <p role="status" className="w-full text-center text-base text-[#7a5a34]">{trip.label}</p> : null}
                 <GameButton size="lg" shine disabled={busy} onClick={moveSelectedToCenter} className="flex-1">
                   {aimLock?.castleKey ? <><Castle aria-hidden="true" size={26} />{isWarshipId(selectedUnit) ? "정박" : aimLock.ally ? "원군" : "주둔"}</> : aimLock ? <><Crosshair aria-hidden="true" size={26} />추적</> : <><Footprints aria-hidden="true" size={26} />이동</>}
                 </GameButton>
@@ -4257,6 +4304,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
           onClose={() => closeDialog("city")} onReinforce={props.onReinforce}
           crew={castleKey ? crewAt(castleKey) : []}
           onCrew={(unitId, mode) => void runAction(async () => { if (castleKey) await stationUnit(unitId, castleKey, mode); return null; })}
+          recruitMs={trainingMs}
           recruitEndsAt={trainingUnit?.trainingCompleteAt ?? null}
           recruits={units.flatMap((unit) => unit.state === "training" && typeof unit.trainingCompleteAt === "number"
             ? [{ id: unit.id, name: unit.name, endsAt: unit.trainingCompleteAt }] : [])}
@@ -4349,8 +4397,8 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                       <input value={unitTrainingName} onChange={(event) => setUnitTrainingName(event.target.value.slice(0, 12))} maxLength={12}
                         placeholder="부하 이름 (비워도 됨)" aria-label="육성할 부하 이름" className={`${inputStyle} mb-2`} />
                       <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-2 text-base"><span className="flex items-center"><ResourceIcon kind="gold" size={28} />50</span><span className="flex items-center gap-1 text-[#7a5a34]"><Clock aria-hidden="true" size={18} />30분</span></span>
-                        <GameButton onClick={() => void startUnitTraining(castleKey, detail.name)} disabled={busy} aria-label="부하 육성 시작, 금 50, 육성 시간 30분">
+                        <span className="flex items-center gap-2 text-base"><span className="flex items-center"><ResourceIcon kind="gold" size={28} />50</span><span className="flex items-center gap-1 text-[#7a5a34]"><Clock aria-hidden="true" size={18} />{trainingLabel}</span></span>
+                        <GameButton onClick={() => void startUnitTraining(castleKey, detail.name)} disabled={busy} aria-label={`부하 육성 시작, 금 50, 육성 시간 ${trainingLabel}`}>
                           <GraduationCap aria-hidden="true" size={24} />육성
                         </GameButton>
                       </div>
@@ -4522,6 +4570,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-base">
                         {props.council.title}{props.lordGarrisonCastle ? <span className="ml-1 text-sm text-[#7a5a34]">주둔</span> : null}
+                        {(lordInjuredUntilRef.current ?? 0) > Date.now() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((lordInjuredUntilRef.current! - Date.now()) / 60_000))}분</span> : null}
                       </span>
                       <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned.lord : null} />
                     </span>
@@ -4556,6 +4605,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-base">
                           {s.name} {s.state === "field" ? null : <span className="text-sm text-[#7a5a34]">{s.state === "training" ? "육성 중" : s.state === "garrisoned" ? isLent(s) ? `원군 · ${props.castleNames?.[s.castleKey!] ?? "동맹국 성"}` : "주둔" : "사망"}</span>}
+                          {(s.injuredUntil ?? 0) > Date.now() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((s.injuredUntil! - Date.now()) / 60_000))}분</span> : null}
                         </span>
                         {isWarshipId(s.id) ? <span className="block text-sm text-[#7a5a34]">빈 배 · {HARBOR_BY_KEY.get(s.ship ?? "")?.name}</span> : <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned[s.id] : null} />}
                       </span>
@@ -4563,7 +4613,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                     {returningIn(units, s.id) ? returningBadge : s.state === "field" ? (
                       <>
                         {movingUnitIds.includes(s.id) ? (
-                          <GameButton tone="red" onClick={() => void stopUnitMovement(s.id)}>정지</GameButton>
+                          <GameButton tone="red" onClick={() => { endChase(s.id); void stopUnitMovement(s.id); }}>정지</GameButton>
                         ) : (
                           <button type="button" aria-label="이동" data-tone="green" className="gx-round" onClick={() => openUnitMovement(s.id, unitList)} disabled={busy}><Footprints aria-hidden="true" size={27} /></button>
                         )}
@@ -4727,7 +4777,14 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 <FortressProgress startedAt={detail.createdAt} readyAt={detail.readyAt} onDone={() => void refreshDetail(detail.castleKey)} />
               ) : null}
               {!detail.owner ? <p className="text-base text-[#7a5a34]">{townOf(detail.castleKey) ? `주인 없는 ${TOWN_LABEL[townOf(detail.castleKey)!]} · 한 번 이기면 점령합니다` : "주인 없는 성"}</p> : null}
+              {detail.defenderTroops && detail.status === "active" ? <p className="flex items-center gap-1 text-base"><UnitImage kind="soldier" size={30} />지키는 병력 약 {fmtNum(detail.defenderTroops)}명</p> : null}
               {townOf(detail.castleKey) === "station" ? <TrainBoard castleKey={detail.castleKey} /> : null}
+              {townOf(detail.castleKey) ? (
+                <div className="flex items-center gap-2">
+                  <p className="flex-1 text-sm text-[#7a5a34]">부대의 목적지를 멀리 정하면, 걷는 것보다 빠를 때 저절로 {townOf(detail.castleKey) === "station" ? "역마차를" : "여객선을"} 탑니다.</p>
+                  <GameButton size="sm" tone="paper" onClick={() => { void refreshUnits(); openSheet("units"); }}>부대 고르기</GameButton>
+                </div>
+              ) : null}
               {detail.myMemberCastle === detail.castleKey ? (
                 <p className="flex items-center gap-1.5 text-base"><DashboardIcon kind="vassal" size={30} />내가 신하로 섬기는 성</p>
               ) : null}
@@ -4745,7 +4802,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                   icon="soldier"
                   disabled={busy}
                   onClick={() => {
-                    if (castleKey) props.onCastleBattle?.(castleKey, detail.name);
+                    if (castleKey) props.onCastleBattle?.(castleKey, detail.name, detail.defenderTroops);
                   }}
                 >
                   공격

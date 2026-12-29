@@ -123,7 +123,7 @@ export interface AutoSettleInput {
   resolved: ResolvedSlot[];
   winner: 0 | 1 | "draw";
   kills: number;
-  vsOutlaw: boolean;
+  outlawTier: 1 | 2 | 3 | null;
   now: number;
 }
 
@@ -137,9 +137,9 @@ export function settleAutoBattle(input: AutoSettleInput): {
   injuredUntil: number | null;
   victory: boolean;
 } {
-  const { resolved, winner, kills, vsOutlaw, now } = input;
+  const { resolved, winner, kills, outlawTier, now } = input;
   const victory = winner === 0;
-  const fullXp = battleXp({ won: victory, kills, vsOutlaw });
+  const fullXp = battleXp({ won: victory, kills, outlawTier });
   const commanders = { ...((input.data.commanders ?? {}) as Record<string, { xp?: unknown; kind?: unknown; wins?: unknown; battles?: unknown }>) };
   const progress: SettledCommander[] = [];
 
@@ -239,7 +239,7 @@ export async function settleDefenderLead(
   const commanders = { ...((data.commanders ?? {}) as Record<string, { xp?: unknown; kind?: unknown; wins?: unknown; battles?: unknown }>) };
   const prev = commanders[leadCommanderId] ?? {};
   const xpBefore = typeof prev.xp === "number" ? prev.xp : 0;
-  const gained = battleXp({ won: defenderWon, kills, vsOutlaw: false });
+  const gained = battleXp({ won: defenderWon, kills, outlawTier: null });
   commanders[leadCommanderId] = {
     xp: xpBefore + gained,
     kind: prev.kind ?? (leadCommanderId === "lord" ? "lord" : "infantry"),

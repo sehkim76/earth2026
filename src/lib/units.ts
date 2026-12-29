@@ -142,7 +142,9 @@ export const CASTLE_DEFENDER_CAP = 3;
 export const UNIT_GARRISON_DEFENSE_EACH = 2;
 export const UNIT_REVIVE_HOURS = 24;
 export const UNIT_REVIVE_PAID_COST = 100;
-export const UNIT_TRAINING_DURATION_MS = 30 * 60 * 1000;
+/** 부하 한 명을 기르는 시간. 첫 부하는 초반에 싸울 거리가 생기게 빨리 기른다. */
+export const unitTrainingMs = (units: readonly { id: string; state: string }[]): number =>
+  units.some(({ id, state }) => state !== "training" && !isWarshipId(id)) ? 30 * 60_000 : 5_000;
 
 const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 

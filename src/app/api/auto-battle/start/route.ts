@@ -41,7 +41,7 @@ import {
   type ArmyCommander,
   type CommanderKind,
 } from "@/lib/mass-battle/armies";
-import { beginMassEncounter, resumeMassEncounter, settleExpiredEncounter, type MassSetup } from "@/lib/mass-battle/server";
+import { beginMassEncounter, resumeMassEncounter, cancelUnbegunEncounter, settleExpiredEncounter, type MassSetup } from "@/lib/mass-battle/server";
 import type { SeaCrew } from "@/lib/mass-battle/sea-settle";
 import { SEA_FLEET_M, shipSpecs } from "@/lib/mass-battle/ships";
 import { SIEGE_SAFETY_SECONDS, type MassBattleSpec } from "@/lib/mass-battle/sim";
@@ -164,6 +164,9 @@ export async function POST(request: Request) {
     const origin = new URL(request.url).origin;
     setGraphBaseUrl(origin);
     setRasterBaseUrl(origin);
+    const requestId = typeof body.requestId === "string" ? body.requestId.slice(0, 64) : "";
+    // 준비 화면에서 그냥 나온 전투는 취소하고, 고른 부대로 새로 싸운다
+    await cancelUnbegunEncounter(userId, ctx.missionKey, { notRequestId: requestId });
     await settleExpiredEncounter(userId, ctx.missionKey);
     // 영주성 귀환을 마친 상대 부대는 먼저 주둔시킨다 (성에 들어간 부대는 들판에서 공격할 수 없다)
     if (target.type === "unit") await settleReturnArrivalOf(target.targetOwnerId, ctx.missionKey, target.targetId);
@@ -172,7 +175,6 @@ export async function POST(request: Request) {
     const seaWeather = foe && target.type === "unit" && loadUnits(foe.data).some((u) => u.id === target.targetId && u.ship) ? await loadSeaWeather() : null;
     const battleId = await withNamedLock(`autobattle:${userId}`, async (tx: Tx) => {
       const now = Date.now();
-      const requestId = typeof body.requestId === "string" ? body.requestId.slice(0, 64) : "";
       const previous = await resumeMassEncounter(tx, userId, ctx.missionKey, requestId);
       if (previous) return previous.battleId;
       const user = await tx.missionUser.findUnique({
@@ -226,12 +228,14 @@ export async function POST(request: Request) {
         const foe = "tier" in defenders ? outlawArmy(defenders.tier, scale) : buildArmy(defenders, scale);
         const spec: MassBattleSpec = { seed, walls, armies: [mine.army, foe.army], ...(sea ? { ships: shipSpecs([attackers.map((c) => c.name), sea.map((c) => c.name)]), ...(weather ? { weather } : {}) } : {}) };
         // 사냥에는 식량이 들지 않는다. 식량이 떨어져도 사냥으로 다시 모을 수 있어야 한다.
-        if (!("tier" in defenders)) await spendFoodInTx(tx, userId, ctx.missionKey, commandersTroops(attackers));
+        const food = "tier" in defenders ? 0 : commandersTroops(attackers);
+        if (food) await spendFoodInTx(tx, userId, ctx.missionKey, food);
         return beginMassEncounter(tx, userId, ctx.missionKey, id, requestId, now, {
           target,
           resolved: atk.resolved,
           sources: [mine.sources, foe.sources],
           atkTroops: myTroops.troops,
+          food,
           ...meta,
         }, spec);
       };

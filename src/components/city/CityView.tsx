@@ -76,7 +76,6 @@ import { harborFerries, type HarborFerries } from "@/lib/ferries";
 import { townOf } from "@/lib/towns";
 import { castleBurn, type CastleBurn } from "@/lib/castle-side";
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
-import { UNIT_TRAINING_DURATION_MS } from "@/lib/units";
 import { BuildingIcon, ResourceIcon, TroopIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
 import { SiegeReport } from "@/components/city/siege-report";
 import { CloseButton, GameBar, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
@@ -100,7 +99,7 @@ const CITY_TABS = [
   ["workers", "일꾼"],
 ] as const satisfies ReadonlyArray<readonly [CityDistrict, string]>;
 
-const DISTRICT_NAMES = { research: "학당", troops: "병영", workers: "일꾼 막사" } as const;
+const DISTRICT_NAMES = { research: "학당", troops: "병력 배치", workers: "일꾼 막사" } as const;
 const PANEL_CLASS = "city-sheet pointer-events-auto absolute inset-x-2 bottom-0 max-h-[66%] overflow-y-auto overscroll-contain p-3 md:inset-x-auto md:top-3 md:right-3 md:w-[min(30rem,44vw)] md:max-h-none";
 const TECH_ICON: Readonly<Record<TechKey, LucideIcon>> = { husbandry: Wheat, gathering: Pickaxe, marching: Footprints, drill: Swords, armor: ShieldHalf };
 
@@ -128,6 +127,8 @@ interface CityViewProps {
   keepFooter: ReactNode;
   notice: string | null;
   recruitEndsAt: number | null;
+  /** 부하 한 명을 기르는 시간 */
+  recruitMs: number;
   recruits: { id: string; name: string; endsAt: number }[];
   onRecruitFinished: () => Promise<void>;
   onReinforce: (march: LordReinforcement) => void;
@@ -144,7 +145,7 @@ const serverDocument = (): boolean => false;
 const serverNow = (v: CityViewData | null): number => Date.now() - (v?.skew ?? 0);
 
 /** 성 안 화면: 자원 막대, 건물 마당, 건설·연구·훈련·병력 배치·일꾼 */
-export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinforce, initialOffice, offices, keepFooter, notice, recruitEndsAt, recruits, onRecruitFinished }: CityViewProps) {
+export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinforce, initialOffice, offices, keepFooter, notice, recruitEndsAt, recruitMs, recruits, onRecruitFinished }: CityViewProps) {
   const hasDocument = useSyncExternalStore(subscribeToDocument, clientDocument, serverDocument);
   const town = townOf(townKey);
   const view = useSyncExternalStore(subscribeCityView, () => townKey ? lastHarborView(townKey) : lastCityView(), () => null);
@@ -344,7 +345,7 @@ export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinf
     const recruiting = recruitEndsAt !== null && recruitEndsAt > now;
     sceneLots.push({ key: "gyeongdang", name: "경당", level: 1, building: false, researching: false,
       training: recruiting, operating: recruiting,
-      progress: recruiting ? progress(recruitEndsAt - UNIT_TRAINING_DURATION_MS, recruitEndsAt) : 0,
+      progress: recruiting ? progress(recruitEndsAt - recruitMs, recruitEndsAt) : 0,
       remain: recruiting ? fmtRemain(recruitEndsAt - now) : null });
   }
   // 바다에 나간 배를 뺀 나머지가 항구에 머문다. 자원을 기다리는 무역선도 항구에 있다 (지도와 같게)
@@ -577,7 +578,17 @@ export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinf
                     })}
                   </div>
                 ) : tab === "troops" ? (
-                  <TroopsTab view={view} busy={busy} onAssign={(id, troops) => act({ type: "assign", commanderId: id, troops })} />
+                  <>
+                    <div className="gx-card mb-2 p-2.5">
+                      <p className="mb-1.5 text-base">병사는 건물에서 훈련합니다</p>
+                      <div className="flex flex-wrap gap-2">
+                        {buildingsOf(town).filter((b) => b.trains).map((b) => (
+                          <GameButton key={b.key} size="sm" tone="paper" onClick={() => selectBuilding(b.key)}>{b.name}</GameButton>
+                        ))}
+                      </div>
+                    </div>
+                    <TroopsTab view={view} busy={busy} onAssign={(id, troops) => act({ type: "assign", commanderId: id, troops })} />
+                  </>
                 ) : s.gathers.length === 0 ? (
                   <div className="grid justify-items-center gap-1 py-3 text-base text-[#7a5a34]">
                     <UnitImage kind="farmer" size={92} className="gx-bob" />모두 성에서 쉬는 중
@@ -773,6 +784,7 @@ function Voyages({ ship, harborKey, voyages, docked, buildings, stock, now, busy
           <Sailboat aria-hidden="true" size={24} />{idle < 1 ? (docked < 1 ? "항구에 배가 없습니다" : "쉬는 배가 없습니다") : ship === "fishing" ? "조업 보내기" : "바꾸러 보내기"}
         </GameButton>
       </div>
+      <p className="mb-2 px-1 text-sm text-[#7a5a34]">한 번 보낸 배는 「그만 보내기」를 누를 때까지 같은 일을 되풀이합니다.</p>
       {voyages.filter((v) => v.ship === ship).map((v) => {
         const status = !v.waitUntil ? `${v.to ? `${v.to} · ` : ""}${VOYAGE_PHASE_LABEL[ship][gatherPhase(v, now).phase]}`
           : v.sold && stock(v.sold.kind) < v.sold.amount ? `${RESOURCE_LABEL[v.sold.kind]} ${fmtNum(v.sold.amount)} 모으는 중` : "창고 자리를 기다리는 중";

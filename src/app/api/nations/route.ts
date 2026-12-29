@@ -24,7 +24,16 @@ export async function GET(): Promise<NextResponse> {
     const proposals = nation?.myRole === "leader" ? await prisma.territoryDiplomacy.count({
       where: { toNationId: nation.id, status: "pending", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
     }) : 0;
-    return NextResponse.json({ ok: true, nation: nation ? { ...nation, members } : null, declarations, proposals });
+    // 우리가 보낸 제안에 온 답 (최근 7일)
+    const answers = nation ? await prisma.territoryDiplomacy.findMany({
+      where: { fromNationId: nation.id, status: { in: ["active", "rejected"] }, decidedAt: { gt: new Date(Date.now() - 7 * 86_400_000) } },
+      orderBy: { decidedAt: "asc" }, select: { type: true, status: true, decidedAt: true, toNationId: true },
+    }) : [];
+    const names = answers.length ? await prisma.territoryNation.findMany({ where: { id: { in: answers.map((a) => a.toNationId) } }, select: { id: true, name: true } }) : [];
+    const diplomacyNews = answers.map((a) => ({
+      type: a.type, accepted: a.status === "active", at: a.decidedAt!.getTime(), nation: names.find(({ id }) => id === a.toNationId)?.name ?? "다른 나라",
+    }));
+    return NextResponse.json({ ok: true, nation: nation ? { ...nation, members } : null, declarations, proposals, diplomacyNews });
   } catch (error) {
     console.error("[nation-inbox]", error);
     return NextResponse.json({ ok: false }, { status: 500 });

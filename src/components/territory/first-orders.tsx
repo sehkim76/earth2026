@@ -10,14 +10,23 @@ import { nodesInBounds } from "@/lib/resource-nodes";
 
 interface Point { lat: number; lon: number }
 export interface Boar extends Point { id: number }
+/** 첫 채집 뒤에 이어지는 할 일. 그 건물 창을 열어 준다. */
+export type GrowthStep = "keep" | "barracks" | "gyeongdang";
+const GROWTH: Readonly<Record<GrowthStep, { label: string; hint: string }>> = {
+  keep: { label: "본관 올리기", hint: "다음 할 일: 본관을 올리면 다른 건물도 더 올릴 수 있어요." },
+  barracks: { label: "병영 짓기", hint: "다음 할 일: 병영에서 보병을 훈련해 병력을 늘리세요." },
+  gyeongdang: { label: "부하 기르기", hint: "다음 할 일: 부하가 있으면 여러 부대로 싸울 수 있어요." },
+};
+const isGrowth = (stage: Props["stage"]): stage is GrowthStep => stage in GROWTH;
 interface Props {
   scope: string;
-  stage: "sortie" | "castle" | "gather";
+  stage: "sortie" | "castle" | "gather" | GrowthStep;
   troops: number;
   boars: Boar[];
   origin: () => Point | null;
   onHunt: (id: number) => void;
   onCastle: () => void;
+  onGrow: (step: GrowthStep) => void;
   onGather: (node: ResourceNode) => void;
   used: Record<string, number>;
   occupied: string[];
@@ -49,6 +58,7 @@ export function FirstOrders(props: Props): ReactElement | null {
   async function run(): Promise<void> {
     if (pending.current) return;
     if (props.stage === "castle") { props.onCastle(); return; }
+    if (isGrowth(props.stage)) { props.onGrow(props.stage); return; }
     const origin = props.origin();
     if (!origin) { setMessage("영주의 위치를 확인한 뒤 다시 눌러 주세요."); return; }
     const abort = new AbortController();
@@ -89,12 +99,13 @@ export function FirstOrders(props: Props): ReactElement | null {
   }, [props.requested, props.stage]);
   if (hidden) return null;
   return <aside className="gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] z-[1100] mr-[4.6rem] ml-0 max-w-sm p-2">
+    {isGrowth(props.stage) && <p className="mb-2 px-1 text-base">{GROWTH[props.stage].hint}</p>}
     {message && <p role="status" className="mb-2 px-1 text-base">{message}</p>}
     <div className="flex items-center gap-2">
       {props.stage === "sortie" ? <span aria-hidden="true" className="outlaw-animal-sprite gx-bob shrink-0" data-outlaw-tier="1" style={{ width: 52, height: 52 }} /> :
-        props.stage === "castle" ? <UiImage src="/markers/castle-t4.webp" size={56} className="gx-bob" /> : <UnitImage kind="farmer" size={56} className="gx-bob" />}
+        props.stage === "castle" || props.stage === "keep" ? <UiImage src="/markers/castle-t4.webp" size={56} className="gx-bob" /> : isGrowth(props.stage) ? <UnitImage kind="soldier" size={56} className="gx-bob" /> : <UnitImage kind="farmer" size={56} className="gx-bob" />}
       <GameButton shine disabled={busy} onClick={() => void run()} className="min-w-0 flex-1 px-2">
-        {busy ? "길 찾는 중…" : props.stage === "sortie" ? "첫 사냥!" : props.stage === "castle" ? "성 세우기" : "첫 채집!"}
+        {busy ? "길 찾는 중…" : props.stage === "sortie" ? "첫 사냥!" : props.stage === "castle" ? "성 세우기" : isGrowth(props.stage) ? GROWTH[props.stage].label : "첫 채집!"}
       </GameButton>
       <CloseButton label="이 안내 닫기" className="ml-0" onClick={() => {
         pending.current?.abort(); setHidden(true); try { localStorage.setItem(storageKey, "1"); } catch {}

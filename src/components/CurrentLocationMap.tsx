@@ -123,6 +123,7 @@ import { AccountDeletion } from "@/components/account-deletion";
 import { useNationCouncil } from "@/components/territory/nation-council";
 import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameBar, GameButton } from "@/components/ui/game-ui";
+import { RoadLegend } from "@/components/territory/road-legend";
 import TerritoryDash from "@/components/territory/TerritoryDash";
 import TerritoryStartPicker, { type TerritoryStart } from "@/components/TerritoryStartPicker";
 import type { AttackApproachRequest, CastleBuildDraft, HarborFleet, TrackTarget } from "@/components/territory/TerritoryUI";
@@ -214,6 +215,8 @@ type MapPoint = {
 
 type CurrentLocationMapProps = {
   locationCacheKey: string;
+  /** 설정에 보이는 로그인 계정 */
+  accountLabel: string;
   className?: string;
   points?: MapPoint[];
   playerNickname?: string;
@@ -860,6 +863,7 @@ export const writeTerritoryStart = (cacheKey: string, start: TerritoryStart): vo
 
 export default function CurrentLocationMap({
   locationCacheKey,
+  accountLabel,
   className,
   points: initialPoints = EMPTY_POINTS,
   playerNickname,
@@ -1149,6 +1153,7 @@ export default function CurrentLocationMap({
   }, []);
   const [clusterUnits, setClusterUnits] = useState<ClusterUnit[]>([]);
   const territoryCastleKey = dialog?.kind === "castle" ? dialog.castleKey : null;
+  const castleAtRef = useRef<(point: { x: number; y: number }, rival?: { lat: number; lng: number }) => string | null>(() => null);
   const openCastle = useCallback((castleKey: string): void => openDialog({ kind: "castle", castleKey }), [openDialog]);
 
   // 영토 색칠용 성 소유 현황 (동 → 소유자). 30초 폴링.
@@ -3533,9 +3538,10 @@ interface UnitMoveAnimation {
       const padding = 52;
       const toolbarHeight = bottomToolbarRef.current?.offsetHeight ?? EDGE_INDICATOR_FALLBACK_TOOLBAR_HEIGHT;
       const bottomReserved = Math.max(0, toolbarHeight + EDGE_INDICATOR_BOTTOM_SAFE_GAP);
-      const minX = padding;
-      const maxX = width - padding;
-      const minY = padding;
+      // 글자가 잘리지 않고, 영토전에서는 왼쪽 위 상황판과 오른쪽 단추에 가리지 않는 자리
+      const minX = 72;
+      const maxX = Math.max(minX + 1, width - (territoryEnabled ? 132 : 72));
+      const minY = territoryEnabled ? 236 : padding;
       const maxY = Math.max(minY + 1, height - padding - bottomReserved);
 
       const nextIndicators: EdgeIndicator[] = [];
@@ -4056,8 +4062,10 @@ interface UnitMoveAnimation {
         best = { id, name, lat: pos.lat, lon: pos.lon, d, ...(castle ? { castleKey: id, ally: castle.ally } : {}) };
       }
     };
+    // 멀리서 보면 짐승은 지도에 그리지 않으므로 목적지로도 잡지 않는다
+    const wildHidden = map.getZoom() < 15;
     for (const mark of unitMarksRef.current) {
-      if (!mark.mine) {
+      if (!mark.mine && !(wildHidden && mark.id.startsWith("neutral-"))) {
         consider(mark.id, mark.name);
       }
     }
@@ -4315,7 +4323,12 @@ interface UnitMoveAnimation {
           });
         });
       } else if (isNeutralMark) {
-        marker.on("click", () => {
+        marker.on("click", (event) => {
+          const castle = castleAtRef.current(event.containerPoint, marker.getLatLng());
+          if (castle) {
+            openCastle(castle);
+            return;
+          }
           const wildId = Number.parseInt(mark.id.slice("neutral-".length), 10);
           if (!Number.isFinite(wildId)) {
             return;
@@ -4866,6 +4879,29 @@ const isMapPerfEnabled = (): boolean => {
   }, []);
   const showResourceNodes = territoryEnabled && zoomLevel >= 15;
   const heldTowns = useMemo(() => new Set(territoryCastles.filter((c) => townOf(c.castleKey) && c.owner).map((c) => c.castleKey)), [territoryCastles]);
+  // 눌린 자리에 그려진 성·항구·역참. 이름표를 눌러도, 앞을 지나는 짐승과 겹쳐도 성이 열리게 한다.
+  useEffect(() => {
+    castleAtRef.current = (point, rival) => {
+      const map = mapInstanceRef.current;
+      if (!territoryEnabled || !map || !isLeafletMapLoaded(map) || map.getZoom() < 12) return null;
+      const awayFrom = (lat: number, lon: number): { x: number; y: number; d: number } => {
+        const at = map.latLngToContainerPoint([lat, lon]);
+        return { x: point.x - at.x, y: point.y - at.y, d: Math.hypot(point.x - at.x, point.y - at.y) };
+      };
+      let best: string | null = null;
+      let limit = rival ? awayFrom(rival.lat, rival.lng).d : Infinity;
+      for (const { key, lat, lon } of [...territoryCastles.map((c) => ({ key: c.castleKey, lat: c.lat, lon: c.lon })), ...TOWNS]) {
+        if (lat === null || lon === null) continue;
+        const { x, y, d } = awayFrom(lat, lon);
+        // 그림은 80px, 이름표는 그 아래에 있다
+        if (Math.abs(x) <= 40 && y >= -40 && y <= (rival ? 40 : 66) && d < limit) {
+          best = key;
+          limit = d;
+        }
+      }
+      return best;
+    };
+  }, [territoryEnabled, territoryCastles]);
   const harborSize = !territoryEnabled || zoomLevel < 8 ? 0 : zoomLevel < 10 ? 26 : zoomLevel < 12 ? 34 : 80;
   // 항구와 역참: 전국 고정 위치의 중립성. 누르면 성 창이 열리고, 주인이 있으면 편 표시가 붙는다.
   useEffect(() => {
@@ -6281,6 +6317,11 @@ const isMapPerfEnabled = (): boolean => {
             if (placementRef.current) {
               return;
             }
+            const castle = castleAtRef.current((e as import("leaflet").LeafletMouseEvent).containerPoint);
+            if (castle) {
+              openCastle(castle);
+              return;
+            }
             const maybeEvent = e as { originalEvent?: Event };
             if (maybeEvent?.originalEvent?.target instanceof HTMLElement) {
               try {
@@ -6568,7 +6609,9 @@ const isMapPerfEnabled = (): boolean => {
                 <Swords aria-hidden="true" size={26} />사냥
               </button>
             ) : null}
-            {territoryEnabled && markerPanel.pvpTarget ? (
+            {territoryEnabled && markerPanel.pvpTarget && playerSides[markerPanel.pvpTarget.ownerId] === "friend" ? (
+              <p className="w-full text-center text-lg text-[#2f8a1c]">우리 편입니다</p>
+            ) : territoryEnabled && markerPanel.pvpTarget ? (
               <button
                 type="button"
                 onClick={() => {
@@ -6654,6 +6697,7 @@ const isMapPerfEnabled = (): boolean => {
         {territoryEnabled ? (
           <>
             <TerritoryDash title={council.title} castles={listedPoints && finishedCastleKeys.length} army={army} lord={selectedCharacter} />
+            {showWalkable && walkableSurface ? <RoadLegend color={WALKABLE_FILL_COLOR} /> : null}
             {showAdminBoundaries && selectedAdminCode ? (
               <div
                 className={cn(
@@ -6889,8 +6933,7 @@ className="gx-round pointer-events-auto"
               <details className="gx-card px-3 py-2 text-base">
                 <summary className="cursor-pointer py-1">계정 정보</summary>
                 <dl className="space-y-1 py-2 text-sm">
-                  <div><dt className="text-[#7a5a34]">아이디</dt><dd className="break-all">{locationCacheKey}</dd></div>
-                  <div><dt className="text-[#7a5a34]">ARMissionKey</dt><dd className="break-all">{missionKey ?? "-"}</dd></div>
+                  <div><dt className="text-[#7a5a34]">로그인 계정</dt><dd className="break-all">{accountLabel}</dd></div>
                 </dl>
                 <AccountDeletion nickname={playerNickname?.trim() ?? ""} />
               </details>
@@ -6981,8 +7024,8 @@ className="gx-round pointer-events-auto"
           siegeMarch={siegeMarch}
           onSiegeMarchHandled={clearSiegeMarch}
           onLordSelectedChange={setLordSelected}
-          onCastleBattle={(castleKey, name) =>
-            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, image: castleSheetImage(townOf(castleKey) ?? castleKindMap.get(castleKey)?.kind) }, nonce: Date.now() } })
+          onCastleBattle={(castleKey, name, defenders) =>
+            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, defenders, image: castleSheetImage(townOf(castleKey) ?? castleKindMap.get(castleKey)?.kind) }, nonce: Date.now() } })
           }
           choosingStart={!territoryStart}
           dongCode={selectedAdminCode}

@@ -49,20 +49,21 @@ export const XP_AWARD = {
   participate: 10,
   win: 30,
   killPerSoldier: 2,
-  outlawWin: 20,
+  /** 사냥감 등급별 */
+  outlawWin: { 1: 20, 2: 60, 3: 150 },
 } as const;
 
 export interface BattleXpInput {
   won: boolean;
   /** 처치한 적 병사 수 */
   kills: number;
-  /** 무법자 전투인지 */
-  vsOutlaw: boolean;
+  /** 무법자 전투면 그 등급 */
+  outlawTier: 1 | 2 | 3 | null;
 }
 
 /** 한 전투에서 얻는 경험치 */
 export function battleXp(input: BattleXpInput): number {
   let xp = XP_AWARD.participate + XP_AWARD.killPerSoldier * Math.max(0, input.kills);
-  if (input.won) xp += XP_AWARD.win + (input.vsOutlaw ? XP_AWARD.outlawWin : 0);
+  if (input.won) xp += XP_AWARD.win + (input.outlawTier ? XP_AWARD.outlawWin[input.outlawTier] : 0);
   return xp;
 }

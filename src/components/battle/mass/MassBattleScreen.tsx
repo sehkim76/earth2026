@@ -134,6 +134,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   const speedRef = useRef(1);
   const [muted, setMuted] = useState(false);
   const [confirmRetreat, setConfirmRetreat] = useState(false);
+  const [fled, setFled] = useState(false);
   const [localWinner, setLocalWinner] = useState<0 | 1 | "draw" | null>(null);
   const [nextAction, setNextAction] = useState<"castle" | "gather" | null>(null);
   const ordered = useRef(false);
@@ -366,8 +367,13 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
     if (selectedRef.current !== null) issue(ORDER_ATTACK, { x: si });
   };
 
+  const tell = (action: "begin" | "cancel"): Promise<unknown> =>
+    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }), keepalive: true })
+      .catch((e: unknown) => console.error("[battle] 전투 상태를 알리지 못했습니다", e));
+
   const start = (): void => {
     if (phase !== "deploy") return;
+    if (!practice) void tell("begin");
     orders.current = [];
     if (sea) setSelected("all");
     setPhase("fight");
@@ -551,6 +557,10 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
             if (fighting && !practice) {
               e.preventDefault();
               setConfirmRetreat(true);
+            } else if (phase === "deploy" && !practice) {
+              // 싸우기 전에 돌아가면 출전을 취소하고 식량을 돌려받는다
+              e.preventDefault();
+              void tell("cancel").then(() => window.location.assign(mapHref));
             }
           }}>
             <ArrowLeft aria-hidden="true" size={26} />
@@ -634,18 +644,19 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
               <HelpTip>{view.castle
                 ? "투석기는 성벽을, 보병은 성문을 부숩니다. 명령하지 않은 부대는 알아서 싸웁니다."
                 : sea ? "바다를 누르면 가고, 적 배를 누르면 공격합니다. 배 하나만 움직이려면 먼저 그 배를 누르세요. 나머지는 선장이 알아서 합니다. 적 배의 앞뒤를 쏘면 피해가 크고, 바람과 조류를 타면 빠릅니다. 배는 대포로만 가라앉고, 보병은 건너가 빼앗습니다."
-                : "명령하지 않은 부대는 알아서 싸웁니다. 전투 중에 부대를 골라 움직일 수 있습니다."}</HelpTip>
+                : "명령하지 않은 부대는 알아서 싸웁니다. 전투 중에 부대를 골라 움직일 수 있습니다."}{sea ? "" : " 그림의 점은 부대가 서는 자리이고 위쪽이 적입니다. 파랑은 보병, 초록은 궁병, 노랑은 기병입니다. 아래 숫자는 그 진형으로 싸울 때 달라지는 힘입니다."}</HelpTip>
               <span className="ml-auto text-base text-[#b3301d]">적 {FORMATIONS[view.spec.armies[1].formation].name}{view.spec.walls ? ` · 성벽 Lv.${view.spec.walls.level}` : ""}</span>
             </header>
+            {view.begun ? <p className="mb-2 text-center text-base text-[#b3301d]">하던 전투입니다. 끝내야 새로 출전할 수 있습니다.</p> : null}
             <div className="grid grid-cols-2 gap-2">
               {FORMATION_KEYS.map((key) => (
                 <button key={key} type="button" aria-pressed={formation === key} title={FORMATIONS[key].summary} onClick={() => setFormation(key)}
                   className="gx-card grid justify-items-center px-1 py-2">
                   <FormationPicture kind={key} />
                   <span className="text-lg leading-tight">{FORMATIONS[key].name}</span>
-                  <span className="flex gap-2 text-base leading-tight tabular-nums">
+                  <span className="grid justify-items-center text-sm leading-tight tabular-nums">
                     {FORMATION_PERKS[key].map(({ icon: Icon, label, value, good }) => (
-                      <span key={label} className={`flex items-center gap-0.5 ${good ? "gx-up" : "gx-lack"}`}><Icon aria-label={label} size={18} />{value}</span>
+                      <span key={label} className={`flex items-center gap-0.5 ${good ? "gx-up" : "gx-lack"}`}><Icon aria-hidden="true" size={18} />{label} {value}</span>
                     ))}
                   </span>
                 </button>
@@ -728,7 +739,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
       {phase === "ending" && pov < 0 ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-24 text-center">
           <p className="gx-toast inline-block text-2xl">
-            {localWinner === 0 ? "적이 무너졌다!" : localWinner === 1 ? "아군이 무너졌다…" : "전투 끝!"}
+            {localWinner === 0 ? "적이 무너졌다!" : localWinner === 1 ? (fled ? "퇴각했습니다" : "아군이 무너졌다…") : "전투 끝!"}
           </p>
           {error ? (
             <p className="pointer-events-auto mt-2 text-base text-red-200">
@@ -760,6 +771,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
               <GameButton tone="red" className="flex-1"
                 onClick={() => {
                   setConfirmRetreat(false);
+                  setFled(true);
                   issue(ORDER_FORFEIT);
                 }}>퇴각</GameButton>
             </div>

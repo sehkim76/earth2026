@@ -70,6 +70,10 @@ export default async function MapPage() {
     },
   });
 
+  const login = await prisma.socialAccount.findUnique({ where: { userId: session.user.id }, select: { id: true } });
+  const [provider, ...account] = login?.id.split(":") ?? [];
+  const accountLabel = provider === "email" ? account.join(":") : provider === "google" ? "구글 계정으로 로그인" : provider === "kakao" ? "카카오 계정으로 로그인" : "예전 계정";
+
   const missionKey = userRecord?.ARMissionKey?.trim();
   if (!missionKey || !(await isTerritoryEnabled(missionKey))) return <GameClosed />;
 
@@ -125,6 +129,7 @@ export default async function MapPage() {
       <CurrentLocationMap
         key={session.user.id}
         locationCacheKey={session.user.id}
+        accountLabel={accountLabel}
         className="h-full min-h-dvh w-full"
         points={mapPoints}
         playerNickname={session.user.nickname || session.user.name || "PLAYER"}

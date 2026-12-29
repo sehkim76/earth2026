@@ -33,6 +33,8 @@ export interface CastleBattleTarget {
   castleKey: string;
   name: string;
   image: string;
+  /** 지키는 병력 어림 */
+  defenders?: number;
 }
 
 export type AutoBattleTarget = BattleTargetRequest | CastleBattleTarget;
@@ -378,6 +380,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
         <div className="mb-2 flex flex-wrap items-center gap-2 text-base">
           <span className="gx-pill pl-2"><Flag aria-label="출전 지휘관" size={18} />{picked.length}/{MAX_COMMANDERS}</span>
           <span className="gx-pill"><UnitImage kind="soldier" size={32} /><span className="sr-only">병력</span>{troopSum}</span>
+          {target.type === "castle" && target.defenders ? <span className={`gx-pill px-2.5 ${troopSum < target.defenders ? "text-[#ff9d86]!" : ""}`}>수비 약 {fmtNum(target.defenders)}명</span> : null}
           <span className={`gx-pill ${hungry ? "text-[#ff9d86]!" : ""}`} title={isOutlaw ? "이기면 얻는 식량" : "드는 식량 / 가진 식량"}>
             <ResourceIcon kind="food" size={32} /><span className="sr-only">{isOutlaw ? "이기면 얻는 식량" : "드는 식량과 가진 식량"}</span>
             {isOutlaw ? `+${HUNT_FOOD[baseTier]}` : `${fmtNum(foodCost)}/${fmtNum(food)}`}

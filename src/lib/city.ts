@@ -17,6 +17,8 @@ export const STORED_KINDS = ["stone", "wood", "iron", "food"] as const;
 export type Stock = Record<(typeof STORED_KINDS)[number], number>;
 const emptyStock = (): Stock => ({ stone: 0, wood: 0, iron: 0, food: 0 });
 /** 무법자(멧돼지·곰·호랑이)를 잡으면 얻는 식량. 사람과 성을 공격할 때는 병사 한 명마다 식량 1이 든다. */
+/** 사냥에 이기면 얻는 금 (멧돼지·곰·호랑이) */
+export const HUNT_GOLD: Readonly<Record<1 | 2 | 3, number>> = { 1: 20, 2: 50, 3: 120 };
 export const HUNT_FOOD: Readonly<Record<1 | 2 | 3, number>> = { 1: 60, 2: 200, 3: 500 };
 export const RESOURCE_LABEL: Readonly<Record<ResourceKind, string>> = {
   gold: "금",
@@ -178,6 +180,8 @@ const scaleCost = (base: Cost, mult: number): Cost => {
 
 /** level → level+1 업그레이드 비용 */
 export function upgradeCost(key: BuildingKey, level: number): Cost {
+  // 본관이 다른 건물의 한도라, 자원을 다른 데 먼저 써도 막히지 않게 첫 승급은 무료다
+  if (key === "keep" && level === 1) return {};
   return scaleCost(BUILDING_BY_KEY[key].baseCost, Math.pow(1.55, Math.max(0, level)));
 }
 
@@ -493,10 +497,13 @@ export interface HomeStore {
   cap: number;
 }
 
+/** 창고가 가득 차 버린 짐 안내 (없으면 빈 글) */
+const fullNote = (lost: string[]): string => lost.length ? ` 창고가 가득 차 ${lost.join(", ")}만큼 버렸습니다.` : "";
+
 /** 돌아온 배의 짐을 내리고 다시 내보낸다. 오래 비웠으면 그동안의 항해를 모두 센다. 번 금을 돌려준다. */
 function settleVoyages(s: CityState, home: HomeStore, now: number, events: string[]): number {
   const cap = storageCap(s.buildings.storehouse);
-  const landed = new Map<string, { ship: Voyage["ship"]; kind: ResourceKind; amount: number }>();
+  const landed = new Map<string, { ship: Voyage["ship"]; kind: ResourceKind; amount: number; lost: number }>();
   const due = (s.voyages ?? []).filter((v) => v.returnAt <= now);
   const kept = (s.voyages ?? []).filter((v) => v.returnAt > now);
   let gold = 0;
@@ -504,10 +511,11 @@ function settleVoyages(s: CityState, home: HomeStore, now: number, events: strin
     // 배들이 같은 창고를 쓰므로 먼저 돌아온 배부터 본다
     const v = due.splice(due.reduce((first, other, i) => (other.returnAt < due[first]!.returnAt ? i : first), 0), 1)[0]!;
     if (!v.waitUntil) {
+      const lost = Math.max(0, Math.floor(Math.min(v.amount, (v.kind === "gold" ? gold : s.res[v.kind]) + v.amount - cap)));
       if (v.kind === "gold") gold += v.amount;
       else s.res[v.kind] = Math.min(Math.max(cap, s.res[v.kind]), s.res[v.kind] + v.amount);
       const key = `${v.ship}:${v.kind}`;
-      landed.set(key, { ship: v.ship, kind: v.kind, amount: (landed.get(key)?.amount ?? 0) + v.amount });
+      landed.set(key, { ship: v.ship, kind: v.kind, amount: (landed.get(key)?.amount ?? 0) + v.amount, lost: (landed.get(key)?.lost ?? 0) + lost });
     }
     if (v.once) continue;
     if (v.sold) {
@@ -522,8 +530,8 @@ function settleVoyages(s: CityState, home: HomeStore, now: number, events: strin
     (next.returnAt <= now ? due : kept).push(next);
   }
   s.voyages = kept;
-  for (const { ship, kind, amount } of landed.values()) {
-    events.push(`${SHIP_LABEL[ship]}이 ${RESOURCE_LABEL[kind]} ${amount.toLocaleString("ko-KR")}${kind === "stone" || kind === "wood" ? "를" : "을"} 싣고 돌아왔습니다.`);
+  for (const { ship, kind, amount, lost } of landed.values()) {
+    events.push(`${SHIP_LABEL[ship]}이 ${RESOURCE_LABEL[kind]} ${amount.toLocaleString("ko-KR")}${kind === "stone" || kind === "wood" ? "를" : "을"} 싣고 돌아왔습니다.${fullNote(lost ? [`${RESOURCE_LABEL[kind]} ${lost.toLocaleString("ko-KR")}`] : [])}`);
   }
   return gold;
 }
@@ -787,8 +795,9 @@ export function workerSpeedMps(state: Pick<CityState, "tech">): number {
  * 시간 경과 정산: 생산, 완료된 건설·연구·훈련, 귀환한 채집.
  * 금은 MissionUser.score라 따로 돌려준다 (goldGain).
  * 항구의 배는 home이 있을 때만 정산하고, 무역선이 실은 자원은 home.res에서 바로 뺀다.
+ * gold는 지금 가진 금이다. 창고가 가득 차 넣지 못한 금을 알리는 데만 쓴다.
  */
-export function settleCity(state: CityState, now: number, home?: HomeStore): { state: CityState; goldGain: number; events: string[] } {
+export function settleCity(state: CityState, now: number, home?: HomeStore, gold = home?.gold ?? 0): { state: CityState; goldGain: number; events: string[] } {
   const s: CityState = structuredClone(state);
   const events: string[] = [];
   let goldGain = 0;
@@ -840,14 +849,17 @@ export function settleCity(state: CityState, now: number, home?: HomeStore): { s
     if (g.returnAt <= now) {
       const cargo = workerInventory(g, now);
       const labels: string[] = [];
+      const lost: string[] = [];
       for (const kind of RESOURCE_KINDS) {
         const amount = cargo[kind] ?? 0;
         if (!amount) continue;
+        const over = Math.floor(Math.min(amount, (kind === "gold" ? gold + goldGain : s.res[kind]) + amount - cap));
+        if (over > 0) lost.push(`${RESOURCE_LABEL[kind]} ${over.toLocaleString("ko-KR")}`);
         if (kind === "gold") goldGain += amount;
         else s.res[kind] = Math.min(Math.max(cap, s.res[kind]), s.res[kind] + amount);
         labels.push(`${RESOURCE_LABEL[kind]} ${amount.toLocaleString("ko-KR")}`);
       }
-      events.push(labels.length ? `일꾼이 ${labels.join(", ")} 운반을 마치고 귀환했습니다.` : "일꾼이 영주성에 귀환했습니다.");
+      events.push(labels.length ? `일꾼이 ${labels.join(", ")} 운반을 마치고 귀환했습니다.${fullNote(lost)}` : "일꾼이 영주성에 귀환했습니다.");
     } else {
       keep.push(g);
     }

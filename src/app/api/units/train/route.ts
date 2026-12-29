@@ -5,7 +5,7 @@ import {
   loadUnits,
   makeUnitId,
   UNIT_CAP_BY_CLASS,
-  UNIT_TRAINING_DURATION_MS,
+  unitTrainingMs,
   withUnits,
   type Unit,
 } from "@/lib/units";
@@ -110,7 +110,7 @@ export async function POST(request: Request) {
         castleKey,
         reviveAt: null,
         lastMoveAt: now,
-        trainingCompleteAt: now + UNIT_TRAINING_DURATION_MS,
+        trainingCompleteAt: now + unitTrainingMs(units),
         moveTarget: null,
       };
       await tx.missionUser.update({

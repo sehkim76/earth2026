@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 
-import { CASTLE_DEFENDER_CAP, loadUnits } from "@/lib/units";
+import { castleDefenderIds, CASTLE_DEFENDER_CAP, loadUnits, lordGarrisonCastle, stationedCommanderIds } from "@/lib/units";
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
-import { castleSiteProblem } from "@/lib/city";
+import { castleSiteProblem, troopTotal } from "@/lib/city";
+import { readTroopBonuses } from "@/lib/city-server";
+import { garrisonCommanders, militiaCommanders } from "@/lib/mass-battle/armies";
 import { playerTitles } from "@/lib/nations";
 import { reinforcementSlot } from "@/lib/reinforcements";
 import { confirmDong, setRasterBaseUrl } from "@/lib/server-walkable";
@@ -26,6 +28,26 @@ type FoundBody = {
   lat?: unknown;
   lon?: unknown;
 };
+
+/** 공격하기 전에 보여 줄 수비 병력. 정확한 수는 숨기고 열 명 단위로 알린다. */
+async function defenderTroops(tx: Tx, missionKey: string, castle: NonNullable<Awaited<ReturnType<typeof loadCastle>>>, reinforcements: Awaited<ReturnType<typeof listReinforcements>>): Promise<number> {
+  const { owner, kind, defenderIds } = castle.meta;
+  const now = Date.now();
+  let total = 0;
+  if (owner) {
+    const row = await tx.missionUser.findUnique({ where: { userId: owner }, select: { data: true } });
+    const units = loadUnits(row?.data);
+    const { troops } = await readTroopBonuses(tx, owner, missionKey);
+    const ids = castleDefenderIds(stationedCommanderIds(units, lordGarrisonCastle(row?.data), castle.castleKey), defenderIds)
+      .filter((id) => (units.find((unit) => unit.id === id)?.injuredUntil ?? 0) <= now);
+    for (const id of ids) total += troopTotal(troops[id]);
+    for (const { lenderUserId, unitId } of reinforcements.slice(0, Math.max(0, CASTLE_DEFENDER_CAP - ids.length))) {
+      total += troopTotal((await readTroopBonuses(tx, lenderUserId, missionKey)).troops[unitId]);
+    }
+  }
+  if (!total) total = (owner ? militiaCommanders() : garrisonCommanders(kind)).reduce((sum, { troops }) => sum + troopTotal(troops), 0);
+  return Math.max(10, Math.round(total / 10) * 10);
+}
 
 const refuse = (status: number, code: string, message: string): NextResponse =>
   NextResponse.json({ ok: false, code, message }, { status });
@@ -146,6 +168,7 @@ export async function GET(request: Request) {
         readyAt: castle.meta.readyAt ?? null,
         garrison: castle.meta.garrison + alliedUnits.length,
         defenderCount: Math.min(CASTLE_DEFENDER_CAP, ownDefenders + alliedUnits.length),
+        defenderTroops: isOwner ? undefined : await defenderTroops(tx, ctx.missionKey, castle, reinforcements),
         // 동맹국 성이면 원군을 보낼 수 있는지 (problem: 못 보내는 까닭)
         reinforce: slot && { problem: slot.problem },
         alliedUnits: isOwner ? alliedUnits : undefined,

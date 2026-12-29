@@ -579,7 +579,7 @@ export async function runHarbor(userId: string, missionKey: string, castleKey: s
     await acquirePgLock(tx, `city:${userId}`);
     const now = Date.now();
     const loaded = await loadCityRow(tx, userId, missionKey, now);
-    const settledHome = settleCity(loaded, now);
+    const settledHome = settleCity(loaded, now, undefined, await getInfluence(tx, userId));
     const homeState = settledHome.state;
     const cap = storageCap(homeState.buildings.storehouse);
 
@@ -656,7 +656,7 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
         await saveBankStock(tx, missionKey, mineId, stock);
       }
     }
-    const settled = settleCity(loaded, now);
+    const settled = settleCity(loaded, now, undefined, await getInfluence(tx, userId));
     const state = settled.state;
     await grantGold(tx, userId, settled.goldGain, storageCap(state.buildings.storehouse));
     const home = await findHomeCastle(tx, userId, missionKey);

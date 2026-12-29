@@ -20,7 +20,7 @@ import { NEUTRAL_PATH_SNAP_MAX_M, neutralPositionAt, projectOntoPath } from "@/l
 import prisma from "@/lib/prismadb";
 import { withNamedLock } from "@/lib/territory";
 import type { Tx } from "@/lib/territory";
-import { isAboardFerry, isDefeatReturning, isUnitInjured, loadUnits, positionAtMoveTarget } from "@/lib/units";
+import { isAboardFerry, isDefeatReturning, isUnitInjured, loadUnits, positionAtMoveTarget, withUnits } from "@/lib/units";
 
 // ---------------------------------------------------------------------------
 // 상수
@@ -293,24 +293,17 @@ async function saveUserData(tx: Tx, userId: string, data: JsonObject): Promise<v
 }
 
 /**
- * 영주 부상 치료: lordInjuredUntil 을 지운다. 전투 정산·부대 명령과 겹치지 않게 같은 잠금을 쓴다.
- * 부상 중이 아니었으면 false.
+ * 영주와 부하의 부상을 모두 지운다. 전투 정산·부대 명령과 겹치지 않게 같은 잠금을 쓴다.
+ * 다친 사람이 없었으면 false.
  */
-export async function healLordForUser(userId: string): Promise<boolean> {
+export async function healCommanders(userId: string): Promise<boolean> {
   return withNamedLock(`unit:${userId}`, async (tx) => {
-    const data = await loadUserData(tx, userId);
-    const until = data.lordInjuredUntil;
-    if (typeof until !== "number" || until <= Date.now()) {
-      if ("lordInjuredUntil" in data) {
-        const { lordInjuredUntil: _drop, ...rest } = data;
-        void _drop;
-        await saveUserData(tx, userId, rest);
-      }
-      return false;
-    }
-    const { lordInjuredUntil: _drop, ...rest } = data;
-    void _drop;
-    await saveUserData(tx, userId, rest);
+    const { lordInjuredUntil, ...data } = await loadUserData(tx, userId);
+    const now = Date.now();
+    const units = loadUnits(data);
+    const hurt = units.some((unit) => (unit.injuredUntil ?? 0) > now);
+    if (!hurt && !(isFiniteNumber(lordInjuredUntil) && lordInjuredUntil > now)) return false;
+    await saveUserData(tx, userId, hurt ? toJsonObject(withUnits(data, units.map((unit) => ({ ...unit, injuredUntil: null })))) : data);
     return true;
   });
 }
