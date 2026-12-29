@@ -4,8 +4,9 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Footprints, House, MapPin } from "lucide-react";
 
 import { cityAction, fetchCity, fmtNum, fmtRemain, type CityActionBody, type CityViewData } from "@/components/city/city-client";
-import { availableGatherWorkers, type GatherWorker, gatherLoad, gatherParties, gatherPhase, isBuildingFortress, RESOURCE_KINDS, RESOURCE_LABEL, workerInventory, WORKER_PHASE_LABEL, type VisibleWorker } from "@/lib/city";
+import { availableGatherWorkers, distanceM, type GatherWorker, gatherLoad, gatherParties, gatherPhase, isBuildingFortress, RESOURCE_KINDS, RESOURCE_LABEL, type ResourceKind, workerInventory, WORKER_PHASE_LABEL, type VisibleWorker } from "@/lib/city";
 import { ResourceIcon, UnitImage } from "@/components/city/CityIcons";
+import { nearbyResources } from "@/components/territory/first-orders";
 import { CloseButton, GameBar, GameButton } from "@/components/ui/game-ui";
 import { serverNow } from "@/lib/server-clock";
 
@@ -90,6 +91,42 @@ export function WorkerPanel({ selection, view, others, center, onClose }: Worker
       {message && <p role="status" className="mt-2 text-center text-base">{message}</p>}
     </section>
   </>;
+}
+
+/** 성 안에서 자원만 고르면 가장 가까운 자원지로 쉬는 일꾼을 보낸다. */
+export function SendWorkers({ view }: { view: CityViewData }): ReactElement | null {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const { home, state } = view;
+  const idle = availableGatherWorkers(state, serverNow()).filter((worker) => !worker.gatherId);
+  if (!home || (!idle.length && !message)) return null;
+  const send = async (kind: ResourceKind): Promise<void> => {
+    setBusy(true);
+    setMessage("");
+    try {
+      const nodes = (await nearbyResources(home))
+        .filter((n) => n.kind === kind && (n.mine?.available ?? n.amount - (state.nodeUsed[n.id] ?? 0)) > 0 && !state.gathers.some((g) => g.nodeId === n.id))
+        .sort((a, b) => distanceM(a, home) - distanceM(b, home)).slice(0, 4);
+      let result: Awaited<ReturnType<typeof cityAction>> | null = null;
+      // 길이 이어지지 않은 자원지는 건너뛴다
+      for (const node of nodes) {
+        result = await cityAction({ type: "gather", nodeId: node.id, worker: idle[0] });
+        if (result.ok) break;
+      }
+      setMessage(result ? result.ok ? `${RESOURCE_LABEL[kind]} 자원지로 보냈습니다.` : result.message : `4km 안에 ${RESOURCE_LABEL[kind]} 자원지가 없습니다.`);
+    } catch {
+      setMessage("자원지를 찾지 못했습니다. 다시 시도해 주세요.");
+    } finally { setBusy(false); }
+  };
+  return <div className="gx-card mb-2 p-2">
+    {idle.length ? <>
+      <p className="mb-1.5 text-base">쉬는 일꾼 {idle.length}부대 · 무엇을 캘까요?</p>
+      <div className="flex flex-wrap gap-2">
+        {RESOURCE_KINDS.filter((kind) => kind !== "food").map((kind) => <GameButton key={kind} size="sm" tone="paper" disabled={busy} onClick={() => void send(kind)}><ResourceIcon kind={kind} size={26} />{RESOURCE_LABEL[kind]}</GameButton>)}
+      </div>
+    </> : null}
+    {message ? <p role="status" className="mt-1 text-base">{message}</p> : null}
+  </div>;
 }
 
 /** 자원지 패널에서 성내·현장 대기 부대 중 파견할 일꾼을 고른다. */

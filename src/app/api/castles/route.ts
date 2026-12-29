@@ -4,8 +4,8 @@ import { castleDefenderIds, CASTLE_DEFENDER_CAP, loadUnits, lordGarrisonCastle, 
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { castleSiteProblem, troopTotal } from "@/lib/city";
 import { readTroopBonuses } from "@/lib/city-server";
-import { garrisonCommanders, militiaCommanders } from "@/lib/mass-battle/armies";
-import { playerTitles } from "@/lib/nations";
+import { captureGold, garrisonCommanders, militiaCommanders } from "@/lib/mass-battle/armies";
+import { getMyNation, playerTitles, siegeFaction, siegeWait } from "@/lib/nations";
 import { reinforcementSlot } from "@/lib/reinforcements";
 import { confirmDong, setRasterBaseUrl } from "@/lib/server-walkable";
 import {
@@ -30,7 +30,7 @@ type FoundBody = {
 };
 
 /** 공격하기 전에 보여 줄 수비 병력. 정확한 수는 숨기고 열 명 단위로 알린다. */
-async function defenderTroops(tx: Tx, missionKey: string, castle: NonNullable<Awaited<ReturnType<typeof loadCastle>>>, reinforcements: Awaited<ReturnType<typeof listReinforcements>>): Promise<number> {
+async function defenderTroops(tx: Tx, missionKey: string, castle: NonNullable<Awaited<ReturnType<typeof loadCastle>>>, reinforcements: Awaited<ReturnType<typeof listReinforcements>>, gauge: number): Promise<number> {
   const { owner, kind, defenderIds } = castle.meta;
   const now = Date.now();
   let total = 0;
@@ -45,7 +45,7 @@ async function defenderTroops(tx: Tx, missionKey: string, castle: NonNullable<Aw
       total += troopTotal((await readTroopBonuses(tx, lenderUserId, missionKey)).troops[unitId]);
     }
   }
-  if (!total) total = (owner ? militiaCommanders() : garrisonCommanders(kind)).reduce((sum, { troops }) => sum + troopTotal(troops), 0);
+  if (!total) total = (owner ? militiaCommanders(gauge) : garrisonCommanders(kind, castle.castleKey)).reduce((sum, { troops }) => sum + troopTotal(troops), 0);
   return Math.max(10, Math.round(total / 10) * 10);
 }
 
@@ -131,6 +131,10 @@ export async function GET(request: Request) {
         reinforcementSlot(tx, userId, ctx.missionKey, castle),
       ]);
       const isOwner = castle.meta.owner === userId;
+      const gauge = (await tx.territorySiege.aggregate({ where: { missionKey: ctx.missionKey, castleKey }, _max: { gauge: true } }))._max.gauge ?? 0;
+      const myNation = isOwner ? null : await getMyNation(tx, userId, ctx.missionKey);
+      const canInvite = !!castle.meta.owner && myNation?.myRole === "leader" && !(await getMyNation(tx, castle.meta.owner, ctx.missionKey));
+      const wait = isOwner ? null : await siegeWait(tx, ctx.missionKey, castle, myNation?.id ?? (await siegeFaction(tx, userId, ctx.missionKey)).id);
       const lenders = isOwner && reinforcements.length ? await tx.missionUser.findMany({
         where: { userId: { in: reinforcements.map(rec => rec.lenderUserId) } },
         select: { userId: true, data: true },
@@ -168,7 +172,15 @@ export async function GET(request: Request) {
         readyAt: castle.meta.readyAt ?? null,
         garrison: castle.meta.garrison + alliedUnits.length,
         defenderCount: Math.min(CASTLE_DEFENDER_CAP, ownDefenders + alliedUnits.length),
-        defenderTroops: isOwner ? undefined : await defenderTroops(tx, ctx.missionKey, castle, reinforcements),
+        defenderTroops: isOwner ? undefined : await defenderTroops(tx, ctx.missionKey, castle, reinforcements, gauge),
+        captureGold: castle.meta.owner ? 0 : captureGold(castle.meta.kind, castleKey),
+        // 주인 없는 거점의 수비대 구성 (어떤 병종을 데려갈지 정하도록)
+        garrisonTroops: castle.meta.owner ? null : garrisonCommanders(castle.meta.kind, castleKey)[0]!.troops,
+        siegeGauge: Math.min(100, gauge),
+        // 지금 공격할 수 없으면 다시 칠 수 있을 때까지 남은 시간
+        attackWait: wait && { ms: wait.until - Date.now(), reason: wait.reason },
+        // 내가 국왕이고 성주에게 나라가 없으면 초대할 수 있다
+        canInvite,
         // 동맹국 성이면 원군을 보낼 수 있는지 (problem: 못 보내는 까닭)
         reinforce: slot && { problem: slot.problem },
         alliedUnits: isOwner ? alliedUnits : undefined,

@@ -5,12 +5,14 @@ import {
   BUILDINGS, buildingsOf, CASTLE_SPACING_M, chiLimit, fortressCost, fortressLimit, fortressMs, gatherLoad, gatherParties, GATHER_MAX_DISTANCE_M,
   HUNT_FOOD, LORD_TROOPS_PER_LEVEL, MAX_BUILDING_LEVEL, MAX_TECH_LEVEL, NODE_EPOCH_MS, productionPerHour, RESOURCE_KINDS, RESOURCE_LABEL, SHIP_KINDS, SHIP_LABEL,
   shipCost, storageCap, TECHS, TROOP_COST, TROOP_KINDS, TROOP_LABEL, type BuildingKey, type Cost, type Town,
+  FOUNDING_GOLD,
+  FOUNDING_KEEP_LEVEL,
 } from "@/lib/city";
 import { rideFare, TRAIN_UNIT_CAP } from "@/lib/ferries";
 import { BOARD_REACH_M, HARBORS } from "@/lib/harbors";
 import { LOSS_SHARE } from "@/lib/mass-battle/armies";
 import { battleSeconds, FORMATION_KEYS, FORMATIONS } from "@/lib/mass-battle/sim";
-import { ALLIANCE_CAP, NAP_HOURS, NATION_GAUGE_PER_WIN, SOLO_GAUGE_PER_WIN } from "@/lib/nations";
+import { ALLIANCE_CAP, FORTRESS_SHIELD_MS, NAP_HOURS, NATION_GAUGE_PER_WIN, SIEGE_REST_MS, SOLO_GAUGE_PER_WIN } from "@/lib/nations";
 import { HARVEST_BASE } from "@/lib/territory";
 import { STATIONS } from "@/lib/towns";
 import { CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE } from "@/lib/units";
@@ -173,8 +175,9 @@ export const GUIDES: readonly Guide[] = [
     description: "성을 빼앗는 공성 게이지의 원리와 성벽을 넘는 방법, 내 성을 지키는 준비를 알려 드립니다.",
     body: <>
       <Section title="한 번에 무너지지 않는 성">
-        <p>주인이 있는 성은 한 번 이겼다고 바로 빼앗을 수 없습니다. 공성전을 치를 때마다 공성 게이지가 쌓이고, 100%가 되면 성을 차지합니다. 나라가 없는 영주는 이길 때마다 {SOLO_GAUGE_PER_WIN}%, 나라에 속한 영주는 {NATION_GAUGE_PER_WIN}%가 쌓입니다. 나라의 게이지는 백성들이 함께 쌓으므로 여럿이 힘을 모으면 더 빠릅니다. 져도 이겼을 때의 절반쯤은 쌓입니다.</p>
-        <p>주인 없는 항구와 역참은 다릅니다. 지키는 병력을 한 번만 이기면 바로 점령합니다.</p>
+        <p>주인이 있는 성은 한 번 이겼다고 바로 빼앗을 수 없습니다. 공성전을 치를 때마다 공성 게이지가 쌓이고, 100%가 되면 성을 차지합니다. 나라가 없는 영주는 이길 때마다 {SOLO_GAUGE_PER_WIN}%, 나라에 속한 영주는 {NATION_GAUGE_PER_WIN}%가 쌓입니다. 나라의 게이지는 백성들이 함께 쌓으므로 여럿이 힘을 모으면 더 빠릅니다. 져도 이겼을 때의 절반쯤은 쌓입니다. 게이지가 쌓일수록 성벽과 의용군도 약해집니다.</p>
+        <p>같은 세력은 공성을 한 번 치른 성을 {SIEGE_REST_MS / 60_000}분 동안 다시 공격할 수 없습니다. 새로 지은 요새는 완공된 뒤 {FORTRESS_SHIELD_MS / 60_000}분 동안 공격받지 않습니다.</p>
+        <p>주인 없는 항구와 역참은 다릅니다. 지키는 병력을 한 번만 이기면 바로 점령하고 금을 얻습니다. 거점마다 지키는 병종과 보상이 다르니 성 창에서 먼저 살펴보세요.</p>
       </Section>
       <Section title="성벽을 넘는 세 가지 방법">
         <ul className={LIST}>
@@ -262,7 +265,8 @@ export const GUIDES: readonly Guide[] = [
     description: "이웃의 동의를 얻어 나라를 세우는 과정과 동맹·불가침 같은 외교의 규칙을 설명합니다.",
     body: <>
       <Section title="나라는 혼자 세우지 않는다">
-        <p>성을 가진 영주는 그 성이 있는 동에서 나라를 선포할 수 있습니다. 선포하면 같은 동에 성이 있거나 그곳에 머무는 영주들에게 동의를 묻습니다. 한 사람이라도 반대하면 나라는 서지 못합니다. 24시간 동안 반대가 없으면 동의한 사람들이 백성이 되어 나라가 섭니다. 그 동에 다른 영주가 없으면 바로 세워집니다.</p>
+        <p>성을 가진 영주는 그 성이 있는 동에서 나라를 선포할 수 있습니다. 선포하면 같은 동에 성이 있거나 그곳에 머무는 영주들에게 동의를 묻습니다. 한 사람이라도 반대하면 나라는 서지 못합니다. 24시간 동안 반대가 없으면 동의한 사람들이 백성이 되어 나라가 섭니다. 그 동에 다른 영주가 없으면 바로 세워집니다. 본관이 {FOUNDING_KEEP_LEVEL}레벨이어야 하고 금 {FOUNDING_GOLD.toLocaleString("ko-KR")}이 듭니다. 부결되면 금은 돌려받습니다.</p>
+        <p>나라를 세운 뒤에는 국왕이 나라 없는 영주의 성을 눌러 우리 나라로 초대할 수 있습니다.</p>
         <p>선포한 영주는 국왕이 됩니다. 한 동에는 나라가 하나만 설 수 있고, 이미 쓰는 국호는 쓸 수 없습니다. 그래서 선포하기 전에 이웃 영주와 잘 지내는 것이 첫 번째 외교입니다.</p>
       </Section>
       <Section title="나라가 있으면 좋은 점">

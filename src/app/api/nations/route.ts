@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { DeclarationError, declarationInbox, dissolveNation, proposeNation, voteOnNation } from "@/lib/nation-declarations";
+import { answerInvite, DeclarationError, declarationInbox, dissolveNation, inviteToNation, nationInvites, proposeNation, voteOnNation } from "@/lib/nation-declarations";
 import { settleExpiredDeclarations } from "@/lib/nation-ratification";
 import { getMyNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
@@ -17,6 +17,7 @@ export async function GET(): Promise<NextResponse> {
     const [nation, declarations] = await Promise.all([
       getMyNation(prisma, userId, ctx.missionKey), declarationInbox(userId, ctx.missionKey),
     ]);
+    const invites = nation ? [] : await nationInvites(userId, ctx.missionKey);
     const members = nation ? await prisma.territoryNationMember.findMany({
       where: { nationId: nation.id }, select: { userId: true, role: true },
     }) : [];
@@ -33,7 +34,7 @@ export async function GET(): Promise<NextResponse> {
     const diplomacyNews = answers.map((a) => ({
       type: a.type, accepted: a.status === "active", at: a.decidedAt!.getTime(), nation: names.find(({ id }) => id === a.toNationId)?.name ?? "다른 나라",
     }));
-    return NextResponse.json({ ok: true, nation: nation ? { ...nation, members } : null, declarations, proposals, diplomacyNews });
+    return NextResponse.json({ ok: true, nation: nation ? { ...nation, members } : null, declarations, proposals, diplomacyNews, invites });
   } catch (error) {
     console.error("[nation-inbox]", error);
     return NextResponse.json({ ok: false }, { status: 500 });
@@ -54,7 +55,11 @@ export async function POST(request: Request): Promise<NextResponse> {
       if (name.length < 2 || name.length > 30) throw new DeclarationError(400, "국호를 2~30자로 입력해 주세요.");
       setRasterBaseUrl(new URL(request.url).origin);
       await ensureDongBoundary();
-      await proposeNation(userId, ctx.missionKey, body.castleKey, name);
+      return NextResponse.json({ ok: true, ...await proposeNation(userId, ctx.missionKey, body.castleKey, name) });
+    } else if (body?.action === "invite" && typeof body.castleKey === "string") {
+      await inviteToNation(userId, ctx.missionKey, body.castleKey);
+    } else if (body?.action === "answerInvite" && typeof body.nationId === "string" && typeof body.consent === "boolean") {
+      await answerInvite(userId, ctx.missionKey, body.nationId, body.consent);
     } else if (body?.action === "dissolve" && typeof body.nationId === "string" && body.nationId) {
       await dissolveNation(userId, ctx.missionKey, body.nationId);
     } else throw new DeclarationError(400, "국가 요청 내용을 확인해 주세요.");

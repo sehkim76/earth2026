@@ -1,5 +1,5 @@
 import prisma from "@/lib/prismadb";
-import { SEASON_ID, type Tx } from "@/lib/territory";
+import { SEASON_ID, type LoadedCastle, type Tx } from "@/lib/territory";
 
 // ---------------------------------------------------------------------------
 // 동의 절차로 성립한 국가와 외교
@@ -10,6 +10,10 @@ export const NAP_HOURS = 48;
 export const WAR_NOTICE_HOURS = 12;
 export const SOLO_GAUGE_PER_WIN = 25;
 export const NATION_GAUGE_PER_WIN = 15;
+/** 같은 쪽이 주인 있는 성을 다시 치기까지 쉬는 시간 */
+export const SIEGE_REST_MS = 10 * 60_000;
+/** 갓 완공한 요새를 지켜 주는 시간 */
+export const FORTRESS_SHIELD_MS = 30 * 60_000;
 export const BETRAY_INFLUENCE_LOSS = 20;
 
 export type DiplomacyType = "nap" | "alliance" | "tribute" | "war";
@@ -159,6 +163,21 @@ export function parseTributePayload(raw: unknown): { influence?: number; castleK
 // ---------------------------------------------------------------------------
 
 /** 1회 기여 게이지: 솔로 25 / 국가원 15, 패배는 절반(하한 +5). */
+/** 이 성을 지금 칠 수 없으면 다시 칠 수 있는 시각과 까닭. 주인 없는 성은 언제나 칠 수 있다. */
+export async function siegeWait(db: Tx | typeof prisma, missionKey: string, castle: Pick<LoadedCastle, "castleKey" | "meta">, factionId: string): Promise<{ until: number; reason: "shield" | "rest" } | null> {
+  const { owner, kind, readyAt } = castle.meta;
+  if (!owner) return null;
+  const now = Date.now();
+  const shield = kind === "noble" && readyAt ? readyAt + FORTRESS_SHIELD_MS : 0;
+  if (shield > now) return { until: shield, reason: "shield" };
+  const last = await (db as typeof prisma).territorySiege.findUnique({
+    where: { missionKey_castleKey_attackerNationId: { missionKey, castleKey: castle.castleKey, attackerNationId: factionId } },
+    select: { updatedAt: true },
+  });
+  const rest = last ? last.updatedAt.getTime() + SIEGE_REST_MS : 0;
+  return rest > now ? { until: rest, reason: "rest" } : null;
+}
+
 export function siegeGain(solo: boolean, won: boolean): number {
   const base = solo ? SOLO_GAUGE_PER_WIN : NATION_GAUGE_PER_WIN;
   return won ? base : Math.max(5, Math.floor(base / 2));

@@ -327,6 +327,11 @@ export async function holdOutlawTx(tx: Tx, row: OutlawRowLike, userId: string, b
 }
 
 /** 지휘관 선택창 목록에 쓰는 순수 계산 (영주 + 부대). */
+const unitAt = (unit: ReturnType<typeof loadUnits>[number], now: number): { lat: number; lon: number } => {
+  const { lat, lon } = unit.moveTarget ? positionAtMoveTarget(unit.moveTarget, now) : unit;
+  return { lat, lon };
+};
+
 export function listCommanders(data: JsonObject, nickname: string | null, now: number): CommanderListItem[] {
   const progress = readCommanders(data);
   const lordInjured = isFiniteNumber(data.lordInjuredUntil) && data.lordInjuredUntil > now ? data.lordInjuredUntil : null;
@@ -371,6 +376,7 @@ export function listCommanders(data: JsonObject, nickname: string | null, now: n
       garrisonCastle: unit.state === "garrisoned" ? unit.castleKey : null,
       returning: isDefeatReturning(data, unit.id, now),
       ship: !!unit.ship,
+      at: unitAt(unit, now),
       ...extra(unit.id),
     });
   }

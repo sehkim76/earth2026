@@ -19,6 +19,8 @@ export interface CityCommander {
   state: string;
   troops: TroopCounts;
   cap: number;
+  /** 성에서 멀어 병사를 더 받을 수 없다 */
+  far?: boolean;
 }
 
 export interface CityViewData {

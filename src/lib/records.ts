@@ -1,6 +1,6 @@
 import { approvedNation } from "@/lib/nations";
 import type prisma from "@/lib/prismadb";
-import { SEASON_ID, type Tx } from "@/lib/territory";
+import { parseCastleMeta, SEASON_ID, type Tx } from "@/lib/territory";
 
 // ---------------------------------------------------------------------------
 // 전적 (개인 단위 기록, 국가 랭킹은 구성원 합산)
@@ -59,6 +59,8 @@ export interface UserRankingRow {
   losses: number;
   outlawWins: number;
   conquests: number;
+  /** 지금 가진 성·요새·항구·역참 수 */
+  castles: number;
 }
 
 export interface NationRankingRow {
@@ -69,6 +71,28 @@ export interface NationRankingRow {
   losses: number;
   outlawWins: number;
   conquests: number;
+  castles: number;
+}
+
+/** 영주마다 지금 가진 땅의 수 */
+async function castleCounts(client: typeof prisma, missionKey: string): Promise<Map<string, number>> {
+  const events = await client.aRMissionEvent.findMany({ where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } }, select: { string_param1: true } });
+  const counts = new Map<string, number>();
+  for (const event of events) {
+    const meta = parseCastleMeta(event.string_param1);
+    if (meta?.owner && meta.status === "active") counts.set(meta.owner, (counts.get(meta.owner) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** 영토 랭킹: 지금 가진 땅이 많은 순 (같으면 승리 순). 전체를 돌려준다. */
+export async function getLandRankings(db: Db, missionKey: string): Promise<UserRankingRow[]> {
+  const client = db as typeof prisma;
+  const counts = await castleCounts(client, missionKey);
+  const records = await client.territorySeasonRecord.findMany({ where: { missionKey, seasonId: SEASON_ID, userId: { in: [...counts.keys()] } } });
+  const byUser = new Map(records.map((r) => [r.userId, r]));
+  const rows = [...counts.keys()].map((userId) => byUser.get(userId) ?? { userId, wins: 0, losses: 0, outlawWins: 0, conquests: 0 });
+  return (await toUserRows(client, missionKey, rows, counts)).sort((a, b) => b.castles - a.castles || b.wins - a.wins);
 }
 
 /** 개인 랭킹 (승리 순). */
@@ -83,7 +107,13 @@ export async function getUserRankings(
     orderBy: [{ wins: "desc" }, { conquests: "desc" }],
     take: Math.max(1, Math.min(50, limit)),
   });
-  if (records.length === 0) return [];
+  return records.length ? toUserRows(client, missionKey, records, await castleCounts(client, missionKey)) : [];
+}
+
+async function toUserRows(
+  client: typeof prisma, missionKey: string,
+  records: Pick<UserRankingRow, "userId" | "wins" | "losses" | "outlawWins" | "conquests">[], counts: Map<string, number>,
+): Promise<UserRankingRow[]> {
   const userIds = records.map((r) => r.userId);
   const [users, memberships] = await Promise.all([
     client.missionUser.findMany({ where: { userId: { in: userIds } }, select: { userId: true, nickname: true } }),
@@ -105,6 +135,7 @@ export async function getUserRankings(
       losses: r.losses,
       outlawWins: r.outlawWins,
       conquests: r.conquests,
+      castles: counts.get(r.userId) ?? 0,
     };
   });
 }
@@ -116,7 +147,8 @@ export async function getNationRankings(
   limit: number,
 ): Promise<NationRankingRow[]> {
   const client = db as typeof prisma;
-  const [nations, records] = await Promise.all([
+  const [counts, nations, records] = await Promise.all([
+    castleCounts(client, missionKey),
     client.territoryNation.findMany({
       where: approvedNation(missionKey),
       select: { id: true, name: true, members: { select: { userId: true } } },
@@ -129,7 +161,9 @@ export async function getNationRankings(
     let losses = 0;
     let outlawWins = 0;
     let conquests = 0;
+    let castles = 0;
     for (const m of n.members) {
+      castles += counts.get(m.userId) ?? 0;
       const r = byUser.get(m.userId);
       if (!r) continue;
       wins += r.wins;
@@ -137,7 +171,7 @@ export async function getNationRankings(
       outlawWins += r.outlawWins;
       conquests += r.conquests;
     }
-    return { nationId: n.id, nationName: n.name, memberCount: n.members.length, wins, losses, outlawWins, conquests };
+    return { nationId: n.id, nationName: n.name, memberCount: n.members.length, wins, losses, outlawWins, conquests, castles };
   });
   rows.sort((a, b) => b.wins - a.wins || b.conquests - a.conquests);
   return rows.slice(0, Math.max(1, Math.min(50, limit)));

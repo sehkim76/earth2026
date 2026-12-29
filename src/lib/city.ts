@@ -761,6 +761,10 @@ export function adjustHarborWarships(raw: string | null | undefined, delta: numb
 /** 창고 상한 (자원마다 각각). 금 적립 SQL(grantInfluence)도 이 값을 쓴다. */
 export const STORAGE_BASE = 2000;
 export const STORAGE_PER_LEVEL = 3000;
+/** 나라를 세우는 조건: 본관 레벨과 드는 금. 부결되면 금을 돌려준다. */
+export const FOUNDING_KEEP_LEVEL = 3;
+export const FOUNDING_GOLD = 1000;
+
 export const storageCap = (storehouseLevel: number): number => STORAGE_BASE + Math.max(0, storehouseLevel) * STORAGE_PER_LEVEL;
 
 /** 시간당 생산량 */

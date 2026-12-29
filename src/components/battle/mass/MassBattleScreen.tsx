@@ -480,6 +480,14 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
 
   const squads = battle.current?.squads ?? [];
   const ownSquads = squads.map((q, i) => ({ q, i })).filter(({ q }) => q.side === 0);
+  // 늦게 오는 부대를 지휘관별로 묶는다
+  const late: { name: string; troops: number; sec: number }[] = [];
+  for (const { q } of ownSquads) {
+    if (q.arriveTick <= 0) continue;
+    const row = late.find(({ name }) => name === q.name);
+    if (row) row.troops += q.initial;
+    else late.push({ name: q.name, troops: q.initial, sec: Math.ceil(q.arriveTick / TICKS_PER_SECOND) });
+  }
   const sel = selected;
   const ships = battle.current?.ships ?? [];
   const fighting = phase === "fight";
@@ -648,6 +656,11 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
               <span className="ml-auto text-base text-[#b3301d]">적 {FORMATIONS[view.spec.armies[1].formation].name}{view.spec.walls ? ` · 성벽 Lv.${view.spec.walls.level}` : ""}</span>
             </header>
             {view.begun ? <p className="mb-2 text-center text-base text-[#b3301d]">하던 전투입니다. 끝내야 새로 출전할 수 있습니다.</p> : null}
+            {late.length ? (
+              <ul aria-label="뒤따라 오는 부대" className="mb-2 flex flex-wrap justify-center gap-1.5 text-base">
+                {late.map(({ name, troops, sec }) => <li key={name} className="gx-pill px-2.5"><Footprints aria-hidden="true" size={18} />{name} +{troops}명 {sec}초 뒤 합류</li>)}
+              </ul>
+            ) : null}
             <div className="grid grid-cols-2 gap-2">
               {FORMATION_KEYS.map((key) => (
                 <button key={key} type="button" aria-pressed={formation === key} title={FORMATIONS[key].summary} onClick={() => setFormation(key)}
@@ -788,6 +801,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
           actions={
             <>
               {nextAction && <a href={`/map?next=${nextAction}`}>{nextAction === "castle" ? "내 성 세우기" : "첫 채집!"}</a>}
+              {view.captured ? <a href={`/map?castle=${encodeURIComponent(view.captured)}`}>관리·주둔하기</a> : null}
               <a href={mapHref}>지도로</a>
             </>
           }

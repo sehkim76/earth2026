@@ -2,10 +2,10 @@ import { approvedNation } from "@/lib/nations";
 import { NextResponse } from "next/server";
 
 import prisma from "@/lib/prismadb";
-import { getNationRankings, getUserRankings } from "@/lib/records";
+import { getLandRankings, getNationRankings, getUserRankings } from "@/lib/records";
 import { requireSessionUserId, resolveTerritoryContext, SEASON_ID, territoryDisabledResponse } from "@/lib/territory";
 
-/** GET /api/rankings?scope=user|nation&limit= — 랭킹. */
+/** GET /api/rankings?scope=land|user|nation&limit= — 랭킹. */
 export async function GET(request: Request) {
   const userId = await requireSessionUserId();
   if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
@@ -30,6 +30,11 @@ export async function GET(request: Request) {
       myNationId,
       me: myIdx >= 0 ? { rank: myIdx + 1, row: all[myIdx] } : null,
     });
+  }
+  if (params.get("scope") === "land") {
+    const all = await getLandRankings(prisma, ctx.missionKey);
+    const at = all.findIndex((r) => r.userId === userId);
+    return NextResponse.json({ ok: true, scope: "land", rows: all.slice(0, limit), myUserId: userId, myNationId, me: at >= 0 ? { rank: at + 1, row: all[at] } : null });
   }
   const rows = await getUserRankings(prisma, ctx.missionKey, limit);
   // 내 순위: 순위표 밖이어도 따로 계산 (승리 → 점령 순, 동률은 같은 순위)
@@ -62,6 +67,8 @@ export async function GET(request: Request) {
           losses: rec.losses,
           outlawWins: rec.outlawWins,
           conquests: rec.conquests,
+          // 이 화면은 땅의 수를 보여 주지 않는다 (영토 순위에서만 쓴다)
+          castles: 0,
         },
       };
     }

@@ -966,6 +966,13 @@ export async function conquerCastle(
   });
 
   if (prevOwner && prevOwner !== attackerId) {
+    // 옛 주인의 이름이 붙은 요새는 새 주인의 이름으로 바꾼다
+    const names = new Map((await tx.missionUser.findMany({ where: { userId: { in: [prevOwner, attackerId] } }, select: { userId: true, nickname: true } }))
+      .map((row) => [row.userId, row.nickname?.trim() ?? ""]));
+    const before = names.get(prevOwner), after = names.get(attackerId);
+    if (meta.kind === "noble" && before && after && castle.name.includes(before)) {
+      await tx.aRMissionGPS.updateMany({ where: { ARMissionKey: missionKey, EventKey: castle.castleKey }, data: { locationname: castle.name.replace(before, () => after).slice(0, 30) } });
+    }
     await returnGarrisonedUnitsHome(tx, prevOwner, castle.castleKey);
     const prevOwned = await countOwnedCastles(tx, prevOwner, missionKey);
     const prevRow = await tx.missionTeam.findFirst({

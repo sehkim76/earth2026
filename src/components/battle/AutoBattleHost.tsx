@@ -14,10 +14,11 @@ import {
 import type { CommandersResponse } from "@/lib/battle";
 import { ATTACK_RANGE_M, OUTLAW_AUTO_ADVICE, OUTLAW_AUTO_LEVEL, type AutoUnitKind } from "@/lib/auto-battle";
 
-import { HUNT_FOOD, type TroopCounts } from "@/lib/city";
+import { distanceM, HUNT_FOOD, type TroopCounts } from "@/lib/city";
+import { unitTravelMs } from "@/lib/map-movement";
 import { commandersTroops } from "@/lib/mass-battle/armies";
 import { estimateWinRate } from "@/lib/auto-battle-estimate";
-import { fmtNum } from "@/components/city/city-client";
+import { fmtNum, fmtRemain } from "@/components/city/city-client";
 import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
 
@@ -35,6 +36,8 @@ export interface CastleBattleTarget {
   image: string;
   /** 지키는 병력 어림 */
   defenders?: number;
+  at?: { lat: number; lon: number };
+  lordAt?: { lat: number; lon: number } | null;
 }
 
 export type AutoBattleTarget = BattleTargetRequest | CastleBattleTarget;
@@ -48,6 +51,8 @@ export interface SiegeMarchRequest {
   castleKey: string;
   name: string;
   slots: Array<string | null>;
+  /** 모두 도착한 뒤에 전투를 연다. 아니면 먼저 도착한 지휘관이 열고 나머지는 뒤따라 들어온다. */
+  together: boolean;
   /** 행군할 선두 지휘관 ("lord" 또는 부대 id) */
   leadId: string;
   nonce: number;
@@ -84,6 +89,7 @@ interface PickerOption {
   garrisonCastle: string | null;
   /** 군선에 타고 있다 */
   ship: boolean;
+  at?: { lat: number; lon: number };
 }
 
 const KIND_OF: Record<string, AutoUnitKind> = {
@@ -120,6 +126,7 @@ async function loadOptions(): Promise<{ list: PickerOption[]; food: number }> {
     injuredUntil: c.injuredUntil === null ? null : c.injuredUntil + skew,
     garrisonCastle: c.garrisonCastle ?? null,
     ship: !!c.ship,
+    at: c.at,
     reason:
       c.returning ? "귀환 중" : c.id === "lord" && c.troopCount === 0
         ? "배치 병력 없음"
@@ -194,6 +201,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
   const requestId = useRef("");
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [together, setTogether] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const baseTier = outlawTierForId(wildId);
 
@@ -258,6 +266,15 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
   // 사냥은 식량이 들지 않고 이기면 얻는다
   const foodCost = isOutlaw ? 0 : commandersTroops(chosen);
   const hungry = foodCost > food;
+
+  // 성까지 가는 길과 시간 어림. 길은 직선보다 1.3배쯤 길다.
+  const tripOf = (o: PickerOption): { meters: number; ms: number } | null => {
+    const from = o.id === "lord" ? (target.type === "castle" ? target.lordAt : null) : o.at;
+    if (target.type !== "castle" || !target.at || !from) return null;
+    const meters = distanceM(from, target.at) * 1.3;
+    return { meters, ms: unitTravelMs(meters, false, o.ship) };
+  };
+  const lastArrival = Math.max(0, ...chosen.map((o) => tripOf(o)?.ms ?? 0));
 
   const toggle = (o: PickerOption): void => {
     if (starting) return;
@@ -330,7 +347,7 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
     // 성이 멀면 거절하지 않고 선두 지휘관을 성으로 보낸다. 도착하면 이 편성으로 공성을 시작한다.
     const lead = order[0];
     if (target.type === "castle" && res.code === "too_far" && lead && onSiegeMarch) {
-      onSiegeMarch({ castleKey: target.castleKey, name: target.name, slots: [...order], leadId: lead, nonce: Date.now(), released, lordBase });
+      onSiegeMarch({ castleKey: target.castleKey, name: target.name, slots: [...order], leadId: lead, together, nonce: Date.now(), released, lordBase });
       onCancel();
       return;
     }
@@ -413,7 +430,11 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
                       <span className="flex items-center gap-1 text-base text-[#7a5a34]">
                         <span className="sr-only">{KIND_SHORT[o.kind]}</span>
                         {o.troopCount > 0 ? <><UnitImage kind="soldier" size={26} />{o.troopCount}</> : null}
-                        {o.garrisonCastle ? <span className="text-sm">주둔 중</span> : null}
+                        {o.garrisonCastle ? <span className="shrink-0 text-sm">주둔 중</span> : null}
+                        {(() => {
+                          const trip = tripOf(o);
+                          return trip ? <span className="min-w-0 truncate text-sm">{trip.meters >= 1000 ? `${(trip.meters / 1000).toFixed(1)}km` : `${Math.round(trip.meters)}m`} · 약 {Math.max(1, Math.ceil(trip.ms / 60_000))}분</span> : null;
+                        })()}
                       </span>
                     </span>
                   </button>
@@ -430,6 +451,16 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
           </div>
         )}
 
+        {target.type === "castle" && chosen.length > 1 ? (
+          <label className="gx-card mt-2 flex min-h-12 items-center gap-2 px-3 text-base">
+            <input type="checkbox" className="size-5 accent-[#58b02c]" checked={together} disabled={starting} onChange={(e) => setTogether(e.target.checked)} />
+            <span className="flex-1">모여서 공격</span>
+            {lastArrival ? <span className="text-sm text-[#7a5a34]">{together ? `약 ${fmtRemain(lastArrival)} 뒤 모두 도착` : "먼저 온 부대부터 싸웁니다"}</span> : null}
+          </label>
+        ) : null}
+        {target.type === "castle" && chosen.length > 0 && !chosen.some((o) => (o.troops?.cannon ?? 0) + (o.troops?.archer ?? 0) > 0) ? (
+          <p className="mt-2 text-center text-base text-[#7a5a34]">궁병이나 대포병을 데려가면 성벽 싸움이 수월합니다.</p>
+        ) : null}
         {error && <p role="alert" className="gx-lack mt-2 text-center text-base">{error}</p>}
         <GameButton size="lg" tone="red" shine disabled={starting || picked.length === 0 || hungry} onClick={() => void start()} className="mt-3 w-full">
           <Swords aria-hidden="true" size={28} />{starting ? "출전 중…" : hungry ? "식량이 모자랍니다" : "출전!"}

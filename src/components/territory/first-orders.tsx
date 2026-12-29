@@ -5,7 +5,7 @@ import Link from "next/link";
 import { UiImage, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameButton } from "@/components/ui/game-ui";
 import { milestone } from "@/lib/first-play";
-import { distanceM, type ResourceNode } from "@/lib/city";
+import { distanceM, type ResourceKind, type ResourceNode } from "@/lib/city";
 import { nodesInBounds } from "@/lib/resource-nodes";
 
 interface Point { lat: number; lon: number }
@@ -31,8 +31,11 @@ interface Props {
   used: Record<string, number>;
   occupied: string[];
   requested: boolean;
+  /** 창고에 있는 양. 모자란 자원부터 캔다 */
+  stock: (kind: ResourceKind) => number;
 }
-async function nearbyResources(home: Point, signal: AbortSignal): Promise<ResourceNode[]> {
+/** 영주성 둘레에서 일꾼이 갈 수 있는 자원지 */
+export async function nearbyResources(home: Point, signal?: AbortSignal): Promise<ResourceNode[]> {
   const dy = 4000 / 110540;
   const dx = 4000 / (111320 * Math.cos(home.lat * Math.PI / 180));
   const area = { south: home.lat - dy, west: home.lon - dx, north: home.lat + dy, east: home.lon + dx };
@@ -69,7 +72,7 @@ export function FirstOrders(props: Props): ReactElement | null {
       const hunt = props.stage === "sortie";
       const items = hunt ? props.boars : (await nearbyResources(origin, abort.signal)).filter(n =>
         (n.mine?.available ?? n.amount - (props.used[n.id] ?? 0)) > 0 && !props.occupied.includes(n.id));
-      for (const item of [...items].sort((a,b) => distanceM(a, origin) - distanceM(b, origin)).slice(0, 8)) {
+      for (const item of [...items].sort((a, b) => ("kind" in a && "kind" in b ? props.stock(a.kind) - props.stock(b.kind) : 0) || distanceM(a, origin) - distanceM(b, origin)).slice(0, 8)) {
         if (abort.signal.aborted) return;
         const res = await fetch("/api/route", { method: "POST", signal: abort.signal, headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ fromLat: origin.lat, fromLon: origin.lon, toLat: item.lat, toLon: item.lon }) });

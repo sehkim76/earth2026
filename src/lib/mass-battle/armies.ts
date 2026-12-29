@@ -176,21 +176,32 @@ export function outlawArmy(tier: 1 | 2 | 3, scale: number): BuiltArmy {
 // ── 성 ───────────────────────────────────────────────────────────────────
 
 /** 주인 없는 성 수비대 (성급별) */
-export function garrisonCommanders(kind: CastleKind): ArmyCommander[] {
+export function garrisonCommanders(kind: CastleKind, castleKey = ""): ArmyCommander[] {
   if (kind === "lord") return [{ commanderId: null, name: "성주 대리", kind: "lord", level: 3, troops: { ...emptyTroops(), infantry: 120, archer: 90, cavalry: 30, mage: 20 }, mult: null }];
-  // 항구에서는 기병 대신 대포병이 지킨다
-  const [name, extra] = kind === "harbor" ? ["항구 수비대", { cannon: 20 }] : [kind === "station" ? "역참 수비대" : "성 수비대", { cavalry: 20 }];
-  return [{ commanderId: null, name, kind: "infantry", level: 2, troops: { ...emptyTroops(), infantry: 70, archer: 50, ...extra }, mult: null }];
+  const name = kind === "harbor" ? "항구 수비대" : kind === "station" ? "역참 수비대" : "성 수비대";
+  // 거점마다 수비대의 크기와 주력 병종이 다르다 (이름에서 정해지므로 늘 같다). 항구에서는 기병 대신 대포병이 지킨다.
+  let hash = 0;
+  for (const ch of castleKey) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const [infantry, archer, special] = [[70, 50, 20], [60, 20, 10], [40, 100, 20], [110, 40, 30]][hash % 4]!;
+  return [{ commanderId: null, name, kind: "infantry", level: 2, troops: { ...emptyTroops(), infantry, archer, [kind === "harbor" ? "cannon" : "cavalry"]: special }, mult: null }];
 }
+
+/** 주인 없는 거점을 처음 점령했을 때 얻는 금. 수비대가 클수록 많다. */
+export const captureGold = (kind: CastleKind, castleKey: string): number => 2 * garrisonCommanders(kind, castleKey).reduce((sum, { troops }) => sum + troopTotal(troops), 0);
 
 /** 지킬 지휘관이 없는 성: 성 의용군 */
-export function militiaCommanders(): ArmyCommander[] {
-  return [{ commanderId: null, name: "성 의용군", kind: "infantry", level: 1, troops: { ...emptyTroops(), infantry: 40, archer: 30 }, mult: null }];
+export function militiaCommanders(gauge = 0): ArmyCommander[] {
+  const left = siegeWear(gauge);
+  return [{ commanderId: null, name: "성 의용군", kind: "infantry", level: 1, troops: { ...emptyTroops(), infantry: Math.round(40 * left), archer: Math.round(30 * left) }, mult: null }];
 }
 
-export function wallSpec(level: number, chi = 0): MassWallSpec {
+/** 앞선 공성의 피해가 남은 몫: 게이지 100%에 가까울수록 성벽과 의용군이 절반까지 준다 */
+const siegeWear = (gauge: number): number => 1 - Math.max(0, Math.min(100, gauge)) / 200;
+
+export function wallSpec(level: number, chi = 0, gauge = 0): MassWallSpec {
+  const left = siegeWear(gauge);
   const lv = Math.max(0, Math.floor(level));
-  return { level: lv, segmentHp: 500 + lv * 180, gateHp: 350 + lv * 120, ...(chi > 0 ? { chi } : {}) };
+  return { level: lv, segmentHp: Math.round((500 + lv * 180) * left), gateHp: Math.round((350 + lv * 120) * left), ...(chi > 0 ? { chi } : {}) };
 }
 
 /** 성에 쓸 성벽 단계: 영주 본거지·항구·역참은 성벽 건물 레벨, 그 밖은 성급별 기본값 */

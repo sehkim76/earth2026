@@ -413,6 +413,8 @@ const mergeOverlappingIndicators = (
 
 const MIN_ZOOM_LEVEL = 3;
 const MAX_ZOOM_LEVEL = 19;
+/** 방금 누른 것이 지도 끌기였는지 (타입에는 없는 Leaflet 기능) */
+const justDragged = (map: LeafletMap): boolean => (map.dragging as unknown as { moved(): boolean }).moved();
 const DEFAULT_ZOOM_LEVEL = 19;
 
 const getSavedZoom = (cacheKey: string): number | null => {
@@ -552,9 +554,7 @@ const isNeutralEventKey = (eventKey?: string | null): boolean =>
 
 const buildNeutralPanel = (label?: string, eventKey?: string, lat?: number, lon?: number): MarkerPanel => ({
   title: "산적 산채",
-  lines: [
-    "상태: 공격 가능",
-  ],
+  lines: [],
   eventKey: eventKey?.trim() || undefined,
   lat: Number.isFinite(lat) ? lat : undefined,
   lon: Number.isFinite(lon) ? lon : undefined,
@@ -917,12 +917,12 @@ export default function CurrentLocationMap({
   }, [locationCacheKey]);
   // 영주(플레이어) 이동 주문 (부대와 동일한 이동 지시 방식, 클라이언트 권위).
   // 주문 종료(도착/중지) 후에는 그 자리 정착 지점에서 머문다. 정착지와 진행 중
-  // 주문은 세션 스토리지에 저장해 새로고침 후에도 이어받는다.
+  // 주문은 localStorage에 저장해 창을 닫았다 열어도 이어받는다.
   const LORD_BASE_STORAGE_KEY = `lord-move-base:${locationCacheKey}`;
   const LORD_ORDER_STORAGE_KEY = `lord-move-order:${locationCacheKey}`;
   const readStoredLordBase = (): { lat: number; lon: number } | null => {
     try {
-      const raw = window.sessionStorage.getItem(LORD_BASE_STORAGE_KEY);
+      const raw = window.localStorage.getItem(LORD_BASE_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as { lat?: unknown; lon?: unknown };
       if (typeof parsed.lat !== "number" || typeof parsed.lon !== "number") return null;
@@ -934,7 +934,7 @@ export default function CurrentLocationMap({
   };
   const readStoredLordOrder = (): UnitMoveTarget | null => {
     try {
-      const raw = window.sessionStorage.getItem(LORD_ORDER_STORAGE_KEY);
+      const raw = window.localStorage.getItem(LORD_ORDER_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<UnitMoveTarget>;
       if (
@@ -947,7 +947,7 @@ export default function CurrentLocationMap({
       const build = parsed.buildHome;
       const buildHome = build && typeof build.name === "string" && typeof build.dong === "string" &&
         typeof build.lat === "number" && typeof build.lon === "number" ? build : undefined;
-      if (Date.now() >= parsed.endsAt && !parsed.returnCastleKey && !buildHome) return null;
+      // 화면을 닫은 사이 끝난 이동도 돌려준다. 받는 쪽이 바로 도착 처리해 목적지에 선다.
       return {
         fromLat: parsed.fromLat, fromLon: parsed.fromLon,
         lat: parsed.lat, lon: parsed.lon,
@@ -1038,8 +1038,8 @@ export default function CurrentLocationMap({
         }
       }
       try {
-        window.sessionStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify(base));
-        window.sessionStorage.removeItem(LORD_ORDER_STORAGE_KEY);
+        window.localStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify(base));
+        window.localStorage.removeItem(LORD_ORDER_STORAGE_KEY);
       } catch { /* 저장소가 비활성화되어도 현재 위치는 유지한다. */ }
       setPlayerManualBase(base);
       setPlayerMoveTarget(null);
@@ -1178,6 +1178,8 @@ export default function CurrentLocationMap({
     /** 이 성에 쌓인 공성 게이지 최대값 / 우리 국가 게이지 */
     siegeGauge: number;
     mySiegeGauge: number;
+    /** 주둔 부대 수 (내 성만) */
+    garrison: number;
   }
   const [regions, setRegions] = useState<Array<{ dong: string; id: string; name: string; relation: TerritoryRelation; foreign: boolean }>>([]);
   const [joinRequestCastle, setJoinRequestCastle] = useState<string | null>(null);
@@ -1292,6 +1294,7 @@ export default function CurrentLocationMap({
             relation: isTerritoryRelation(row.relation) ? row.relation : row.mine === true ? "mine" : "none",
             siegeGauge: typeof row.siegeGauge === "number" ? row.siegeGauge : 0,
             mySiegeGauge: typeof row.mySiegeGauge === "number" ? row.mySiegeGauge : 0,
+            garrison: typeof row.garrison === "number" ? row.garrison : 0,
           });
         }
         if (cancelled) {
@@ -1302,7 +1305,7 @@ export default function CurrentLocationMap({
         const sig = JSON.stringify(
           next.map((c) => [
             c.castleKey, c.kind, c.name, c.owner, c.ownerNickname, c.dong, c.mine, c.building,
-            c.nationId, c.nationName, c.relation, c.siegeGauge, c.mySiegeGauge,
+            c.nationId, c.nationName, c.relation, c.siegeGauge, c.mySiegeGauge, c.garrison,
           ]),
         );
         if (sig !== territoryCastlesSigRef.current) {
@@ -1348,6 +1351,7 @@ export default function CurrentLocationMap({
     .map(c => c.castleKey)), [territoryCastles]);
   // 내 요새 수 (다음 요새의 비용·시간·한도 기준). 짓고 있는 곳과 빼앗은 곳도 센다.
   const fortressCount = territoryCastles.filter((c) => c.mine && c.kind === "noble").length;
+  const ownTerritories = useMemo(() => territoryCastles.filter((c) => c.mine), [territoryCastles]);
   const finishedCastleKeys = territoryCastles.filter((c) => c.mine && !c.building).map((c) => c.castleKey);
   // 내가 주인인 성 키 (성 메뉴 "나의 성" 목록용).
   const ownedCastleKeys = useMemo(
@@ -3801,7 +3805,7 @@ interface UnitMoveAnimation {
             const { order } = (await response.json()) as { order?: UnitMoveTarget };
             if (order && !cancelled) {
               try {
-                window.sessionStorage.setItem(LORD_ORDER_STORAGE_KEY, JSON.stringify(order));
+                window.localStorage.setItem(LORD_ORDER_STORAGE_KEY, JSON.stringify(order));
               } catch { /* 저장소가 비활성화되어도 이동은 따른다. */ }
               setPlayerMoveTarget(order);
             }
@@ -5232,6 +5236,7 @@ const isMapPerfEnabled = (): boolean => {
         button.append(image, caption);
         button.onclick = (event): void => {
           event.stopPropagation();
+          if (event.detail && justDragged(map)) return;
           showMarkerPanel(resourcePanel(node, label, remain, busy));
         };
         shell.append(button);
@@ -5410,7 +5415,12 @@ const isMapPerfEnabled = (): boolean => {
         ? "slot" in selectedWorker && selectedWorker.slot === selection.slot
         : "foreignId" in selectedWorker && selectedWorker.foreignId === selection.foreignId);
       root.setAttribute("aria-pressed", String(!!selected));
-      root.onclick = event => { event.stopPropagation(); openDialog({ kind: "worker", selection }); };
+      root.onclick = event => {
+        event.stopPropagation();
+        // 지도를 끌다가 놓은 것은 누른 것이 아니다
+        if (event.detail && justDragged(map)) return;
+        openDialog({ kind: "worker", selection });
+      };
       const sprite = document.createElement("span");
       sprite.className = "farmer-sprite";
       sprite.setAttribute("aria-hidden", "true");
@@ -6226,6 +6236,9 @@ const isMapPerfEnabled = (): boolean => {
     if (!castlePlacement.home && home) {
       L.circle([home.lat, home.lon], { radius: GATHER_MAX_DISTANCE_M, color: "#ffd166", weight: 4, dashArray: "10 10", fill: false, interactive: false }).addTo(layer);
     }
+    // 영주성은 지금 있는 동에만 세울 수 있어 그 동을 노랗게 두른다
+    const here = castlePlacement.home ? adminGeoJson?.features.find((f) => f.properties?._normCode === playerDongCode) : null;
+    if (here) L.geoJSON(here, { interactive: false, style: { color: "#ffd166", weight: 5, fillColor: "#ffd166", fillOpacity: 0.12 } }).addTo(layer);
     for (const c of castlePoints) {
       if (!poiViewport?.contains([c.lat, c.lon])) continue;
       L.circle([c.lat, c.lon], { radius: CASTLE_SPACING_M, color: "#e2503c", weight: 2, fillColor: "#e2503c", fillOpacity: 0.2, interactive: false }).addTo(layer);
@@ -6247,7 +6260,7 @@ const isMapPerfEnabled = (): boolean => {
       }).addTo(layer);
     }
     return () => { layer.remove(); };
-  }, [castlePlacement, isMapReady, home, castlePoints, poiViewport]);
+  }, [castlePlacement, isMapReady, home, castlePoints, poiViewport, adminGeoJson, playerDongCode]);
 
   // ---- Admin boundary overlays ----
   // Single source of truth: adminGeoJson. Hover/selection restyle without reload.
@@ -6422,6 +6435,7 @@ const isMapPerfEnabled = (): boolean => {
     <section
       className={cn("relative isolate flex h-full w-full overflow-hidden", className)}
       data-territory-map={territoryEnabled || undefined}
+      data-map-far={zoomLevel < 17 || undefined}
       aria-label="현재 위치 지도"
     >
       {(territoryEnabled || showResourceNodes || harborSize > 0) && (
@@ -6970,7 +6984,7 @@ className="gx-round pointer-events-auto"
           setLordGarrisonCastle(null);
           if (lordBase) {
             try {
-              window.sessionStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify(lordBase));
+              window.localStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify(lordBase));
             } catch {
               // 무시
             }
@@ -7007,6 +7021,15 @@ className="gx-round pointer-events-auto"
           onMapDrag={onMapDrag}
           territoryStart={territoryStart}
           ownedCastleKeys={finishedCastleKeys}
+          territories={ownTerritories}
+          playerSides={playerSides}
+          onAllyCastle={(nationId) => {
+            const castle = territoryCastles.find((c) => c.nationId === nationId && !c.building);
+            const point = castle && castlePoints.find((p) => p.eventKey === castle.castleKey);
+            if (!point) return;
+            panTerritoryTo(point.lat, point.lon);
+            openCastle(point.eventKey);
+          }}
           joinRequestCastle={joinRequestCastle}
           joinableCastleKeys={joinableCastleKeys}
           castleNames={castleNameMap}
@@ -7025,7 +7048,7 @@ className="gx-round pointer-events-auto"
           onSiegeMarchHandled={clearSiegeMarch}
           onLordSelectedChange={setLordSelected}
           onCastleBattle={(castleKey, name, defenders) =>
-            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, defenders, image: castleSheetImage(townOf(castleKey) ?? castleKindMap.get(castleKey)?.kind) }, nonce: Date.now() } })
+            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, defenders, image: castleSheetImage(townOf(castleKey) ?? castleKindMap.get(castleKey)?.kind), at: castlePoints.find((c) => c.eventKey === castleKey), lordAt: getPlayerLocation() }, nonce: Date.now() } })
           }
           choosingStart={!territoryStart}
           dongCode={selectedAdminCode}
@@ -7037,7 +7060,7 @@ className="gx-round pointer-events-auto"
           lordMoveTarget={playerMoveTarget}
           onLordMoveOrder={(target) => {
             try {
-              window.sessionStorage.setItem(LORD_ORDER_STORAGE_KEY, JSON.stringify(target));
+              window.localStorage.setItem(LORD_ORDER_STORAGE_KEY, JSON.stringify(target));
             } catch {
               // 무시
             }
@@ -7050,7 +7073,7 @@ className="gx-round pointer-events-auto"
                 const pos = positionAtMoveTarget(current, Date.now());
                 if (Number.isFinite(pos.lat) && Number.isFinite(pos.lon)) {
                   try {
-                    window.sessionStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: pos.lat, lon: pos.lon }));
+                    window.localStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: pos.lat, lon: pos.lon }));
                   } catch {
                     // 무시
                   }
@@ -7058,7 +7081,7 @@ className="gx-round pointer-events-auto"
                 }
               }
               try {
-                window.sessionStorage.removeItem(LORD_ORDER_STORAGE_KEY);
+                window.localStorage.removeItem(LORD_ORDER_STORAGE_KEY);
               } catch {
                 // 무시
               }
@@ -7067,7 +7090,7 @@ className="gx-round pointer-events-auto"
           }}
           onLordSetBase={(pos) => {
             try {
-              window.sessionStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: pos.lat, lon: pos.lon }));
+              window.localStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: pos.lat, lon: pos.lon }));
             } catch {
               // 무시
             }
@@ -7085,7 +7108,7 @@ className="gx-round pointer-events-auto"
             if (map && center) {
               const at = !draft.home && home && cityDistanceM(home, center) > GATHER_MAX_DISTANCE_M ? home : center;
               // 확대한 채로는 둘레의 길과 다른 성이 보이지 않는다
-              map.setView([at.lat, at.lon], Math.min(map.getZoom(), draft.home ? 17 : 15));
+              map.setView([at.lat, at.lon], Math.min(map.getZoom(), draft.home ? 16 : 15));
             }
             setCastlePlacement({ ...draft, site: null, problem: null });
           }}
@@ -7103,7 +7126,7 @@ className="gx-round pointer-events-auto"
               <h2 className="truncate text-xl text-[#5a3110]">{castlePlacement.name}</h2>
               {/* 판정이 바뀌어도 창 높이가 그대로여야 누른 자리를 가리지 않는다 */}
               <p role="status" className={cn("flex min-h-12 items-center gap-1 break-keep text-base leading-6", castlePlacement.problem && "text-[#b3401f]")}>
-                {!castlePlacement.site ? "길가에 세울 자리를 누르세요"
+                {!castlePlacement.site ? (castlePlacement.home ? "노란 테두리 동네의 길가를 누르세요" : "길가에 세울 자리를 누르세요")
                   : castlePlacement.problem === "" ? "자리를 살피는 중…"
                   : castlePlacement.problem ?? (castlePlacement.home || !cityForMap?.home ? "영주가 가서 세웁니다" : <>
                     <House aria-label="영주성에서" size={20} />{formatEdgeIndicatorDistance(cityDistanceM(cityForMap.home, castlePlacement.site))}

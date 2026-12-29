@@ -28,7 +28,7 @@ const ERROR_LABEL: Record<string, string> = {
 };
 
 /** 다른 나라와의 관계. 국왕은 동맹·불가침을 제안하고, 받은 제안에 답하고, 약속을 깰 수 있다. */
-export function NationDiplomacy({ isKing, onChanged }: { isKing: boolean; onChanged: () => Promise<void> }): ReactElement {
+export function NationDiplomacy({ isKing, onChanged, onAllyCastle }: { onAllyCastle: (nationId: string) => void; isKing: boolean; onChanged: () => Promise<void> }): ReactElement {
   const [snapshot, setSnapshot] = useState<DiplomacySnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [breaking, setBreaking] = useState<string | null>(null);
@@ -83,6 +83,7 @@ export function NationDiplomacy({ isKing, onChanged }: { isKing: boolean; onChan
               <strong className="break-all">{nation.name}</strong>
               <span className="shrink-0 text-sm text-[#7a5a34]">{nation.members}명 · {active.length ? active.map((r) => TYPE_LABEL[r.type]).join(", ") : "관계 없음"}</span>
             </div>
+            {has("alliance") ? <GameButton size="sm" tone="blue" className="mt-1" onClick={() => onAllyCastle(nation.id)}>원군 보낼 성 보기</GameButton> : null}
             {active.map((r) => (
               <div key={r.id} className="mt-1">
                 {r.expiresAt ? <p className="text-sm text-[#7a5a34]">{TYPE_LABEL[r.type]} {new Date(r.expiresAt).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}까지</p> : null}

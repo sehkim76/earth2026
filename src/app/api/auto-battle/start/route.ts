@@ -47,7 +47,7 @@ import { SEA_FLEET_M, shipSpecs } from "@/lib/mass-battle/ships";
 import { SIEGE_SAFETY_SECONDS, type MassBattleSpec } from "@/lib/mass-battle/sim";
 import { weatherAt } from "@/lib/sea-weather";
 import { loadSeaWeather } from "@/lib/sea-weather-server";
-import { approvedNation, canAttack, siegeFaction } from "@/lib/nations";
+import { approvedNation, canAttack, siegeFaction, siegeWait } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
 import { setGraphBaseUrl } from "@/lib/server-graph";
@@ -166,8 +166,9 @@ export async function POST(request: Request) {
     setRasterBaseUrl(origin);
     const requestId = typeof body.requestId === "string" ? body.requestId.slice(0, 64) : "";
     // 준비 화면에서 그냥 나온 전투는 취소하고, 고른 부대로 새로 싸운다
-    await cancelUnbegunEncounter(userId, ctx.missionKey, { notRequestId: requestId });
+    // 기한이 지난 전투는 자동으로 싸운 결과가 먼저다
     await settleExpiredEncounter(userId, ctx.missionKey);
+    await cancelUnbegunEncounter(userId, ctx.missionKey, { notRequestId: requestId });
     // 영주성 귀환을 마친 상대 부대는 먼저 주둔시킨다 (성에 들어간 부대는 들판에서 공격할 수 없다)
     if (target.type === "unit") await settleReturnArrivalOf(target.targetOwnerId, ctx.missionKey, target.targetId);
     // 바다 위의 싸움이면 그 바다의 날씨를 잠금 밖에서 먼저 받아 둔다
@@ -350,6 +351,13 @@ export async function POST(request: Request) {
       if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 짓고 있는 성입니다.");
       if (castle.meta.owner === userId) throw new BattleError("own_castle", 409, "내 성은 공격할 수 없습니다.");
       if ((await liegeCastleKey(tx, userId, ctx.missionKey)) === target.castleKey) throw new BattleError("liege_castle", 409, "섬기는 성은 공격할 수 없습니다.");
+      const mine = await siegeFaction(tx, userId, ctx.missionKey);
+      const ownerId = castle.meta.owner ?? null;
+      const wait = await siegeWait(tx, ctx.missionKey, castle, mine.id);
+      if (wait) {
+        const minutes = Math.ceil((wait.until - now) / 60_000);
+        throw new BattleError(`siege_${wait.reason}`, 409, wait.reason === "shield" ? `갓 지은 요새라 ${minutes}분 동안 공격할 수 없습니다.` : `방금 공성한 성입니다. ${minutes}분 뒤에 다시 공격할 수 있습니다.`);
+      }
       // 배로 온 부대는 항구 앞바다까지의 거리로 본다
       const front = berth && loadUnits(data).some((u) => u.ship && u.id === atk.leadId) ? berth : castle;
       const dist = haversineM(atk.leadPos.lat, atk.leadPos.lon, front.lat, front.lon);
@@ -380,11 +388,10 @@ export async function POST(request: Request) {
         }
         c.arriveIn = sec;
       }
-      const mine = await siegeFaction(tx, userId, ctx.missionKey);
-      const ownerId = castle.meta.owner ?? null;
+      const worn = ownerId ? (await tx.territorySiege.aggregate({ where: { missionKey: ctx.missionKey, castleKey: target.castleKey }, _max: { gauge: true } }))._max.gauge ?? 0 : 0;
       const home = ownerId && castle.meta.kind === "lord" ? await findHomeCastle(tx, ownerId, ctx.missionKey) : null;
       const isHome = !!home && home.castleKey === target.castleKey;
-      let defenders: ArmyCommander[] = garrisonCommanders(castle.meta.kind);
+      let defenders: ArmyCommander[] = garrisonCommanders(castle.meta.kind, target.castleKey);
       let defTroops: Record<string, TroopCounts> = {};
       let homeWall: number | null = null;
       let homeChi = 0;
@@ -431,10 +438,10 @@ export async function POST(request: Request) {
               reinforced.push({ lenderUserId: rec.lenderUserId, unitId: rec.unitId });
             }
           }
-          if (defenders.length === 0) defenders = militiaCommanders();
+          if (defenders.length === 0) defenders = militiaCommanders(worn);
         }
       }
-      return (await begin(defenders, wallSpec(castleWallLevel(castle.meta.kind, homeWall), homeChi), {
+      return (await begin(defenders, wallSpec(castleWallLevel(castle.meta.kind, homeWall), homeChi, worn), {
         defenderName: castle.name,
         tier: null,
         defTroops,

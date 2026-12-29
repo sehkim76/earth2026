@@ -1,3 +1,4 @@
+import { FOUNDING_GOLD } from "@/lib/city";
 import prisma from "@/lib/prismadb";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import type { Tx } from "@/lib/territory";
@@ -14,6 +15,11 @@ export async function hasFoundedNation(tx: Tx, missionKey: string, seasonId: num
   });
 }
 
+/** 부결된 선포에 낸 금을 돌려준다 */
+export async function refundFounding(tx: Tx, proposerId: string, count = 1): Promise<void> {
+  if (count > 0) await tx.missionUser.updateMany({ where: { userId: proposerId }, data: { score: { increment: FOUNDING_GOLD * count } } });
+}
+
 export async function ratify(tx: Tx, id: string): Promise<void> {
   const proposal = await tx.territoryDeclaration.findUniqueOrThrow({
     where: { id }, include: { votes: true },
@@ -23,6 +29,7 @@ export async function ratify(tx: Tx, id: string): Promise<void> {
   if (consenting.length !== proposal.votes.length && !votingClosed(proposal.createdAt)) return;
   if (await hasFoundedNation(tx, proposal.missionKey, proposal.seasonId, proposal.proposerId)) {
     await tx.territoryDeclaration.update({ where: { id }, data: { status: "rejected" } });
+    await refundFounding(tx, proposal.proposerId);
     return;
   }
   const nation = await tx.territoryNation.create({
@@ -35,10 +42,11 @@ export async function ratify(tx: Tx, id: string): Promise<void> {
     },
   });
   await tx.territoryDeclaration.update({ where: { id }, data: { nationId: nation.id, status: "approved" } });
-  await tx.territoryDeclaration.updateMany({
+  const dropped = await tx.territoryDeclaration.updateMany({
     where: { missionKey: proposal.missionKey, seasonId: proposal.seasonId, proposerId: proposal.proposerId, status: "pending" },
     data: { status: "rejected" },
   });
+  await refundFounding(tx, proposal.proposerId, dropped.count);
 }
 
 /** 무접속 중에도 만료를 정산한다. 중복 실행과 마감 직전 투표는 같은 잠금으로 직렬화한다. */

@@ -144,7 +144,7 @@ export const UNIT_REVIVE_HOURS = 24;
 export const UNIT_REVIVE_PAID_COST = 100;
 /** 부하 한 명을 기르는 시간. 첫 부하는 초반에 싸울 거리가 생기게 빨리 기른다. */
 export const unitTrainingMs = (units: readonly { id: string; state: string }[]): number =>
-  units.some(({ id, state }) => state !== "training" && !isWarshipId(id)) ? 30 * 60_000 : 5_000;
+  [5_000, 5 * 60_000, 15 * 60_000][units.filter(({ id, state }) => state !== "training" && !isWarshipId(id)).length] ?? 30 * 60_000;
 
 const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
@@ -262,8 +262,8 @@ export function loadWarships(data: unknown, now: number): Unit[] {
 export const withWarships = (data: unknown, warships: Unit[]): { [key: string]: JsonValue } =>
   ({ ...(data as { [key: string]: JsonValue }), warships: warships as unknown as JsonValue });
 
-/** 접속하지 않은 사이 군선을 잃거나 원군이 싸운 소식 (MissionUser.data.shipLosses). 최근 10건만 둔다. */
-export interface ShipLoss { at: number; message: string }
+/** 접속하지 않은 사이 군선을 잃거나, 원군이 싸우거나, 성(castleKey)이 공격받은 소식 (MissionUser.data.shipLosses). 최근 10건만 둔다. */
+export interface ShipLoss { at: number; message: string; castleKey?: string }
 
 export function loadShipLosses(data: unknown): ShipLoss[] {
   const raw = data && typeof data === "object" && "shipLosses" in data ? data.shipLosses : null;

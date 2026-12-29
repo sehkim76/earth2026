@@ -1662,7 +1662,8 @@ function timeUpWinner(b: MassBattle): 0 | 1 | "draw" {
 
 export function outcomeOf(b: MassBattle): MassOutcome {
   const survivors: [number[], number[]] = [[], []];
-  for (const s of b.squads) survivors[s.side].push(Math.max(0, s.alive));
+  // 도착하기 전에 끝난 부대는 싸우지 않았으므로 모두 살아 있다
+  for (const s of b.squads) survivors[s.side].push(s.arriveTick > b.tick ? s.members.length : Math.max(0, s.alive));
   return {
     winner: b.winner === null ? "draw" : b.winner,
     ticks: b.tick,

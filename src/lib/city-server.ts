@@ -20,6 +20,7 @@ import { confirmDong } from "@/lib/server-walkable";
 import { listCommanders, readCommanders, toJsonObject } from "@/lib/battle-server";
 import { levelFromXp, type CommanderListItem } from "@/lib/battle";
 import { placeAt, type BattlePlace } from "@/lib/mass-battle/terrain";
+import { loadUnits, positionAtMoveTarget } from "@/lib/units";
 import {
   buildingDef,
   MAX_BUILDING_LEVEL,
@@ -334,9 +335,28 @@ async function grantGold(tx: Tx, userId: string, amount: number, cap: number): P
 }
 
 /** 지휘관 목록 (병력 상한 계산용) */
-async function commanderList(tx: Tx, userId: string, now: number): Promise<CommanderListItem[]> {
+/** 부하의 병력을 늘릴 수 있는 내 성까지의 거리. 새 부하는 성에서 500m 안의 길에 선다. */
+const ASSIGN_REACH_M = 500;
+
+async function commanderList(tx: Tx, userId: string, missionKey: string, now: number): Promise<CommanderListItem[]> {
   const row = await tx.missionUser.findUnique({ where: { userId }, select: { data: true, nickname: true } });
-  return row ? listCommanders(toJsonObject(row.data), row.nickname, now) : [];
+  if (!row) return [];
+  const list = listCommanders(toJsonObject(row.data), row.nickname, now);
+  const officers = new Map(loadUnits(row.data).map((unit) => [unit.id, unit]));
+  if (!officers.size) return list;
+  const events = await tx.aRMissionEvent.findMany({
+    where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" }, string_param1: { contains: userId } },
+    select: { EventKey: true, string_param1: true },
+  });
+  const mine = events.filter((event) => parseCastleMeta(event.string_param1)?.owner === userId).map((event) => event.EventKey ?? "");
+  const sites = (await tx.aRMissionGPS.findMany({ where: { ARMissionKey: missionKey, EventKey: { in: mine } }, select: { location: true } }))
+    .map((site) => parseLatLon(site.location)).filter((at) => at !== null);
+  return list.map((c) => {
+    const unit = officers.get(c.id);
+    if (!unit) return c;
+    const pos = unit.moveTarget ? positionAtMoveTarget(unit.moveTarget, now) : unit;
+    return { ...c, far: unit.state === "garrisoned" ? !mine.includes(unit.castleKey ?? "") : !sites.some((at) => distanceM(at, pos) <= ASSIGN_REACH_M) };
+  });
 }
 
 /** 사라진 지휘관(전사·해산)의 배치 병력은 예비로 돌린다 */
@@ -393,7 +413,7 @@ export interface CityView {
   state: CityState;
   /** 항구 둘레의 실제 지형 */
   place?: BattlePlace;
-  commanders: Array<{ id: string; name: string; kind: string; level: number; state: string; troops: TroopCounts; cap: number }>;
+  commanders: Array<{ id: string; name: string; kind: string; level: number; state: string; /** 내 성에서 멀어 병력을 늘릴 수 없다 */ far: boolean; troops: TroopCounts; cap: number }>;
   events: string[];
 }
 
@@ -421,6 +441,7 @@ function view(
         kind: c.kind,
         level: c.level,
         state: c.state,
+        far: !!c.far,
         troops: state.assigned[c.id] ?? emptyTroops(),
         cap: commanderTroopCap(state.buildings.keep, c.level, c.id),
       })),
@@ -599,7 +620,7 @@ export async function runHarbor(userId: string, missionKey: string, castleKey: s
     // 자원과 예비 병력은 영주성 것을 그대로 가리킨다
     const state: CityState = { ...settled.state, res: homeState.res, reserve: homeState.reserve, assigned: homeState.assigned };
     const home = await findHomeCastle(tx, userId, missionKey);
-    const commanders = await commanderList(tx, userId, now);
+    const commanders = await commanderList(tx, userId, missionKey, now);
     const events = [...settledHome.events, ...settled.events];
     let damage = await castleDamage(tx, missionKey, castleKey);
     if (action && !home) throw new CityError("no_home", 409, "먼저 영주성을 세우세요.");
@@ -660,7 +681,7 @@ export async function runCity(userId: string, missionKey: string, action: CityAc
     const state = settled.state;
     await grantGold(tx, userId, settled.goldGain, storageCap(state.buildings.storehouse));
     const home = await findHomeCastle(tx, userId, missionKey);
-    const commanders = await commanderList(tx, userId, now);
+    const commanders = await commanderList(tx, userId, missionKey, now);
     reconcileAssigned(state, new Set(commanders.filter((c) => c.state !== "dead").map((c) => c.id)));
     const events = [...settled.events];
     const previousLordTroops = state.assigned.lord;
@@ -863,6 +884,7 @@ function applyAction(
       const cap = commanderTroopCap(state.buildings.keep, cmd.level, cmd.id);
       if (troopTotal(want) > cap) throw new CityError("cap", 400, `이 지휘관은 최대 ${cap}명까지 이끌 수 있습니다.`);
       const cur = state.assigned[cmd.id] ?? emptyTroops();
+      if (cmd.far && TROOP_KINDS.some((k) => want[k] > cur[k])) throw new CityError("far", 409, `${cmd.name}: 내 성 가까이(${ASSIGN_REACH_M}m)로 돌아와야 병력을 채울 수 있습니다.`);
       for (const k of TROOP_KINDS) {
         const delta = want[k] - cur[k];
         if (delta > state.reserve[k]) throw new CityError("reserve", 400, `예비 ${TROOP_LABEL[k]} 부족`);

@@ -174,6 +174,7 @@ export async function GET() {
         hp: meta.hp,
         maxHp: meta.maxHp,
         mine: meta.owner === userId,
+        garrison: meta.owner === userId ? meta.garrison : undefined,
         // 지나갈 수 있는 성인지. 국가 조회가 실패하면 null.
         friendly: friendlyKeys?.has(key) ?? null,
         nationId: meta.owner ? (nationByUser.get(meta.owner)?.id ?? null) : null,

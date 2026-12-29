@@ -13,7 +13,7 @@ import {
 import { BattleError, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
 import { HUNT_FOOD, HUNT_GOLD, emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
 import { applyTroopLossesInTx, findHomeCastle, grantFoodInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
-import { allyCommanderId, defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
+import { allyCommanderId, captureGold, defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
 import {
   FORMATION_KEYS,
   runMassBattle,
@@ -33,7 +33,7 @@ import { approvedNation, canAttack, siegeFaction, siegeGain } from "@/lib/nation
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
 import { recordBattleResult } from "@/lib/records";
-import { readPendingReturns, withPendingReturns } from "@/lib/units";
+import { readPendingReturns, withPendingReturns, withShipLosses, type ShipLoss } from "@/lib/units";
 import {
   castleTroopOwners,
   clearSiegeGauges,
@@ -102,6 +102,7 @@ export interface MassEncounterView {
   defenderName: string;
   tier: number | null;
   castle: boolean;
+  captured?: string;
   castleLook: CastleLook | null;
   place: BattlePlace | null;
   expiresAt: number;
@@ -122,6 +123,8 @@ function present(fight: MassEncounter, battleId: string): MassEncounterView {
     defenderName: fight.setup.defenderName,
     tier: fight.setup.tier,
     castle: fight.setup.target.type === "castle",
+    // 방금 점령했으면 지도에서 바로 그 성을 열 수 있게 알려 준다
+    captured: fight.setup.target.type === "castle" && fight.result?.reward.includes("성 점령") ? fight.setup.target.castleKey : undefined,
     castleLook: fight.setup.castleLook ?? (fight.setup.target.type === "castle" ? defaultCastleLook("noble") : null),
     place: fight.setup.at ? { ...placeAt(fight.setup.at.lat, fight.setup.at.lon), ...(fight.setup.sea ? { sea: true as const } : {}) } : null,
     expiresAt: fight.expiresAt,
@@ -283,7 +286,10 @@ async function settleAndStore(
   const outcome = known ?? runMassBattle(fight.spec, formation, orders);
   const reward: string[] = [];
   const winner = await settle(tx, userId, missionKey, battleId, fight, outcome, reward, now);
-  if (auto) reward.unshift("전투 시간이 지나 자동 전투 결과로 정산했습니다.");
+  if (auto) {
+    reward.unshift("전투 시간이 지나 자동 전투 결과로 정산했습니다.");
+    await addNews(tx, userId, { at: now, message: `${fight.setup.defenderName}: 자동으로 싸워 ${winner === 0 ? "이겼습니다" : winner === 1 ? "졌습니다" : "승부를 내지 못했습니다"}.` });
+  }
   fight.result = { winner, formation, ticks: outcome.ticks, kills: outcome.kills, reward, auto };
   await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
   // 공격하다 진 부하도 서버가 바로 돌려보낸다. 영주는 지도가 행군을 걸어야 해서 귀환 표시만 남아 있다.
@@ -326,6 +332,12 @@ function siegeTroops(spec: MassBattleSpec, side: 0 | 1, sources: SquadSource[], 
     row[1] += Math.round((troops * dead) / q.n);
   });
   return out;
+}
+
+/** 다음에 지도를 볼 때 알려 줄 소식. unit 잠금을 잡은 상태에서 부른다. */
+async function addNews(tx: Tx, userId: string, news: ShipLoss): Promise<void> {
+  const row = await tx.missionUser.findUnique({ where: { userId }, select: { data: true } });
+  if (row) await tx.missionUser.update({ where: { userId }, data: { data: withShipLosses(toJsonObject(row.data), [news]) } });
 }
 
 /** 정산 (한 트랜잭션). 외교·소유권이 바뀌었으면 무승부로 끝낸다. 실제 승패를 돌려준다. */
@@ -428,8 +440,8 @@ async function settle(
     const gain = won && (castle.meta.kind === "harbor" || castle.meta.kind === "station") && !castle.meta.owner ? 100 : siegeGain(mine.isSolo, won);
     const siege = await tx.territorySiege.upsert({
       where: { missionKey_castleKey_attackerNationId: key },
-      create: { ...key, gauge: gain },
-      update: { gauge: { increment: gain } },
+      create: { ...key, gauge: gain, updatedAt: new Date(now) },
+      update: { gauge: { increment: gain }, updatedAt: new Date(now) },
     });
     let conquered = false;
     let razed = false;
@@ -441,6 +453,15 @@ async function settle(
     }
     if (outcome.wallBroken) reward.push("성벽 돌파");
     reward.push(razed ? "영주성 함락 · 성이 무너졌습니다" : conquered ? "성 점령" : `공성 게이지 ${Math.min(100, siege.gauge)}%`);
+    if (conquered && !castle.meta.owner) {
+      const gold = captureGold(castle.meta.kind, target.castleKey);
+      await grantInfluence(tx, userId, gold);
+      reward.push(`점령 보상 금 +${gold}`);
+    }
+    if (defOwner) {
+      const by = `${castle.name}: ${me.nickname?.trim() || "다른"} 영주의 공격`;
+      await addNews(tx, defOwner, { at: now, castleKey: target.castleKey, message: razed ? `${by}에 성이 무너졌습니다.` : conquered ? `${by}에 성을 빼앗겼습니다.` : `${by}을 ${won ? "막지 못했습니다" : "막아냈습니다"}. 공성 ${Math.min(100, siege.gauge)}%` });
+    }
     if (setup.home && defOwner)
       await recordSiegeOnHomeInTx(tx, defOwner, missionKey, {
         castleKey: target.castleKey,

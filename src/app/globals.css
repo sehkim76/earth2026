@@ -645,6 +645,9 @@
   .side-mark__ring { animation: none !important; }
 }
 
+/* 멀리 볼 때는 짐승·자원지·일꾼 이름표를 숨겨 성과 부대가 보이게 한다 */
+[data-map-far] :is(.unit-pin-enemy > .unit-pin-label, .res-node__label, .gather-worker__label) { display: none; }
+
 /* 짓고 있는 요새와 축성 자리 표시 */
 .castle-marker--building img { opacity: .5; }
 .castle-placing { cursor: crosshair; }

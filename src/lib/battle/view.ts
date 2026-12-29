@@ -32,6 +32,10 @@ export interface CommanderListItem {
   available: boolean;
   /** 전투에서 져서 성으로 돌아가는 중 (귀환 말고 다른 명령 불가) */
   returning?: boolean;
+  /** 내 성에서 멀어 병력을 늘릴 수 없다 (성 내정에서만 채운다) */
+  far?: boolean;
+  /** 부하의 지금 위치 (도착 시간 어림용) */
+  at?: { lat: number; lon: number };
   /** 군선에 타고 있다 */
   ship?: boolean;
   /** 주둔 중인 성 (출전하면 주둔을 풀고 나간다) */

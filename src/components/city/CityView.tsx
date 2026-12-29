@@ -78,6 +78,7 @@ import { castleBurn, type CastleBurn } from "@/lib/castle-side";
 import { cityTestTasks, type CityTestAction } from "@/lib/city-test-tasks";
 import { BuildingIcon, ResourceIcon, TroopIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
 import { SiegeReport } from "@/components/city/siege-report";
+import { SendWorkers } from "@/components/territory/worker-panel";
 import { CloseButton, GameBar, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
 import { coverMap, mapPollingActive, pollActiveMap } from "@/lib/map-polling";
 import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, whenLabel, lastCityView, lastHarborView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
@@ -589,7 +590,7 @@ export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinf
                     </div>
                     <TroopsTab view={view} busy={busy} onAssign={(id, troops) => act({ type: "assign", commanderId: id, troops })} />
                   </>
-                ) : s.gathers.length === 0 ? (
+                ) : <><SendWorkers view={view} />{s.gathers.length === 0 ? (
                   <div className="grid justify-items-center gap-1 py-3 text-base text-[#7a5a34]">
                     <UnitImage kind="farmer" size={92} className="gx-bob" />모두 성에서 쉬는 중
                   </div>
@@ -620,7 +621,7 @@ export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinf
                       );
                     })}
                   </div>
-                )}
+                )}</>}
               </section>
             ) : null}
           </>
@@ -901,7 +902,7 @@ function BuildingSheet({
     if (town && k === "quarry") return [["무역선이 받는 자원", `+${level * VOYAGE_BOOST_PCT}%`]];
     if (town && k === "keep") return [["건물 최대 레벨", `${level}`]];
     if (k === "camp") return [["일꾼 부대", `${gatherParties(level)}`], ["운반량", fmtNum(gatherLoad(level))]];
-    if (k === "keep") return [["건물 최대 레벨", `${level}`], ["지휘 병력", `+${Math.max(0, level - 1) * 30}`], ["병력 체력", `+${Math.max(0, level - 1) * KEEP_HP_PCT}%`]];
+    if (k === "keep") return [["건물 최대 레벨", `${level}`], ["부하 지휘 병력", `+${Math.max(0, level - 1) * 30}`], ["병력 체력", `+${Math.max(0, level - 1) * KEEP_HP_PCT}%`]];
     if (k === "wall") {
       const w = wallDefense(level);
       return [["수비 체력", `+${w.hp}`], ["수비 공격", `+${w.atk}`]];
@@ -1050,6 +1051,9 @@ function BuildingSheet({
   );
 }
 
+/** 펼친 배치 막대가 화면 아래로 가려지지 않게 한다 */
+const scrollIntoSight = (element: HTMLElement | null): void => element?.scrollIntoView({ block: "nearest" });
+
 /** 병력 탭: 예비 병력과 지휘관별 배치 */
 function TroopsTab({
   view,
@@ -1084,11 +1088,26 @@ function TroopsTab({
         const total = troopTotal(troops);
         const power = armyStats(c.id, troops, s.tech, s.buildings);
         const plus = c.id === "lord" ? "" : "+";
+        // 남은 자리를 대기 중인 병사로 병종마다 고루 채운다
+        const fill = (d: TroopCounts): TroopCounts => {
+          const next = { ...d };
+          const spare = (k: TroopKind): number => c.far ? 0 : s.reserve[k] + c.troops[k] - next[k];
+          for (let left = c.cap - troopTotal(next), kinds = TROOP_KINDS.filter((k) => spare(k) > 0); left > 0 && kinds.length; kinds = kinds.filter((k) => spare(k) > 0)) {
+            const share = Math.max(1, Math.floor(left / kinds.length));
+            for (const k of kinds) {
+              const n = Math.min(share, spare(k), left);
+              next[k] += n;
+              left -= n;
+            }
+          }
+          return next;
+        };
         return (
           <div key={c.id} className="gx-card p-2.5">
             <div className="flex items-center gap-2">
               <LevelBadge level={c.level} />
               <p className="min-w-0 flex-1 truncate text-base">{c.name}</p>
+              {open ? <GameButton size="sm" tone="blue" onClick={() => setDraft(fill)}>모두 채우기</GameButton> : null}
               {open ? <CloseButton label="배치 닫기" onClick={() => setEditing(null)} className="ml-0" /> : (
                 <GameButton size="sm" onClick={() => { setEditing(c.id); setDraft({ ...c.troops }); }}><Users aria-hidden="true" size={20} />배치</GameButton>
               )}
@@ -1106,11 +1125,12 @@ function TroopsTab({
               ) : null}
             </div>
             {open ? (
-              <div className="mt-1">
+              <div className="mt-1" ref={scrollIntoSight}>
+                {c.far ? <p className="mb-1 text-base text-[#b3401f]">성에서 멀리 있어 병사를 더 받을 수 없습니다. 내 성 500m 안으로 데려오세요. 줄이는 것은 됩니다.</p> : null}
                 {TROOP_KINDS.map((k: TroopKind) => {
                   const available = s.reserve[k] + c.troops[k];
                   const remaining = available - draft[k];
-                  const max = Math.min(available, draft[k] + Math.max(0, c.cap - total));
+                  const max = c.far ? c.troops[k] : Math.min(available, draft[k] + Math.max(0, c.cap - total));
                   return (
                     <label key={k} className="grid grid-cols-[3rem_minmax(0,1fr)_4.5rem] items-center gap-x-2 text-base">
                       <TroopIcon kind={k} size={46} />
