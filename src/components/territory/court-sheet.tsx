@@ -1,17 +1,22 @@
 "use client";
 
 import { useEffect, useState, type ReactElement } from "react";
+import { Maximize } from "lucide-react";
 
+import { CourtGraph } from "@/components/territory/court-graph";
 import { DashboardIcon } from "@/components/territory/dashboard-icon";
 import { CloseButton, GameButton, HelpTip } from "@/components/ui/game-ui";
+import type { LordId } from "@/lib/lord-roster";
 
-interface CourtPerson {
+export interface CourtPerson {
   userId: string;
   nickname: string;
   title: string;
   lordId: string | null;
   castles: number;
   me: boolean;
+  /** 고른 영주 그림 */
+  lord: LordId;
 }
 
 /** 계급도: 맨 위 주군부터 신하의 신하까지 한눈에 본다 */
@@ -19,6 +24,7 @@ export function CourtSheet({ className, onClose }: { className: string; onClose:
   const [court, setCourt] = useState<{ nation: string | null; people: CourtPerson[] } | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [full, setFull] = useState(false);
   useEffect(() => {
     let cancelled = false;
     fetch("/api/nations/court", { cache: "no-store" })
@@ -60,6 +66,8 @@ export function CourtSheet({ className, onClose }: { className: string; onClose:
         : !court ? <p role="status" className="py-4 text-center text-base">불러오는 중…</p>
         : <>
           {court.nation ? <p className="mb-2 text-lg">{court.nation}</p> : null}
+          <GameButton tone="gold" className="mb-2 w-full" onClick={() => setFull(true)}><Maximize aria-hidden="true" size={22} />전체화면 그래프로 보기</GameButton>
+          {full ? <CourtGraph nation={court.nation} people={court.people} onClose={() => setFull(false)} /> : null}
           <ul className="grid gap-1.5">{branch(null)}</ul>
           {people.length === 1 ? <p className="mt-2 text-base text-[#7a5a34]">아직 주군도 신하도 없습니다. 다른 영주의 요새 가까이 가서 신하가 되거나, 내 요새에 신하를 받을 수 있습니다.</p> : null}
         </>}

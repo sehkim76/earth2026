@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { household, loadAllegiance, topLord } from "@/lib/allegiance";
+import { parsePlayerCharacter } from "@/lib/map-settings";
 import { playerTitles } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
@@ -16,21 +17,24 @@ export async function GET(): Promise<NextResponse> {
     const top = topLord(bonds, userId);
     const ids = [...household(bonds, top)];
     const [rows, titles, nation] = await Promise.all([
-      prisma.missionUser.findMany({ where: { userId: { in: ids } }, select: { userId: true, nickname: true } }),
+      prisma.$queryRaw<{ userId: string; nickname: string | null; lord: string | null }[]>`
+        SELECT "userId", nickname, data #>> '{mapSettings,selectedCharacter}' AS lord FROM "MissionUser" WHERE "userId" = ANY(${ids})
+      `,
       playerTitles(prisma, ctx.missionKey, ids),
       bonds.nations.has(top) ? prisma.territoryNation.findUnique({ where: { id: bonds.nations.get(top)!.id }, select: { name: true } }) : null,
     ]);
-    const names = new Map(rows.map((row) => [row.userId, row.nickname]));
+    const names = new Map(rows.map((row) => [row.userId, row]));
     return NextResponse.json({
       ok: true,
       nation: nation?.name ?? null,
       people: ids.map((id) => ({
         userId: id,
-        nickname: names.get(id)?.trim() || "무명",
+        nickname: names.get(id)?.nickname?.trim() || "무명",
         title: titles.get(id) ?? "부족장",
         lordId: id === top ? null : bonds.lords.get(id) ?? null,
         castles: bonds.castles.filter(({ owner }) => owner === id).length,
         me: id === userId,
+        lord: parsePlayerCharacter(names.get(id)?.lord),
       })),
     });
   } catch (error) {
