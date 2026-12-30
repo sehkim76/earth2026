@@ -20,7 +20,9 @@ export async function collect(db: Tx | typeof prisma, userId: string) {
   const castles = events.filter((e) => parse(e.string_param1).owner === userId);
   // 성 번호는 미션마다 따로 매기므로 늘 미션과 함께 찾는다.
   const sites = { OR: castles.map((c) => ({ ARMissionKey: c.ARMissionKey, EventKey: c.EventKey })) };
-  const vassals = { OR: castles.map((c) => ({ ARMissionKey: c.ARMissionKey, teamId: c.EventKey })), NOT: { userId } };
+  const subjects = { OR: castles.map((c) => ({ ARMissionKey: c.ARMissionKey, teamId: c.EventKey })), NOT: { userId } };
+  // 성에 들어오지 않았어도 이 사람을 주군으로 적은 사람까지 (lordTag, pendingTag)
+  const vassals = { OR: [...subjects.OR, { Features: `lord:${userId}` }, { Features: { startsWith: "join-pending:", endsWith: `:${userId}` } }], NOT: { userId } };
   const nations = await db.territoryNation.findMany({ where: { leaderUserId: userId }, select: { id: true, missionKey: true, seasonId: true } });
   const nationIds = nations.map((n) => n.id);
 
@@ -56,7 +58,7 @@ export async function collect(db: Tx | typeof prisma, userId: string) {
     ["옛 행사 물건", "prefabInstanceTable", { userId }],
     ["계정", "missionUser", { userId }],
   ];
-  return { castles, nations, vassals, alliances, rows };
+  return { castles, nations, subjects, vassals, alliances, rows };
 }
 
 /** 계정과 게임 기록을 모두 지운다. 되돌릴 수 없다. */
@@ -69,7 +71,7 @@ export async function deleteAccount(tx: Tx, userId: string): Promise<void> {
   for (const key of [...new Set(before.castles.map((c) => c.EventKey))].sort()) await acquirePgLock(tx, `castle:${key}`);
   await acquirePgLock(tx, `city:${userId}`);
 
-  const { vassals, alliances, rows } = await collect(tx, userId);
+  const { subjects, vassals, alliances, rows } = await collect(tx, userId);
   for (const { id, gone, rest } of alliances) {
     for (const rec of gone) {
       if (rec.lenderUserId === userId) continue;
@@ -87,7 +89,7 @@ export async function deleteAccount(tx: Tx, userId: string): Promise<void> {
     }
     await tx.territoryDiplomacy.update({ where: { id }, data: { payload: JSON.stringify({ reinforcements: rest }) } });
   }
-  await tx.missionTeam.updateMany({ where: { ...vassals, classId: "noble" }, data: { classId: "knight" } });
+  await tx.missionTeam.updateMany({ where: { ...subjects, classId: "noble" }, data: { classId: "knight" } });
   await tx.missionTeam.updateMany({ where: vassals, data: { teamId: null, Features: "" } });
   const tables = tx as unknown as Record<string, { deleteMany(args: { where: object }): Promise<unknown> }>;
   for (const [, model, where] of rows) await tables[model].deleteMany({ where });

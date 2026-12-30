@@ -71,6 +71,10 @@ export async function getMyNation(
   };
 }
 
+/** 국왕은 나라 없는 영주와 다른 나라의 국왕을 신하로 초대할 수 있다. 남의 제후는 부르지 못한다. */
+export const canInviteToNation = (mine: NationSummary | null, theirs: NationSummary | null): boolean =>
+  mine?.myRole === "leader" && theirs?.id !== mine.id && (!theirs || theirs.myRole === "leader");
+
 /** 무소속 영주도 개인 공성 게이지를 쌓을 수 있다. */
 export async function siegeFaction(db: Tx, userId: string, missionKey: string): Promise<{ id: string; isSolo: boolean }> {
   return (await getMyNation(db, userId, missionKey)) ?? { id: `solo:${userId}`, isSolo: true };

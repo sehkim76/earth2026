@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { isSameHousehold } from "@/lib/allegiance";
 import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M } from "@/lib/auto-battle";
 import { BattleError, resolveCommander, toJsonObject } from "@/lib/battle-server";
 import { troopTotal } from "@/lib/city";
@@ -52,6 +53,7 @@ export async function POST(request: Request) {
       });
       if (guarded) throw new BattleError("guarded", 409, "가까이에 부대가 탄 적 군선이 있습니다. 그 군선을 먼저 물리쳐야 합니다.");
 
+      if (await isSameHousehold(tx, ctx.missionKey, userId, ownerId)) throw new BattleError("same_household", 409, "같은 주군 아래 있는 사람은 공격할 수 없습니다.");
       const nation = await tx.territoryNationMember.findFirst({ where: { userId: ownerId, nation: approvedNation(ctx.missionKey) }, select: { nationId: true } });
       if (nation && !(await canAttack(tx, ctx.missionKey, (await siegeFaction(tx, userId, ctx.missionKey)).id, nation.nationId)).ok) {
         throw new BattleError("blocked", 409, "외교 관계상 공격할 수 없습니다.");

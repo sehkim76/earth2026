@@ -1,0 +1,68 @@
+"use client";
+
+import { useEffect, useState, type ReactElement } from "react";
+
+import { DashboardIcon } from "@/components/territory/dashboard-icon";
+import { CloseButton, GameButton, HelpTip } from "@/components/ui/game-ui";
+
+interface CourtPerson {
+  userId: string;
+  nickname: string;
+  title: string;
+  lordId: string | null;
+  castles: number;
+  me: boolean;
+}
+
+/** 계급도: 맨 위 주군부터 신하의 신하까지 한눈에 본다 */
+export function CourtSheet({ className, onClose }: { className: string; onClose: () => void }): ReactElement {
+  const [court, setCourt] = useState<{ nation: string | null; people: CourtPerson[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/nations/court", { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok || !Array.isArray(data.people)) throw new Error();
+        if (!cancelled) { setCourt(data); setFailed(false); }
+      })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [attempt]);
+
+  const people = court?.people ?? [];
+  const branch = (lordId: string | null): ReactElement[] => people.filter((p) => p.lordId === lordId).map((p) => {
+    const vassals = people.filter((v) => v.lordId === p.userId).length;
+    return (
+      <li key={p.userId}>
+        <div data-on={p.me || undefined} aria-current={p.me || undefined} className="gx-card flex items-center gap-2 px-2 py-1.5">
+          <DashboardIcon kind={p.title === "국왕" ? "king" : p.lordId ? "vassal" : "chief"} size={36} />
+          <p className="min-w-0 flex-1 text-base">
+            <span className="block truncate">{p.nickname}{p.me ? " (나)" : ""}</span>
+            <span className="block text-sm text-[#7a5a34]">{p.title} · 성 {p.castles}곳{vassals ? ` · 신하 ${vassals}명` : ""}</span>
+          </p>
+        </div>
+        {vassals ? <ul aria-label={`${p.nickname}의 신하`} className="ml-3 mt-1.5 grid gap-1.5 border-l-2 border-[#b98a45] pl-2">{branch(p.userId)}</ul> : null}
+      </li>
+    );
+  });
+
+  return (
+    <div className={className} role="dialog" aria-labelledby="court-title">
+      <header className="gx-title">
+        <DashboardIcon kind="king" size={40} /><h2 id="court-title">계급도</h2>
+        {people.length > 1 ? <span className="gx-pill px-2.5">{people.length}명</span> : null}
+        <HelpTip>위에 있는 사람이 아래 사람의 주군입니다. 같은 계급도에 있는 사람끼리는 서로 공격하지 못합니다. 국왕이 다른 사람의 신하가 되면 나라는 사라지지만, 그의 신하들은 그대로 남아 함께 새 주군을 따릅니다.</HelpTip>
+        <CloseButton onClick={onClose} />
+      </header>
+      {failed ? <p role="status" className="text-base">계급도를 불러오지 못했습니다. <GameButton size="sm" onClick={() => setAttempt((n) => n + 1)}>다시 불러오기</GameButton></p>
+        : !court ? <p role="status" className="py-4 text-center text-base">불러오는 중…</p>
+        : <>
+          {court.nation ? <p className="mb-2 text-lg">{court.nation}</p> : null}
+          <ul className="grid gap-1.5">{branch(null)}</ul>
+          {people.length === 1 ? <p className="mt-2 text-base text-[#7a5a34]">아직 주군도 신하도 없습니다. 다른 영주의 요새 가까이 가서 신하가 되거나, 내 요새에 신하를 받을 수 있습니다.</p> : null}
+        </>}
+    </div>
+  );
+}

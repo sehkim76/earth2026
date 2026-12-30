@@ -505,8 +505,24 @@ export async function loadCastle(
 }
 
 /** 성의 주인이 바뀌거나 사라지면 신하와 신청자의 소속을 푼다: 새 주인의 신하로 저절로 넘어가지 않는다. */
-const releaseVassals = (tx: Tx, castleKey: string): Promise<unknown> =>
-  tx.missionTeam.updateMany({ where: { teamId: castleKey }, data: { teamId: null, Features: "" } });
+const releaseVassals = async (tx: Tx, castleKey: string): Promise<void> => {
+  for (const { userId, Features } of await tx.missionTeam.findMany({ where: { teamId: castleKey }, select: { userId: true, Features: true } })) {
+    if (userId && isJoinPending(Features)) await cancelJoin(tx, userId, Features);
+  }
+  await tx.missionTeam.updateMany({ where: { teamId: castleKey }, data: { teamId: null, Features: "" } });
+};
+
+// 소속 줄(MissionTeam.Features): 신하면 "lord:주군", 승인을 기다리면 "join-pending:신청 시각" 뒤에 지금의 주군을 붙인다
+export const lordTag = (lordId: string): string => `lord:${lordId}`;
+export const pendingTag = (at: number, lordId: string | null): string => `join-pending:${at}${lordId ? `:${lordId}` : ""}`;
+export const isJoinPending = (features: string | null | undefined): boolean => !!features?.startsWith("join-pending:");
+export const lordOfTag = (features: string | null | undefined): string | null => /^(?:lord|join-pending:\d+):(.+)$/.exec(features ?? "")?.[1] ?? null;
+
+/** 신청을 거둔다. 신청하기 전의 주군은 그대로 섬긴다. */
+export async function cancelJoin(tx: Tx, userId: string, features: string | null): Promise<void> {
+  const lord = lordOfTag(features);
+  await tx.missionTeam.updateMany({ where: { userId }, data: { teamId: null, Features: lord ? lordTag(lord) : "" } });
+}
 
 // ---------------------------------------------------------------------------
 // 축성 (본거지 영주성·요새 공통)
@@ -605,24 +621,24 @@ export function activeCastleMembers<T extends { userId: string | null; Features:
 ): T[] {
   const seen = new Set<string>();
   return rows.filter(({ userId, Features }) => {
-    if (!userId || userId === excludeUserId || Features?.startsWith("join-pending:") || seen.has(userId)) return false;
+    if (!userId || userId === excludeUserId || isJoinPending(Features) || seen.has(userId)) return false;
     seen.add(userId);
     return true;
   });
 }
 
-/** 남의 성에 신하로 들어간다. fromCastle은 지금 섬기는 성(이적). 승인제 성이면 성주가 받아 줄 때까지 기다린다. */
+/** 성의 신하 자리에 이름을 올린다 (나라까지 옮기는 joinCastle이 부른다). from은 떠나는 성이나 주군(이적), lord는 지금의 주군. 승인제 성이면 성주가 받아 줄 때까지 기다린다. */
 export async function performJoin(
   tx: Tx,
   missionKey: string,
   userId: string,
   klass: CastleClass,
   castle: LoadedCastle,
-  fromCastle: string | null,
+  from: string | null,
+  lord: string | null,
 ): Promise<{ pending: boolean }> {
   if (!castle.meta.owner) throw new Error("no_owner");
-  if (castle.meta.owner === userId) throw new Error("own_castle_membership");
-  if (fromCastle) {
+  if (from) {
     const lastMove = await tx.aRMissionUserScore.findFirst({
       where: {
         UserId: userId,
@@ -647,7 +663,7 @@ export async function performJoin(
         UserId: userId,
         EventKey: castle.castleKey,
         ARMissionKey: missionKey,
-        answer: `moved:${fromCastle}->${castle.castleKey}`.slice(0, 255),
+        answer: `moved:${from}->${castle.castleKey}`.slice(0, 255),
         score: 0,
         scoredate: new Date(),
         islastscore: 0,
@@ -665,7 +681,7 @@ export async function performJoin(
   }
 
   const pending = castle.settings.joinMode === "manual";
-  const membership = { teamId: castle.castleKey, classId: klass, Features: pending ? `join-pending:${Date.now()}` : "" };
+  const membership = { teamId: castle.castleKey, classId: klass, Features: pending ? pendingTag(Date.now(), lord) : lordTag(castle.meta.owner) };
   const { count } = await tx.missionTeam.updateMany({ where: { userId }, data: membership });
   if (count === 0) await tx.missionTeam.create({ data: { ARMissionKey: missionKey, userId, ...membership } });
   return { pending };
@@ -786,11 +802,13 @@ async function returnReinforcedUnitsHome(tx: Tx, missionKey: string, castleKey: 
   }
 }
 
-/** 동맹 해체·파기 시 원군 전원 귀환 + 기록 초기화. 파기 페널티와 함께 호출. */
-export async function clearAllianceReinforcements(tx: Tx, allianceId: string): Promise<void> {
+/** 동맹 해체·파기 시 원군 귀환 + 기록 정리. leaving을 주면 그에 맞는 원군만 돌려보낸다. */
+export async function clearAllianceReinforcements(tx: Tx, allianceId: string, leaving: (record: Omit<ReinforcementRecord, "allianceId">) => boolean = () => true): Promise<void> {
   const row = await tx.territoryDiplomacy.findUnique({ where: { id: allianceId }, select: { payload: true } });
   if (!row) return;
-  const all = parseReinforcements(row.payload);
+  const sent = parseReinforcements(row.payload);
+  const all = sent.filter(leaving);
+  if (!all.length) return;
   await acquireUserLocks(tx, "unit", all.map((r) => r.lenderUserId));
   for (const rec of all) {
     const lender = await tx.missionUser.findUnique({
@@ -815,7 +833,7 @@ export async function clearAllianceReinforcements(tx: Tx, allianceId: string): P
   }
   await tx.territoryDiplomacy.update({
     where: { id: allianceId },
-    data: { payload: JSON.stringify({ reinforcements: [] }).slice(0, 2000) },
+    data: { payload: JSON.stringify({ reinforcements: sent.filter((r) => !all.includes(r)) }).slice(0, 2000) },
   });
 }
 

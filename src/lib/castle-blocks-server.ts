@@ -1,3 +1,4 @@
+import { household, loadAllegiance, topLord } from "@/lib/allegiance";
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
@@ -27,12 +28,15 @@ export function castleBlocksFor(
   });
 }
 
-/** 같은 국가·동맹국 사람은 friend, 전쟁 중인 나라 사람은 war (그 외는 없음). 두 나라의 가장 최근 관계를 따른다 (canAttack과 같은 기준). */
+/** 같은 국가·동맹국 사람과 같은 주군 아래 있는 사람은 friend, 전쟁 중인 나라 사람은 war (그 외는 없음). 두 나라의 가장 최근 관계를 따른다 (canAttack과 같은 기준). */
 export async function loadPlayerSides(userId: string, missionKey: string): Promise<Map<string, "friend" | "war">> {
   const nation = approvedNation(missionKey);
-  const mine = (await prisma.territoryNationMember.findMany({ where: { userId, nation }, select: { nationId: true } }))
-    .map((row) => row.nationId);
-  if (!mine.length) return new Map();
+  const [memberships, bonds] = await Promise.all([
+    prisma.territoryNationMember.findMany({ where: { userId, nation }, select: { nationId: true } }), loadAllegiance(prisma, missionKey),
+  ]);
+  const mine = memberships.map((row) => row.nationId);
+  const sides = new Map<string, "friend" | "war">([...household(bonds, topLord(bonds, userId))].map((id) => [id, "friend"]));
+  if (!mine.length) return sides;
   const relations = await prisma.territoryDiplomacy.findMany({
     where: {
       missionKey,
@@ -52,7 +56,6 @@ export async function loadPlayerSides(userId: string, missionKey: string): Promi
     where: { nationId: { in: [...sideOfNation.keys()] }, nation },
     select: { userId: true, nationId: true },
   });
-  const sides = new Map<string, "friend" | "war">();
   for (const row of members) {
     const side = sideOfNation.get(row.nationId);
     // 여러 나라에 속한 사람은 우리 편 관계가 앞선다.

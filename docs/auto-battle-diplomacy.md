@@ -6,9 +6,10 @@
 
 - DB: `TerritoryNation` / `TerritoryNationMember` / `TerritoryDiplomacy` / `TerritorySiege` (`prisma/schema.prisma`).
 - 엔진: `src/lib/auto-battle.ts` — 전위3+후위2, 상성(보병>궁병>기병>공성>보병, +30%), 40틱, 스킬 1회, 시드 결정적.
-- 국가: `src/lib/nations.ts` — 1인 국가 자동 생성, 국가 선포/이적, 유지비(2개 무료·이후 제곱), 외교 게이트, 게이지 적립.
+- 국가: `src/lib/nations.ts` — 유지비(2개 무료·이후 제곱), 외교 게이트, 게이지 적립.
+- 선포와 계급: `src/lib/nation-declarations.ts`, `src/lib/allegiance.ts` — 동에 신하가 아닌 영주의 성이 없으면 바로 건국(투표 없음). 국왕이 신하가 되면 나라는 없어지고 그의 신하들은 남아 새 주군의 나라로 함께 옮긴다. 주군은 `MissionTeam.Features`에 `lord:<userId>`로 적는다.
 - API:
-  - `GET/POST /api/nations`
+  - `GET/POST /api/nations`, `GET /api/nations/court`(계급도)
   - `GET/POST /api/diplomacy`, `POST /api/diplomacy/respond`
   - `POST /api/auto-battle/resolve`, `GET/POST /api/siege/report`
 

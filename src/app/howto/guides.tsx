@@ -13,7 +13,7 @@ import { BOARD_REACH_M, HARBORS } from "@/lib/harbors";
 import { LOSS_SHARE } from "@/lib/mass-battle/armies";
 import { battleSeconds, FORMATION_KEYS, FORMATIONS } from "@/lib/mass-battle/sim";
 import { ALLIANCE_CAP, FORTRESS_SHIELD_MS, NAP_HOURS, NATION_GAUGE_PER_WIN, SIEGE_REST_MS, SOLO_GAUGE_PER_WIN } from "@/lib/nations";
-import { HARVEST_BASE } from "@/lib/territory";
+import { HARVEST_BASE, JOIN_RADIUS_M } from "@/lib/territory";
 import { STATIONS } from "@/lib/towns";
 import { CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE } from "@/lib/units";
 
@@ -262,12 +262,16 @@ export const GUIDES: readonly Guide[] = [
   {
     slug: "nation",
     title: "나라 세우기와 외교",
-    description: "이웃의 동의를 얻어 나라를 세우는 과정과 동맹·불가침 같은 외교의 규칙을 설명합니다.",
+    description: "나라를 세우는 조건, 주군과 신하의 계급, 동맹·불가침 같은 외교의 규칙을 설명합니다.",
     body: <>
-      <Section title="나라는 혼자 세우지 않는다">
-        <p>성을 가진 영주는 그 성이 있는 동에서 나라를 선포할 수 있습니다. 선포하면 같은 동에 성이 있거나 그곳에 머무는 영주들에게 동의를 묻습니다. 한 사람이라도 반대하면 나라는 서지 못합니다. 24시간 동안 반대가 없으면 동의한 사람들이 백성이 되어 나라가 섭니다. 그 동에 다른 영주가 없으면 바로 세워집니다. 본관이 {FOUNDING_KEEP_LEVEL}레벨이어야 하고 금 {FOUNDING_GOLD.toLocaleString("ko-KR")}이 듭니다. 부결되면 금은 돌려받습니다.</p>
-        <p>나라를 세운 뒤에는 국왕이 나라 없는 영주의 성을 눌러 우리 나라로 초대할 수 있습니다.</p>
-        <p>선포한 영주는 국왕이 됩니다. 한 동에는 나라가 하나만 설 수 있고, 이미 쓰는 국호는 쓸 수 없습니다. 그래서 선포하기 전에 이웃 영주와 잘 지내는 것이 첫 번째 외교입니다.</p>
+      <Section title="나라 세우기">
+        <p>성을 가진 영주는 그 성이 있는 동에서 나라를 선포할 수 있습니다. 그 동에 내 신하가 아닌 다른 영주의 성이 하나라도 있으면 선포할 수 없습니다. 그 영주를 신하로 삼거나 성을 빼앗아야 합니다. 본관이 {FOUNDING_KEEP_LEVEL}레벨이어야 하고 금 {FOUNDING_GOLD.toLocaleString("ko-KR")}이 듭니다.</p>
+        <p>조건을 갖추면 나라가 바로 섭니다. 선포한 영주는 국왕이 되고, 그의 신하들은 모두 그 나라의 제후가 됩니다. 한 동에는 나라가 하나만 설 수 있고, 이미 쓰는 국호는 쓸 수 없습니다. 다른 사람의 신하였다면 신하들을 데리고 독립하게 됩니다.</p>
+      </Section>
+      <Section title="주군과 신하">
+        <p>다른 영주의 요새 {JOIN_RADIUS_M}m 안으로 가면 그 영주의 신하가 될 수 있습니다. 국왕은 나라 없는 영주나 다른 나라의 국왕을 성에서 바로 초대할 수도 있습니다. 주군에게 나라가 있으면 신하도 그 나라 사람이 됩니다.</p>
+        <p>국왕이 다른 사람의 신하가 되면 그의 나라는 사라집니다. 하지만 그를 섬기던 신하들은 그대로 그의 신하로 남아, 함께 새 주군을 따릅니다. 이렇게 신하 아래에 또 신하가 있는 계급이 만들어집니다.</p>
+        <p>지도 오른쪽의 계급도에서 맨 위 주군부터 신하의 신하까지 볼 수 있습니다. 같은 계급도에 있는 사람끼리는 서로 공격하지 못합니다. 내 신하의 신하가 될 수는 없습니다.</p>
       </Section>
       <Section title="나라가 있으면 좋은 점">
         <ul className={LIST}>

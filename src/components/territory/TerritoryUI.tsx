@@ -10,6 +10,7 @@ import { STATIONS, townOf } from "@/lib/towns";
 import type { LordId } from "@/lib/lord-roster";
 import { noteServerTime, serverNow } from "@/lib/server-clock";
 import { cn } from "@/lib/utils";
+import { CourtSheet } from "@/components/territory/court-sheet";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
 import { territoryOwnerColor } from "@/lib/territory-colors";
 import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
@@ -266,6 +267,11 @@ interface CastleDetail {
   siegeGauge: number;
   attackWait: { ms: number; reason: "shield" | "rest" } | null;
   canInvite: boolean;
+  /** 다른 주군을 떠나 옮겨야 하는지 */
+  needsTransfer: boolean;
+  /** 같은 주군 아래 있는 사람의 성 (공격할 수 없다) */
+  sameHousehold: boolean;
+  ownerIsMyVassal: boolean;
 }
 
 
@@ -398,7 +404,9 @@ const CODE_MESSAGE: Record<string, string> = {
   castle_blocked: "다른 나라 성이 길을 막고 있습니다.",
   own_castle_membership: "내 소유의 성에는 신하로 가입할 수 없습니다.",
   own_castle: "자기 성은 공격할 수 없습니다.",
-  liege_castle: "섬기는 성은 공격할 수 없습니다.",
+  same_household: "같은 주군 아래 있는 사람은 공격할 수 없습니다.",
+  own_vassal: "내 신하의 신하가 될 수는 없습니다.",
+  king_join: "국왕이 신하가 되면 나라가 사라집니다. 지도에서 그 성을 눌러 신하되기를 고르세요.",
   not_owner: "성 주인만 가능합니다.",
   not_member: "소속원이 아닙니다.",
   checkin_required: "이번 주 GPS 체크인이 필요합니다.",
@@ -1638,8 +1646,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const showMembershipActions = detail && !detail.myPending && detail.status === "active" && detail.myMemberCastle !== detail.castleKey &&
     showsCastleMembership(detail.kind, detail.owner, detail.isOwner);
 
-  // 나라가 있으면 남의 나라 요새에 신하로 들어가라고 권하지 않는다
-  const canServe = showMembershipActions && (!props.council.snapshot?.nation || !!detail.reinforce);
+  const canServe = showMembershipActions && !detail.ownerIsMyVassal;
+  const isKing = props.council.snapshot?.nation?.myRole === "leader";
+  const [abdicating, setAbdicating] = useState<string | null>(null);
 
   const doJoin = (transfer: boolean): Promise<void> =>
     runAction(async () => {
@@ -1651,7 +1660,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         lat: playerLoc.lat,
         lon: playerLoc.lon,
         transfer,
+        abdicate: isKing && abdicating === castleKey,
       })) as { pending?: unknown };
+      setAbdicating(null);
+      window.dispatchEvent(new Event("nation-territory-changed"));
+      await props.council.refresh();
       await refreshDetail(castleKey);
       await refreshUnits();
       return data.pending === true ? "승인 요청을 보냈습니다." : "이 성의 신하가 되었습니다.";
@@ -4282,9 +4295,6 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
           {props.joinRequestCastle ? (
             <RoundButton label="신하 신청" className="gx-alert" onClick={() => openCity("keep", props.joinRequestCastle!)}><DashboardIcon kind="vassal" size={34} /></RoundButton>
           ) : null}
-          {props.council.snapshot?.declarations.some(d => d.status === "pending" && d.consent === null) ? (
-            <RoundButton label="건국 동의" className="gx-alert" onClick={() => openCity("keep")}><DashboardIcon kind="king" size={34} /></RoundButton>
-          ) : null}
           {props.council.snapshot?.proposals ? (
             <RoundButton label="외교 제안" className="gx-alert" onClick={() => openCity("keep")}><Handshake aria-hidden="true" size={34} /></RoundButton>
           ) : null}
@@ -4449,9 +4459,10 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
       )}
 
       {!dialog && !props.placingCastle ? (
-        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] right-2 z-[1100] flex flex-col gap-2.5">
+        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] right-2 z-[1100] flex flex-col gap-2.5 [@media(max-height:740px)]:grid [@media(max-height:740px)]:grid-cols-2">
           <RoundButton label={healingLord ? "치료 중" : "치료"} tone="green" disabled={healingLord} onClick={() => void healLord()}><HeartPulse aria-hidden="true" size={28} /></RoundButton>
           {props.territories.length || shipLosses.length ? <RoundButton label="내 영토" onClick={() => openSheet("lands")}><Castle aria-hidden="true" size={26} /></RoundButton> : null}
+          <RoundButton label="계급도" onClick={() => openSheet("court")}><DashboardIcon kind="king" size={30} /></RoundButton>
           {props.territoryStart ? (
             <RoundButton label="시작점" onClick={() => {
               if (props.territoryStart) panToLocation(props.territoryStart.lat, props.territoryStart.lon);
@@ -4598,6 +4609,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
         </div>
       ) : null}
 
+      {sheet === "court" ? <CourtSheet className={sheetStyle} onClose={() => closeDialog("sheet")} /> : null}
       {sheet === "lands" ? (
         <div className={sheetStyle} role="dialog" aria-labelledby="lands-title">
           <header className="gx-title">
@@ -4995,16 +5007,17 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               {detail.myMemberCastle === detail.castleKey ? (
                 <p className="flex items-center gap-1.5 text-base"><DashboardIcon kind="vassal" size={30} />내가 신하로 섬기는 성</p>
               ) : null}
-              {canServe && !detail.myMemberCastle ? (
+              {canServe && !detail.needsTransfer ? <>
+                {isKing && abdicating === detail.castleKey ? <p role="alert" className="text-base text-[#b3401f]">신하가 되면 내 나라({props.council.snapshot?.nation?.name})는 사라집니다. 내 신하들은 그대로 내 신하로 남아 함께 새 주군을 따릅니다.{detail.joinMode === "manual" ? " 성주가 받아 주는 순간 바뀝니다." : ""}</p> : null}
                 <CastleActionButton
                   icon="vassal"
                   disabled={busy || !canJoinHere}
-                  onClick={() => void doJoin(false)}
+                  onClick={() => isKing && abdicating !== detail.castleKey ? setAbdicating(detail.castleKey) : void doJoin(false)}
                 >
-                  신하되기
+                  {isKing && abdicating === detail.castleKey ? "나라를 버리고 신하되기" : "신하되기"}
                 </CastleActionButton>
-              ) : null}
-              {!detail.isOwner && !detail.reinforce && detail.status === "active" && detail.myMemberCastle !== detail.castleKey ? (
+              </> : null}
+              {!detail.isOwner && !detail.reinforce && !detail.sameHousehold && detail.status === "active" && detail.myMemberCastle !== detail.castleKey ? (
                 <CastleActionButton
                   icon="soldier"
                   disabled={busy}
@@ -5016,15 +5029,15 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 </CastleActionButton>
               ) : null}
               {detail.canInvite ? <GameButton tone="gold" disabled={busy} onClick={() => void inviteOwner(detail.castleKey)}><DashboardIcon kind="king" size={28} />우리 나라로 초대</GameButton> : null}
-              {canServe && !detail.myMemberCastle && castleDistM !== null && !canJoinHere ? (
+              {canServe && !detail.needsTransfer && castleDistM !== null && !canJoinHere ? (
                 <p className="flex items-center gap-1 text-base text-[#7a5a34]">
                   <MapPin aria-hidden="true" size={20} />100m 안으로 오면 신하가 될 수 있어요 ({castleDistM >= 1000 ? `${(castleDistM / 1000).toFixed(1)}km` : `${Math.round(castleDistM)}m`})
                 </p>
               ) : null}
-              {showMembershipActions && detail.myMemberCastle && detail.joinMode === "manual" ? (
-                <p className="text-base text-[#7a5a34]">이적을 신청하면 지금 섬기는 성을 떠나, 성주가 받아 줄 때까지 기다립니다.</p>
+              {canServe && detail.needsTransfer && detail.joinMode === "manual" ? (
+                <p className="text-base text-[#7a5a34]">이적을 신청하면 지금 든 성에서 나오고, 성주가 받아 주면 주군이 바뀝니다.</p>
               ) : null}
-              {showMembershipActions && detail.myMemberCastle ? (
+              {canServe && detail.needsTransfer ? (
                 <CastleActionButton
                   icon="vassal"
                   disabled={busy}

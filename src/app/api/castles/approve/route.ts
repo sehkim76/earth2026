@@ -1,14 +1,20 @@
 import { NextResponse } from "next/server";
 
+import { loadAllegiance, lockAllegiance, moveHousehold, proclamationLock } from "@/lib/allegiance";
+import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import {
   activeCastleMembers,
+  cancelJoin,
   CASTLE_MEMBER_CAP,
   JOIN_APPROVAL_EXPIRE_HOURS,
+  isJoinPending,
   loadCastle,
+  lordTag,
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
   withCastleLock,
+  withNamedLock,
   type Tx,
 } from "@/lib/territory";
 
@@ -54,8 +60,7 @@ export async function GET(request: Request) {
       const pendingRows = rows.filter(
         (r): r is { userId: string; Features: string } =>
           typeof r.userId === "string" &&
-          typeof r.Features === "string" &&
-          r.Features.startsWith("join-pending:"),
+          isJoinPending(r.Features),
       );
       const nicknames = await tx.missionUser.findMany({
         where: { userId: { in: pendingRows.map((r) => r.userId) } },
@@ -66,7 +71,7 @@ export async function GET(request: Request) {
         pending: pendingRows.map((r) => ({
           userId: r.userId,
           nickname: nicknameById.get(r.userId) ?? r.userId,
-          requestedAt: Number(r.Features.slice("join-pending:".length)) || 0,
+          requestedAt: parseInt(r.Features.slice("join-pending:".length), 10) || 0,
         })),
       };
     });
@@ -110,7 +115,10 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await withCastleLock(castleKey, async (tx: Tx) => {
+    const result = await withNamedLock(proclamationLock(ctx.missionKey), async (tx: Tx) => {
+      await lockAllegiance(tx, ctx.missionKey, targetUserId);
+      await acquirePgLock(tx, `castle:${castleKey}`);
+      const bonds = await loadAllegiance(tx, ctx.missionKey);
       const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle) {
         throw new Error("castle_not_found");
@@ -123,18 +131,15 @@ export async function POST(request: Request) {
         select: { id: true, Features: true, classId: true },
       });
       const stamp =
-        typeof pending?.Features === "string" && pending.Features.startsWith("join-pending:")
-          ? Number(pending.Features.slice("join-pending:".length))
+        pending?.Features && isJoinPending(pending.Features)
+          ? parseInt(pending.Features.slice("join-pending:".length), 10)
           : NaN;
       if (!pending || !Number.isFinite(stamp)) {
         throw new Error("no_pending");
       }
       if (action === "reject" || Date.now() - stamp > JOIN_APPROVAL_EXPIRE_HOURS * 3600 * 1000) {
         // 줄을 지우면 신청자의 계급까지 사라지므로 소속만 비운다
-        await tx.missionTeam.updateMany({
-          where: { userId: targetUserId, teamId: castleKey },
-          data: { teamId: null, Features: "" },
-        });
+        await cancelJoin(tx, targetUserId, pending.Features);
         return { approved: false as const };
       }
       const members = await tx.missionTeam.findMany({
@@ -147,15 +152,16 @@ export async function POST(request: Request) {
       }
       await tx.missionTeam.updateMany({
         where: { userId: targetUserId, teamId: castleKey },
-        data: { Features: "" },
+        data: { Features: lordTag(userId) },
       });
+      await moveHousehold(tx, ctx.missionKey, bonds, targetUserId, userId);
       return { approved: true as const };
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
     const code =
       error instanceof Error &&
-      ["castle_not_found", "not_owner", "no_pending", "capacity"].includes(
+      ["castle_not_found", "not_owner", "no_pending", "capacity", "own_vassal"].includes(
         error.message,
       )
         ? error.message

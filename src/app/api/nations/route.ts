@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 
-import { answerInvite, DeclarationError, declarationInbox, dissolveNation, inviteToNation, nationInvites, proposeNation, voteOnNation } from "@/lib/nation-declarations";
-import { settleExpiredDeclarations } from "@/lib/nation-ratification";
+import { answerInvite, DeclarationError, dissolveNation, inviteToNation, nationInvites, proposeNation } from "@/lib/nation-declarations";
 import { getMyNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
-import { ensureDongBoundary, setRasterBaseUrl } from "@/lib/server-walkable";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
 
 export async function GET(): Promise<NextResponse> {
@@ -13,11 +11,9 @@ export async function GET(): Promise<NextResponse> {
   const ctx = await resolveTerritoryContext(userId);
   if (!ctx) return territoryDisabledResponse();
   try {
-    await settleExpiredDeclarations(ctx.missionKey);
-    const [nation, declarations] = await Promise.all([
-      getMyNation(prisma, userId, ctx.missionKey), declarationInbox(userId, ctx.missionKey),
-    ]);
-    const invites = nation ? [] : await nationInvites(userId, ctx.missionKey);
+    const nation = await getMyNation(prisma, userId, ctx.missionKey);
+    // 국왕도 다른 나라의 초대를 받아 그 국왕의 신하가 될 수 있다
+    const invites = nation && nation.myRole !== "leader" ? [] : await nationInvites(userId, ctx.missionKey);
     const members = nation ? await prisma.territoryNationMember.findMany({
       where: { nationId: nation.id }, select: { userId: true, role: true },
     }) : [];
@@ -34,7 +30,7 @@ export async function GET(): Promise<NextResponse> {
     const diplomacyNews = answers.map((a) => ({
       type: a.type, accepted: a.status === "active", at: a.decidedAt!.getTime(), nation: names.find(({ id }) => id === a.toNationId)?.name ?? "다른 나라",
     }));
-    return NextResponse.json({ ok: true, nation: nation ? { ...nation, members } : null, declarations, proposals, diplomacyNews, invites });
+    return NextResponse.json({ ok: true, nation: nation ? { ...nation, members } : null, proposals, diplomacyNews, invites });
   } catch (error) {
     console.error("[nation-inbox]", error);
     return NextResponse.json({ ok: false }, { status: 500 });
@@ -48,14 +44,10 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (!ctx) return territoryDisabledResponse();
   const body = await request.json().catch(() => null);
   try {
-    if (body?.action === "vote" && typeof body.id === "string" && typeof body.consent === "boolean") {
-      await voteOnNation(userId, ctx.missionKey, body.id, body.consent);
-    } else if (body?.action === "propose" && typeof body.castleKey === "string" && typeof body.name === "string") {
+    if (body?.action === "propose" && typeof body.castleKey === "string" && typeof body.name === "string") {
       const name = body.name.trim().normalize("NFC");
       if (name.length < 2 || name.length > 30) throw new DeclarationError(400, "국호를 2~30자로 입력해 주세요.");
-      setRasterBaseUrl(new URL(request.url).origin);
-      await ensureDongBoundary();
-      return NextResponse.json({ ok: true, ...await proposeNation(userId, ctx.missionKey, body.castleKey, name) });
+      await proposeNation(userId, ctx.missionKey, body.castleKey, name);
     } else if (body?.action === "invite" && typeof body.castleKey === "string") {
       await inviteToNation(userId, ctx.missionKey, body.castleKey);
     } else if (body?.action === "answerInvite" && typeof body.nationId === "string" && typeof body.consent === "boolean") {

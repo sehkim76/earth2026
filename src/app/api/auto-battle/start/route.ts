@@ -19,7 +19,7 @@ import { levelFromXp } from "@/lib/battle";
 import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M, SIEGE_ADJACENT_M } from "@/lib/auto-battle";
 import { haversineM } from "@/lib/geo";
 import { HARBOR_BY_KEY } from "@/lib/harbors";
-import { liegeCastleKey } from "@/lib/castle-blocks-server";
+import { isSameHousehold } from "@/lib/allegiance";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
 import { parseTownCity, troopTotal, type TroopCounts } from "@/lib/city";
@@ -292,6 +292,7 @@ export async function POST(request: Request) {
         if (dist > ATTACK_RANGE_M + ATTACK_RANGE_SLACK_M) {
           throw new BattleError("too_far", 400, tooFarMessage(dist, ATTACK_RANGE_M));
         }
+        if (await isSameHousehold(tx, ctx.missionKey, userId, target.targetOwnerId)) throw new BattleError("same_household", 409, "같은 주군 아래 있는 사람은 공격할 수 없습니다.");
         const ownerNation = await tx.territoryNationMember.findFirst({
           where: { userId: target.targetOwnerId, nation: approvedNation(ctx.missionKey) },
           select: { nationId: true },
@@ -350,7 +351,7 @@ export async function POST(request: Request) {
       if (!castle) throw new BattleError("not_found", 404, "성을 찾을 수 없습니다.");
       if (castle.meta.status !== "active") throw new BattleError("castle_pending", 409, "아직 짓고 있는 성입니다.");
       if (castle.meta.owner === userId) throw new BattleError("own_castle", 409, "내 성은 공격할 수 없습니다.");
-      if ((await liegeCastleKey(tx, userId, ctx.missionKey)) === target.castleKey) throw new BattleError("liege_castle", 409, "섬기는 성은 공격할 수 없습니다.");
+      if (castle.meta.owner && await isSameHousehold(tx, ctx.missionKey, userId, castle.meta.owner)) throw new BattleError("same_household", 409, "같은 주군 아래 있는 사람은 공격할 수 없습니다.");
       const mine = await siegeFaction(tx, userId, ctx.missionKey);
       const ownerId = castle.meta.owner ?? null;
       const wait = await siegeWait(tx, ctx.missionKey, castle, mine.id);

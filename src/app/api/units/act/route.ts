@@ -5,7 +5,8 @@ import prisma from "@/lib/prismadb";
 
 import { castleOnPath } from "@/lib/castle-blocks";
 import { loadFerryNetwork, scheduleVoyage } from "@/lib/ferries";
-import { liegeCastleKey, loadCastleBlocks } from "@/lib/castle-blocks-server";
+import { joinCastle, lockAllegiance, proclamationLock } from "@/lib/allegiance";
+import { loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { isSeaPath } from "@/lib/sea-route";
 import { FASTEST_SAIL, voyageTimeFactor } from "@/lib/sea-weather";
 import { loadSeaWeather } from "@/lib/sea-weather-server";
@@ -32,7 +33,6 @@ import {
   grantInfluence,
   haversineM,
   parseLatLon,
-  performJoin,
   refreshUserClass,
   requireSessionUserId,
   resolveTerritoryContext,
@@ -155,7 +155,8 @@ export async function POST(request: Request) {
   let lastMoveDtSec = -1;
 
   try {
-    const result = await withNamedLock(`unit:${userId}`, async (tx: Tx) => {
+    const result = await withNamedLock(action === "join" ? proclamationLock(ctx.missionKey) : `unit:${userId}`, async (tx: Tx) => {
+      if (action === "join") await lockAllegiance(tx, ctx.missionKey, userId);
       const row = await tx.missionUser.findUnique({
         where: { userId },
         select: { data: true },
@@ -529,10 +530,7 @@ export async function POST(request: Request) {
       if (klass === "slave") {
         throw new Error("class_ineligible");
       }
-      if (await liegeCastleKey(tx, userId, ctx.missionKey)) {
-        throw new Error("already_member");
-      }
-      const joined = await performJoin(tx, ctx.missionKey, userId, klass, castle, null);
+      const joined = await joinCastle(tx, ctx.missionKey, userId, klass, castle, { transfer: false, abdicate: false });
       await persist();
       return {
         action,
@@ -572,6 +570,8 @@ export async function POST(request: Request) {
         "already_member",
         "own_castle_membership",
         "no_owner",
+        "own_vassal",
+        "king_join",
         "transfer_cooldown",
         "funds",
         "capacity",
@@ -583,7 +583,7 @@ export async function POST(request: Request) {
         ? 404
         : code === "funds" || code === "fare"
           ? 402
-          : ["defeat_return", "aboard", "already_member", "defend_cooldown", "transfer_cooldown"].includes(code)
+          : ["defeat_return", "aboard", "already_member", "own_vassal", "king_join", "defend_cooldown", "transfer_cooldown"].includes(code)
             ? 409
             : 400;
     if (code === "act_failed") {

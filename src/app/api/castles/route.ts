@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 
 import { castleDefenderIds, CASTLE_DEFENDER_CAP, loadUnits, lordGarrisonCastle, stationedCommanderIds } from "@/lib/units";
+import { household, loadAllegiance, topLord } from "@/lib/allegiance";
 import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { castleSiteProblem, troopTotal } from "@/lib/city";
 import { readTroopBonuses } from "@/lib/city-server";
 import { captureGold, garrisonCommanders, militiaCommanders } from "@/lib/mass-battle/armies";
-import { getMyNation, playerTitles, siegeFaction, siegeWait } from "@/lib/nations";
+import { canInviteToNation, getMyNation, playerTitles, siegeFaction, siegeWait } from "@/lib/nations";
 import { reinforcementSlot } from "@/lib/reinforcements";
 import { confirmDong, setRasterBaseUrl } from "@/lib/server-walkable";
 import {
@@ -133,7 +134,10 @@ export async function GET(request: Request) {
       const isOwner = castle.meta.owner === userId;
       const gauge = (await tx.territorySiege.aggregate({ where: { missionKey: ctx.missionKey, castleKey }, _max: { gauge: true } }))._max.gauge ?? 0;
       const myNation = isOwner ? null : await getMyNation(tx, userId, ctx.missionKey);
-      const canInvite = !!castle.meta.owner && myNation?.myRole === "leader" && !(await getMyNation(tx, castle.meta.owner, ctx.missionKey));
+      const canInvite = !!castle.meta.owner && myNation?.myRole === "leader" && canInviteToNation(myNation, await getMyNation(tx, castle.meta.owner, ctx.missionKey));
+      const bonds = await loadAllegiance(tx, ctx.missionKey);
+      const myLord = bonds.lords.get(userId) ?? null;
+      const { owner } = castle.meta;
       const wait = isOwner ? null : await siegeWait(tx, ctx.missionKey, castle, myNation?.id ?? (await siegeFaction(tx, userId, ctx.missionKey)).id);
       const lenders = isOwner && reinforcements.length ? await tx.missionUser.findMany({
         where: { userId: { in: reinforcements.map(rec => rec.lenderUserId) } },
@@ -179,7 +183,7 @@ export async function GET(request: Request) {
         siegeGauge: Math.min(100, gauge),
         // 지금 공격할 수 없으면 다시 칠 수 있을 때까지 남은 시간
         attackWait: wait && { ms: wait.until - Date.now(), reason: wait.reason },
-        // 내가 국왕이고 성주에게 나라가 없으면 초대할 수 있다
+        // 내가 국왕이고 성주가 나라 없는 영주이거나 다른 나라 국왕이면 신하로 초대할 수 있다
         canInvite,
         // 동맹국 성이면 원군을 보낼 수 있는지 (problem: 못 보내는 까닭)
         reinforce: slot && { problem: slot.problem },
@@ -196,6 +200,10 @@ export async function GET(request: Request) {
         isOwner: castle.meta.owner === userId,
         // 내가 신하로 섬기는 성 (이 성일 수도 있다)
         myMemberCastle: liege,
+        // 이미 다른 주군이 있어, 이 성에 들어가려면 이적해야 하는지
+        needsTransfer: !!liege || (!!myLord && myLord !== owner),
+        sameHousehold: !isOwner && !!owner && topLord(bonds, userId) === topLord(bonds, owner),
+        ownerIsMyVassal: !isOwner && !!owner && household(bonds, userId).has(owner),
         myPending,
       };
     });

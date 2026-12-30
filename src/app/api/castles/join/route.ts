@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server";
 
-import { liegeCastleKey } from "@/lib/castle-blocks-server";
+import { joinCastle, lockAllegiance, proclamationLock } from "@/lib/allegiance";
 import { checkLordPosition } from "@/lib/lord-position";
+import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
 import {
   JOIN_RADIUS_M,
   loadCastle,
   haversineM,
-  performJoin,
   refreshUserClass,
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
-  withCastleLock,
+  withNamedLock,
   type Tx,
 } from "@/lib/territory";
 
@@ -32,6 +32,7 @@ type JoinBody = {
   lat?: unknown;
   lon?: unknown;
   transfer?: unknown;
+  abdicate?: unknown;
 };
 
 export async function POST(request: Request) {
@@ -69,7 +70,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await withCastleLock(castleKey, async (tx: Tx) => {
+    const result = await withNamedLock(proclamationLock(ctx.missionKey), async (tx: Tx) => {
+      await lockAllegiance(tx, ctx.missionKey, userId);
+      await acquirePgLock(tx, `castle:${castleKey}`);
       const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle) {
         throw new Error("castle_not_found");
@@ -88,12 +91,7 @@ export async function POST(request: Request) {
       if (existing?.teamId === castleKey && existing.Features?.startsWith("join-pending:")) {
         throw new Error("join_pending");
       }
-      const liege = await liegeCastleKey(tx, userId, ctx.missionKey);
-      if (liege === castleKey || (liege && !transfer)) {
-        throw new Error("already_member");
-      }
-
-      return performJoin(tx, ctx.missionKey, userId, klass, castle, liege);
+      return joinCastle(tx, ctx.missionKey, userId, klass, castle, { transfer, abdicate: body.abdicate === true });
     });
 
     if (result.pending) {
@@ -110,6 +108,8 @@ export async function POST(request: Request) {
         "already_member",
         "own_castle_membership",
         "no_owner",
+        "own_vassal",
+        "king_join",
         "join_pending",
         "transfer_cooldown",
         "funds",
@@ -122,7 +122,7 @@ export async function POST(request: Request) {
         ? 404
         : code === "funds"
           ? 402
-          : code === "already_member" || code === "join_pending" || code === "transfer_cooldown"
+          : code === "already_member" || code === "own_vassal" || code === "king_join" || code === "join_pending" || code === "transfer_cooldown"
             ? 409
             : 400;
     if (code === "join_failed") {

@@ -32,48 +32,6 @@ export default $config({
         const { skipUnchangedAssets } = await import("./scripts/sst-skip-unchanged-assets.mjs");
         skipUnchangedAssets($util, $cli.paths.work);
 
-        // 국가 선포 투표 마감 정산: 주기 Cron 대신 선포마다 마감 시각에 1회 예약 실행한다
-        // (1분·1시간 Cron은 Neon DB를 주기적으로 깨워 컴퓨트 한도를 소모했다).
-        const voteSettle = $app.stage === "production" ? (() => {
-            const engine = "libquery_engine-rhel-openssl-3.0.x.so.node";
-            const scheduleArn = $interpolate`arn:aws:scheduler:${aws.getRegionOutput().name}:${aws.getCallerIdentityOutput().accountId}:schedule/default/nation-vote-*`;
-            const role = new aws.iam.Role("NationVoteSchedulerRole", {
-                assumeRolePolicy: JSON.stringify({
-                    Version: "2012-10-17",
-                    Statement: [{ Effect: "Allow", Principal: { Service: "scheduler.amazonaws.com" }, Action: "sts:AssumeRole" }],
-                }),
-            });
-            const schedulePermissions = [
-                { actions: ["scheduler:CreateSchedule"], resources: [scheduleArn] },
-                { actions: ["iam:PassRole"], resources: [role.arn] },
-            ];
-            const fn = new sst.aws.Function("NationVoteSettle", {
-                handler: "src/lib/nation-ratification.handler",
-                architecture: "x86_64",
-                timeout: "60 seconds",
-                nodejs: {
-                    format: "cjs",
-                    esbuild: { define: { "import.meta.url": JSON.stringify("file:///var/task/index.js") } },
-                },
-                environment: {
-                    DATABASE_URL: process.env.DATABASE_URL!,
-                    PRISMA_QUERY_ENGINE_LIBRARY: `/var/task/${engine}`,
-                    NATION_SCHEDULER_ROLE_ARN: role.arn,
-                    NATION_SCHEDULER_REGION: aws.getRegionOutput().name,
-                },
-                permissions: schedulePermissions,
-                copyFiles: [{ from: `src/generated/prisma/${engine}`, to: engine }],
-            });
-            new aws.iam.RolePolicy("NationVoteSchedulerInvoke", {
-                role: role.id,
-                policy: $jsonStringify({
-                    Version: "2012-10-17",
-                    Statement: [{ Effect: "Allow", Action: "lambda:InvokeFunction", Resource: fn.arn }],
-                }),
-            });
-            return { fn, role, schedulePermissions };
-        })() : null;
-
         const site = new sst.aws.Nextjs("Web", {
         path: ".",
         // 운영 도메인은 production 스테이지에만 연결한다 (검증용 스테이지가 같은 도메인을 점유하지 않게).
@@ -133,13 +91,7 @@ export default $config({
             ...(process.env.KAKAO_ADMIN_KEY ? { KAKAO_ADMIN_KEY: process.env.KAKAO_ADMIN_KEY } : {}),
             // 구글·카카오가 로그인 뒤 돌려보낼 주소. .env.production의 값은 예전 도메인이다.
             ...($app.stage === "production" ? { NEXTAUTH_URL: "https://tribes.oceanwalk.kr" } : {}),
-            ...(voteSettle ? {
-                NATION_SETTLE_FUNCTION_ARN: voteSettle.fn.arn,
-                NATION_SCHEDULER_ROLE_ARN: voteSettle.role.arn,
-                NATION_SCHEDULER_REGION: aws.getRegionOutput().name,
-            } : {}),
         },
-        permissions: voteSettle?.schedulePermissions,
         });
 
         // oceanwalk.kr 소개 페이지. 인증서와 주소는 Route 53의 oceanwalk.kr에 SST가 만든다.
