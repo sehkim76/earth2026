@@ -39,18 +39,6 @@ export type BoundaryGeoJson = GeoJSON.FeatureCollection<
   BoundaryFeatureProperties
 >;
 
-/** Index entry describing one available boundary file. */
-export interface AdminBoundaryIndexEntry {
-  iso: string;
-  level: AdminLevel;
-  url: string;
-  count: number;
-  bbox: [number, number, number, number];
-}
-
-/** Index of available boundary files. */
-export type AdminBoundaryIndex = AdminBoundaryIndexEntry[];
-
 /** Korean labels per admin level. */
 export const ADMIN_LEVEL_LABEL: Record<AdminLevel, string> = {
   country: "국가",

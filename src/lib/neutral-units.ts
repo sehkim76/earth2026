@@ -294,7 +294,6 @@ const routeInDong = async (
   fromLon: number,
   destLat: number,
   destLon: number,
-  unitId?: number,
 ): Promise<Array<{ lat: number; lon: number }> | null> => {
   // 클리핑 판정 전 래스터 로드 (미로드 null 통과로 바깥 경로가 생기는 것 방지).
   try {
@@ -304,9 +303,6 @@ const routeInDong = async (
   }
   const result = await findServerRoute(fromLat, fromLon, destLat, destLon);
   if (!result.ok || result.path.length < 2) {
-    console.debug(
-      `[neutral] routefail id=${unitId ?? "-"} from=(${fromLat.toFixed(5)},${fromLon.toFixed(5)}) to=(${destLat.toFixed(5)},${destLon.toFixed(5)}) reason=${result.ok ? "short" : result.reason}`,
-    );
     return null;
   }
   // 동 안 클리핑: 앞에서부터 동 안인 점만 유지한다.
@@ -314,7 +310,6 @@ const routeInDong = async (
   // 단, 경계 도로를 따라 동 밖으로 잠깐(80m 미만) 나갔다 들어오는 경우는 허용한다.
   // 그런 구간에서 경로 전체를 버리면 새 목적지 찾기가 매번 실패한다.
   const clipped: Array<{ lat: number; lon: number }> = [];
-  let clipBreak = "";
   let excursion: Array<{ lat: number; lon: number }> = [];
   let excursionM = 0;
   const flushExcursion = (): void => {
@@ -335,13 +330,11 @@ const routeInDong = async (
       }
       excursion.push(p);
       if (excursionM >= 80) {
-        clipBreak = "out_of_dong";
         break;
       }
       continue;
     }
     if (isWalkableServer(dong, p.lat, p.lon) !== true) {
-      clipBreak = "unwalkable";
       break;
     }
     if (excursion.length > 0) {
@@ -350,9 +343,6 @@ const routeInDong = async (
     clipped.push(p);
   }
   if (clipped.length < 2) {
-    console.debug(
-      "[neutral] clipfail id=" + (unitId ?? "-") + " path=" + result.path.length + " kept=" + clipped.length + " at=" + clipBreak,
-    );
     return null;
   }
   return clipped;
@@ -534,7 +524,6 @@ const planNeutralLeg = async (
       typeof r.pathIdx === "number" && r.pathIdx >= 1 ? r.pathIdx - 1 : null,
     );
     if (onPath && onPath.distM > 1 && onPath.distM <= NEUTRAL_PATH_SNAP_MAX_M) {
-      console.debug(`[neutral] base snapped to path id=${r.id} off=${onPath.distM.toFixed(1)}m`);
       baseLat = onPath.lat;
       baseLon = onPath.lon;
     }
@@ -550,9 +539,6 @@ const planNeutralLeg = async (
     }
   }
   // 저장 경로 위를 전진한다. 이전 다리 목적지 이후부터 탐색해 역행을 막는다.
-  console.debug(
-    `[neutral] arrived id=${r.id} base=(${baseLat.toFixed(5)},${baseLon.toFixed(5)}) prevDest=(${r.destLat.toFixed(5)},${r.destLon.toFixed(5)}) hasPath=${r.path ? r.path.length : 0}`,
-  );
   let storedPath = ctx.parsePath(r.path);
   // 저장 경로 재검증 (fail-closed): 과거에 저장된 불량 경로(래스터 미로드 시 통과분,
   // 구버전 미클리핑분)가 있으면 버리고 새로 계획한다.
@@ -616,7 +602,6 @@ const planNeutralLeg = async (
         }
       }
       if (staleBreak) {
-        console.debug(`[neutral] stale path dropped id=${r.id} at=${staleBreak}`);
         storedPath = null;
       }
     }
@@ -659,12 +644,9 @@ const planNeutralLeg = async (
     // 후보끼리 500m 이상 떨어뜨리고 순서를 섞는다.
     // (같은 구석 1순위로 몰리는 현상 + 동시 계획 개체들의 동조 방지 → 동 전역 배회)
     goals = shuffleGoals(spreadGoals(goals));
-    console.debug(
-      `[neutral] newgoal id=${r.id} goals=${goals.length}`,
-    );
     let fresh: Array<{ lat: number; lon: number }> | null = null;
     for (const goal of goals) {
-      fresh = await routeInDong(dong, baseLat, baseLon, goal.lat, goal.lon, r.id);
+      fresh = await routeInDong(dong, baseLat, baseLon, goal.lat, goal.lon);
       if (fresh && fresh.length >= 2) {
         break;
       }
@@ -693,15 +675,13 @@ const planNeutralLeg = async (
           continue;
         }
         if (near && haversineM(baseLat, baseLon, near.lat, near.lon) > 50) {
-          console.debug(`[neutral] neargoal id=${r.id}`);
-          const routed = await routeInDong(dong, baseLat, baseLon, near.lat, near.lon, r.id);
+          const routed = await routeInDong(dong, baseLat, baseLon, near.lat, near.lon);
           if (routed && routed.length >= 2) {
             fresh = routed;
           }
         }
       }
     }
-    console.debug(`[neutral] newroute id=${r.id} pts=${fresh ? fresh.length : 0}`);
     if (fresh && fresh.length >= 2) {
       storedPath = fresh;
       pathJson = JSON.stringify(fresh);
@@ -715,7 +695,6 @@ const planNeutralLeg = async (
       // 전부 실패: 동 경계 구석에 갇힌 상태. 스폰 앵커 근처로 재배치한다.
       const fixed = await snapInDong(dong, anchorLat, anchorLon, WANDER_RADIUS_M);
       if (fixed) {
-        console.debug(`[neutral] relocate id=${r.id}`);
         baseLat = fixed.lat;
         baseLon = fixed.lon;
         storedPath = null;
@@ -838,14 +817,6 @@ export const listNeutralUnits = async (
   if (!code || !Number.isFinite(nearLat) || !Number.isFinite(nearLon)) {
     return [];
   }
-  const startedAt = Date.now();
-  const logIfSlow = (): void => {
-    // 200ms 초과 시에만 서버 로그에 남긴다 (성능 감시용).
-    const elapsed = Date.now() - startedAt;
-    if (elapsed > 200) {
-      console.log(`[perf] neutral slow dong=${code} ${elapsed}ms`);
-    }
-  };
   // 1단계(락 밖): 스냅샷 조회 + 라우팅 포함 계획 수립.
   const snapshot = await prisma.territoryNeutralUnit.findMany({
     where: { dong: code },
@@ -874,7 +845,6 @@ export const listNeutralUnits = async (
     snapshot.length <= cap;
   if (canSkipLock) {
     const views = snapshot.map((r) => toNeutralView(r, ctx.positionOf(r), ctx.parsePath));
-    logIfSlow();
     return views;
   }
   // 2단계(락 안): 검증 후 적용만 — 수십 초 걸리던 라우팅이 빠져 락 점유가 ms 단위다.
@@ -962,5 +932,5 @@ export const listNeutralUnits = async (
     }
     // 락 안에서 행이 갱신됐을 수 있으므로 위치는 메모 없이 다시 계산한다 (path 파싱 메모는 원문 키라 안전).
     return rows.map((r) => toNeutralView(r, rowPositionAt(r, now, ctx.parsePath), ctx.parsePath));
-  }).finally(logIfSlow);
+  });
 };

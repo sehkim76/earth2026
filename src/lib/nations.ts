@@ -7,7 +7,6 @@ import { SEASON_ID, type LoadedCastle, type Tx } from "@/lib/territory";
 
 export const ALLIANCE_CAP = 3;
 export const NAP_HOURS = 48;
-export const WAR_NOTICE_HOURS = 12;
 export const SOLO_GAUGE_PER_WIN = 25;
 export const NATION_GAUGE_PER_WIN = 15;
 /** 같은 쪽이 주인 있는 성을 다시 치기까지 쉬는 시간 */
@@ -15,8 +14,7 @@ export const SIEGE_REST_MS = 10 * 60_000;
 /** 갓 완공한 요새를 지켜 주는 시간 */
 export const FORTRESS_SHIELD_MS = 30 * 60_000;
 
-export type DiplomacyType = "nap" | "alliance" | "war";
-export type DiplomacyStatus = "pending" | "active" | "rejected" | "expired" | "broken";
+export type DiplomacyType = "nap" | "alliance";
 
 export interface NationSummary {
   id: string;
@@ -131,7 +129,6 @@ export async function allianceCount(
 export function expiryFor(type: DiplomacyType): Date | null {
   const now = Date.now();
   if (type === "nap") return new Date(now + NAP_HOURS * 3600_000);
-  if (type === "war") return new Date(now + WAR_NOTICE_HOURS * 3600_000);
   return null;
 }
 

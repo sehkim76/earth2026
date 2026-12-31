@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import type { Prisma } from "@/generated/prisma/client";
 import { loadFerryNetwork, scheduleVoyage } from "@/lib/ferries";
+import { checkLordPosition } from "@/lib/lord-position";
 import { parseVoyage } from "@/lib/order-path";
 import { grantInfluence, requireSessionUserId, resolveTerritoryContext, spendInfluence, territoryDisabledResponse, withNamedLock } from "@/lib/territory";
 import { isFerryRide, totalFare, unusedFare } from "@/lib/units";
@@ -24,6 +25,10 @@ export async function POST(request: Request) {
   const voyage = parseVoyage(body.voyage);
   if (body.voyage && !voyage) return NextResponse.json({ ok: false, code: "no_ferry" }, { status: 400 });
   try {
+    // 떠나는 자리도 화면이 보낸 값이라, 영주가 정말 그곳에 있는지 본다
+    if (voyage && "order" in await checkLordPosition(userId, ctx.missionKey, voyage.walks[0]![0]!)) {
+      return NextResponse.json({ ok: false, code: "too_fast" }, { status: 409 });
+    }
     const net = voyage ? await loadFerryNetwork(new URL(request.url).origin) : null;
     const result = await withNamedLock(`unit:${userId}`, async (tx) => {
       const now = Date.now();

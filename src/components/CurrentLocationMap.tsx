@@ -127,6 +127,10 @@ import { AlertSwitch } from "@/components/territory/alert-switch";
 import TerritoryStartPicker, { type TerritoryStart } from "@/components/TerritoryStartPicker";
 import type { AttackApproachRequest, CastleBuildDraft, HarborFleet, TrackTarget } from "@/components/territory/TerritoryUI";
 
+/** Leaflet 이름표와 divIcon은 글을 HTML로 읽는다. 이용자가 지은 이름은 이것을 거쳐 넣는다. */
+const esc = (value: string): string =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
 /** 메모리에 유지할 고해상도 동 타일 상한 (초과 시 오래된 타일부터 단순화본으로 복귀). */
 const DONG_HD_TILE_LIMIT = 32;
 /** 영주·부대 마커는 성·건물 마커보다 위에 둔다 (겹쳐 있을 때 성만 눌리는 문제). */
@@ -461,9 +465,9 @@ const farmerMode = ({ kind, order }: Pick<GatherMovement, "kind" | "order">, pha
   return wood ? "walk_axe" : "walk_pick";
 };
 
-type TerritoryRelation = "mine" | "alliance" | "nap" | "war" | "none";
+type TerritoryRelation = "mine" | "alliance" | "nap" | "none";
 const isTerritoryRelation = (v: unknown): v is TerritoryRelation =>
-  v === "mine" || v === "alliance" || v === "nap" || v === "war" || v === "none";
+  v === "mine" || v === "alliance" || v === "nap" || v === "none";
 interface TerritoryDongOwner {
   /** 승인된 국가 ID */
   colorKey: string;
@@ -476,17 +480,15 @@ const TERRITORY_RELATION_STROKE: Readonly<Record<TerritoryRelation, string | nul
   mine: "#fde047",
   alliance: "#60a5fa",
   nap: "#a7f3d0",
-  war: "#ef4444",
   none: null,
 };
 const TERRITORY_RELATION_LABEL: Readonly<Record<TerritoryRelation, string | null>> = {
   mine: "우리",
   alliance: "동맹",
   nap: "불가침",
-  war: "전쟁",
   none: null,
 };
-/** 영토 동 채우기: 국가 색 + 관계 테두리 (전쟁은 점선) */
+/** 영토 동 채우기: 국가 색 + 관계 테두리 */
 const territoryFillStyle = (
   own: TerritoryDongOwner,
   strokeColor: string,
@@ -496,7 +498,6 @@ const territoryFillStyle = (
   return {
     color: relStroke ?? strokeColor,
     weight: relStroke ? Math.max(strokeWeight, 2.5) : strokeWeight,
-    dashArray: own.relation === "war" ? "6 4" : undefined,
     fillColor: territoryOwnerColor(own.colorKey),
     fillOpacity: own.relation === "mine" ? 0.42 : 0.35,
   };
@@ -551,7 +552,7 @@ const NEUTRAL_EVENT_PREFIX = "neutral-";
 const isNeutralEventKey = (eventKey?: string | null): boolean =>
   (eventKey ?? "").trim().startsWith(NEUTRAL_EVENT_PREFIX);
 
-const buildNeutralPanel = (label?: string, eventKey?: string, lat?: number, lon?: number): MarkerPanel => ({
+const buildNeutralPanel = (eventKey?: string, lat?: number, lon?: number): MarkerPanel => ({
   title: "산적 산채",
   lines: [],
   eventKey: eventKey?.trim() || undefined,
@@ -1223,7 +1224,7 @@ export default function CurrentLocationMap({
           castles?: unknown;
           joinRequestCastle?: string | null;
           blocks?: CastleBlock[] | null;
-          playerSides?: Record<string, "friend" | "war"> | null;
+          playerSides?: Record<string, "friend"> | null;
           regions?: typeof regions;
         };
         if (cancelled || data?.ok !== true || !Array.isArray(data.castles)) {
@@ -1250,7 +1251,7 @@ export default function CurrentLocationMap({
             // 국가 조회가 실패한 회차(friendly가 null)에는 이전 표시를 유지한다.
             const side: CastleSide = row.mine === true ? "mine"
               : typeof row.friendly !== "boolean" ? sides.get(key) ?? "foe"
-              : row.friendly ? "friend" : row.relation === "war" ? "war" : "foe";
+              : row.friendly ? "friend" : "foe";
             sides.set(key, side);
             // 항구와 역참은 전국 고정 자리라 아래 마커가 따로 그린다
             if (!townOf(key) && typeof row.id === "number" && typeof row.lat === "number" && typeof row.lon === "number") {
@@ -1512,7 +1513,6 @@ export default function CurrentLocationMap({
   }, [unitMarks]);
   const wakeUnitMotion = useRef<(() => void) | null>(null);
   const unitMoveAnimationsRef = useRef(new Map<string, UnitMoveAnimation>());
-  const otherUnitMoveLoopRef = useRef<number | null>(null);
   const [unitMarkerSelection, setUnitMarkerSelection] = useState<{ id: string; nonce: number } | null>(null);
 
   const [territoryTargetMarkerUrl, setTerritoryTargetMarkerUrl] = useState<string | null>(null);
@@ -2435,10 +2435,8 @@ interface UnitMoveAnimation {
           undefined;
       }
       if (!el) {
-        console.debug("[hostile] instant miss", markerId ?? "(no id)");
         return;
       }
-      console.debug("[hostile] instant hit", markerId ?? "(no id)");
     hostileSelectedElsRef.current.forEach((prev) => {
       try {
         prev.classList.remove("hostile-selected");
@@ -3210,7 +3208,7 @@ interface UnitMoveAnimation {
         nearby.add(key);
         if (entered || nearbyNeutralCastleKeysRef.current.has(key)) continue;
         entered = {
-          ...buildNeutralPanel(point.label, point.eventKey, point.lat, point.lon),
+          ...buildNeutralPanel(point.eventKey, point.lat, point.lon),
           isProximity: true,
         };
       }
@@ -4184,12 +4182,6 @@ interface UnitMoveAnimation {
       unitLayerRef.current = L.layerGroup().addTo(map);
     }
     const seen = new Set<string>();
-    const esc = (value: string): string =>
-      value
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
     for (const mark of unitMarks) {
       if (!Number.isFinite(mark.lat) || !Number.isFinite(mark.lon)) {
         continue;
@@ -5827,7 +5819,6 @@ const isMapPerfEnabled = (): boolean => {
     //   currentZoom: mapInstanceRef.current.getZoom(),
     // });
 
-    let addedCount = 0;
 
     // 클러스터링: 가까운 마커들을 그룹화
     const map = mapInstanceRef.current;
@@ -6058,7 +6049,7 @@ const isMapPerfEnabled = (): boolean => {
             // 코드 생성 중립성 마커는 전용 패널로 연결한다.
             if (isNeutralEventKey(eventKey)) {
               applyHostileInstant(poiMarker, eventKey);
-              showMarkerPanel(buildNeutralPanel(point.label, eventKey, point.lat, point.lon));
+              showMarkerPanel(buildNeutralPanel(eventKey, point.lat, point.lon));
               return;
             }
             // 영토 미션의 성 마커는 영토 시트(W2)로 연결한다.
@@ -6120,7 +6111,6 @@ const isMapPerfEnabled = (): boolean => {
           poiLayerGroup.addLayer(rangeCircle);
           entry.layers.push(rangeCircle);
         }
-        addedCount += 1;
       } else {
         // 클러스터 마커
         const count = cluster.points.length;
@@ -6138,7 +6128,7 @@ const isMapPerfEnabled = (): boolean => {
         });
 
         const labels = cluster.points.map((p) => p.label ?? "-").join(", ");
-        clusterMarker.bindTooltip(`(${count}개) ${labels}`, {
+        clusterMarker.bindTooltip(esc(`(${count}개) ${labels}`), {
           permanent: false,
           direction: "top",
           offset: [0, -30],
@@ -6162,17 +6152,10 @@ const isMapPerfEnabled = (): boolean => {
 
         poiLayerGroup.addLayer(clusterMarker);
         poiEntries.set(entryKey, { marker: clusterMarker, layers: [clusterMarker], eventKey: null });
-        addedCount += count;
       }
       }
     })();
 
-    // console.log("[CurrentLocationMap] FINAL RESULT - gps markers added", {
-    //   requestedCount: points.length,
-    //   clustersCount: clusters.length,
-    //   addedCount,
-    //   layerCount: pointsLayerRef.current?.getLayers().length ?? 0,
-    // });
   }, [createThreePoiMarkerDataUrl, isMapReady, markerPoiPoints, showMarkerPanel, zoomLevel, territoryEnabled, castleKindMap, castleDamagedKeys, poiLoadRetry, openCastle, poiViewport]);
 
   // 영주 캐릭터 탭 폴백: 마커 클릭이 먹지 않는 경우에도 지도 탭으로 선택되게 한다.

@@ -31,7 +31,7 @@ import { runHarbor } from "@/lib/city-server";
 import { finishUnitTraining } from "@/lib/finish-unit-training";
 
 /** 부대 목록 조회 (클라 동기화용). 쓰기 경로는 act/dispatch/garrison만 사용한다. */
-export async function GET(request: Request) {
+export async function GET() {
   const userId = await requireSessionUserId();
   if (!userId) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -108,7 +108,7 @@ export async function GET(request: Request) {
       // 육성이 끝난 부하는 육성한 성에 바로 주둔한다.
       for (const unitId of trained) {
         updatedUnits = await finishUnitTraining(tx, updatedUnits, unitId, {
-          userId, missionKey: ctx.missionKey, origin: new URL(request.url).origin, lordCastle,
+          userId, missionKey: ctx.missionKey, lordCastle,
         });
       }
       for (const arrival of returns) {

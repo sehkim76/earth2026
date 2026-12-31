@@ -451,6 +451,23 @@ export type BigIntNullableWithAggregatesFilter<$PrismaModel = never> = {
   _max?: Prisma.NestedBigIntNullableFilter<$PrismaModel>
 }
 
+export type BytesFilter<$PrismaModel = never> = {
+  equals?: Uint8Array | Prisma.BytesFieldRefInput<$PrismaModel>
+  in?: Uint8Array[] | Prisma.ListBytesFieldRefInput<$PrismaModel>
+  notIn?: Uint8Array[] | Prisma.ListBytesFieldRefInput<$PrismaModel>
+  not?: Prisma.NestedBytesFilter<$PrismaModel> | Uint8Array
+}
+
+export type BytesWithAggregatesFilter<$PrismaModel = never> = {
+  equals?: Uint8Array | Prisma.BytesFieldRefInput<$PrismaModel>
+  in?: Uint8Array[] | Prisma.ListBytesFieldRefInput<$PrismaModel>
+  notIn?: Uint8Array[] | Prisma.ListBytesFieldRefInput<$PrismaModel>
+  not?: Prisma.NestedBytesWithAggregatesFilter<$PrismaModel> | Uint8Array
+  _count?: Prisma.NestedIntFilter<$PrismaModel>
+  _min?: Prisma.NestedBytesFilter<$PrismaModel>
+  _max?: Prisma.NestedBytesFilter<$PrismaModel>
+}
+
 export type NestedStringNullableFilter<$PrismaModel = never> = {
   equals?: string | Prisma.StringFieldRefInput<$PrismaModel> | null
   in?: string[] | Prisma.ListStringFieldRefInput<$PrismaModel> | null
@@ -824,6 +841,23 @@ export type NestedBigIntNullableWithAggregatesFilter<$PrismaModel = never> = {
   _sum?: Prisma.NestedBigIntNullableFilter<$PrismaModel>
   _min?: Prisma.NestedBigIntNullableFilter<$PrismaModel>
   _max?: Prisma.NestedBigIntNullableFilter<$PrismaModel>
+}
+
+export type NestedBytesFilter<$PrismaModel = never> = {
+  equals?: Uint8Array | Prisma.BytesFieldRefInput<$PrismaModel>
+  in?: Uint8Array[] | Prisma.ListBytesFieldRefInput<$PrismaModel>
+  notIn?: Uint8Array[] | Prisma.ListBytesFieldRefInput<$PrismaModel>
+  not?: Prisma.NestedBytesFilter<$PrismaModel> | Uint8Array
+}
+
+export type NestedBytesWithAggregatesFilter<$PrismaModel = never> = {
+  equals?: Uint8Array | Prisma.BytesFieldRefInput<$PrismaModel>
+  in?: Uint8Array[] | Prisma.ListBytesFieldRefInput<$PrismaModel>
+  notIn?: Uint8Array[] | Prisma.ListBytesFieldRefInput<$PrismaModel>
+  not?: Prisma.NestedBytesWithAggregatesFilter<$PrismaModel> | Uint8Array
+  _count?: Prisma.NestedIntFilter<$PrismaModel>
+  _min?: Prisma.NestedBytesFilter<$PrismaModel>
+  _max?: Prisma.NestedBytesFilter<$PrismaModel>
 }
 
 

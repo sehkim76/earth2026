@@ -2,7 +2,7 @@
 
 import { watchFirstPlay } from "@/lib/first-play";
 import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Dices, Mail, Swords } from "lucide-react";
 import { EmailLogin } from "@/components/email-login";

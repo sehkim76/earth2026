@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { loadAllegiance, lockAllegiance, moveHousehold, proclamationLock } from "@/lib/allegiance";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import prisma from "@/lib/prismadb";
 import {
   activeCastleMembers,
   cancelJoin,
@@ -13,7 +14,6 @@ import {
   requireSessionUserId,
   resolveTerritoryContext,
   territoryDisabledResponse,
-  withCastleLock,
   withNamedLock,
   type Tx,
 } from "@/lib/territory";
@@ -45,37 +45,33 @@ export async function GET(request: Request) {
   }
 
   try {
-    const result = await withCastleLock(castleKey, async (tx: Tx) => {
-      const castle = await loadCastle(tx, castleKey, ctx.missionKey);
-      if (!castle) {
-        throw new Error("castle_not_found");
-      }
-      if (castle.meta.owner !== userId) {
-        throw new Error("not_owner");
-      }
-      const rows = await tx.missionTeam.findMany({
-        where: { teamId: castleKey },
-        select: { userId: true, Features: true },
-      });
-      const pendingRows = rows.filter(
-        (r): r is { userId: string; Features: string } =>
-          typeof r.userId === "string" &&
-          isJoinPending(r.Features),
-      );
-      const nicknames = await tx.missionUser.findMany({
-        where: { userId: { in: pendingRows.map((r) => r.userId) } },
-        select: { userId: true, nickname: true },
-      });
-      const nicknameById = new Map(nicknames.map((n) => [n.userId, n.nickname]));
-      return {
-        pending: pendingRows.map((r) => ({
-          userId: r.userId,
-          nickname: nicknameById.get(r.userId) ?? r.userId,
-          requestedAt: parseInt(r.Features.slice("join-pending:".length), 10) || 0,
-        })),
-      };
+    const castle = await loadCastle(prisma, castleKey, ctx.missionKey);
+    if (!castle) {
+      throw new Error("castle_not_found");
+    }
+    if (castle.meta.owner !== userId) {
+      throw new Error("not_owner");
+    }
+    const rows = await prisma.missionTeam.findMany({
+      where: { teamId: castleKey },
+      select: { userId: true, Features: true },
     });
-    return NextResponse.json({ ok: true, castleKey, ...result });
+    const pendingRows = rows.filter(
+      (r): r is { userId: string; Features: string } =>
+        typeof r.userId === "string" &&
+        isJoinPending(r.Features),
+    );
+    const nicknames = await prisma.missionUser.findMany({
+      where: { userId: { in: pendingRows.map((r) => r.userId) } },
+      select: { userId: true, nickname: true },
+    });
+    const nicknameById = new Map(nicknames.map((n) => [n.userId, n.nickname]));
+    const pending = pendingRows.map((r) => ({
+      userId: r.userId,
+      nickname: nicknameById.get(r.userId) ?? r.userId,
+      requestedAt: parseInt(r.Features.slice("join-pending:".length), 10) || 0,
+    }));
+    return NextResponse.json({ ok: true, castleKey, pending });
   } catch (error) {
     const code =
       error instanceof Error && ["castle_not_found", "not_owner"].includes(error.message)

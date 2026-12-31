@@ -421,97 +421,6 @@
   filter: drop-shadow(1px 0 0 #000) drop-shadow(-1px 0 0 #000) drop-shadow(0 1px 0 #000) drop-shadow(0 -1px 0 #000) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
 }
 
-.three-poi-marker-visited-shell {
-  background: transparent !important;
-  border: none !important;
-}
-
-.three-poi-marker-visited-wrap {
-  position: relative;
-  width: 30px;
-  height: 30px;
-  transform-origin: 50% 50%;
-}
-
-.three-poi-marker-visited-wrap img,
-.three-poi-marker-visited-wrap .three-poi-marker-fallback {
-  position: absolute;
-  inset: 0;
-}
-
-.three-poi-marker-visited {
-  background: transparent !important;
-  border: none !important;
-  display: block;
-  width: 30px;
-  height: 30px;
-  opacity: 1;
-  transform-origin: 50% 50%;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
-}
-
-.three-poi-marker-visited-red {
-  display: block;
-  width: 30px;
-  height: 30px;
-  transform-origin: 50% 50%;
-  z-index: 2;
-  opacity: 0;
-}
-
-.morph-pending .three-poi-marker-visited-red {
-  opacity: 1;
-}
-
-.morph-pending .three-poi-marker-visited {
-  opacity: 0;
-}
-
-.three-poi-marker-visited-glow,
-.three-poi-marker-visited-ripple {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  opacity: 0;
-  pointer-events: none;
-  transform-origin: 50% 50%;
-}
-
-.three-poi-marker-visited-glow {
-  z-index: 0;
-  background: radial-gradient(circle, rgba(0, 255, 0, 0.72) 0%, rgba(0, 179, 0, 0.3) 48%, transparent 76%);
-  filter: blur(3px);
-}
-
-.three-poi-marker-visited-ripple {
-  z-index: 1;
-  border: 2px solid rgba(0, 255, 0, 0.9);
-  box-shadow: 0 0 8px rgba(0, 255, 0, 0.65), inset 0 0 5px rgba(160, 255, 160, 0.55);
-}
-
-.three-poi-marker-fallback.three-poi-marker-visited-fallback {
-  background: linear-gradient(135deg, #a0ffa0 10%, #00ff00 55%, #00b300 100%);
-  filter: drop-shadow(1px 0 0 #000) drop-shadow(-1px 0 0 #000) drop-shadow(0 1px 0 #000) drop-shadow(0 -1px 0 #000) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
-}
-
-.three-poi-marker-fallback.three-poi-marker-visited-red {
-  background: linear-gradient(135deg, #ff8080 10%, #ff0000 55%, #b30000 100%);
-  filter: drop-shadow(1px 0 0 #000) drop-shadow(-1px 0 0 #000) drop-shadow(0 1px 0 #000) drop-shadow(0 -1px 0 #000) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .three-poi-marker-visited,
-  .three-poi-marker-fallback.three-poi-marker-visited-fallback {
-    opacity: 1;
-  }
-
-  .three-poi-marker-visited-red,
-  .three-poi-marker-visited-glow,
-  .three-poi-marker-visited-ripple {
-    opacity: 0;
-  }
-}
-
 @keyframes poi-y-spin {
   0% {
     transform: perspective(140px) rotateY(0deg);
@@ -562,7 +471,6 @@
   box-shadow: 0 0 14px 4px color-mix(in srgb, var(--side) 70%, transparent);
 }
 .castle-side--mine .castle-side__glow { animation: castle-side-shimmer 2.4s ease-in-out infinite; }
-.castle-side--war .castle-side__glow { animation: castle-side-war .9s ease-in-out infinite; }
 .castle-side__flag {
   right: -20px;
   top: -2px;
@@ -591,7 +499,6 @@
   color: var(--side-ink) !important;
 }
 @keyframes castle-side-shimmer { 50% { opacity: .65; scale: 1.06; } }
-@keyframes castle-side-war { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) {
   .castle-side__glow { animation: none !important; }
 }
@@ -613,7 +520,6 @@
   box-shadow: 0 0 8px 2px color-mix(in srgb, var(--side) 65%, transparent);
   translate: -50% 0;
 }
-[data-side="war"] > .side-mark__ring { animation: castle-side-war .9s ease-in-out infinite; }
 .side-mark__badge {
   left: calc(50% + 14px);
   top: 26px;
@@ -780,69 +686,6 @@
   display: none;
 }
 
-.debug-pseudo-marker-shell {
-  background: transparent !important;
-  border: none !important;
-}
-
-.debug-pseudo-marker {
-  width: 18px;
-  height: 18px;
-  border: 2px dashed rgba(252, 211, 77, 0.95);
-  border-radius: 0.25rem;
-  background: rgba(234, 179, 8, 0.25);
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.35), 0 6px 14px rgba(0, 0, 0, 0.35);
-}
-
-
-.cute-marker {
-  border-radius: 9999px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
-}
-
-.cute-marker-inner {
-  width: 1.6rem;
-  height: 1.6rem;
-  border-radius: 50%;
-  background: radial-gradient(circle at 30% 30%, #ffffff, #ffb4d9 60%, #f472b6 100%);
-  border: 2px solid rgba(255, 255, 255, 0.9);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1rem;
-  line-height: 1;
-  animation: cute-marker-bounce 2s infinite ease-in-out;
-}
-
-.poi-marker {
-  border-radius: 9999px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-}
-
-.poi-marker-inner {
-  width: 1.4rem;
-  height: 1.4rem;
-  border-radius: 0.75rem;
-  background: linear-gradient(135deg, #312e81, #2563eb);
-  border: 2px solid rgba(255, 255, 255, 0.8);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.85rem;
-  color: white;
-  line-height: 1;
-}
-
-@keyframes cute-marker-bounce {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-6px);
-  }
-}
-
 .cluster-marker-shell {
   background: transparent !important;
   border: none !important;
@@ -872,15 +715,6 @@
   text-shadow: 
     0 2px 4px rgba(0, 0, 0, 0.5),
     0 0 12px rgba(165, 180, 252, 0.8);
-}
-
-.cluster-marker-visited {
-  background: linear-gradient(135deg, rgba(0, 230, 80, 0.85) 0%, rgba(0, 160, 55, 0.9) 100%);
-  box-shadow: 
-    0 0 0 8px rgba(0, 230, 80, 0.15),
-    0 0 0 16px rgba(0, 230, 80, 0.08),
-    0 6px 20px rgba(0, 230, 80, 0.5),
-    inset 0 2px 4px rgba(255, 255, 255, 0.3);
 }
 
 .leaflet-tooltip.map-cluster-tooltip {

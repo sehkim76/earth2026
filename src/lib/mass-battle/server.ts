@@ -2,8 +2,9 @@
 //
 // 흐름: 시작(명세 저장) → 화면이 같은 시뮬레이션을 돌리며 명령을 기록 → 끝나면 진형·명령 기록을 보낸다
 // → 서버가 같은 명세·seed로 처음부터 다시 계산해 승패를 정하고 정산한다 (화면 결과는 믿지 않는다).
-// 기한(OUTLAW_HOLD_MS) 안에 결과를 보내지 않으면 명령 없이 자동으로 싸운 결과로 정산한다.
+// 기한(준비 화면이 열린 때부터, 시작을 누르면 그때부터 다시 OUTLAW_HOLD_MS) 안에 결과를 보내지 않으면 명령 없이 자동으로 싸운 결과로 정산한다.
 
+import { Prisma } from "@/generated/prisma/client";
 import {
   type ResolvedSlot,
   settleAutoBattle,
@@ -11,7 +12,7 @@ import {
   settleReinforcement,
 } from "@/lib/auto-battle-server";
 import { isSameHousehold } from "@/lib/allegiance";
-import { BattleError, makeBattleSeed, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
+import { BattleError, makeBattleSeed, makeClaim, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
 import { HUNT_FOOD, HUNT_GOLD, emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
 import { applyTroopLossesInTx, findHomeCastle, grantFoodInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
 import { allyCommanderId, captureGold, defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
@@ -146,11 +147,34 @@ export async function settleExpiredEncounter(userId: string, missionKey: string)
   if (row && fight && !fight.result && fight.expiresAt <= Date.now()) await readMassEncounter(userId, missionKey, row.battleId);
 }
 
+/** 공격한 사람이 시작해 놓고 돌아오지 않은 전투를 정산한다. 그러지 않으면 수비한 사람이 결과를 알 수 없다. */
+export async function settleAttacksOn(userId: string, missionKey: string): Promise<void> {
+  const rows = await prisma.territoryEncounter.findMany({
+    where: {
+      missionKey,
+      AND: [
+        { state: { path: ["setup", "defOwner"], equals: userId } },
+        { state: { path: ["begun"], equals: true } },
+        { state: { path: ["result"], equals: Prisma.JsonNull } },
+        { state: { path: ["expiresAt"], lte: Date.now() } },
+      ],
+    },
+    select: { userId: true, battleId: true },
+  });
+  for (const row of rows) {
+    await readMassEncounter(row.userId, missionKey, row.battleId).catch((error: unknown) => console.error("[mass-battle] settle attack failed", error));
+  }
+}
+
 /** 싸움의 운을 새로 뽑는다. 준비 화면에 미리 보인 운으로 결과를 계산해 볼 수 없게 한다. 바다 날씨는 보여 준 그대로 둔다. */
 function rollSeed({ spec }: MassEncounter): void {
   if (spec.ships) spec.weather ??= calmSea(spec.seed);
   spec.seed = makeBattleSeed();
 }
+
+/** 결과를 기다리는 기한. 늦게 오는 원군이 있으면 마지막 원군이 도착한 뒤로 늦춘다. */
+const deadline = (spec: MassBattleSpec, from: number): number =>
+  from + OUTLAW_HOLD_MS + Math.max(0, ...spec.armies.flatMap((a) => a.squads.map((q) => q.arrive ?? 0))) * 1000;
 
 /** 「전투 시작」을 눌렀다고 남기고, 새로 뽑은 운으로 싸울 명세를 돌려준다. */
 export async function markEncounterBegun(userId: string, missionKey: string, battleId: string): Promise<MassEncounterView> {
@@ -160,7 +184,21 @@ export async function markEncounterBegun(userId: string, missionKey: string, bat
     if (!fight.begun && !fight.result) {
       rollSeed(fight);
       fight.begun = true;
-      fight.begunAt = Date.now();
+      const now = fight.begunAt = Date.now();
+      // 준비 화면에서 보낸 시간 때문에 싸우는 도중에 자동으로 정산되지 않게 한다
+      fight.expiresAt = deadline(fight.spec, now);
+      const { target } = fight.setup;
+      const wild = target.type === "outlaw" ? await tx.territoryNeutralUnit.findUnique({ where: { id: target.wildId }, select: { dong: true } }) : null;
+      if (wild && target.type === "outlaw") {
+        await acquirePgLock(tx, `neutral:${wild.dong.trim()}`);
+        const held = await tx.territoryNeutralUnit.findUnique({ where: { id: target.wildId }, select: { quizKey: true } });
+        if (parseClaim(held?.quizKey)?.battleId === battleId) {
+          await tx.territoryNeutralUnit.update({
+            where: { id: target.wildId },
+            data: { legEndsAt: BigInt(fight.expiresAt), updatedAt: BigInt(now), quizKey: makeClaim({ userId, battleId, until: fight.expiresAt }) },
+          });
+        }
+      }
       await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
       begun = fight;
     }
@@ -235,9 +273,7 @@ export async function beginMassEncounter(
   setup: MassSetup,
   spec: MassBattleSpec,
 ): Promise<{ battleId: string }> {
-  // 늦게 오는 원군이 있으면 마지막 원군이 도착한 뒤로 기한을 늦춘다
-  const lastArrive = Math.max(0, ...spec.armies.flatMap((a) => a.squads.map((q) => q.arrive ?? 0)));
-  const fight: MassEncounter = { v: 2, setup, spec, requestId, createdAt: now, expiresAt: now + OUTLAW_HOLD_MS + lastArrive * 1000, result: null };
+  const fight: MassEncounter = { v: 2, setup, spec, requestId, createdAt: now, expiresAt: deadline(spec, now), result: null };
   const data = { missionKey, battleId, state: fight as unknown as object };
   await tx.territoryEncounter.upsert({ where: { userId }, create: { userId, ...data }, update: data });
   return { battleId };
@@ -486,12 +522,16 @@ async function settle(
     const mine = await siegeFaction(tx, userId, missionKey);
     const key = { missionKey, castleKey: target.castleKey, attackerNationId: mine.id };
     // 주인 없는 항구와 역참은 한 번 이기면 바로 점령한다
-    const gain = won && (castle.meta.kind === "harbor" || castle.meta.kind === "station") && !castle.meta.owner ? 100 : siegeGain(mine.isSolo, won);
+    // 휴식 시간은 공성이 끝날 때 시작된다. 함께 시작한 같은 세력의 공성은 먼저 끝난 하나만 쌓는다.
+    const last = await tx.territorySiege.findUnique({ where: { missionKey_castleKey_attackerNationId: key }, select: { updatedAt: true } });
+    const rested = !castle.meta.owner || !last || last.updatedAt.getTime() <= fight.createdAt;
+    const gain = !rested ? 0 : won && (castle.meta.kind === "harbor" || castle.meta.kind === "station") && !castle.meta.owner ? 100 : siegeGain(mine.isSolo, won);
     const siege = await tx.territorySiege.upsert({
       where: { missionKey_castleKey_attackerNationId: key },
       create: { ...key, gauge: gain, updatedAt: new Date(now) },
-      update: { gauge: { increment: gain }, updatedAt: new Date(now) },
+      update: rested ? { gauge: { increment: gain }, updatedAt: new Date(now) } : {},
     });
+    if (!rested) reward.push("같은 세력의 공성이 먼저 끝나 이번 게이지는 쌓이지 않았습니다");
     let conquered = false;
     let razed = false;
     if (siege.gauge >= 100) {

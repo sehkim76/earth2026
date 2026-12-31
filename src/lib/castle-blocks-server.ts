@@ -28,15 +28,15 @@ export function castleBlocksFor(
   });
 }
 
-/** 같은 국가·동맹국 사람과 같은 주군 아래 있는 사람은 friend, 전쟁 중인 나라 사람은 war (그 외는 없음). 두 나라의 가장 최근 관계를 따른다 (canAttack과 같은 기준). */
-export async function loadPlayerSides(userId: string, missionKey: string): Promise<Map<string, "friend" | "war">> {
+/** 우리 편 사람들: 나와 같은 국가·동맹국 사람, 같은 주군 아래 있는 사람. 두 나라의 가장 최근 관계를 따른다 (canAttack과 같은 기준). */
+export async function loadFriends(userId: string, missionKey: string): Promise<Set<string>> {
   const nation = approvedNation(missionKey);
   const [memberships, bonds] = await Promise.all([
     prisma.territoryNationMember.findMany({ where: { userId, nation }, select: { nationId: true } }), loadAllegiance(prisma, missionKey),
   ]);
   const mine = memberships.map((row) => row.nationId);
-  const sides = new Map<string, "friend" | "war">([...household(bonds, topLord(bonds, userId))].map((id) => [id, "friend"]));
-  if (!mine.length) return sides;
+  const friends = new Set(household(bonds, topLord(bonds, userId)));
+  if (!mine.length) return friends;
   const relations = await prisma.territoryDiplomacy.findMany({
     where: {
       missionKey,
@@ -49,38 +49,29 @@ export async function loadPlayerSides(userId: string, missionKey: string): Promi
   });
   const latest = new Map<string, string>();
   for (const rel of relations) latest.set(mine.includes(rel.fromNationId) ? rel.toNationId : rel.fromNationId, rel.type);
-  const sideOfNation = new Map<string, "friend" | "war">();
-  for (const [id, type] of latest) if (type === "alliance" || type === "war") sideOfNation.set(id, type === "war" ? "war" : "friend");
-  for (const id of mine) sideOfNation.set(id, "friend");
+  const allies = [...latest].flatMap(([id, type]) => type === "alliance" ? [id] : []);
   const members = await prisma.territoryNationMember.findMany({
-    where: { nationId: { in: [...sideOfNation.keys()] }, nation },
-    select: { userId: true, nationId: true },
+    where: { nationId: { in: [...mine, ...allies] }, nation },
+    select: { userId: true },
   });
-  for (const row of members) {
-    const side = sideOfNation.get(row.nationId);
-    // 여러 나라에 속한 사람은 우리 편 관계가 앞선다.
-    if (side && sides.get(row.userId) !== "friend") sides.set(row.userId, side);
-  }
-  return sides;
+  for (const row of members) friends.add(row.userId);
+  return friends;
 }
 
-export const friendsOf = (sides: ReadonlyMap<string, "friend" | "war">): Set<string> =>
-  new Set([...sides].filter(([, side]) => side === "friend").map(([id]) => id));
-
 /** 이 나라 왕의 땅이 우리 편(내 나라·우리 국가·동맹국)이 아닌지. 선포한 나라가 없는 땅은 누구에게나 열려 있다. */
-export const isForeignLeader = (leader: string | undefined, userId: string, sides: ReadonlyMap<string, "friend" | "war">): boolean =>
-  leader !== undefined && leader !== userId && sides.get(leader) !== "friend";
+export const isForeignLeader = (leader: string | undefined, userId: string, friends: ReadonlySet<string>): boolean =>
+  leader !== undefined && leader !== userId && !friends.has(leader);
 
 /** 우리 국가도 동맹국도 아닌 나라가 선포한 동인지 (요새를 지을 수 없다). */
 export async function isForeignLand(userId: string, missionKey: string, dong: string): Promise<boolean> {
-  const [land, sides] = await Promise.all([
+  const [land, friends] = await Promise.all([
     prisma.territoryDeclaration.findFirst({
       where: { missionKey, seasonId: SEASON_ID, dong, status: "approved" },
       select: { nation: { select: { leaderUserId: true } } },
     }),
-    loadPlayerSides(userId, missionKey),
+    loadFriends(userId, missionKey),
   ]);
-  return isForeignLeader(land?.nation?.leaderUserId, userId, sides);
+  return isForeignLeader(land?.nation?.leaderUserId, userId, friends);
 }
 
 /** 승인된 신하로 소속된 성 키. */
@@ -98,10 +89,10 @@ export async function liegeCastleKey(tx: Tx, userId: string, missionKey: string)
 
 export async function loadCastleBlocks(userId: string, missionKey: string): Promise<CastleBlock[]> {
   const where = { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } };
-  const [events, gps, sides, home] = await Promise.all([
+  const [events, gps, friends, home] = await Promise.all([
     prisma.aRMissionEvent.findMany({ where, select: { EventKey: true, string_param1: true } }),
     prisma.aRMissionGPS.findMany({ where, select: { EventKey: true, location: true, locationname: true } }),
-    loadPlayerSides(userId, missionKey),
+    loadFriends(userId, missionKey),
     memberCastleKey(userId),
   ]);
   const placed = new Map(gps.map((g) => [g.EventKey ?? "", g]));
@@ -111,5 +102,5 @@ export async function loadCastleBlocks(userId: string, missionKey: string): Prom
     const at = placed.get(key);
     return key && meta && at ? [{ key, meta, name: at.locationname?.trim() || "성", location: at.location }] : [];
   });
-  return castleBlocksFor(castles, userId, friendsOf(sides), home);
+  return castleBlocksFor(castles, userId, friends, home);
 }

@@ -7,7 +7,6 @@
  */
 
 /** 도로 중심선으로부터 도보 가능 버퍼 (m). */
-import { buildWalkableContours } from "@/lib/walkable-contours";
 import { CASTLE_BLOCK_M, pointBlocked, segmentBlocked, type RouteBlock } from "@/lib/castle-blocks";
 import { loadGraphDong, searchGraphs } from "@/lib/walkable-graph";
 import {
@@ -137,8 +136,6 @@ const gridsFromBaked = async (dongId: string, data: unknown): Promise<GridFull[]
       dongId,
       tileColumn,
       tileRow,
-      dataUrl: "",
-      borderDataUrl: "",
       west,
       south,
       east,
@@ -148,7 +145,6 @@ const gridsFromBaked = async (dongId: string, data: unknown): Promise<GridFull[]
       nx: GRID_TILE_CELLS,
       ny: GRID_TILE_CELLS,
       filled,
-      contourRuns: decodeBakedRuns((entry as { o?: unknown }).o),
     });
   }
   return grids;
@@ -192,8 +188,6 @@ const notifyWalkableData = (): void => {
 
 export interface WalkableGrid {
   key: string;
-  dataUrl: string;
-  borderDataUrl: string;
   west: number;
   south: number;
   east: number;
@@ -215,59 +209,7 @@ export interface GridFull extends WalkableGrid {
   nx: number;
   ny: number;
   filled: Uint8Array;
-  /** 구움 윤곽 run (전역 셀 좌표). undefined면 런타임 trace 폴백. */
-  contourRuns?: Array<Array<[number, number]>>;
 }
-
-/** 구움 윤곽 디코드 (varint 델타). undefined=미베이크, []=윤곽 없음. */
-const decodeBakedRuns = (o: unknown): Array<Array<[number, number]>> | undefined => {
-  if (o === undefined || o === null) {
-    return undefined;
-  }
-  if (typeof o !== "string" || o.length === 0) {
-    return [];
-  }
-  try {
-    const binary = atob(o as string);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const nums: number[] = [];
-    let pos = 0;
-    while (pos < bytes.length) {
-      let value = 0;
-      let shift = 0;
-      let byte = 0;
-      do {
-        byte = bytes[pos++] as number;
-        value += (byte & 127) * 2 ** shift;
-        shift += 7;
-      } while (byte >= 128);
-      nums.push(value % 2 === 1 ? -(value + 1) / 2 : value / 2);
-    }
-    let cursor = 0;
-    const runCount = nums[cursor++] as number;
-    const runs: Array<Array<[number, number]>> = [];
-    for (let r = 0; r < runCount; r += 1) {
-      const len = nums[cursor++] as number;
-      const run: Array<[number, number]> = [];
-      let px = 0;
-      let py = 0;
-      for (let i = 0; i < len; i += 1) {
-        px += nums[cursor++] as number;
-        py += nums[cursor++] as number;
-        run.push([px, py]);
-      }
-      if (run.length >= 2) {
-        runs.push(run);
-      }
-    }
-    return runs;
-  } catch {
-    return undefined;
-  }
-};
 
 /** 동별 격자 캐시 (표시 + 게이팅 공용). */
 const dongGrids = new Map<string, GridFull[]>();
@@ -342,8 +284,6 @@ const rasterizeTile = (
     dongId,
     tileColumn,
     tileRow,
-    dataUrl: "",
-    borderDataUrl: "",
     west,
     south,
     east,
@@ -424,203 +364,6 @@ const rasterizeToGrid = (
   return grids;
 };
 
-/** 윤곽 캐시 (타일 집합 기준 — 같은 집합은 재계산하지 않는다). */
-import type { WalkableContour } from "@/lib/walkable-contours";
-
-const contourCache = new Map<string, WalkableContour[]>();
-const CONTOUR_CACHE_LIMIT = 8;
-
-/** 윤곽 조회 (캐시, 없으면 빌드). */
-const getWalkableContours = (needsPaint: GridFull[]): WalkableContour[] => {
-  const contourSig = needsPaint.map((grid) => grid.key).sort().join(",");
-  let contours = contourCache.get(contourSig);
-  if (!contours) {
-    contours = buildWalkableContours(needsPaint, GRID_TILE_CELLS);
-    contourCache.set(contourSig, contours);
-    if (contourCache.size > CONTOUR_CACHE_LIMIT) {
-      const oldest = contourCache.keys().next();
-      if (!oldest.done) {
-        contourCache.delete(oldest.value);
-      }
-    }
-  }
-  return contours;
-};
-
-/** 채움 래스터화만 (빠름 — 첫 페인트용). */
-export const paintWalkableFillTiles = (grids: GridFull[], visibleKeys?: Set<string>): void => {
-  if (typeof document === "undefined") {
-    return;
-  }
-  for (const grid of grids) {
-    if (grid.dataUrl) {
-      continue;
-    }
-    if (visibleKeys && !visibleKeys.has(grid.key)) {
-      continue;
-    }
-    const canvas = document.createElement("canvas");
-    canvas.width = grid.nx;
-    canvas.height = grid.ny;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      continue;
-    }
-    const image = ctx.createImageData(grid.nx, grid.ny);
-    for (let y = 0; y < grid.ny; y += 1) {
-      for (let x = 0; x < grid.nx; x += 1) {
-        if (grid.filled[y * grid.nx + x] !== 1) {
-          continue;
-        }
-        const offset = ((grid.ny - 1 - y) * grid.nx + x) * 4;
-        image.data[offset] = 167;
-        image.data[offset + 1] = 139;
-        image.data[offset + 2] = 250;
-        image.data[offset + 3] = 255;
-      }
-    }
-    ctx.putImageData(image, 0, 0);
-    grid.dataUrl = canvas.toDataURL("image/png");
-  }
-};
-
-/** 테두리 래스터화만 (무거움 — idle 시 후속 페인트용). */
-export const paintWalkableBorderTiles = (grids: GridFull[], visibleKeys?: Set<string>): void => {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const needsBorder = grids.filter(
-    (grid) => grid.dataUrl && !grid.borderDataUrl && (!visibleKeys || visibleKeys.has(grid.key)),
-  );
-  if (needsBorder.length === 0) {
-    return;
-  }
-  // 구움 run이 없는 타일만 런타임 trace (보통은 전부 구움).
-  const fallbackTargets = needsBorder.filter((grid) => grid.contourRuns === undefined);
-  const contours = fallbackTargets.length > 0 ? getWalkableContours(grids.filter((grid) => !grid.borderDataUrl)) : [];
-  // 2.5m/pixel border texture: 4x 대비 픽셀 1/4로 인코딩·그리기가 가볍다.
-  const borderScale = 2;
-  for (const grid of needsBorder) {
-    const canvas = document.createElement("canvas");
-    canvas.width = grid.nx * borderScale;
-    canvas.height = grid.ny * borderScale;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      continue;
-    }
-    ctx.strokeStyle = "#1491ff";
-    ctx.lineWidth = 1;
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-    const originX = grid.tileColumn * GRID_TILE_CELLS;
-    const originY = grid.tileRow * GRID_TILE_CELLS;
-    // 구움 run 우선 (타일 경계 이음매 없음), 없으면 trace 폴백.
-    const runs = grid.contourRuns ?? [];
-    if (grid.contourRuns === undefined) {
-      for (const contour of contours) {
-        if (contour.east < originX - 1 || contour.west > originX + grid.nx + 1 ||
-            contour.north < originY - 1 || contour.south > originY + grid.ny + 1) continue;
-        strokeRun(ctx, contour.points, originX, originY, grid.ny, borderScale);
-      }
-    } else {
-      for (const run of runs) {
-        strokeRun(ctx, run, originX, originY, grid.ny, borderScale);
-      }
-    }
-    grid.borderDataUrl = canvas.toDataURL("image/png");
-  }
-};
-
-/** run 1개를 둥글게 stroke한다 (trace 폴백·구움 공용). */
-const strokeRun = (
-  ctx: CanvasRenderingContext2D,
-  points: Array<[number, number]>,
-  originX: number,
-  originY: number,
-  tileNy: number,
-  borderScale: number,
-): void => {
-  if (points.length < 2) {
-    return;
-  }
-  // 양 끝이 닿으면 닫힌 ring으로 stroke한다 (구움 전체 포함 ring 대응).
-  const first = points[0];
-  const last = points[points.length - 1];
-  const closed = !!first && !!last && Math.hypot(first[0] - last[0], first[1] - last[1]) < 1.5;
-  ctx.beginPath();
-  for (let i = 0; i < points.length; i += 1) {
-    const previous = points[(i + points.length - 1) % points.length];
-    const current = points[i];
-    const next = points[(i + 1) % points.length];
-    if (!previous || !current || !next) {
-      continue;
-    }
-    // 구움 run은 열린 폴리라인이라 끝점에서 이전·다음이 같아질 수 있다.
-    const distanceBefore = Math.hypot(current[0] - previous[0], current[1] - previous[1]);
-    const distanceAfter = Math.hypot(next[0] - current[0], next[1] - current[1]);
-    const before = Math.min(0.5, distanceBefore / 2) / Math.max(distanceBefore, 1e-9);
-    const after = Math.min(0.5, distanceAfter / 2) / Math.max(distanceAfter, 1e-9);
-    const startX = (current[0] + (previous[0] - current[0]) * before - originX) * borderScale;
-    const startY = (tileNy - current[1] - (previous[1] - current[1]) * before + originY) * borderScale;
-    const endX = (current[0] + (next[0] - current[0]) * after - originX) * borderScale;
-    const endY = (tileNy - current[1] - (next[1] - current[1]) * after + originY) * borderScale;
-    if (i === 0) ctx.moveTo(startX, startY);
-    else ctx.lineTo(startX, startY);
-    ctx.quadraticCurveTo((current[0] - originX) * borderScale,
-      (tileNy - current[1] + originY) * borderScale, endX, endY);
-  }
-  // 열린 run은 닫지 않는다 (닫힌 ring만 close).
-  if (closed) {
-    ctx.closePath();
-  }
-  ctx.stroke();
-};
-
-/** 타일 경계를 이어서 그리드 윤곽을 파란색으로 표시한다. (미표시 타일만 그린다) */
-export const paintWalkableTiles = (grids: GridFull[], visibleKeys?: Set<string>): void => {
-  paintWalkableFillTiles(grids, visibleKeys);
-  paintWalkableBorderTiles(grids, visibleKeys);
-};
-
-/**
- * 특정 동의 도보 가능 영역을 해당 동 bbox 래스터로 만든다 (위치 무관, 표시+게이팅 공용).
- */
-export const getWalkableGridImageForDong = (dongId: string): GridFull[] | null => {
-  if (!dongId || !index) {
-    return null;
-  }
-  const hit = dongGrids.get(dongId);
-  if (hit) return hit;
-  const roads = dongRoads.get(dongId);
-  if (roads === undefined) {
-    void loadDong(dongId);
-    return null;
-  }
-  if (!roads || roads.length === 0) {
-    return null;
-  }
-  const bbox = index[dongId];
-  if (!bbox) {
-    return null;
-  }
-  const refLat = GRID_REFERENCE_LAT;
-  const kx = 111320 * Math.cos((refLat * Math.PI) / 180);
-  const grids = rasterizeToGrid(
-    dongId,
-    roads,
-    bbox[0] - 30 / kx,
-    bbox[1] - 30 / 110540,
-    bbox[2] + 30 / kx,
-    bbox[3] + 30 / 110540,
-    refLat,
-  );
-  if (grids.length > 0) {
-    dongGrids.set(dongId, grids);
-    evictOldestGrid();
-  }
-  return grids;
-};
-
 /** 표시용 타일 합성 캐시 (전역 타일 좌표 기준 — 멤버십이 바뀔 때만 다시 합성한다). */
 const overlayUnionCache = new Map<string, { membersSig: string; grid: GridFull }>();
 
@@ -673,11 +416,6 @@ const mergeOverlayTiles = (grids: GridFull[]): GridFull[] => {
           dongId: "union",
           key: `union:${colRow}:${(hash >>> 0).toString(16)}`,
           filled: merged,
-          dataUrl: "",
-          borderDataUrl: "",
-          contourRuns: members.every((member) => member.contourRuns !== undefined)
-            ? members.flatMap((member) => member.contourRuns ?? [])
-            : undefined,
         },
       };
       overlayUnionCache.set(colRow, cached);

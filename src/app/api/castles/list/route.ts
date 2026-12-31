@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { castleBlocksFor, friendsOf, isForeignLeader, isFriendlyCastle, loadPlayerSides, memberCastleKey } from "@/lib/castle-blocks-server";
+import { castleBlocksFor, isForeignLeader, isFriendlyCastle, loadFriends, memberCastleKey } from "@/lib/castle-blocks-server";
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
@@ -87,7 +87,7 @@ export async function GET() {
     const nickById = new Map(nickRows.map((row) => [row.userId, row.nickname ?? ""]));
 
     // 국가·외교·공성 게이지 (지도 국가별 색칠·게이지 표시용). 실패해도 성 목록은 낸다.
-    type Relation = "mine" | "alliance" | "nap" | "war" | "none";
+    type Relation = "mine" | "alliance" | "nap" | "none";
     const nationByUser = new Map<string, { id: string; name: string; solo: boolean }>();
     const relationByNation = new Map<string, Relation>();
     const siegeByCastle = new Map<string, { gauge: number; mine: number }>();
@@ -95,8 +95,8 @@ export async function GET() {
     // 지나갈 수 없는 성. 국가 조회가 실패하면 null로 둬 지도가 이전 값을 쓴다.
     let blocks: CastleBlock[] | null = null;
     let friendlyKeys: Set<string> | null = null;
-    // 다른 사람이 우리 편(friend)인지 전쟁 상대(war)인지 (부대·영주·일꾼 색 구분용). 목록에 없으면 그 외 세력.
-    let playerSides: Record<string, "friend" | "war"> | null = null;
+    // 다른 사람이 우리 편(friend)인지 (부대·영주·일꾼 색 구분용). 목록에 없으면 그 외 세력.
+    let playerSides: Record<string, "friend"> | null = null;
     // 우리 편이 아닌 나라가 선포한 동 (요새를 지을 수 없다)
     let foreignDongs: string[] = [];
     try {
@@ -108,12 +108,10 @@ export async function GET() {
         nationByUser.set(row.userId, { id: row.nation.id, name: row.nation.name, solo: row.nation._count.members <= 1 });
       }
       myNationId = nationByUser.get(userId)?.id ?? null;
-      const [sides, home] = await Promise.all([loadPlayerSides(userId, ctx.missionKey), memberCastleKey(userId)]);
-      const friends = friendsOf(sides);
-      foreignDongs = regions.filter((r) => isForeignLeader(r.nation?.leaderUserId, userId, sides)).map((r) => r.dong);
+      const [friends, home] = await Promise.all([loadFriends(userId, ctx.missionKey), memberCastleKey(userId)]);
+      foreignDongs = regions.filter((r) => isForeignLeader(r.nation?.leaderUserId, userId, friends)).map((r) => r.dong);
       const liege = parsed.find(({ key }) => key === home)?.meta.owner;
-      if (liege) sides.set(liege, "friend");
-      playerSides = Object.fromEntries(sides);
+      playerSides = Object.fromEntries([...friends, ...(liege ? [liege] : [])].map((id) => [id, "friend"]));
       friendlyKeys = new Set(parsed.filter(({ key, meta }) => isFriendlyCastle(key, meta.owner, userId, friends, home)).map(({ key }) => key));
       blocks = castleBlocksFor(
         parsed.map(({ key, meta }) => ({ key, meta, name: gpsByKey.get(key)?.locationname?.trim() || "성", location: gpsByKey.get(key)?.location ?? null })),
@@ -128,7 +126,7 @@ export async function GET() {
           where: {
             missionKey: ctx.missionKey,
             status: "active",
-            type: { in: ["alliance", "nap", "war"] },
+            type: { in: ["alliance", "nap"] },
             OR: [{ fromNationId: myNationId }, { toNationId: myNationId }],
             AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }],
           },

@@ -27,12 +27,13 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await withNamedLock(`diplomacy:${diplomacyId}`, async (tx) => {
+    // 동맹 수를 세고 맺는 일은 한 번에 하나씩 한다. 제안마다만 잠그면 동시에 받아들인 동맹이 한도를 넘는다.
+    const result = await withNamedLock([`alliance-cap:${ctx.missionKey}`, `diplomacy:${diplomacyId}`], async (tx) => {
       const mine = await getMyNation(tx, userId, ctx.missionKey);
       if (!mine) throw new Error("forbidden");
       if (mine.myRole !== "leader") throw new Error("forbidden");
       const row = await tx.territoryDiplomacy.findFirst({
-        where: { id: diplomacyId, missionKey: ctx.missionKey, toNationId: mine.id, type: { in: ["nap", "alliance", "war"] }, status: "pending", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+        where: { id: diplomacyId, missionKey: ctx.missionKey, toNationId: mine.id, type: { in: ["nap", "alliance"] }, status: "pending", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
       });
       if (!row) throw new Error("not_found");
 
@@ -52,14 +53,6 @@ export async function POST(request: Request) {
         return tx.territoryDiplomacy.update({
           where: { id: row.id },
           data: { status: "active", decidedAt: new Date(), payload: JSON.stringify({ reinforcements: [] }) },
-        });
-      }
-
-      if (row.type === "war") {
-        // 선전포고 수락 = 예고 종료 후 전쟁 상태 유지 (만료 없음, 파기·평화로 종료).
-        return tx.territoryDiplomacy.update({
-          where: { id: row.id },
-          data: { status: "active", decidedAt: new Date(), expiresAt: null },
         });
       }
 

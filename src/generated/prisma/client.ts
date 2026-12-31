@@ -220,5 +220,10 @@ export type TerritoryChat = Prisma.TerritoryChatModel
  * 공격 알림을 받을 브라우저
  */
 export type TerritoryPush = Prisma.TerritoryPushModel
+/**
+ * Model RouteDongGraph
+ * 서버 길찾기가 읽는 동별 도로 자료 (gzip JSON). 코드는 SQL로 직접 읽는다 (src/lib/server-graph.ts).
+ */
+export type RouteDongGraph = Prisma.RouteDongGraphModel
 
 

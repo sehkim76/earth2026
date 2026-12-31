@@ -4,7 +4,6 @@ import {
   approvedNation,
   ALLIANCE_CAP,
   allianceCount,
-  canAttack,
   getMyNation,
   expiryFor,
   type DiplomacyType,
@@ -13,7 +12,7 @@ import prisma from "@/lib/prismadb";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse, withNamedLock } from "@/lib/territory";
 
 const isDiplomacyType = (v: unknown): v is DiplomacyType =>
-  v === "nap" || v === "alliance" || v === "war";
+  v === "nap" || v === "alliance";
 
 /** GET /api/diplomacy — 다른 나라와, 우리와 맺었거나 답을 기다리는 외교 (만료 lazy 정산 포함). */
 export async function GET() {
@@ -88,13 +87,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, code: "alliance_full" }, { status: 409 });
     }
   }
-  if (type === "war" || type === "nap") {
-    const gate = await canAttack(prisma, ctx.missionKey, mine.id, toNationId);
-    if (type === "war" && !gate.ok) {
-      return NextResponse.json({ ok: false, code: "already_blocked", reason: gate.reason }, { status: 409 });
-    }
-  }
-
   const row = await withNamedLock(`diplomacy-pair:${[mine.id, toNationId].sort().join(":")}`, async (tx) => {
     // 두 나라 사이에 답을 기다리는 제안이나 같은 약속은 하나만 둔다. 동맹 뒤의 불가침은 동맹을 덮으므로 막는다.
     const existing = await tx.territoryDiplomacy.findFirst({

@@ -361,19 +361,6 @@ export const wallDamagePct = ({ gauge, hp, maxHp }: CastleDamage): number =>
 export const repairCost = (wallLevel: number, damagePct: number): Cost =>
   scaleCost({ stone: 400, wood: 240 }, (Math.max(10, damagePct) / 100) * Math.pow(1.3, Math.max(0, wallLevel - 1)));
 
-/**
- * 전투 뒤 병력 손실: 쓰러진 칸은 50%, 살아남은 칸은 입은 피해 비율의 30%.
- * 종류별로 같은 비율로 줄인다.
- */
-export function troopsAfterBattle(troops: TroopCounts, hpRatioLost: number, died: boolean): TroopCounts {
-  const lossRatio = died ? 0.5 : Math.max(0, Math.min(1, hpRatioLost)) * 0.3;
-  const out = emptyTroops();
-  for (const k of TROOP_KINDS) {
-    out[k] = Math.max(0, Math.floor(troops[k] - Math.ceil(troops[k] * lossRatio)));
-  }
-  return out;
-}
-
 // ── 상태 ───────────────────────────────────────────────────────────────
 
 export interface BuildJob {

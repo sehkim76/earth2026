@@ -570,9 +570,5 @@ export const findServerRoute = async (
   // 5m로도 남는 점이 많으면 도로 폭 안에서 조금 더 줄인다
   if (full.length > 5000) full = thinPath(full, 12);
   if (blocks.length > 0 && castleOnPath([{ lat: fromLat, lon: fromLon }, ...full], blocks)) return finishFail("castle_blocked");
-  const totalMs = Date.now() - startedAt;
-  console.log(
-    `[server-route] OK legs=${joints.length - 1} pts=${full.length} dongsMax=${dongsUsed} totalMs=${totalMs}`,
-  );
-  return { ok: true, path: full, dongs: dongsUsed, legs: legReports, totalMs };
+  return { ok: true, path: full, dongs: dongsUsed, legs: legReports, totalMs: Date.now() - startedAt };
 };

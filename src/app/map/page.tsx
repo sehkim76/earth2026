@@ -4,7 +4,7 @@ import CurrentLocationMap from "@/components/CurrentLocationMap";
 import { getSafeServerSession } from "@/lib/auth-session";
 import { townOf } from "@/lib/towns";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
-import { settleExpiredEncounter } from "@/lib/mass-battle/server";
+import { settleAttacksOn, settleExpiredEncounter } from "@/lib/mass-battle/server";
 import prisma from "@/lib/prismadb";
 import { isTerritoryEnabled } from "@/lib/territory-gate";
 
@@ -80,6 +80,7 @@ export default async function MapPage() {
 
   // 열어 두고 떠난 전투는 기한이 지나면 자동으로 싸운다. 결과는 영지 소식으로 알린다.
   await settleExpiredEncounter(session.user.id, missionKey).catch((error: unknown) => console.error("[map] settle encounter failed", error));
+  await settleAttacksOn(session.user.id, missionKey).catch((error: unknown) => console.error("[map] settle attacks failed", error));
 
   const rows: {
     id: number;

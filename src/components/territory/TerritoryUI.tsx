@@ -353,8 +353,7 @@ export const LORD_UNIT_ID = "__lord__";
 const CODE_MESSAGE: Record<string, string> = {
   login: "로그인이 필요합니다.",
   territory_disabled: "지원하지 않는 미션입니다.",
-  accuracy: "GPS 정확도가 낮습니다. 실외로 이동하세요.",
-  invalid_coordinates: "GPS 위치를 확인할 수 없습니다.",
+  invalid_coordinates: "위치를 확인할 수 없습니다.",
   stale_location: "위치를 켜고 잠시 걸어 주세요.",
   training_active: "이미 부하를 육성 중입니다.",
   training_failed: "부하 육성을 시작하지 못했습니다.",
@@ -381,7 +380,6 @@ const CODE_MESSAGE: Record<string, string> = {
   join_pending: "승인 대기 중입니다.",
   transfer_cooldown: "이적 쿨다운 중입니다.",
   recall: "파견 반경을 벗어났습니다. 자동 귀환했습니다.",
-  recall_dest: "3km 안쪽만 갈 수 있습니다.",
   too_fast: "너무 빠릅니다. 천천히 이동하세요.",
   unit_full: "부하 수가 가득 찼습니다.",
   unit_dead: "사망한 부대입니다.",
@@ -411,8 +409,7 @@ const CODE_MESSAGE: Record<string, string> = {
   own_vassal: "내 신하의 신하가 될 수는 없습니다.",
   king_join: "국왕이 신하가 되면 나라가 사라집니다. 지도에서 그 성을 눌러 신하되기를 고르세요.",
   not_owner: "성 주인만 가능합니다.",
-  not_member: "소속원이 아닙니다.",
-  checkin_required: "이번 주 GPS 체크인이 필요합니다.",
+  checkin_required: "지도를 연 뒤 다시 시도하세요.",
 };
 
 async function callApi<T>(url: string, body?: unknown): Promise<T> {
@@ -464,7 +461,7 @@ async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: numbe
   return { sea, voyage: poor ? null : voyage };
 }
 
-const DIPLOMACY_LABEL: Readonly<Record<string, string>> = { alliance: "동맹", nap: "불가침", war: "전쟁" };
+const DIPLOMACY_LABEL: Readonly<Record<string, string>> = { alliance: "동맹", nap: "불가침" };
 
 const NO_FERRY_MESSAGE = "그곳까지 가는 배가 없거나 항구까지 길이 막혔습니다.";
 
@@ -1692,7 +1689,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
 
   const doUnitAct = (
     unitId: string,
-    action: "move" | "scout" | "defend" | "join",
+    action: "move" | "scout" | "join",
     toLat: number,
     toLon: number,
     targetCastleKey: string | null = castleKey,
@@ -1734,9 +1731,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         const unitName = units.find((u) => u.id === unitId)?.name ?? "부대";
         openDialog({ kind: "scout", result: { unitName, castles }, parent: unitList });
         return null;
-      }
-      if (action === "defend") {
-        return "수성 가담 완료 (+10)";
       }
       if (action === "join") {
         return data.pending === true ? "승인 요청을 보냈습니다." : "이 성의 신하가 되었습니다.";
@@ -2039,7 +2033,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     try {
       const pos = leadId === "lord" ? props.getPlayerLocation() : null;
       if (pos) {
-        await callApi("/api/player-location", { lat: pos.lat, lon: pos.lon, source: "gps", accuracy: null });
+        await callApi("/api/player-location", { lat: pos.lat, lon: pos.lon });
       }
       if (sequence !== preparation.current) return;
       // 부대가 타지 않은 군선은 싸울 상대가 없어 바로 잡는다
@@ -2231,7 +2225,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         const pos = props.getPlayerLocation();
         if (pos) {
           try {
-            await callApi("/api/player-location", { lat: pos.lat, lon: pos.lon, source: "gps", accuracy: null });
+            await callApi("/api/player-location", { lat: pos.lat, lon: pos.lon });
           } catch {
             // 위치 기록 실패는 서버 거리 판정이 알려 준다
           }
@@ -2518,7 +2512,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     try {
       ensureWalkableData(center.lat, center.lon);
       ensureWalkableData(from.lat, from.lon);
-      // 출발지도 도로 위로 스냅한다 (GPS 오차·지도 중앙 지정 대비).
+      // 출발지도 도로 위로 스냅한다 (지도 중앙 지정 대비).
       const snappedFrom =
         (await snapToNearestWalkableLocation(from.lat, from.lon, 200)) ?? null;
       const startLat = snappedFrom?.lat ?? from.lat;
@@ -3102,41 +3096,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       }
       return sum + straightOf(prev.lat, prev.lon, p.lat, p.lon);
     }, 0);
-    console.debug("[walkable] final pts", finalPath.length, "truncated", truncated, "partial", partial, "usePreset", usePreset);
-    {
-      const kx = 111320 * Math.cos((fromLat * Math.PI) / 180);
-      const longs: string[] = [];
-      const waters: string[] = [];
-      for (let i = 1; i < finalPath.length; i += 1) {
-        const a = finalPath[i - 1] as { lat: number; lon: number };
-        const b = finalPath[i] as { lat: number; lon: number };
-        const m = Math.hypot((b.lon - a.lon) * kx, (b.lat - a.lat) * 110540);
-        if (m > 150) {
-          longs.push(`#${i}:${m.toFixed(0)}m(${a.lat.toFixed(4)},${a.lon.toFixed(4)}-${b.lat.toFixed(4)},${b.lon.toFixed(4)})`);
-        }
-      }
-      // 표시 경로의 물 횡단 구간 (격자 false) — 위치 특정용.
-      for (let i = 1; i < finalPath.length && waters.length < 10; i += 1) {
-        const a = finalPath[i - 1] as { lat: number; lon: number };
-        const b = finalPath[i] as { lat: number; lon: number };
-        const total = Math.hypot((b.lon - a.lon) * kx, (b.lat - a.lat) * 110540);
-        const steps = Math.max(1, Math.ceil(total / 25));
-        for (let s = 0; s <= steps; s += 1) {
-          const lat = a.lat + ((b.lat - a.lat) * s) / steps;
-          const lon = a.lon + ((b.lon - a.lon) * s) / steps;
-          if (isWalkableGridSync(lat, lon) === false) {
-            waters.push(`#${i}:${lat.toFixed(4)},${lon.toFixed(4)}`);
-            break;
-          }
-        }
-      }
-      if (longs.length > 0) {
-        console.debug("[walkable] long chords", longs.slice(0, 20).join(" "));
-      }
-      if (waters.length > 0) {
-        console.debug("[walkable] water chords", waters.join(" "));
-      }
-    }
     totalEst = unitTravelMs(totalLen, false, sailing) * (sailing ? voyageTimeFactor(await fetchSeaWeather(), finalPath) : 1);
     setMoveProgressMap((prev) => ({
       ...prev,
@@ -3302,7 +3261,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       fromLat,
       fromLon,
       finalPath,
-      orderEndsAt - orderStartedAt,
       orderStartedAt,
       orderEndsAt - orderStartedAt,
       marchDestLat,
@@ -3469,7 +3427,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     fromLat: number,
     fromLon: number,
     path: Array<{ lat: number; lon: number }>,
-    durationMs: number,
     progressStartedAt: number,
     progressDurationMs: number,
     destLat: number,
@@ -3507,7 +3464,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       },
     }));
     setMoveNow(Date.now());
-    void durationMs;
     let lastPos = { lat: fromLat, lon: fromLon };
     // 실시간 위치는 프레임마다 계산하되, 상태 커밋은 지도 마커 전달 스로틀(200ms)에
     // 맞춰 200ms 간격 + 도착/중지 시 1회만 한다 (매 프레임 setUnits 재렌더 방지).
@@ -3667,7 +3623,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         fromLat,
         fromLon,
         storedPath,
-        durationMs,
         target.startedAt,
         durationMs,
         target.lat,
@@ -3940,7 +3895,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   useEffect(() => {
     if (sheet === "move" && selectedGarrison) openSheet("units");
   }, [sheet, selectedGarrison, openSheet]);
-  const showUnitList = true;
   const trainingRemainingMs =
     trainingUnit?.trainingCompleteAt !== undefined && trainingUnit.trainingCompleteAt !== null && trainingNow !== null
       ? Math.max(0, trainingUnit.trainingCompleteAt - trainingNow)
@@ -4775,179 +4729,157 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
             <span className="gx-pill px-2.5">{props.army ? `${props.army.unitsAlive}/${props.army.unitCap}` : "…"}</span>
             <CloseButton onClick={() => closeDialog("sheet")} />
           </header>
-          {showUnitList ? (
-            <>
-              <div className="gx-card mb-2 p-2" data-lord-row="1">
-                <div className="flex items-center justify-between gap-2">
+          <div className="gx-card mb-2 p-2" data-lord-row="1">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const loc = props.getPlayerLocation();
+                  if (loc) {
+                    props.panToLocation(loc.lat, loc.lon);
+                  }
+                }}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              >
+                <CommanderPortrait compact lordCharacter={props.selectedCharacter} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-base">
+                    {props.council.title}{props.lordGarrisonCastle ? <span className="ml-1 text-sm text-[#7a5a34]">주둔</span> : null}
+                    {(lordInjuredUntilRef.current ?? 0) > Date.now() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((lordInjuredUntilRef.current! - Date.now()) / 60_000))}분</span> : null}
+                  </span>
+                  <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned.lord : null} />
+                </span>
+              </button>
+              {props.lordGarrisonCastle ? sortieButton(LORD_UNIT_ID, props.lordGarrisonCastle) : returningIn(units, LORD_UNIT_ID) ? returningBadge : lordActive ? (
+                <GameButton tone="red" onClick={() => stopLordMovement()} disabled={busy}>정지</GameButton>
+              ) : (
+                <button type="button" aria-label="이동" data-tone="green" className="gx-round" onClick={() => openLordMovement(unitList)} disabled={busy}><Footprints aria-hidden="true" size={27} /></button>
+              )}
+              {!props.lordGarrisonCastle && !returningIn(units, LORD_UNIT_ID) && returnButton(LORD_UNIT_ID, true)}
+            </div>
+            {lordActive ? (
+              <GameBar value={lordProgressPct} label="영주 이동 진행도" busy className="mt-1.5">{lordCountdownLabel}</GameBar>
+            ) : null}
+          </div>
+          {units.length === 0 ? (
+          <p className="py-2 text-center text-base text-[#7a5a34]">경당에서 부하를 길러 보세요.</p>
+        ) : (
+          <ul className="gx-stagger flex flex-col gap-2">
+          {units.map((s) => (
+            <li key={s.id} data-on={selectedUnit === s.id} className="gx-card p-2">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedUnit(selectedUnit === s.id ? null : s.id);
+                    props.panToLocation(s.lat, s.lon);
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                >
+                  {isWarshipId(s.id) ? <UiImage src={SHIP_IMAGE.war} size={48} /> : <CommanderPortrait compact seed={s.id} name={s.name} />}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-base">
+                      {s.name} {s.state === "field" ? null : <span className="text-sm text-[#7a5a34]">{s.state === "training" ? "육성 중" : s.state === "garrisoned" ? isLent(s) ? `원군 · ${props.castleNames?.[s.castleKey!] ?? "동맹국 성"}` : "주둔" : "사망"}</span>}
+                      {(s.injuredUntil ?? 0) > Date.now() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((s.injuredUntil! - Date.now()) / 60_000))}분</span> : null}
+                    </span>
+                    {isWarshipId(s.id) ? <span className="block text-sm text-[#7a5a34]">빈 배 · {HARBOR_BY_KEY.get(s.ship ?? "")?.name}</span> : <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned[s.id] : null} />}
+                  </span>
+                </button>
+                {returningIn(units, s.id) ? returningBadge : s.state === "field" ? (
+                  <>
+                    {movingUnitIds.includes(s.id) ? (
+                      <GameButton tone="red" onClick={() => { endChase(s.id); void stopUnitMovement(s.id); }}>정지</GameButton>
+                    ) : (
+                      <button type="button" aria-label="이동" data-tone="green" className="gx-round" onClick={() => openUnitMovement(s.id, unitList)} disabled={busy}><Footprints aria-hidden="true" size={27} /></button>
+                    )}
+                    {returnButton(s.id, true)}
+                  </>
+                ) : s.state === "garrisoned" && s.castleKey ? sortieButton(s.id, s.castleKey) : null}
+              </div>
+              {s.state === "field" && movingUnitIds.includes(s.id) ? (
+                <GameBar value={moveProgressPctFor(s.id)} label="부대 이동 진행도" busy className="mt-1.5">{moveCountdownLabelFor(s.id)}</GameBar>
+              ) : selectedUnit === s.id && !isWarshipId(s.id) && s.state === "field" && !returningIn(units, s.id) ? (
+                <div className="mt-2 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      const loc = props.getPlayerLocation();
-                      if (loc) {
-                        props.panToLocation(loc.lat, loc.lon);
-                      }
-                    }}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    onClick={() => void doUnitAct(s.id, "scout", s.lat, s.lon)}
+                    disabled={busy || movingUnitIds.includes(s.id)}
+                    className={buttonGhost}
                   >
-                    <CommanderPortrait compact lordCharacter={props.selectedCharacter} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-base">
-                        {props.council.title}{props.lordGarrisonCastle ? <span className="ml-1 text-sm text-[#7a5a34]">주둔</span> : null}
-                        {(lordInjuredUntilRef.current ?? 0) > Date.now() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((lordInjuredUntilRef.current! - Date.now()) / 60_000))}분</span> : null}
-                      </span>
-                      <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned.lord : null} />
-                    </span>
+                    <Telescope aria-hidden="true" size={20} />정찰
                   </button>
-                  {props.lordGarrisonCastle ? sortieButton(LORD_UNIT_ID, props.lordGarrisonCastle) : returningIn(units, LORD_UNIT_ID) ? returningBadge : lordActive ? (
-                    <GameButton tone="red" onClick={() => stopLordMovement()} disabled={busy}>정지</GameButton>
-                  ) : (
-                    <button type="button" aria-label="이동" data-tone="green" className="gx-round" onClick={() => openLordMovement(unitList)} disabled={busy}><Footprints aria-hidden="true" size={27} /></button>
-                  )}
-                  {!props.lordGarrisonCastle && !returningIn(units, LORD_UNIT_ID) && returnButton(LORD_UNIT_ID, true)}
-                </div>
-                {lordActive ? (
-                  <GameBar value={lordProgressPct} label="영주 이동 진행도" busy className="mt-1.5">{lordCountdownLabel}</GameBar>
-                ) : null}
-              </div>
-              {units.length === 0 ? (
-              <p className="py-2 text-center text-base text-[#7a5a34]">경당에서 부하를 길러 보세요.</p>
-            ) : (
-              <ul className="gx-stagger flex flex-col gap-2">
-              {units.map((s) => (
-                <li key={s.id} data-on={selectedUnit === s.id} className="gx-card p-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedUnit(selectedUnit === s.id ? null : s.id);
-                        props.panToLocation(s.lat, s.lon);
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                    >
-                      {isWarshipId(s.id) ? <UiImage src={SHIP_IMAGE.war} size={48} /> : <CommanderPortrait compact seed={s.id} name={s.name} />}
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-base">
-                          {s.name} {s.state === "field" ? null : <span className="text-sm text-[#7a5a34]">{s.state === "training" ? "육성 중" : s.state === "garrisoned" ? isLent(s) ? `원군 · ${props.castleNames?.[s.castleKey!] ?? "동맹국 성"}` : "주둔" : "사망"}</span>}
-                          {(s.injuredUntil ?? 0) > Date.now() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((s.injuredUntil! - Date.now()) / 60_000))}분</span> : null}
-                        </span>
-                        {isWarshipId(s.id) ? <span className="block text-sm text-[#7a5a34]">빈 배 · {HARBOR_BY_KEY.get(s.ship ?? "")?.name}</span> : <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned[s.id] : null} />}
-                      </span>
-                    </button>
-                    {returningIn(units, s.id) ? returningBadge : s.state === "field" ? (
+                  {(() => {
+                    const nearby = props.castlePoints.filter(c => haversineM(s.lat, s.lon, c.lat, c.lon) <= 100);
+                    const joinable = nearby.filter(c => props.joinableCastleKeys.has(c.eventKey));
+                    const off = busy || movingUnitIds.includes(s.id);
+                    return (
                       <>
-                        {movingUnitIds.includes(s.id) ? (
-                          <GameButton tone="red" onClick={() => { endChase(s.id); void stopUnitMovement(s.id); }}>정지</GameButton>
-                        ) : (
-                          <button type="button" aria-label="이동" data-tone="green" className="gx-round" onClick={() => openUnitMovement(s.id, unitList)} disabled={busy}><Footprints aria-hidden="true" size={27} /></button>
-                        )}
-                        {returnButton(s.id, true)}
-                      </>
-                    ) : s.state === "garrisoned" && s.castleKey ? sortieButton(s.id, s.castleKey) : null}
-                  </div>
-                  {s.state === "field" && movingUnitIds.includes(s.id) ? (
-                    <GameBar value={moveProgressPctFor(s.id)} label="부대 이동 진행도" busy className="mt-1.5">{moveCountdownLabelFor(s.id)}</GameBar>
-                  ) : selectedUnit === s.id && !isWarshipId(s.id) && s.state === "field" && !returningIn(units, s.id) ? (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void doUnitAct(s.id, "scout", s.lat, s.lon)}
-                        disabled={busy || movingUnitIds.includes(s.id)}
-                        className={buttonGhost}
-                      >
-                        <Telescope aria-hidden="true" size={20} />정찰
-                      </button>
-                      {(() => {
-                        const owned = new Set(props.ownedCastleKeys ?? []);
-                        const nearby = props.castlePoints.filter(c => haversineM(s.lat, s.lon, c.lat, c.lon) <= 100);
-                        const joinable = nearby.filter(c => props.joinableCastleKeys.has(c.eventKey));
-                        const off = busy || movingUnitIds.includes(s.id);
-                        const needCastle = (fn: () => void) => () => {
-                          if (!castleKey) {
-                            flash("성을 먼저 여세요.");
-                            return;
-                          }
-                          void fn();
-                        };
-                        return (
-                          <>
-                            {nearby.some(c => owned.has(c.eventKey)) ? (
-                              <button
-                                type="button"
-                                onClick={needCastle(() => doUnitAct(s.id, "defend", s.lat, s.lon))}
-                                disabled={off}
-                                className={buttonGhost}
-                              >
-                                <Shield aria-hidden="true" size={20} />수성
-                              </button>
-                            ) : null}
-                            {joinable.map(c => (
-                              <button key={c.eventKey} type="button" disabled={off} className={buttonGhost}
-                                onClick={() => void doUnitAct(s.id, "join", s.lat, s.lon, c.eventKey)}>
-                                {c.label} 신하되기
-                              </button>
-                            ))}
-                          </>
-                        );
-                      })()}
-                    </div>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          )}
-              {fleets.some(({ voyages, docked }) => voyages.length + docked.trade + docked.fishing > 0) ? (
-                <section className="mt-3 grid gap-1.5" aria-label="무역선과 어선 목록">
-                  {fleets.flatMap(({ castleKey: harborKey, voyages, docked }) => {
-                    const now = serverNow();
-                    const harbor = HARBOR_BY_KEY.get(harborKey);
-                    return (["trade", "fishing"] as const).flatMap((ship) => [
-                      // 항구에서 다음 일을 기다리는 배는 정박한 배로 센다
-                      ...voyages.filter((v) => v.ship === ship && !v.waitUntil).map((v) => {
-                        const at = gatherPhase(v, now);
-                        return (
-                          <button key={v.id} type="button" className="worker-roster-row" onClick={() => panToLocation(at.lat, at.lon)}>
-                            <UiImage src={SHIP_IMAGE[ship]} size={48} />
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-base">{SHIP_LABEL[ship]} <span className="text-sm text-[#7a5a34]">{harbor?.name}</span></span>
-                              <span className="block text-sm text-[#7a5a34]">{RESOURCE_LABEL[v.kind]} {fmtNum(v.amount)} · {fmtRemain(Math.max(0, v.returnAt - now))} 뒤 귀항</span>
-                            </span>
-                            <span className="ml-auto shrink-0 text-base text-[#7a5a34]">{VOYAGE_PHASE_LABEL[ship][at.phase]}</span>
+                        {joinable.map(c => (
+                          <button key={c.eventKey} type="button" disabled={off} className={buttonGhost}
+                            onClick={() => void doUnitAct(s.id, "join", s.lat, s.lon, c.eventKey)}>
+                            {c.label} 신하되기
                           </button>
-                        );
-                      }),
-                      ...(docked[ship] > 0 ? [
-                        <button key={`${harborKey}-${ship}`} type="button" className="worker-roster-row" onClick={() => {
-                          if (harbor) panToLocation(harbor.lat, harbor.lon);
-                          openDialog({ kind: "dock", castleKey: harborKey, ship, count: docked[ship], parent: unitList });
-                        }}>
-                          <UiImage src={SHIP_IMAGE[ship]} size={48} />
-                          <span className="min-w-0 flex-1 truncate text-base">{SHIP_LABEL[ship]} {docked[ship]}척 <span className="text-sm text-[#7a5a34]">{harbor?.name}</span></span>
-                          <span className="ml-auto shrink-0 text-base text-[#7a5a34]">정박 중</span>
-                          <ChevronRight aria-hidden="true" size={22} />
-                        </button>,
-                      ] : []),
-                    ]);
-                  })}
-                </section>
+                        ))}
+                      </>
+                    );
+                  })()}
+                </div>
               ) : null}
-              {props.workerCity?.home && <section className="mt-3 grid gap-1.5" aria-label="일꾼 부대 목록">
-                {Array.from({ length: gatherParties(props.workerCity.state.buildings.camp) }, (_, slot) => {
-                  const now = serverNow();
-                  const job = props.workerCity?.state.gathers.find(g => g.slot === slot && g.returnAt > now);
-                  const pos = job ? gatherPhase(job, now) : props.workerCity?.home;
-                  return <button key={slot} type="button" className="worker-roster-row" onClick={() => {
-                    if (pos) panToLocation(pos.lat, pos.lon);
-                    openDialog({ kind: "worker", selection: { slot }, parent: unitList });
-                  }}>
-                    <span className="worker-portrait" aria-hidden="true" />
-                    <span className="text-base">일꾼 {slot + 1}</span>
-                    <span className="ml-auto text-base text-[#7a5a34]">{job ? WORKER_PHASE_LABEL[gatherPhase(job, now).phase] : "성내 대기"}</span>
-                    <ChevronRight aria-hidden="true" size={22} />
-                  </button>;
-                })}
-              </section>}
-          </>
+            </li>
+          ))}
+        </ul>
+      )}
+          {fleets.some(({ voyages, docked }) => voyages.length + docked.trade + docked.fishing > 0) ? (
+            <section className="mt-3 grid gap-1.5" aria-label="무역선과 어선 목록">
+              {fleets.flatMap(({ castleKey: harborKey, voyages, docked }) => {
+                const now = serverNow();
+                const harbor = HARBOR_BY_KEY.get(harborKey);
+                return (["trade", "fishing"] as const).flatMap((ship) => [
+                  // 항구에서 다음 일을 기다리는 배는 정박한 배로 센다
+                  ...voyages.filter((v) => v.ship === ship && !v.waitUntil).map((v) => {
+                    const at = gatherPhase(v, now);
+                    return (
+                      <button key={v.id} type="button" className="worker-roster-row" onClick={() => panToLocation(at.lat, at.lon)}>
+                        <UiImage src={SHIP_IMAGE[ship]} size={48} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-base">{SHIP_LABEL[ship]} <span className="text-sm text-[#7a5a34]">{harbor?.name}</span></span>
+                          <span className="block text-sm text-[#7a5a34]">{RESOURCE_LABEL[v.kind]} {fmtNum(v.amount)} · {fmtRemain(Math.max(0, v.returnAt - now))} 뒤 귀항</span>
+                        </span>
+                        <span className="ml-auto shrink-0 text-base text-[#7a5a34]">{VOYAGE_PHASE_LABEL[ship][at.phase]}</span>
+                      </button>
+                    );
+                  }),
+                  ...(docked[ship] > 0 ? [
+                    <button key={`${harborKey}-${ship}`} type="button" className="worker-roster-row" onClick={() => {
+                      if (harbor) panToLocation(harbor.lat, harbor.lon);
+                      openDialog({ kind: "dock", castleKey: harborKey, ship, count: docked[ship], parent: unitList });
+                    }}>
+                      <UiImage src={SHIP_IMAGE[ship]} size={48} />
+                      <span className="min-w-0 flex-1 truncate text-base">{SHIP_LABEL[ship]} {docked[ship]}척 <span className="text-sm text-[#7a5a34]">{harbor?.name}</span></span>
+                      <span className="ml-auto shrink-0 text-base text-[#7a5a34]">정박 중</span>
+                      <ChevronRight aria-hidden="true" size={22} />
+                    </button>,
+                  ] : []),
+                ]);
+              })}
+            </section>
           ) : null}
+          {props.workerCity?.home && <section className="mt-3 grid gap-1.5" aria-label="일꾼 부대 목록">
+            {Array.from({ length: gatherParties(props.workerCity.state.buildings.camp) }, (_, slot) => {
+              const now = serverNow();
+              const job = props.workerCity?.state.gathers.find(g => g.slot === slot && g.returnAt > now);
+              const pos = job ? gatherPhase(job, now) : props.workerCity?.home;
+              return <button key={slot} type="button" className="worker-roster-row" onClick={() => {
+                if (pos) panToLocation(pos.lat, pos.lon);
+                openDialog({ kind: "worker", selection: { slot }, parent: unitList });
+              }}>
+                <span className="worker-portrait" aria-hidden="true" />
+                <span className="text-base">일꾼 {slot + 1}</span>
+                <span className="ml-auto text-base text-[#7a5a34]">{job ? WORKER_PHASE_LABEL[gatherPhase(job, now).phase] : "성내 대기"}</span>
+                <ChevronRight aria-hidden="true" size={22} />
+              </button>;
+            })}
+          </section>}
         </div>
       ) : null}
 

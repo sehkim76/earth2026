@@ -24,7 +24,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         const index = units.findIndex((u) => u.id === body.id && u.state === "training" && u.trainingCompleteAt === body.endsAt);
         if (index < 0) return;
         const next = await finishUnitTraining(tx, units, units[index]!.id, {
-          userId, missionKey: ctx.missionKey, origin: new URL(request.url).origin, lordCastle: lordGarrisonCastle(row.data),
+          userId, missionKey: ctx.missionKey, lordCastle: lordGarrisonCastle(row.data),
         });
         await tx.missionUser.update({ where: { userId }, data: { data: withUnits(row.data, next) } });
       });

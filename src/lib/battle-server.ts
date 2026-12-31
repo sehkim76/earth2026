@@ -20,7 +20,7 @@ import { NEUTRAL_PATH_SNAP_MAX_M, neutralPositionAt, projectOntoPath } from "@/l
 import prisma from "@/lib/prismadb";
 import { withNamedLock } from "@/lib/territory";
 import type { Tx } from "@/lib/territory";
-import { isAboardFerry, isDefeatReturning, isUnitInjured, loadUnits, positionAtMoveTarget, withUnits } from "@/lib/units";
+import { isAboardFerry, isDefeatReturning, isUnitInjured, loadUnits, positionAtMoveTarget, readLordVoyage, withUnits } from "@/lib/units";
 
 // ---------------------------------------------------------------------------
 // 상수
@@ -141,6 +141,9 @@ export function resolveCommander(
     const injuredUntil = data.lordInjuredUntil;
     if (isFiniteNumber(injuredUntil) && injuredUntil > now) {
       throw new BattleError("injured", 409, "영주가 부상 중입니다.");
+    }
+    if (isAboardFerry(readLordVoyage(data), now)) {
+      throw new BattleError("aboard", 409, "배나 역마차를 타고 있는 영주입니다. 내린 뒤에 출전할 수 있습니다.");
     }
     if (
       lord.lat === null ||

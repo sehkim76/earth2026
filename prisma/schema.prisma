@@ -460,3 +460,11 @@ model TerritoryPush {
 
   @@index([userId])
 }
+
+/// 서버 길찾기가 읽는 동별 도로 자료 (gzip JSON). 코드는 SQL로 직접 읽는다 (src/lib/server-graph.ts).
+model RouteDongGraph {
+  dong String @id
+  data Bytes
+
+  @@map("route_dong_graphs")
+}

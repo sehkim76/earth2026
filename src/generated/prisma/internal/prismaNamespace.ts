@@ -428,7 +428,8 @@ export const ModelName = {
   TerritoryGoldMine: 'TerritoryGoldMine',
   TerritoryEncounter: 'TerritoryEncounter',
   TerritoryChat: 'TerritoryChat',
-  TerritoryPush: 'TerritoryPush'
+  TerritoryPush: 'TerritoryPush',
+  RouteDongGraph: 'RouteDongGraph'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -444,7 +445,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "aRMissionEvent" | "aRMissionEventPoolTable" | "aRMissionGPS" | "aRMissionUserScore" | "addressableResourceWithThumbnail" | "cMSCategoryNameTable" | "cMSTable" | "elevenLabsAgentWidgetTable" | "lockTable" | "missionResources" | "missionScenario" | "missionStatus" | "missionTable" | "missionTeam" | "missionUser" | "socialAccount" | "noticeTable" | "prefabInstanceTable" | "profileTable" | "subscriberTable" | "territoryNeutralTrail" | "territoryNation" | "territoryDeclaration" | "territoryDeclarationVote" | "territoryNationMember" | "territoryDiplomacy" | "territorySiege" | "territorySeasonRecord" | "territoryNeutralUnit" | "versionTable" | "territoryCity" | "territoryGoldMine" | "territoryEncounter" | "territoryChat" | "territoryPush"
+    modelProps: "aRMissionEvent" | "aRMissionEventPoolTable" | "aRMissionGPS" | "aRMissionUserScore" | "addressableResourceWithThumbnail" | "cMSCategoryNameTable" | "cMSTable" | "elevenLabsAgentWidgetTable" | "lockTable" | "missionResources" | "missionScenario" | "missionStatus" | "missionTable" | "missionTeam" | "missionUser" | "socialAccount" | "noticeTable" | "prefabInstanceTable" | "profileTable" | "subscriberTable" | "territoryNeutralTrail" | "territoryNation" | "territoryDeclaration" | "territoryDeclarationVote" | "territoryNationMember" | "territoryDiplomacy" | "territorySiege" | "territorySeasonRecord" | "territoryNeutralUnit" | "versionTable" | "territoryCity" | "territoryGoldMine" | "territoryEncounter" | "territoryChat" | "territoryPush" | "routeDongGraph"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -3038,6 +3039,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    RouteDongGraph: {
+      payload: Prisma.$RouteDongGraphPayload<ExtArgs>
+      fields: Prisma.RouteDongGraphFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.RouteDongGraphFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.RouteDongGraphFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload>
+        }
+        findFirst: {
+          args: Prisma.RouteDongGraphFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.RouteDongGraphFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload>
+        }
+        findMany: {
+          args: Prisma.RouteDongGraphFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload>[]
+        }
+        create: {
+          args: Prisma.RouteDongGraphCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload>
+        }
+        createMany: {
+          args: Prisma.RouteDongGraphCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.RouteDongGraphCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload>[]
+        }
+        delete: {
+          args: Prisma.RouteDongGraphDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload>
+        }
+        update: {
+          args: Prisma.RouteDongGraphUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload>
+        }
+        deleteMany: {
+          args: Prisma.RouteDongGraphDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.RouteDongGraphUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.RouteDongGraphUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload>[]
+        }
+        upsert: {
+          args: Prisma.RouteDongGraphUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$RouteDongGraphPayload>
+        }
+        aggregate: {
+          args: Prisma.RouteDongGraphAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateRouteDongGraph>
+        }
+        groupBy: {
+          args: Prisma.RouteDongGraphGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.RouteDongGraphGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.RouteDongGraphCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.RouteDongGraphCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -3543,6 +3618,14 @@ export const TerritoryPushScalarFieldEnum = {
 export type TerritoryPushScalarFieldEnum = (typeof TerritoryPushScalarFieldEnum)[keyof typeof TerritoryPushScalarFieldEnum]
 
 
+export const RouteDongGraphScalarFieldEnum = {
+  dong: 'dong',
+  data: 'data'
+} as const
+
+export type RouteDongGraphScalarFieldEnum = (typeof RouteDongGraphScalarFieldEnum)[keyof typeof RouteDongGraphScalarFieldEnum]
+
+
 export const SortOrder = {
   asc: 'asc',
   desc: 'desc'
@@ -3701,6 +3784,20 @@ export type BigIntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 
 export type ListBigIntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'BigInt[]'>
     
 
+
+/**
+ * Reference to a field of type 'Bytes'
+ */
+export type BytesFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Bytes'>
+    
+
+
+/**
+ * Reference to a field of type 'Bytes[]'
+ */
+export type ListBytesFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Bytes[]'>
+    
+
 /**
  * Batch Payload for updateMany & deleteMany & createMany
  */
@@ -3819,6 +3916,7 @@ export type GlobalOmitConfig = {
   territoryEncounter?: Prisma.TerritoryEncounterOmit
   territoryChat?: Prisma.TerritoryChatOmit
   territoryPush?: Prisma.TerritoryPushOmit
+  routeDongGraph?: Prisma.RouteDongGraphOmit
 }
 
 /* Types for Logging */

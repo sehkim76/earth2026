@@ -56,7 +56,7 @@ const parseNumber = (value: unknown): number | null => {
   return null;
 };
 
-type ActAction = "move" | "scout" | "defend" | "join";
+type ActAction = "move" | "scout" | "join";
 
 /** 단말·서버 시계 오차 유예 (stale 판정용). */
 const STALE_SKEW_MS = 30_000;
@@ -94,7 +94,7 @@ function settleExpiredMove(
 /**
  * 부대 조작. 행군 속도 검증 후 행동 수행 (목적지 거리 제한 없음, 행동력 없음).
  * - move: 이동만 / scout: 500m 내 성 정찰
- * - defend: 소속성 수성 가담(시간당 1회, 공헌 +10) / join: 부대 위치로 입성
+ * - join: 부대 위치로 입성 (소속 없을 때만. 이적은 지도 join UI에서)
  */
 export async function POST(request: Request) {
   const userId = await requireSessionUserId();
@@ -118,7 +118,6 @@ export async function POST(request: Request) {
   const action: ActAction | null =
     body.action === "move" ||
     body.action === "scout" ||
-    body.action === "defend" ||
     body.action === "join"
       ? body.action
       : null;
@@ -135,7 +134,7 @@ export async function POST(request: Request) {
   if (Math.abs(destLat) > 90 || Math.abs(destLon) > 180) {
     return NextResponse.json({ ok: false, code: "invalid_coordinates" }, { status: 400 });
   }
-  if ((action === "defend" || action === "join") && !castleKey) {
+  if (action === "join" && !castleKey) {
     return NextResponse.json({ ok: false, code: "castle_required" }, { status: 400 });
   }
 
@@ -192,6 +191,9 @@ export async function POST(request: Request) {
         throw new Error("unit_garrisoned");
       }
 
+      // 잠금을 기다리는 사이 배에 타거나 내렸으면 앞의 길 검사가 맞지 않는다
+      if (newOrder && !empty && byShip !== !!unit.ship) return { stale: true as const, code: "stale_order" };
+
       const now = Date.now();
       // 져서 돌아가는 부대는 성에 도착할 때까지 어떤 명령도 받지 않는다 (귀환 행군은 서버가 건다).
       if (isDefeatReturning(row?.data, unitId, now)) {
@@ -240,7 +242,7 @@ export async function POST(request: Request) {
       }
       // 도착·이동중지 확정은 서버 위치를 그대로 쓰므로 속도를 보지 않는다.
       const arrivedNoMove = action === "move" && !newOrder;
-      // 30m 이내 미세 이동은 허용 (파견 직후·GPS 지터). 그 이상은 행군 속도 검증.
+      // 30m 이내 미세 이동은 허용 (파견 직후의 작은 어긋남). 그 이상은 행군 속도 검증.
       if (!hasActiveMove && !arrivedNoMove && dist > 30 && dist / dtSec > (unit.ship ? SHIP_SPEED_MPS * FASTEST_SAIL : UNIT_SPEED_MPS)) {
         console.error(`[unit-act] too_fast unit=${unitId} action=${action} dist=${Math.round(dist)} dtSec=${Math.round(dtSec)}`);
         throw new Error("too_fast");
@@ -486,8 +488,7 @@ export async function POST(request: Request) {
       }
 
       // 직접 가입 및 승인과 같은 성 잠금 안에서 신하 정원을 검사한다.
-      if (action === "join") await acquirePgLock(tx, `castle:${castleKey}`);
-      // defend / join: 성 필요
+      await acquirePgLock(tx, `castle:${castleKey}`);
       const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle) {
         throw new Error("castle_not_found");
@@ -499,48 +500,6 @@ export async function POST(request: Request) {
         throw new Error("out_of_range");
       }
 
-      if (action === "defend") {
-        const membership = castle.meta.owner === userId || await tx.missionTeam.findFirst({
-          where: { userId, teamId: castleKey },
-          select: { id: true },
-        });
-        if (!membership) {
-          throw new Error("not_member");
-        }
-        const lastDefend = await tx.aRMissionUserScore.findFirst({
-          where: {
-            UserId: userId,
-            EventKey: castleKey,
-            answer: { startsWith: `defend:${castleKey}:${unitId}` },
-          },
-          orderBy: { scoredate: "desc" },
-          select: { scoredate: true },
-        });
-        if (
-          lastDefend?.scoredate instanceof Date &&
-          now - lastDefend.scoredate.getTime() < 3600 * 1000
-        ) {
-          throw new Error("defend_cooldown");
-        }
-        await tx.aRMissionUserScore.create({
-          data: {
-            UserId: userId,
-            EventKey: castleKey,
-            ARMissionKey: ctx.missionKey,
-            answer: `defend:${castleKey}:${unitId}`.slice(0, 120),
-            score: 10,
-            scoredate: new Date(),
-            islastscore: 1,
-          },
-        });
-        await persist();
-        return {
-          action,
-          contribution: 10,
-        };
-      }
-
-      // join: 부대 위치로 입성 (소속 없을 때만. 이적은 지도 join UI에서)
       const klass = await refreshUserClass(tx, userId, ctx.missionKey);
       if (klass === "slave") {
         throw new Error("class_ineligible");
@@ -573,8 +532,6 @@ export async function POST(request: Request) {
         "castle_pending",
         "castle_blocked",
         "out_of_range",
-        "not_member",
-        "defend_cooldown",
         "class_ineligible",
         "already_member",
         "own_castle_membership",
@@ -592,7 +549,7 @@ export async function POST(request: Request) {
         ? 404
         : code === "funds" || code === "fare"
           ? 402
-          : ["defeat_return", "aboard", "already_member", "own_vassal", "king_join", "defend_cooldown", "transfer_cooldown"].includes(code)
+          : ["defeat_return", "aboard", "already_member", "own_vassal", "king_join", "transfer_cooldown"].includes(code)
             ? 409
             : 400;
     if (code === "act_failed") {

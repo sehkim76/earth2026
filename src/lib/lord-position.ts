@@ -1,7 +1,7 @@
 import { findHomeCastle } from "@/lib/city-server";
 import { unitTravelMs } from "@/lib/map-movement";
 import prisma from "@/lib/prismadb";
-import { haversineM } from "@/lib/territory";
+import { classAtLeast, getUserClass, haversineM } from "@/lib/territory";
 import { isDefeatReturning, positionAtMoveTarget, readLordVoyage, type UnitMoveTarget } from "@/lib/units";
 
 type LatLon = { lat: number; lon: number };
@@ -41,7 +41,8 @@ export async function checkLordPosition(userId: string, missionKey: string, to: 
     const due = positionAtMoveTarget(voyage, now);
     if (haversineM(due.lat, due.lon, to.lat, to.lon) <= VOYAGE_SLACK_M) return { at: new Date(now) };
   }
-  // shortcut: 첫 성을 짓기 전에는 시작 동네를 바꿀 수 있어 어디든 받는다, 시작 동네를 서버에 저장하면 막는다
-  if (!(await findHomeCastle(prisma, userId, missionKey))) return { at: new Date(now) };
+  // shortcut: 첫 성을 짓기 전에는 시작 동네를 바꿀 수 있어 어디든 받는다, 시작 동네를 서버에 저장하면 막는다.
+  // 성을 한 번이라도 가지면 기사 이상이 되고, 성을 모두 잃어도 그 아래로는 내려가지 않는다.
+  if (!classAtLeast(await getUserClass(prisma, userId), "knight") && !(await findHomeCastle(prisma, userId, missionKey))) return { at: new Date(now) };
   return { order: voyage ?? { fromLat: saved.lat, fromLon: saved.lon, ...saved, startedAt: now, endsAt: now, via: null, path: null } };
 }

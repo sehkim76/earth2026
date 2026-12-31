@@ -8,7 +8,7 @@ interface Relation {
   id: string;
   fromNationId: string;
   toNationId: string;
-  type: "nap" | "alliance" | "war";
+  type: "nap" | "alliance";
   status: "pending" | "active";
   expiresAt: string | null;
 }
@@ -19,7 +19,7 @@ interface DiplomacySnapshot {
   diplomacy: Relation[];
 }
 
-const TYPE_LABEL: Record<Relation["type"], string> = { alliance: "동맹", nap: "불가침", war: "전쟁" };
+const TYPE_LABEL: Record<Relation["type"], string> = { alliance: "동맹", nap: "불가침" };
 const ERROR_LABEL: Record<string, string> = {
   exists: "이미 약속을 맺었거나 답을 기다리는 제안이 있습니다.",
   alliance_full: "동맹은 세 나라까지만 맺을 수 있습니다.",

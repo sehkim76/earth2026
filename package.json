@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -p 8798",
     "lint": "eslint",
-    "test": "node --import ./tests/alias.mjs --test tests/*.test.ts"
+    "test": "node --experimental-transform-types --import ./tests/alias.mjs --test tests/*.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.14.0",
@@ -25,7 +25,6 @@
     "web-push": "^4.0.0"
   },
   "devDependencies": {
-    "@playwright/mcp": "^0.0.68",
     "@tailwindcss/postcss": "^4",
     "@types/leaflet": "^1.9.21",
     "@types/leaflet-rotate": "^0.2.0",

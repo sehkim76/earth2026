@@ -54,7 +54,7 @@ const readHarvestBook = (
 
 /**
  * 일일 수확 (lazy). 보유 성마다 1일 1회.
- * - 조건: 해당 주 1회 이상 GPS 체크인 (location_updated_at 7일 이내)
+ * - 조건: 7일 안에 지도를 연 적이 있어야 한다 (location_updated_at)
  * - 식량 200 × 동버프 × 계급배율 × 연속보유 (3일 +10%, 7일 +25%)
  * - 30%는 소속원 균등 분배, 나머지는 영주
  */
@@ -85,7 +85,7 @@ export async function POST(request: Request) {
       !(me?.location_updated_at instanceof Date) ||
       Date.now() - me.location_updated_at.getTime() > 7 * 24 * 3600 * 1000
     ) {
-      // 방치 계정 자동 수확 방지: 주 1회 GPS 체크인 필요
+      // 방치 계정 자동 수확 방지: 7일 안에 지도를 연 사람만 거둔다
       return null;
     }
 
