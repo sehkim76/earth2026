@@ -210,5 +210,15 @@ export type TerritoryGoldMine = Prisma.TerritoryGoldMineModel
  * 
  */
 export type TerritoryEncounter = Prisma.TerritoryEncounterModel
+/**
+ * Model TerritoryChat
+ * 한 주군 아래 있는 사람끼리의 대화. room은 맨 위 주군의 userId. 30일 뒤 지운다.
+ */
+export type TerritoryChat = Prisma.TerritoryChatModel
+/**
+ * Model TerritoryPush
+ * 공격 알림을 받을 브라우저
+ */
+export type TerritoryPush = Prisma.TerritoryPushModel
 
 

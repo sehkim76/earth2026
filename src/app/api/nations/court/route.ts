@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { household, loadAllegiance, topLord } from "@/lib/allegiance";
+import { findHomeCastle } from "@/lib/city-server";
 import { parsePlayerCharacter } from "@/lib/map-settings";
 import { playerTitles } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
@@ -16,17 +17,19 @@ export async function GET(): Promise<NextResponse> {
     const bonds = await loadAllegiance(prisma, ctx.missionKey);
     const top = topLord(bonds, userId);
     const ids = [...household(bonds, top)];
-    const [rows, titles, nation] = await Promise.all([
+    const [rows, titles, nation, home] = await Promise.all([
       prisma.$queryRaw<{ userId: string; nickname: string | null; lord: string | null }[]>`
         SELECT "userId", nickname, data #>> '{mapSettings,selectedCharacter}' AS lord FROM "MissionUser" WHERE "userId" = ANY(${ids})
       `,
       playerTitles(prisma, ctx.missionKey, ids),
       bonds.nations.has(top) ? prisma.territoryNation.findUnique({ where: { id: bonds.nations.get(top)!.id }, select: { name: true } }) : null,
+      findHomeCastle(prisma, userId, ctx.missionKey),
     ]);
     const names = new Map(rows.map((row) => [row.userId, row]));
     return NextResponse.json({
       ok: true,
       nation: nation?.name ?? null,
+      home: home?.castleKey ?? null,
       people: ids.map((id) => ({
         userId: id,
         nickname: names.get(id)?.nickname?.trim() || "무명",

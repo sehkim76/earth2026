@@ -426,7 +426,9 @@ export const ModelName = {
   VersionTable: 'VersionTable',
   TerritoryCity: 'TerritoryCity',
   TerritoryGoldMine: 'TerritoryGoldMine',
-  TerritoryEncounter: 'TerritoryEncounter'
+  TerritoryEncounter: 'TerritoryEncounter',
+  TerritoryChat: 'TerritoryChat',
+  TerritoryPush: 'TerritoryPush'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -442,7 +444,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "aRMissionEvent" | "aRMissionEventPoolTable" | "aRMissionGPS" | "aRMissionUserScore" | "addressableResourceWithThumbnail" | "cMSCategoryNameTable" | "cMSTable" | "elevenLabsAgentWidgetTable" | "lockTable" | "missionResources" | "missionScenario" | "missionStatus" | "missionTable" | "missionTeam" | "missionUser" | "socialAccount" | "noticeTable" | "prefabInstanceTable" | "profileTable" | "subscriberTable" | "territoryNeutralTrail" | "territoryNation" | "territoryDeclaration" | "territoryDeclarationVote" | "territoryNationMember" | "territoryDiplomacy" | "territorySiege" | "territorySeasonRecord" | "territoryNeutralUnit" | "versionTable" | "territoryCity" | "territoryGoldMine" | "territoryEncounter"
+    modelProps: "aRMissionEvent" | "aRMissionEventPoolTable" | "aRMissionGPS" | "aRMissionUserScore" | "addressableResourceWithThumbnail" | "cMSCategoryNameTable" | "cMSTable" | "elevenLabsAgentWidgetTable" | "lockTable" | "missionResources" | "missionScenario" | "missionStatus" | "missionTable" | "missionTeam" | "missionUser" | "socialAccount" | "noticeTable" | "prefabInstanceTable" | "profileTable" | "subscriberTable" | "territoryNeutralTrail" | "territoryNation" | "territoryDeclaration" | "territoryDeclarationVote" | "territoryNationMember" | "territoryDiplomacy" | "territorySiege" | "territorySeasonRecord" | "territoryNeutralUnit" | "versionTable" | "territoryCity" | "territoryGoldMine" | "territoryEncounter" | "territoryChat" | "territoryPush"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -2888,6 +2890,154 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    TerritoryChat: {
+      payload: Prisma.$TerritoryChatPayload<ExtArgs>
+      fields: Prisma.TerritoryChatFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.TerritoryChatFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.TerritoryChatFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload>
+        }
+        findFirst: {
+          args: Prisma.TerritoryChatFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.TerritoryChatFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload>
+        }
+        findMany: {
+          args: Prisma.TerritoryChatFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload>[]
+        }
+        create: {
+          args: Prisma.TerritoryChatCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload>
+        }
+        createMany: {
+          args: Prisma.TerritoryChatCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.TerritoryChatCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload>[]
+        }
+        delete: {
+          args: Prisma.TerritoryChatDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload>
+        }
+        update: {
+          args: Prisma.TerritoryChatUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload>
+        }
+        deleteMany: {
+          args: Prisma.TerritoryChatDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.TerritoryChatUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.TerritoryChatUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload>[]
+        }
+        upsert: {
+          args: Prisma.TerritoryChatUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryChatPayload>
+        }
+        aggregate: {
+          args: Prisma.TerritoryChatAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTerritoryChat>
+        }
+        groupBy: {
+          args: Prisma.TerritoryChatGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TerritoryChatGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.TerritoryChatCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TerritoryChatCountAggregateOutputType> | number
+        }
+      }
+    }
+    TerritoryPush: {
+      payload: Prisma.$TerritoryPushPayload<ExtArgs>
+      fields: Prisma.TerritoryPushFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.TerritoryPushFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.TerritoryPushFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload>
+        }
+        findFirst: {
+          args: Prisma.TerritoryPushFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.TerritoryPushFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload>
+        }
+        findMany: {
+          args: Prisma.TerritoryPushFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload>[]
+        }
+        create: {
+          args: Prisma.TerritoryPushCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload>
+        }
+        createMany: {
+          args: Prisma.TerritoryPushCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.TerritoryPushCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload>[]
+        }
+        delete: {
+          args: Prisma.TerritoryPushDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload>
+        }
+        update: {
+          args: Prisma.TerritoryPushUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload>
+        }
+        deleteMany: {
+          args: Prisma.TerritoryPushDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.TerritoryPushUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.TerritoryPushUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload>[]
+        }
+        upsert: {
+          args: Prisma.TerritoryPushUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TerritoryPushPayload>
+        }
+        aggregate: {
+          args: Prisma.TerritoryPushAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTerritoryPush>
+        }
+        groupBy: {
+          args: Prisma.TerritoryPushGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TerritoryPushGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.TerritoryPushCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TerritoryPushCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -3370,6 +3520,29 @@ export const TerritoryEncounterScalarFieldEnum = {
 export type TerritoryEncounterScalarFieldEnum = (typeof TerritoryEncounterScalarFieldEnum)[keyof typeof TerritoryEncounterScalarFieldEnum]
 
 
+export const TerritoryChatScalarFieldEnum = {
+  id: 'id',
+  missionKey: 'missionKey',
+  room: 'room',
+  userId: 'userId',
+  text: 'text',
+  createdAt: 'createdAt'
+} as const
+
+export type TerritoryChatScalarFieldEnum = (typeof TerritoryChatScalarFieldEnum)[keyof typeof TerritoryChatScalarFieldEnum]
+
+
+export const TerritoryPushScalarFieldEnum = {
+  endpoint: 'endpoint',
+  userId: 'userId',
+  p256dh: 'p256dh',
+  auth: 'auth',
+  createdAt: 'createdAt'
+} as const
+
+export type TerritoryPushScalarFieldEnum = (typeof TerritoryPushScalarFieldEnum)[keyof typeof TerritoryPushScalarFieldEnum]
+
+
 export const SortOrder = {
   asc: 'asc',
   desc: 'desc'
@@ -3644,6 +3817,8 @@ export type GlobalOmitConfig = {
   territoryCity?: Prisma.TerritoryCityOmit
   territoryGoldMine?: Prisma.TerritoryGoldMineOmit
   territoryEncounter?: Prisma.TerritoryEncounterOmit
+  territoryChat?: Prisma.TerritoryChatOmit
+  territoryPush?: Prisma.TerritoryPushOmit
 }
 
 /* Types for Logging */

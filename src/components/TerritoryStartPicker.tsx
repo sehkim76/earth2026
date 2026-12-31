@@ -68,6 +68,7 @@ export default function TerritoryStartPicker({
   const [loadedRegions, setLoadedRegions] = useState<LoadedRegions | null>(null);
   const regions = loadedRegions ?? EMPTY_REGIONS;
   const [loadError, setLoadError] = useState(false);
+  const [hint, setHint] = useState<{ lat: number; lon: number; neighbours: number; host: string | null } | null>(null);
   const [selection, setSelection] = useState<RegionSelection | null>(null);
   const sidoButton = useRef<HTMLButtonElement>(null);
   const sigunguButton = useRef<HTMLButtonElement>(null);
@@ -81,6 +82,11 @@ export default function TerritoryStartPicker({
     media.addEventListener("change", resize);
     let cancelled = false;
     if (required) milestone("picker_open");
+    // 영주가 모인 곳이나 초대한 사람 곁을 권한다. 못 받아도 정해 둔 동네를 권하므로 기다리지 않는다.
+    const near = new URLSearchParams(window.location.search).get("near") ?? "";
+    void fetch(`/api/castles/start?near=${encodeURIComponent(near)}`)
+      .then(async (res) => { if (res.ok) { const next = await res.json(); if (!cancelled) setHint(next); } })
+      .catch(() => {});
     void loadRegions()
       .then((loaded) => {
         if (!cancelled) {
@@ -103,7 +109,11 @@ export default function TerritoryStartPicker({
     const parent = regions.sigungu[Number(d.parentCode)];
     return { lat: d.lat, lon: d.lon, sido: regions.sido[Number(parent.parentCode)].name, sigungu: parent.name, dong: d.name };
   };
-  const recommended = regions.dong.find(d => d.name === "좌2동" && address(d).sigungu === "해운대구");
+  const recommended = useMemo(() => {
+    if (!hint) return regions.dong.find((d) => d.name === "좌2동" && regions.sigungu[Number(d.parentCode)]?.name === "해운대구");
+    const far = (d: RegionItem): number => Math.hypot(d.lat - hint.lat, (d.lon - hint.lon) * Math.cos(hint.lat * Math.PI / 180));
+    return regions.dong.reduce<RegionItem | undefined>((best, d) => !best || far(d) < far(best) ? d : best, undefined);
+  }, [regions, hint]);
   const selectedDong = selection?.level === "dong" ? selection.region : null;
   const selectedSigungu = selection?.level === "sigungu"
     ? selection.region
@@ -172,6 +182,8 @@ export default function TerritoryStartPicker({
             {recommended && <GameButton size="lg" shine className="w-full" onClick={() => onPick(address(recommended))}>
               <MapPin aria-hidden="true" size={28} />추천 · {address(recommended).sigungu} {recommended.name}
             </GameButton>}
+            {hint?.host ? <p className="mt-1 text-center text-base">초대한 “{hint.host}” 곁에서 시작해요</p>
+              : hint?.neighbours ? <p className="mt-1 text-center text-base">가까이에 영주 {hint.neighbours}명이 있어요</p> : null}
             <label className="relative mt-3 block">
               <Search aria-hidden="true" size={24} className="absolute top-1/2 left-3 -translate-y-1/2 text-[#a37736]" />
               <input

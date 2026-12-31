@@ -435,3 +435,28 @@ model TerritoryEncounter {
   battleId   String @unique
   state      Json
 }
+
+/// 한 주군 아래 있는 사람끼리의 대화. room은 맨 위 주군의 userId. 30일 뒤 지운다.
+model TerritoryChat {
+  id         Int      @id @default(autoincrement())
+  missionKey String   @db.VarChar(255)
+  room       String   @db.VarChar(255)
+  userId     String   @db.VarChar(255)
+  text       String   @db.VarChar(300)
+  createdAt  DateTime @default(now()) @db.Timestamp(3)
+
+  @@index([missionKey, room, id])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+/// 공격 알림을 받을 브라우저
+model TerritoryPush {
+  endpoint  String   @id @db.VarChar(1000)
+  userId    String   @db.VarChar(255)
+  p256dh    String   @db.VarChar(255)
+  auth      String   @db.VarChar(255)
+  createdAt DateTime @default(now()) @db.Timestamp(3)
+
+  @@index([userId])
+}

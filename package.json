@@ -21,7 +21,8 @@
     "react-dom": "19.2.3",
     "tailwind-merge": "^3.4.0",
     "three": "^0.182.0",
-    "topojson-client": "^3.1.0"
+    "topojson-client": "^3.1.0",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@playwright/mcp": "^0.0.68",
@@ -32,6 +33,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.182.0",
+    "@types/web-push": "^3.6.4",
     "babel-plugin-react-compiler": "1.0.0",
     "dotenv": "^17.2.3",
     "eslint": "^9",

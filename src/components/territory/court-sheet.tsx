@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactElement } from "react";
-import { Maximize } from "lucide-react";
+import { Maximize, UserPlus } from "lucide-react";
 
 import { CourtGraph } from "@/components/territory/court-graph";
 import { DashboardIcon } from "@/components/territory/dashboard-icon";
@@ -21,7 +21,8 @@ export interface CourtPerson {
 
 /** 계급도: 맨 위 주군부터 신하의 신하까지 한눈에 본다 */
 export function CourtSheet({ className, onClose }: { className: string; onClose: () => void }): ReactElement {
-  const [court, setCourt] = useState<{ nation: string | null; people: CourtPerson[] } | null>(null);
+  const [court, setCourt] = useState<{ nation: string | null; home: string | null; people: CourtPerson[] } | null>(null);
+  const [copied, setCopied] = useState("");
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [full, setFull] = useState(false);
@@ -37,6 +38,17 @@ export function CourtSheet({ className, onClose }: { className: string; onClose:
     return () => { cancelled = true; };
   }, [attempt]);
 
+  /** 친구가 내 성 가까이에서 시작하는 주소를 보낸다 */
+  const invite = async (): Promise<void> => {
+    const url = `${window.location.origin}/${court?.home ? `?near=${encodeURIComponent(court.home)}` : ""}`;
+    try {
+      if (navigator.share) await navigator.share({ title: "Tribes", text: "우리 동네에 내 성이 있어. 옆에 성을 세워 봐!", url });
+      else { await navigator.clipboard.writeText(url); setCopied("초대 주소를 복사했습니다. 친구에게 붙여 넣어 주세요."); }
+    } catch (error) {
+      // 보내기 창을 그냥 닫은 것은 실패가 아니다
+      if ((error as Error).name !== "AbortError") setCopied(`이 주소를 보내 주세요: ${url}`);
+    }
+  };
   const people = court?.people ?? [];
   const branch = (lordId: string | null): ReactElement[] => people.filter((p) => p.lordId === lordId).map((p) => {
     const vassals = people.filter((v) => v.lordId === p.userId).length;
@@ -69,6 +81,8 @@ export function CourtSheet({ className, onClose }: { className: string; onClose:
           <GameButton tone="gold" className="mb-2 w-full" onClick={() => setFull(true)}><Maximize aria-hidden="true" size={22} />전체화면 그래프로 보기</GameButton>
           {full ? <CourtGraph nation={court.nation} people={court.people} onClose={() => setFull(false)} /> : null}
           <ul className="grid gap-1.5">{branch(null)}</ul>
+          <GameButton tone="blue" className="mt-2 w-full" icon={<UserPlus aria-hidden="true" size={22} />} onClick={() => void invite()}>친구 초대하기</GameButton>
+          {copied ? <p role="status" className="mt-1 text-base [overflow-wrap:anywhere]">{copied}</p> : null}
           {people.length === 1 ? <p className="mt-2 text-base text-[#7a5a34]">아직 주군도 신하도 없습니다. 다른 영주의 요새 가까이 가서 신하가 되거나, 내 요새에 신하를 받을 수 있습니다.</p> : null}
         </>}
     </div>

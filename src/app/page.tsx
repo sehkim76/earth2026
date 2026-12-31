@@ -6,11 +6,12 @@ import TerritoryFieldGuide from "@/components/territory-field-guide";
 import { DEFAULT_MISSION_KEY } from "@/lib/mission-key";
 import { isTerritoryEnabled } from "@/lib/territory-gate";
 import NicknameInput from "@/components/NicknameInput";
+import { findInviteCastle } from "@/lib/start-town";
 import { redirect } from "next/navigation";
 
 import { getSafeServerSession } from "@/lib/auth-session";
 
-export const metadata: Metadata = {
+const HOME_METADATA: Metadata = {
   title: "Tribes | 우리 동네 영토전과 초보 영주 가이드",
   description: "Tribes 영토전의 첫 성터를 고르고, 일꾼으로 자원을 모으고, 영주와 함께 첫 토벌에 나서는 방법을 게임 그림과 함께 살펴보세요.",
 };
@@ -31,14 +32,25 @@ const getSingleParam = (value: string | string[] | undefined): string | undefine
   return undefined;
 };
 
+/** 초대 주소(?near=성 번호)를 메신저에 붙이면 초대한 성의 이름이 보인다 */
+export async function generateMetadata({ searchParams }: HomeProps): Promise<Metadata> {
+  const near = getSingleParam((await searchParams)?.near);
+  const castle = near ? await findInviteCastle(DEFAULT_MISSION_KEY, near).catch(() => null) : null;
+  if (!castle) return HOME_METADATA;
+  const title = `“${castle.name}” 옆에 성을 세워 보세요 | Tribes`;
+  const description = "진짜 지도 위에서 하는 영토 게임. 설치 없이 바로 시작해요.";
+  return { ...HOME_METADATA, openGraph: { title, description }, twitter: { card: "summary_large_image", title, description } };
+}
+
 export default async function Home({ searchParams }: HomeProps) {
     const session = await getSafeServerSession({ returnTo: "/" });
     const params = (await searchParams) ?? {};
+    const near = getSingleParam(params.near);
     const callback = getSingleParam(params.callbackUrl);
     const safeCallback = callback?.startsWith("/") && !/^\/[/\\]/.test(callback) ? callback : undefined;
 
     if (session?.user?.id) {
-        redirect(safeCallback ?? "/map");
+        redirect(safeCallback ?? (near ? `/map?near=${encodeURIComponent(near)}` : "/map"));
     }
 
     const initialMissionKey =

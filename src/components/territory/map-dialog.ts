@@ -45,7 +45,7 @@ export interface ScoutResult {
   castles: { castleKey: string; name: string; distance: number; mine: boolean }[];
 }
 
-export type TerritorySheet = "units" | "move" | "rank" | "build" | "lands" | "court";
+export type TerritorySheet = "units" | "move" | "rank" | "build" | "lands" | "court" | "chat";
 
 export type WorkerSelection = { slot: number } | { foreignId: string };
 

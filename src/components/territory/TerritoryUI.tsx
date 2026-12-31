@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, Footprints, GraduationCap, Handshake, HeartPulse, House, LocateFixed, LogOut, MapPin, Octagon, Sailboat, Shield, Swords, Telescope, Trophy, Wheat, X } from "lucide-react";
+import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, Footprints, GraduationCap, Handshake, HeartPulse, House, LocateFixed, LogOut, MapPin, MessageCircle, Octagon, Sailboat, Shield, Swords, Telescope, Trophy, Wheat, X } from "lucide-react";
 
 import { FirstOrders } from "@/components/territory/first-orders";
 import { castleSheetImage, FortressProgress, FortressSheet } from "@/components/territory/fortress-sheet";
@@ -10,6 +10,8 @@ import { STATIONS, townOf } from "@/lib/towns";
 import type { LordId } from "@/lib/lord-roster";
 import { noteServerTime, serverNow } from "@/lib/server-clock";
 import { cn } from "@/lib/utils";
+import { AlertSwitch } from "@/components/territory/alert-switch";
+import { ChatSheet, useUnreadChat } from "@/components/territory/chat-sheet";
 import { CourtSheet } from "@/components/territory/court-sheet";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
 import { territoryOwnerColor } from "@/lib/territory-colors";
@@ -648,6 +650,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [dialog, closeDialog]);
   const sheet = dialog?.kind === "sheet" ? dialog.sheet : null;
+  const unreadChat = useUnreadChat(sheet === "chat");
   const openSheet = useCallback((sheet: TerritorySheet): void => openDialog({ kind: "sheet", sheet }), [openDialog]);
   const unitList = dialog?.kind === "sheet" && dialog.sheet === "units" ? dialog : undefined;
   const rosterScroll = useRef(new WeakMap<MapDialog, number>());
@@ -4463,6 +4466,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
           <RoundButton label={healingLord ? "치료 중" : "치료"} tone="green" disabled={healingLord} onClick={() => void healLord()}><HeartPulse aria-hidden="true" size={28} /></RoundButton>
           {props.territories.length || shipLosses.length ? <RoundButton label="내 영토" onClick={() => openSheet("lands")}><Castle aria-hidden="true" size={26} /></RoundButton> : null}
           <RoundButton label="계급도" onClick={() => openSheet("court")}><DashboardIcon kind="king" size={30} /></RoundButton>
+          <RoundButton label={unreadChat ? "새 대화" : "대화"} tone={unreadChat ? "blue" : undefined} onClick={() => openSheet("chat")}><MessageCircle aria-hidden="true" size={26} /></RoundButton>
           {props.territoryStart ? (
             <RoundButton label="시작점" onClick={() => {
               if (props.territoryStart) panToLocation(props.territoryStart.lat, props.territoryStart.lon);
@@ -4609,6 +4613,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
         </div>
       ) : null}
 
+      {sheet === "chat" ? <ChatSheet className={sheetStyle} onClose={() => closeDialog("sheet")} /> : null}
       {sheet === "court" ? <CourtSheet className={sheetStyle} onClose={() => closeDialog("sheet")} /> : null}
       {sheet === "lands" ? (
         <div className={sheetStyle} role="dialog" aria-labelledby="lands-title">
@@ -4617,6 +4622,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
             <span className="gx-pill px-2.5">{props.territories.length}곳</span>
             <CloseButton onClick={() => closeDialog("sheet")} />
           </header>
+          <div className="mb-2"><AlertSwitch /></div>
           <ul className="grid gap-1.5">
             {props.territories.map((own) => {
               const threats = incoming.filter((row) => row.castleKey === own.castleKey);

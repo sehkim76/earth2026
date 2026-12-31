@@ -52,6 +52,8 @@ export async function collect(db: Tx | typeof prisma, userId: string) {
     ["성 정보", "aRMissionEvent", sites],
     ["소속", "missionTeam", { userId }],
     ["내정", "territoryCity", { userId }],
+    ["대화", "territoryChat", { userId }],
+    ["공격 알림을 받는 브라우저", "territoryPush", { userId }],
     ["옛 행사 점수", "aRMissionUserScore", { UserId: userId }],
     ["옛 행사 진행", "missionStatus", { UserId: userId }],
     ["옛 행사 잠금", "lockTable", { userId }],

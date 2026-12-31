@@ -62,7 +62,7 @@ export default function NicknameInput({
     const rawCallbackUrl = searchParams?.get('callbackUrl') ?? null;
     const safeCallbackUrl = rawCallbackUrl && rawCallbackUrl.startsWith('/') && !/^\/[/\\]/.test(rawCallbackUrl)
         ? rawCallbackUrl
-        : '/map';
+        : `/map${searchParams?.get('near') ? `?near=${encodeURIComponent(searchParams.get('near')!)}` : ''}`;
     const ARMissionKey = useMemo(() => {
         if (initialMissionKey.trim().length > 0) {
             return initialMissionKey.trim();

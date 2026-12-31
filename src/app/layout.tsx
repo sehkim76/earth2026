@@ -9,8 +9,11 @@ import { ChunkReload } from "@/components/chunk-reload";
 const gameFont = Jua({ weight: "400", preload: false, display: "swap", variable: "--font-game" });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://tribes.oceanwalk.kr"),
   title: "Tribes",
   description: "Tribes — 위치 기반 영토 전쟁 게임",
+  openGraph: { siteName: "Tribes", locale: "ko_KR", type: "website" },
+  twitter: { card: "summary_large_image" },
 };
 
 // viewport-fit=cover가 없으면 iOS에서 safe-area inset이 0이 되어 하단 UI가 잘린다.

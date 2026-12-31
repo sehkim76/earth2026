@@ -125,6 +125,7 @@ import { ResourceIcon, UiImage, UnitImage } from "@/components/city/CityIcons";
 import { CloseButton, GameBar, GameButton } from "@/components/ui/game-ui";
 import { RoadLegend } from "@/components/territory/road-legend";
 import TerritoryDash from "@/components/territory/TerritoryDash";
+import { AlertSwitch } from "@/components/territory/alert-switch";
 import TerritoryStartPicker, { type TerritoryStart } from "@/components/TerritoryStartPicker";
 import type { AttackApproachRequest, CastleBuildDraft, HarborFleet, TrackTarget } from "@/components/territory/TerritoryUI";
 
@@ -6871,6 +6872,7 @@ className="gx-round pointer-events-auto"
                 </div>
               </section>
 
+              {territoryEnabled ? <AlertSwitch /> : null}
               {territoryEnabled ? (
                 <button type="button" className="gx-card flex w-full items-center gap-3 px-3 py-3 text-left text-base"
                   onClick={() => {

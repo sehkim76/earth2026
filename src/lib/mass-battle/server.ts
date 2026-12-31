@@ -32,6 +32,7 @@ import { marchDefeatedHome } from "@/lib/mass-battle/retreat";
 import { approvedNation, canAttack, siegeFaction, siegeGain } from "@/lib/nations";
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
+import { sendPush } from "@/lib/push";
 import { recordBattleResult } from "@/lib/records";
 import { readPendingReturns, withPendingReturns, withShipLosses, type ShipLoss } from "@/lib/units";
 import {
@@ -143,11 +144,28 @@ export async function settleExpiredEncounter(userId: string, missionKey: string)
 
 /** 「전투 시작」을 눌렀다고 남긴다. */
 export async function markEncounterBegun(userId: string, missionKey: string, battleId: string): Promise<void> {
-  await withNamedLock(`autobattle:${userId}`, async (tx) => {
+  const begun = await withNamedLock(`autobattle:${userId}`, async (tx) => {
     const fight = await load(tx, userId, missionKey, battleId);
-    if (fight.begun || fight.result) return;
+    if (fight.begun || fight.result) return null;
     fight.begun = true;
     await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
+    return fight;
+  });
+  await alertDefender(userId, begun);
+}
+
+/** 공격받은 사람에게 알린다. 게임을 닫아 두었어도 알림을 켰으면 받는다. 잠금을 푼 뒤에 부른다. */
+async function alertDefender(userId: string, fight: MassEncounter | null): Promise<void> {
+  const owner = fight?.setup.defOwner;
+  if (!fight || !owner || owner === userId) return;
+  const me = await prisma.missionUser.findUnique({ where: { userId }, select: { nickname: true } }).catch(() => null);
+  const { target, defenderName } = fight.setup;
+  const winner = fight.result?.winner;
+  const lost = fight.result?.reward.some((line) => line === "성 점령" || line.startsWith("영주성 함락"));
+  await sendPush(owner, {
+    title: !fight.result ? "공격받고 있습니다!" : lost ? "성을 잃었습니다" : winner === 1 ? "공격을 막아냈습니다" : winner === 0 ? "전투에서 졌습니다" : "전투가 끝났습니다",
+    body: `${me?.nickname?.trim() || "다른"} 영주의 공격 · ${defenderName}`,
+    url: target.type === "castle" && !lost ? `/map?castle=${encodeURIComponent(target.castleKey)}` : "/map",
   });
 }
 
@@ -220,12 +238,16 @@ export async function readMassEncounter(userId: string, missionKey: string, batt
   const fight = await load(prisma, userId, missionKey, battleId);
   if (!fight.result && fight.expiresAt <= Date.now()) {
     let retreat: Retreat | null = null;
+    let settled: MassEncounter | null = null;
     const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
       const current = await load(tx, userId, missionKey, battleId);
-      if (!current.result) retreat = await settleAndStore(tx, userId, missionKey, battleId, current, current.spec.armies[0].formation, [], Date.now(), true);
+      if (!current.result) {
+        retreat = await settleAndStore(tx, userId, missionKey, battleId, current, current.spec.armies[0].formation, [], Date.now(), true);
+        settled = current;
+      }
       return present(current, battleId);
     });
-    await sendRetreat(retreat, missionKey);
+    await Promise.all([sendRetreat(retreat, missionKey), alertDefender(userId, settled)]);
     return view;
   }
   return present(fight, battleId);
@@ -246,12 +268,16 @@ export async function finishMassEncounter(
   // 다시 계산은 잠금 밖에서 (명세가 같으면 결과도 같다)
   const outcome = runMassBattle(before.spec, formation, orders);
   let retreat: Retreat | null = null;
+  let settled: MassEncounter | null = null;
   const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
     const fight = await load(tx, userId, missionKey, battleId);
-    if (!fight.result) retreat = await settleAndStore(tx, userId, missionKey, battleId, fight, formation, orders, Date.now(), false, outcome);
+    if (!fight.result) {
+      retreat = await settleAndStore(tx, userId, missionKey, battleId, fight, formation, orders, Date.now(), false, outcome);
+      settled = fight;
+    }
     return present(fight, battleId);
   });
-  await sendRetreat(retreat, missionKey);
+  await Promise.all([sendRetreat(retreat, missionKey), alertDefender(userId, settled)]);
   return view;
 }
 
