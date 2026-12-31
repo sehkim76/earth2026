@@ -7,7 +7,7 @@ import { readTroopBonuses } from "@/lib/city-server";
 import { approvedNation, getMyNation } from "@/lib/nations";
 import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
-import { countReinforced, haversineM, JOIN_RADIUS_M, loadCastle, parseReinforcements, withNamedLock, type LoadedCastle, type Tx } from "@/lib/territory";
+import { countReinforced, haversineM, JOIN_RADIUS_M, loadCastle, lockReinforcements, parseReinforcements, withNamedLock, type LoadedCastle, type Tx } from "@/lib/territory";
 import { isDefeatReturning, loadUnits, positionAtMoveTarget, UNIT_GARRISON_CAP_PER_CASTLE, withUnits } from "@/lib/units";
 
 /** 동맹 하나가 보낼 수 있는 원군 수 (성마다 1부대) */
@@ -66,6 +66,7 @@ export async function lendUnit({ userId, missionKey, castleKey, unitId }: Reinfo
   return withNamedLock(`diplomacy:${allianceId}`, async (tx) => {
     await acquirePgLock(tx, `unit:${userId}`);
     await acquirePgLock(tx, `castle:${castleKey}`);
+    await lockReinforcements(tx, allianceId);
     const { castle, payload, problem, allianceId: current } = await slotOf(tx);
     if (current !== allianceId) throw new GarrisonError("not_owner");
     const row = await tx.missionUser.findUniqueOrThrow({ where: { userId }, select: { data: true } });
@@ -101,13 +102,14 @@ export async function recallUnit({ userId, missionKey, castleKey, unitId }: Rein
     where: { missionKey, type: "alliance", payload: { contains: JSON.stringify(unitId) } },
     select: { id: true, payload: true },
   });
-  const locks = rows.filter((row) => parseReinforcements(row.payload).some(isMine)).map((row) => row.id);
+  const locks = rows.filter((row) => parseReinforcements(row.payload).some(isMine)).map((row) => row.id).sort();
   return withNamedLock(locks.map((id) => `diplomacy:${id}`), async (tx) => {
     await acquirePgLock(tx, `unit:${userId}`);
     const row = await tx.missionUser.findUniqueOrThrow({ where: { userId }, select: { data: true } });
     const units = loadUnits(row.data);
     const unit = units.find((u) => u.id === unitId);
     if (unit?.state !== "garrisoned" || unit.castleKey !== castleKey) throw new GarrisonError("not_garrisoned");
+    for (const id of locks) await lockReinforcements(tx, id);
     for (const alliance of await tx.territoryDiplomacy.findMany({ where: { id: { in: locks } }, select: { id: true, payload: true } })) {
       await tx.territoryDiplomacy.update({
         where: { id: alliance.id },

@@ -399,6 +399,7 @@ const CODE_MESSAGE: Record<string, string> = {
   no_owner: "주인 없는 성에는 신하로 들어갈 수 없습니다.",
   aboard: "배나 역마차를 타고 있습니다. 내린 뒤에 명령할 수 있습니다.",
   no_sea: "군선은 바다로만 갈 수 있습니다.",
+  off_road: "길을 따라갈 수 없는 곳입니다. 다른 곳을 골라 주세요.",
   no_shore_road: "군선 둘레의 원 안에 도로가 없습니다. 도로가 원 안에 들어오게 배를 더 붙여 주세요.",
   no_ship: "이 항구에 남은 군선이 없습니다.",
   lord_ashore: "영주는 군선에 탈 수 없습니다.",
@@ -463,7 +464,7 @@ async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: numbe
   return { sea, voyage: poor ? null : voyage };
 }
 
-const DIPLOMACY_LABEL: Readonly<Record<string, string>> = { alliance: "동맹", nap: "불가침", tribute: "조공", war: "전쟁" };
+const DIPLOMACY_LABEL: Readonly<Record<string, string>> = { alliance: "동맹", nap: "불가침", war: "전쟁" };
 
 const NO_FERRY_MESSAGE = "그곳까지 가는 배가 없거나 항구까지 길이 막혔습니다.";
 

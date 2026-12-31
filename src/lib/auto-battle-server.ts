@@ -34,8 +34,6 @@ export interface ResolvedSlot extends AutoSlot {
 export interface AutoBattleStartInput {
   /** 5칸 슬롯 (null = 빈 칸). 전위 0~2 + 후위 3~4, 위치 그대로 전투에 반영. */
   slots: Array<string | null>;
-  skillTick?: number;
-  skillKind?: AutoUnitKind;
   seed?: number;
 }
 

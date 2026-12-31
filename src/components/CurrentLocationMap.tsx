@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixed, Minus, Plus, Settings, Swords } from "lucide-react";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
-import { useRouter } from "next/navigation";
-import { signOut } from "next-auth/react";
 import type { LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileErrorEvent, TileEvent } from "leaflet";
 import type * as ThreeTypes from "three";
 
@@ -93,7 +91,8 @@ import type { CastleBlock } from "@/lib/castle-blocks";
 import { haversineM } from "@/lib/geo";
 import { BOARD_REACH_M, HARBOR_BY_KEY } from "@/lib/harbors";
 import { addCastleFire, castleBurn, markCastleSide, markUnitSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
-import { clampWalkableMove, snapToNearestWalkableLocation } from "@/lib/walkable-client";
+import { leave } from "@/lib/push-client";
+import { snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
   ensureWalkableData,
   ensureWalkableIndex,
@@ -103,7 +102,6 @@ import {
   getWalkableDongIdsAt,
   ensureWalkableRaster,
   getWalkableOverlayTilesBestEffort,
-  getWalkablePendingDongs,
   prefetchWalkableRasters,
   subscribeWalkableData,
   wlog,
@@ -872,7 +870,6 @@ export default function CurrentLocationMap({
   territoryEnabled = false,
   missionKey,
 }: CurrentLocationMapProps) {
-  const router = useRouter();
   useEffect(() => territoryEnabled ? watchFirstPlay(JSON.stringify([missionKey, locationCacheKey]), false, missionKey) : undefined, [territoryEnabled, missionKey, locationCacheKey]);
   const council = useNationCouncil(territoryEnabled);
   const [tileError, setTileError] = useState<string | null>(null);
@@ -6428,9 +6425,8 @@ const isMapPerfEnabled = (): boolean => {
   }, [selectedAdminCode, hoveredAdminCode, ownedDongMap]);
 
   const handleExit = useCallback(async () => {
-    await signOut({ redirect: false });
-    router.push("/");
-  }, [router]);
+    await leave("/");
+  }, []);
 
   return (
     <section

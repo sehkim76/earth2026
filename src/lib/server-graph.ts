@@ -9,6 +9,7 @@ import { gunzipSync } from "zlib";
 
 import { Prisma } from "@/generated/prisma/client";
 import { castleOnPath, pointBlocked, routeBlocks, type CastleBlock } from "@/lib/castle-blocks";
+import { ensureDongRaster, isWalkableServer } from "@/lib/server-walkable";
 import { clearStitchedCache, parseGraphData, searchGraphs, type GraphData } from "@/lib/walkable-graph";
 import prisma from "@/lib/prismadb";
 
@@ -238,6 +239,42 @@ export const roadsNear = async (at: { lat: number; lon: number }, maxM: number):
     }
   }
   return found.sort((a, b) => a.d - b.d).map(({ lat, lon }) => ({ lat, lon }));
+};
+
+/** 이 자리가 길 위인지. 지도 파일을 읽지 못했으면 null. */
+const onRoad = async ({ lat, lon }: { lat: number; lon: number }): Promise<boolean | null> => {
+  const dongs = dongsInBbox(lat, lon, lat, lon);
+  await Promise.all(dongs.map(ensureDongRaster));
+  const seen = dongs.map((dong) => isWalkableServer(dong, lat, lon));
+  return seen.includes(true) ? true : seen.includes(false) || !dongs.length ? false : null;
+};
+
+/** 길 밖(성·항구)에서 길로 나가는 이만큼은 보지 않는다. 길찾기가 길로 맞추는 거리와 같다. */
+const OFF_ROAD_M = 500;
+const ROAD_SAMPLES = 24;
+/** 진짜 길은 24곳 가운데 한 곳도 잘 벗어나지 않고, 곧은 선은 도시에서도 열 곳쯤 벗어난다. */
+const ROAD_MISSES = 5;
+
+/**
+ * 화면이 보낸 걷는 길이 정말 길을 따라가는지. 먼 길을 다 보면 읽을 파일이 너무 많아 아무 데나 몇 곳만 본다.
+ * 끝(배나 역마차를 타러 가면 toPort)도 길 곁이어야 한다. 지도 파일을 읽지 못한 곳은 막지 않는다.
+ */
+export const isRoadWalk = async (walk: ReadonlyArray<{ lat: number; lon: number }>, toPort: boolean): Promise<boolean> => {
+  const end = walk[walk.length - 1];
+  if (!end || !(await ensureIndex())) return true;
+  const upTo = [0];
+  for (let i = 1; i < walk.length; i += 1) upTo.push(upTo[i - 1]! + distM(walk[i - 1]!.lat, walk[i - 1]!.lon, walk[i]!.lat, walk[i]!.lon));
+  const length = upTo[upTo.length - 1]! - OFF_ROAD_M * (toPort ? 2 : 1);
+  const spots = length <= 0 ? [] : Array.from({ length: ROAD_SAMPLES }, () => {
+    const at = OFF_ROAD_M + Math.random() * length;
+    const i = upTo.findIndex((d) => d >= at);
+    const a = walk[i - 1]!, b = walk[i]!, t = (at - upTo[i - 1]!) / (upTo[i]! - upTo[i - 1]!);
+    return { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t };
+  });
+  // 끝에서 동서남북 20m
+  const around = toPort ? [] : [[0, 0], [18e-5, 0], [-18e-5, 0], [0, 22e-5], [0, -22e-5]].map(([y, x]) => ({ lat: end.lat + y!, lon: end.lon + x! }));
+  const [ends, seen] = await Promise.all([Promise.all(around.map(onRoad)), Promise.all(spots.map(onRoad))]);
+  return (toPort || ends.some((ok) => ok !== false)) && seen.filter((ok) => ok === false).length <= ROAD_MISSES;
 };
 
 /** 캐시에 없는 동 그래프를 실제로 조회한다 (DB 우선, 실패 시 HTTP). 실패는 null로 채운다. */

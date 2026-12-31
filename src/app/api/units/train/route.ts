@@ -19,6 +19,7 @@ import {
   UNIT_TRAINING_COST,
   withNamedLock,
 } from "@/lib/territory";
+import prisma from "@/lib/prismadb";
 import { randomHistoricalName } from "@/lib/historical-names";
 import { setRasterBaseUrl, snapToWalkableServer } from "@/lib/server-walkable";
 
@@ -52,6 +53,11 @@ export async function POST(request: Request) {
   }
 
   try {
+    // 생성 위치 보정: 성 좌표가 이동가능영역 밖이면 가장 가까운 이동가능영역 위로. 실패하면 성 좌표 그대로 둔다.
+    // 지도 파일을 받는 동안 DB 연결을 잡고 있지 않게 잠금 밖에서 한다.
+    setRasterBaseUrl(new URL(request.url).origin);
+    const site = await loadCastle(prisma, castleKey, ctx.missionKey);
+    const spawn = site ? await snapToWalkableServer(site.meta.dong, site.lat, site.lon, 500).catch(() => null) : null;
     const unit = await withNamedLock(`unit:${userId}`, async (tx) => {
       const castle = await loadCastle(tx, castleKey, ctx.missionKey);
       if (!castle) {
@@ -86,27 +92,14 @@ export async function POST(request: Request) {
       }
 
       const now = Date.now();
-      // 생성 위치 보정: 성 좌표가 이동가능영역 밖이면 가장 가까운 이동가능영역 위로.
-      // (영토전 전용 경로이므로 영토전에만 적용된다. 실패 시 성 좌표 그대로 둔다.)
-      let spawnLat = castle.lat;
-      let spawnLon = castle.lon;
-      try {
-        setRasterBaseUrl(new URL(request.url).origin);
-        const snapped = await snapToWalkableServer(castle.meta.dong, castle.lat, castle.lon, 500);
-        if (snapped) {
-          spawnLat = snapped.lat;
-          spawnLon = snapped.lon;
-        }
-      } catch {
-        // 스냅 실패해도 훈련은 계속한다.
-      }
+      const { lat, lon } = spawn ?? castle;
       const nextUnit: Unit = {
         id: makeUnitId(),
         name: typedName || randomHistoricalName(units.map((candidate) => candidate.name)),
-        lat: spawnLat,
-        lon: spawnLon,
+        lat,
+        lon,
         state: "training",
-        hq: { lat: spawnLat, lon: spawnLon },
+        hq: { lat, lon },
         castleKey,
         reviveAt: null,
         lastMoveAt: now,
@@ -124,7 +117,6 @@ export async function POST(request: Request) {
       ok: true,
       unit,
       trainingCompleteAt: unit.trainingCompleteAt,
-      servant: unit,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";

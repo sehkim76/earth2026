@@ -7,7 +7,8 @@ import { useSearchParams } from 'next/navigation';
 import { Dices, Mail, Swords } from "lucide-react";
 import { EmailLogin } from "@/components/email-login";
 import { GameButton } from "@/components/ui/game-ui";
-import { getSession, signIn, signOut } from 'next-auth/react';
+import { getSession, signIn } from 'next-auth/react';
+import { leave } from "@/lib/push-client";
 import { LORDS, lordDesign, lordImage, type LordId } from "@/lib/lord-roster";
 import {
   AUTH_DEVICE_STORAGE_KEY,
@@ -340,7 +341,7 @@ export default function NicknameInput({
                 만 14세 이상입니다
             </label>
             <GameButton type="submit" size="lg" shine disabled={!canSubmit || !isOver14 || busy} className="w-full"><Swords size={28} aria-hidden="true" />시작하기</GameButton>
-            <GameButton tone="paper" size="sm" className="justify-self-center" onClick={() => void signOut({ callbackUrl: window.location.href })}>다른 계정으로 로그인</GameButton>
+            <GameButton tone="paper" size="sm" className="justify-self-center" onClick={() => void leave(window.location.href)}>다른 계정으로 로그인</GameButton>
         </form>
     );
 }

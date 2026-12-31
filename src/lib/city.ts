@@ -374,14 +374,6 @@ export function troopsAfterBattle(troops: TroopCounts, hpRatioLost: number, died
   return out;
 }
 
-/** 전투 뒤 잃은 병력 (종류별) */
-export function troopLosses(troops: TroopCounts, hpRatioLost: number, died: boolean): TroopCounts {
-  const after = troopsAfterBattle(troops, hpRatioLost, died);
-  const out = emptyTroops();
-  for (const k of TROOP_KINDS) out[k] = Math.max(0, troops[k] - after[k]);
-  return out;
-}
-
 // ── 상태 ───────────────────────────────────────────────────────────────
 
 export interface BuildJob {

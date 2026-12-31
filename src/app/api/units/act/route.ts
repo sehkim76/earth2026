@@ -8,6 +8,8 @@ import { loadFerryNetwork, scheduleVoyage } from "@/lib/ferries";
 import { joinCastle, lockAllegiance, proclamationLock } from "@/lib/allegiance";
 import { loadCastleBlocks } from "@/lib/castle-blocks-server";
 import { isSeaPath } from "@/lib/sea-route";
+import { isRoadWalk, setGraphBaseUrl } from "@/lib/server-graph";
+import { setRasterBaseUrl } from "@/lib/server-walkable";
 import { FASTEST_SAIL, voyageTimeFactor } from "@/lib/sea-weather";
 import { loadSeaWeather } from "@/lib/sea-weather-server";
 import {
@@ -32,6 +34,7 @@ import {
   loadCastle,
   grantInfluence,
   haversineM,
+  isCastleEventKey,
   parseLatLon,
   refreshUserClass,
   requireSessionUserId,
@@ -60,7 +63,6 @@ const STALE_SKEW_MS = 30_000;
 
 type ActBody = {
   unitId?: unknown;
-  servantId?: unknown;
   toLat?: unknown;
   toLon?: unknown;
   destLat?: unknown;
@@ -110,8 +112,7 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }
-  const requestedUnitId = typeof body.unitId === "string" ? body.unitId : body.servantId;
-  const unitId = typeof requestedUnitId === "string" ? requestedUnitId.trim() : "";
+  const unitId = typeof body.unitId === "string" ? body.unitId.trim() : "";
   const toLat = parseNumber(body.toLat);
   const toLon = parseNumber(body.toLon);
   const action: ActAction | null =
@@ -122,6 +123,7 @@ export async function POST(request: Request) {
       ? body.action
       : null;
   const castleKey = typeof body.castleKey === "string" ? body.castleKey.trim() : "";
+  const returnCastleKey = typeof body.returnCastleKey === "string" && isCastleEventKey(body.returnCastleKey) && body.returnCastleKey.length <= 255 ? body.returnCastleKey : null;
   if (!unitId || toLat === null || toLon === null || !action) {
     return NextResponse.json({ ok: false, code: "invalid" }, { status: 400 });
   }
@@ -150,6 +152,20 @@ export async function POST(request: Request) {
   const voyage = parseVoyage(body.voyage);
   const ferries = voyage ? await loadFerryNetwork(new URL(request.url).origin).catch(() => null) : null;
   if (body.voyage && !ferries) return NextResponse.json({ ok: false, code: "act_failed" }, { status: 500 });
+
+  // 뭍의 부대가 바다나 산을 곧장 건너지 못하게 걷는 길을 본다. 지도 파일을 받을 수 있어 잠금 밖에서 본다.
+  const sentPath = parseOrderPath(body.via, body.path);
+  if (newOrder && !byShip && (voyage || sentPath)) {
+    const origin = new URL(request.url).origin;
+    setGraphBaseUrl(origin);
+    setRasterBaseUrl(origin);
+    const walks = voyage ? voyage.walks : [[...sentPath!, { lat: destLat, lon: destLon }]];
+    const onRoads = await Promise.all(walks.map((walk, i) => isRoadWalk(walk, i < walks.length - 1)));
+    if (onRoads.includes(false)) {
+      console.error(`[unit-act] off_road unit=${unitId} dest=${destLat.toFixed(4)},${destLon.toFixed(4)}`);
+      return NextResponse.json({ ok: false, code: "off_road" }, { status: 400 });
+    }
+  }
 
   let lastMoveDistM = -1;
   let lastMoveDtSec = -1;
@@ -222,10 +238,8 @@ export async function POST(request: Request) {
         console.error(`[unit-act] stale_order unit=${unitId} action=${action} orderStartedAt=${orderStartedAt} lastMoveAt=${unit.lastMoveAt}`);
         return { stale: true as const, code: "stale_order" };
       }
-      // 도착·이동중지 확정은 권위 위치 기준 300m 이내면 허용한다.
-      // 장거리 이동은 서버가 경로 길이로 소요시간을 산정하므로 Rift가 생기지 않는다.
-      const arrivedNoMove =
-        action === "move" && haversineM(toLat, toLon, destLat, destLon) < 1 && dist <= 300;
+      // 도착·이동중지 확정은 서버 위치를 그대로 쓰므로 속도를 보지 않는다.
+      const arrivedNoMove = action === "move" && !newOrder;
       // 30m 이내 미세 이동은 허용 (파견 직후·GPS 지터). 그 이상은 행군 속도 검증.
       if (!hasActiveMove && !arrivedNoMove && dist > 30 && dist / dtSec > (unit.ship ? SHIP_SPEED_MPS * FASTEST_SAIL : UNIT_SPEED_MPS)) {
         console.error(`[unit-act] too_fast unit=${unitId} action=${action} dist=${Math.round(dist)} dtSec=${Math.round(dtSec)}`);
@@ -255,9 +269,9 @@ export async function POST(request: Request) {
         // 서버 권위 이동: 주문서만 저장하고 위치 전진은 positionAtMoveTarget()이 담당한다.
         // - 신규/재지시: from=권위위치, 경로는 클라이언트 제출 검증 후 저장, 소요=경로길이/속도.
         // - 하트비트(진행 중 + 같은 목적지 + reorder 없음): 위치 전진 없이 권위위치 반환.
-        // - 도착/중지(to==dest): 권위위치 기준 300m 이내면 확정.
+        // - 도착/중지(to==dest): 지금 권위위치에 선다. 화면이 보낸 자리는 쓰지 않는다.
         const tripDist = haversineM(effPos.lat, effPos.lon, destLat, destLon);
-        const arrived = haversineM(toLat, toLon, destLat, destLon) < 1;
+        const arrived = !newOrder;
         // 진행 중 주문과 다른 목적지를 가진 호출은 이전 행군의 지연 도착분이다.
         // 목적지 납치를 막기 위해 버린다 (명시적 재지시 reorder만 목적지 변경 허용).
         // 중지/도착 확정(to==dest)은 항상 인정한다.
@@ -272,21 +286,21 @@ export async function POST(request: Request) {
           return { stale: true as const, code: "stale_order" };
         }
         if (arrived) {
-          // 확정 위치: 목적지가 권위위치와 동떨어지면(>300m) 권위위치를 쓴다.
-          const near = haversineM(destLat, destLon, effPos.lat, effPos.lon) <= 300;
-          const fixLat = near ? destLat : effPos.lat;
-          const fixLon = near ? destLon : effPos.lon;
+          // 단말 시계가 빨라 도착을 먼저 알리면 행군을 끊지 않는다. 서버 시각에 스스로 도착한다.
+          if (activeTarget && haversineM(destLat, destLon, activeTarget.lat, activeTarget.lon) < 1) {
+            return { action, lat: effPos.lat, lon: effPos.lon, moveEndsAt: activeTarget.endsAt, moveTarget: activeTarget };
+          }
           await grantInfluence(tx, userId, refund);
           const moved = units.map((s) =>
             s.id === unitId
-              ? { ...s, lat: fixLat, lon: fixLon, lastMoveAt: now, moveTarget: null }
+              ? { ...s, lat: effPos.lat, lon: effPos.lon, lastMoveAt: now, moveTarget: null }
               : s,
           );
           await tx.missionUser.update({
             where: { userId },
             data: { data: save(row?.data, moved) },
           });
-          return { action, lat: fixLat, lon: fixLon, moveEndsAt: null, moveTarget: null };
+          return { action, lat: effPos.lat, lon: effPos.lon, moveEndsAt: null, moveTarget: null };
         }
         const sameDest =
           hasActiveMove &&
@@ -297,7 +311,7 @@ export async function POST(request: Request) {
         if (voyage) await acquirePgLock(tx, `train:${ctx.missionKey}`);
         const sailing = voyage && ferries ? scheduleVoyage(ferries, voyage, now, await loadTrainRiders(tx, ctx.missionKey, now, { userId, unitId })) : null;
         if (voyage && !sailing) throw new Error("no_ferry");
-        const submittedPath = sailing ? sailing.path : parseOrderPath(body.via, body.path);
+        const submittedPath = sailing ? sailing.path : sentPath;
         // path(확정 경로)와 via(구 경유점 joints)를 구분해 저장한다.
         const submittedVia = Array.isArray(body.via)
           ? body.via
@@ -324,7 +338,7 @@ export async function POST(request: Request) {
         // 신규 주문 (또는 경로 승격). 출발지는 항상 현재 권위위치.
         const fromLat = effPos.lat;
         const fromLon = effPos.lon;
-        // 제출 경로 검증: 양 끝이 출발지·목적지 근처(100m)여야 채택, 아니면 직선 fallback.
+        // 제출 경로 검증: 양 끝이 출발지·목적지 근처(100m)여야 채택한다. 새 목적지로는 길 없이 갈 수 없다.
         let orderPath = submittedPath;
         let hasRealPath = !!sailing || Array.isArray(body.path);
         if (orderPath && orderPath.length > 0) {
@@ -345,6 +359,7 @@ export async function POST(request: Request) {
         if (unit.ship && !(orderPath ? await isSeaPath([{ lat: fromLat, lon: fromLon }, ...orderPath, { lat: destLat, lon: destLon }]) : sameDest)) {
           throw new Error("no_sea");
         }
+        if (!unit.ship && !orderPath && !sameDest) throw new Error("off_road");
         // 다른 나라 성을 지나는 경로는 받지 않는다. 이미 승인된 같은 목적지 행군을 잇는 경우는 그대로 둔다.
         // 배나 역마차를 탄 동안에는 성에 막히지 않아 걷는 길만 본다.
         const walked = sailing && voyage ? voyage.walks : [[...(orderPath ?? []), { lat: destLat, lon: destLon }]];
@@ -394,7 +409,7 @@ export async function POST(request: Request) {
         if (!(await spendInfluence(tx, userId, due))) throw new Error("fare");
         await grantInfluence(tx, userId, -due);
         const newTarget = {
-          ...(typeof body.returnCastleKey === "string" && body.returnCastleKey ? { returnCastleKey: body.returnCastleKey } : {}),
+          ...(returnCastleKey ? { returnCastleKey } : {}),
           fromLat,
           fromLon,
           lat: destLat,
@@ -538,14 +553,8 @@ export async function POST(request: Request) {
       };
     });
 
-    if (result && typeof result === "object" && "recalled" in result) {
-      return NextResponse.json({ ok: false, code: "recall" }, { status: 400 });
-    }
-    if (result && typeof result === "object" && "stale" in result) {
-      // 무효 동기화는 성공으로 응답해 실패 카운터를 올리지 않는다 (이동 재개 없음).
-      return NextResponse.json({ ok: true, unitId, servantId: unitId, ...result });
-    }
-    return NextResponse.json({ ok: true, unitId, servantId: unitId, ...result });
+    // 무효 동기화(stale)도 성공으로 응답해 실패 카운터를 올리지 않는다 (이동 재개 없음).
+    return NextResponse.json({ ok: true, unitId, ...result });
   } catch (error) {
     const code =
       error instanceof Error &&
@@ -558,8 +567,8 @@ export async function POST(request: Request) {
         "no_ferry",
         "fare",
         "no_sea",
+        "off_road",
         "too_fast",
-        "recall",
         "castle_not_found",
         "castle_pending",
         "castle_blocked",

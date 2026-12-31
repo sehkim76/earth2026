@@ -103,9 +103,7 @@ interface UnitRecord {
   ship?: unknown;
 }
 
-export const UNIT_RECALL_RADIUS_M = 3000;
 export { UNIT_SPEED_MPS };
-export const UNIT_IDLE_STOP_MIN = 10;
 
 export const UNIT_CAP_BY_CLASS: Record<CastleClass, number> = {
   slave: 0,
@@ -128,20 +126,9 @@ export function armyCount(servantsAlive: number, servantCap: number): ArmyCount 
   };
 }
 
-/** 본체 최근 7일 최고점 대비 부대 전투력 비율 */
-export const UNIT_POWER_BY_CLASS: Record<CastleClass, number> = {
-  slave: 0,
-  commoner: 0.3,
-  knight: 0.4,
-  noble: 0.5,
-  lord: 0.5,
-};
-
 export const UNIT_GARRISON_CAP_PER_CASTLE = 6;
 export const CASTLE_DEFENDER_CAP = 3;
 export const UNIT_GARRISON_DEFENSE_EACH = 2;
-export const UNIT_REVIVE_HOURS = 24;
-export const UNIT_REVIVE_PAID_COST = 100;
 /** 부하 한 명을 기르는 시간. 첫 부하는 초반에 싸울 거리가 생기게 빨리 기른다. */
 export const unitTrainingMs = (units: readonly { id: string; state: string }[]): number =>
   [5_000, 5 * 60_000, 15 * 60_000][units.filter(({ id, state }) => state !== "training" && !isWarshipId(id)).length] ?? 30 * 60_000;

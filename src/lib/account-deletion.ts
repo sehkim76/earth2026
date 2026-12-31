@@ -73,6 +73,8 @@ export async function deleteAccount(tx: Tx, userId: string): Promise<void> {
   for (const key of [...new Set(before.castles.map((c) => c.EventKey))].sort()) await acquirePgLock(tx, `castle:${key}`);
   await acquirePgLock(tx, `city:${userId}`);
 
+  // 원군 명단은 성이 함락될 때도 바뀐다 (@/lib/territory의 lockReinforcements와 같은 잠금)
+  for (const id of before.alliances.map((a) => a.id).sort()) await tx.$queryRaw`SELECT id FROM "TerritoryDiplomacy" WHERE id = ${id} FOR UPDATE`;
   const { subjects, vassals, alliances, rows } = await collect(tx, userId);
   for (const { id, gone, rest } of alliances) {
     for (const rec of gone) {

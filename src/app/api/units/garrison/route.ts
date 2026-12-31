@@ -21,7 +21,6 @@ import {
 
 type GarrisonBody = {
   unitId?: unknown;
-  servantId?: unknown;
   castleKey?: unknown;
   /** board: 바다에 세워 둔 이 군선에 탄다 */
   shipId?: unknown;
@@ -47,8 +46,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }
 
-  const requestedUnitId = typeof body.unitId === "string" ? body.unitId : body.servantId;
-  const unitId = typeof requestedUnitId === "string" ? requestedUnitId.trim() : "";
+  const unitId = typeof body.unitId === "string" ? body.unitId.trim() : "";
   const castleKey = typeof body.castleKey === "string" ? body.castleKey.trim() : "";
   const mode = body.mode === "in" || body.mode === "out" || body.mode === "defend" || body.mode === "reserve" || body.mode === "board" || body.mode === "land" || body.mode === "launch" ? body.mode : null;
   const shipId = typeof body.shipId === "string" ? body.shipId : undefined;
@@ -122,7 +120,7 @@ export async function POST(request: Request) {
       });
       return { ...status, lordGarrisonCastle: lordCastle };
     });
-    return NextResponse.json({ ok: true, unitId, servantId: unitId, castleKey, mode, ...result });
+    return NextResponse.json({ ok: true, unitId, castleKey, mode, ...result });
   } catch (error) {
     if (error instanceof GarrisonError) {
       const code = error.message;

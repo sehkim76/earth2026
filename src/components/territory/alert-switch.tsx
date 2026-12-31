@@ -4,11 +4,9 @@ import { useEffect, useState, type ReactElement } from "react";
 import { Bell } from "lucide-react";
 
 import { SwitchMark } from "@/components/ui/game-ui";
+import { pushSubscription, savePush } from "@/lib/push-client";
 
 type State = "loading" | "unsupported" | "blocked" | "off" | "on";
-
-const save = (method: "POST" | "DELETE", body: object): Promise<Response> =>
-  fetch("/api/push", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 /** 게임을 닫아 두어도 공격받으면 이 기기로 알린다 */
 export function AlertSwitch(): ReactElement | null {
@@ -21,10 +19,10 @@ export function AlertSwitch(): ReactElement | null {
     const read = async (): Promise<State> => {
       if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "unsupported";
       if (Notification.permission === "denied") return "blocked";
-      const sub = await (await navigator.serviceWorker.getRegistration("/sw.js"))?.pushManager.getSubscription();
+      const sub = await pushSubscription();
       if (!sub) return "off";
       // 같은 기기에서 다른 계정으로 들어왔으면 지금 계정의 알림으로 바꾼다
-      return (await save("POST", sub.toJSON())).ok ? "on" : "off";
+      return (await savePush("POST", sub.toJSON())).ok ? "on" : "off";
     };
     read().catch((): State => "off").then((next) => { if (!cancelled) setState(next); });
     return () => { cancelled = true; };
@@ -36,9 +34,9 @@ export function AlertSwitch(): ReactElement | null {
     setError("");
     try {
       if (state === "on") {
-        const sub = await (await navigator.serviceWorker.getRegistration("/sw.js"))?.pushManager.getSubscription();
+        const sub = await pushSubscription();
         if (sub) {
-          const res = await save("DELETE", { endpoint: sub.endpoint });
+          const res = await savePush("DELETE", { endpoint: sub.endpoint });
           if (!res.ok) throw new Error();
           await sub.unsubscribe();
         }
@@ -52,7 +50,7 @@ export function AlertSwitch(): ReactElement | null {
         // 서명 열쇠가 바뀌었으면 예전 연결로는 새로 만들 수 없다
         await (await registration.pushManager.getSubscription())?.unsubscribe();
         const sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-        if (!(await save("POST", sub.toJSON())).ok) throw new Error();
+        if (!(await savePush("POST", sub.toJSON())).ok) throw new Error();
         setState("on");
       }
     } catch {

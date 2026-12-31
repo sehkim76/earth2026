@@ -14,13 +14,9 @@ export const NATION_GAUGE_PER_WIN = 15;
 export const SIEGE_REST_MS = 10 * 60_000;
 /** 갓 완공한 요새를 지켜 주는 시간 */
 export const FORTRESS_SHIELD_MS = 30 * 60_000;
-export const BETRAY_INFLUENCE_LOSS = 20;
 
-export type DiplomacyType = "nap" | "alliance" | "tribute" | "war";
+export type DiplomacyType = "nap" | "alliance" | "war";
 export type DiplomacyStatus = "pending" | "active" | "rejected" | "expired" | "broken";
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 
 export interface NationSummary {
   id: string;
@@ -80,13 +76,6 @@ export async function siegeFaction(db: Tx, userId: string, missionKey: string): 
   return (await getMyNation(db, userId, missionKey)) ?? { id: `solo:${userId}`, isSolo: true };
 }
 
-/** 유지비: 2개까지 무료, 3개부터 초선형. */
-export function upkeepForTerritories(count: number): number {
-  if (count <= 2) return 0;
-  const extra = count - 2;
-  return extra * extra * 50;
-}
-
 // ---------------------------------------------------------------------------
 // 외교
 // ---------------------------------------------------------------------------
@@ -144,18 +133,6 @@ export function expiryFor(type: DiplomacyType): Date | null {
   if (type === "nap") return new Date(now + NAP_HOURS * 3600_000);
   if (type === "war") return new Date(now + WAR_NOTICE_HOURS * 3600_000);
   return null;
-}
-
-export function parseTributePayload(raw: unknown): { influence?: number; castleKey?: string } {
-  if (!isRecord(raw)) return {};
-  const out: { influence?: number; castleKey?: string } = {};
-  if (typeof raw.influence === "number" && Number.isFinite(raw.influence)) {
-    out.influence = Math.max(0, Math.floor(raw.influence));
-  }
-  if (typeof raw.castleKey === "string" && raw.castleKey.trim()) {
-    out.castleKey = raw.castleKey.trim().slice(0, 255);
-  }
-  return out;
 }
 
 // ---------------------------------------------------------------------------

@@ -1069,12 +1069,6 @@ export async function spendFoodInTx(tx: Tx, userId: string, missionKey: string, 
   await saveCityRow(tx, userId, state, now);
 }
 
-/** 전투 손실 반영 (지휘관별 잃은 병력). 지금 배치된 병력에서 뺀다. */
-export async function applyTroopLosses(userId: string, missionKey: string, losses: Record<string, TroopCounts>): Promise<void> {
-  if (!Object.values(losses).some((troops) => troopTotal(troops) > 0)) return;
-  await prisma.$transaction((tx) => applyTroopLossesInTx(tx, userId, missionKey, losses), { maxWait: 10000, timeout: 20000 });
-}
-
 export async function applyTroopLossesInTx(tx: Tx, userId: string, missionKey: string, losses: Record<string, TroopCounts>): Promise<void> {
   const ids = Object.keys(losses).filter((id) => troopTotal(losses[id]) > 0);
   if (ids.length === 0) return;

@@ -13,13 +13,6 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_BUILD_SHA: BUILD_SHA,
   },
-  /* config options here */
-    images: {
-        remotePatterns: [
-            { hostname: 'res.cloudinary.com' },
-            { hostname: '49.50.164.91' }
-        ]
-    },  
   reactCompiler: true,
   // next dev가 AGENTS.md에 안내문을 자동으로 덧붙이지 않게 한다.
   agentRules: false,

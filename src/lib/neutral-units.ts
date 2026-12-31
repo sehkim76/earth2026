@@ -83,7 +83,6 @@ export { NEUTRAL_UNIT_SPEED_MPS } from "@/lib/map-movement";
 const STATIONARY_LEG_MS = 10_000;
 const SPAWN_RADIUS_M = 200;
 const WANDER_RADIUS_M = 350;
-export const NEUTRAL_UNIT_NAME_PREFIX = "무법자";
 
 export interface NeutralUnitView {
   id: number;
@@ -102,14 +101,6 @@ export interface NeutralUnitView {
   /** 현재 다리 목적지가 놓인 경로 구간의 끝 정점 인덱스 (구간 = path[pathIdx-1] → path[pathIdx]). */
   pathIdx: number;
 }
-
-const offsetLatLon = (lat: number, lon: number, maxM: number): { lat: number; lon: number } => {
-  const angle = Math.random() * Math.PI * 2;
-  const dist = Math.sqrt(Math.random()) * maxM;
-  const dLat = (dist * Math.cos(angle)) / 110540;
-  const dLon = (dist * Math.sin(angle)) / (111320 * Math.cos((lat * Math.PI) / 180));
-  return { lat: lat + dLat, lon: lon + dLon };
-};
 
 /**
  * 도로 위 + 동 경계 안 스냅 (경계 데이터 없으면 도로 조건만, 둘 다 없으면 null).
@@ -434,17 +425,6 @@ const nextLegDest = (
     return null;
   }
   return { dest: last, idx: path.length - 1 };
-};
-
-// 발자국 100m 셀 (동별 분산 배회용).
-const TRAIL_CELL_M = 100;
-const trailCellOf = (lat: number, lon: number): { gx: number; gy: number } => ({
-  gx: Math.floor((lat * 110540) / TRAIL_CELL_M),
-  gy: Math.floor((lon * 111320 * Math.cos((lat * Math.PI) / 180)) / TRAIL_CELL_M),
-});
-const trailKeyOf = (lat: number, lon: number): string => {
-  const c = trailCellOf(lat, lon);
-  return `${c.gx},${c.gy}`;
 };
 
 /** DB 행의 현재 위치: 저장 경로를 따라 보간한다 (화면 애니메이션과 동일 수식). */

@@ -1,17 +1,10 @@
 import { NextResponse } from "next/server";
 
 import { errorCode } from "@/lib/api-error";
-import { approvedNation, ALLIANCE_CAP, allianceCount, expiryFor, getMyNation, parseTributePayload } from "@/lib/nations";
-import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
+import { ALLIANCE_CAP, allianceCount, expiryFor, getMyNation } from "@/lib/nations";
 import {
-  clearSiegeGauges,
-  castleTroopOwners,
-  conquerCastle,
-  loadCastle,
-  grantInfluence,
   requireSessionUserId,
   resolveTerritoryContext,
-  spendInfluence,
   territoryDisabledResponse,
   withNamedLock,
 } from "@/lib/territory";
@@ -39,7 +32,7 @@ export async function POST(request: Request) {
       if (!mine) throw new Error("forbidden");
       if (mine.myRole !== "leader") throw new Error("forbidden");
       const row = await tx.territoryDiplomacy.findFirst({
-        where: { id: diplomacyId, missionKey: ctx.missionKey, toNationId: mine.id, status: "pending", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+        where: { id: diplomacyId, missionKey: ctx.missionKey, toNationId: mine.id, type: { in: ["nap", "alliance", "war"] }, status: "pending", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
       });
       if (!row) throw new Error("not_found");
 
@@ -70,46 +63,6 @@ export async function POST(request: Request) {
         });
       }
 
-      if (row.type === "tribute") {
-        // 조공 이행: 영향력 이전 + 성 할양(지정 시). 제안국(From)이 바친다.
-        const tribute = parseTributePayload(row.payload ? safeParse(row.payload) : null);
-        const fromNation = await tx.territoryNation.findUnique({
-          where: { id: row.fromNationId },
-          select: { leaderUserId: true },
-        });
-        const toNation = await tx.territoryNation.findUnique({
-          where: { id: row.toNationId },
-          select: { leaderUserId: true },
-        });
-        if (!fromNation || !toNation) throw new Error("nation_gone");
-        if (tribute.castleKey) {
-          await acquireUserLocks(tx, "unit", await castleTroopOwners(tx, ctx.missionKey, tribute.castleKey));
-          await acquirePgLock(tx, `castle:${tribute.castleKey}`);
-        }
-        if (tribute.influence && tribute.influence > 0) {
-          const ok = await spendInfluence(tx, fromNation.leaderUserId, tribute.influence);
-          if (!ok) throw new Error("funds");
-          await grantInfluence(tx, toNation.leaderUserId, tribute.influence);
-        }
-        if (tribute.castleKey) {
-          const castle = await loadCastle(tx, tribute.castleKey, ctx.missionKey);
-          if (!castle) throw new Error("castle_not_found");
-          // 다 지은 요새만 넘긴다: 영주성은 한 사람의 본거지라 넘기면 무너진다
-          if (castle.meta.kind === "lord" || castle.meta.status !== "active") throw new Error("not_held");
-          const holder = await tx.territoryNationMember.findFirst({
-            where: { userId: castle.meta.owner ?? "", nation: approvedNation(ctx.missionKey) },
-            select: { nationId: true },
-          });
-          if (!holder || holder.nationId !== row.fromNationId) throw new Error("not_held");
-          await conquerCastle(tx, ctx.missionKey, castle, toNation.leaderUserId, { skipShare: true });
-          await clearSiegeGauges(tx, ctx.missionKey, tribute.castleKey);
-        }
-        return tx.territoryDiplomacy.update({
-          where: { id: row.id },
-          data: { status: "active", decidedAt: new Date() },
-        });
-      }
-
       // nap: 받아들인 때부터 48시간.
       return tx.territoryDiplomacy.update({
         where: { id: row.id },
@@ -126,20 +79,9 @@ export async function POST(request: Request) {
           ? 403
           : code === "alliance_full"
             ? 409
-            : code === "funds"
-              ? 402
-              : code === "failed"
-                ? 500
-                : 400;
+            : code === "failed"
+              ? 500
+              : 400;
     return NextResponse.json({ ok: false, code }, { status });
   }
 }
-
-function safeParse(raw: string): unknown {
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    return null;
-  }
-}
-

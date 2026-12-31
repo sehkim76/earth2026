@@ -19,6 +19,8 @@ import type { SeaWeather } from "../sea-weather";
 
 export const DT = 0.1;
 export const TICKS_PER_SECOND = 10;
+/** 화면에서 가장 빠른 배속 */
+export const MAX_SPEED = 3;
 
 export const KIND_INFANTRY = 0;
 export const KIND_ARCHER = 1;
@@ -279,7 +281,6 @@ const MODE_RETREAT = 3;
 export type SquadMode = 0 | 1 | 2 | 3;
 export const SQUAD_MODE_AUTO = MODE_AUTO;
 export const SQUAD_MODE_MOVE = MODE_MOVE;
-export const SQUAD_MODE_HOLD = MODE_HOLD;
 export const SQUAD_MODE_RETREAT = MODE_RETREAT;
 
 // ── 상태 ─────────────────────────────────────────────────────────────────

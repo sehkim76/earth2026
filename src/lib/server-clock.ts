@@ -26,5 +26,3 @@ export const noteServerTime = (serverNow: unknown, receivedAt: number): void => 
 
 /** 서버 기준 현재 시각(ms). */
 export const serverNow = (): number => Date.now() + offsetMs;
-
-export const serverClockOffsetMs = (): number => offsetMs;

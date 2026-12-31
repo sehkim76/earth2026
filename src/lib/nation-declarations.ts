@@ -104,7 +104,9 @@ export async function answerInvite(userId: string, missionKey: string, nationId:
       if (mine && mine.leader !== userId) throw new DeclarationError(409, "이미 다른 국왕을 섬기고 있습니다.");
       await changeLord(tx, missionKey, bonds, userId, nation.leaderUserId);
     }
-    await saveInvites(tx, userId, row.data, consent ? [] : invites.filter((invite) => invite.nationId !== nationId));
+    // 나라를 옮기며 원군이 돌아왔을 수 있어 다시 읽는다
+    const { data } = await tx.missionUser.findUniqueOrThrow({ where: { userId }, select: { data: true } });
+    await saveInvites(tx, userId, data, consent ? [] : invites.filter((invite) => invite.nationId !== nationId));
   });
 }
 

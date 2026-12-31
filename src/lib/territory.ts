@@ -315,7 +315,7 @@ export async function refreshUserClass(
     current === "knight" &&
     stats.wins >= PROMOTION_RULES.noble.wins &&
     stats.maxCommanderLevel >= PROMOTION_RULES.noble.level &&
-    (owned >= PROMOTION_RULES.noble.castles || (await isTopByWins(client, userId, missionKey, stats.wins)))
+    (owned >= PROMOTION_RULES.noble.castles || (await isTopByWins(client, userId, missionKey)))
   ) {
     next = "noble";
   }
@@ -342,20 +342,15 @@ async function isTopByWins(
   db: typeof prisma,
   userId: string,
   missionKey: string,
-  myWins: number,
 ): Promise<boolean> {
-  if (myWins <= 0) {
-    return false;
-  }
-  const rows = await db.missionUser.findMany({
-    where: { ARMissionKey: missionKey },
-    select: { userId: true, data: true },
-  });
-  if (rows.length === 0) {
-    return false;
-  }
-  const higher = rows.filter((r) => r.userId !== userId && readBattleProgress(r.data).wins > myWins).length;
-  return higher + 1 <= Math.max(1, Math.ceil(rows.length * 0.1));
+  const season = { missionKey, seasonId: SEASON_ID };
+  const mine = await db.territorySeasonRecord.findUnique({ where: { missionKey_seasonId_userId: { ...season, userId } }, select: { wins: true } });
+  if (!mine?.wins) return false;
+  const [higher, players] = await Promise.all([
+    db.territorySeasonRecord.count({ where: { ...season, wins: { gt: mine.wins } } }),
+    db.missionUser.count({ where: { ARMissionKey: missionKey } }),
+  ]);
+  return higher + 1 <= Math.max(1, Math.ceil(players * 0.1));
 }
 
 // ---------------------------------------------------------------------------
@@ -451,7 +446,6 @@ export interface LoadedCastle {
   lat: number;
   lon: number;
   name: string;
-  hpMirrored: number;
   meta: CastleMeta;
   settings: CastleSettings;
   /** 항구·역참의 내정 (parseTownCity로 읽는다) */
@@ -479,7 +473,7 @@ export async function loadCastle(
   const town = TOWN_BY_KEY.get(key);
   if (town && !event) {
     const meta = neutralTownMeta(town);
-    return { castleKey: key, lat: town.lat, lon: town.lon, name: town.name, hpMirrored: meta.hp, meta, settings: { joinMode: "manual" }, townCity: null };
+    return { castleKey: key, lat: town.lat, lon: town.lon, name: town.name, meta, settings: { joinMode: "manual" }, townCity: null };
   }
   if (!gps || !event) {
     return null;
@@ -497,7 +491,6 @@ export async function loadCastle(
     lat: coords.lat,
     lon: coords.lon,
     name: gps.locationname?.trim() || key,
-    hpMirrored: event.int_param1 ?? meta.hp,
     meta,
     settings: parseCastleSettings(event.string_param2),
     ...(town ? { townCity: event.string_param3 } : {}),
@@ -762,54 +755,29 @@ export function parseReinforcements(raw: string | null | undefined): Array<{ cas
   }
 }
 
-/** 정복·할양 시 해당 성의 원군을 본거지로 귀환시키고 기록을 지운다. */
+/** 원군 명단을 고치기 직전에 잡는다. 늘 unit·castle 잠금 뒤다. 그래야 동시에 바뀐 명단을 서로 덮어쓰지 않는다. */
+export const lockReinforcements = (tx: Tx, allianceId: string): Promise<unknown> =>
+  tx.$queryRaw`SELECT id FROM "TerritoryDiplomacy" WHERE id = ${allianceId} FOR UPDATE`;
+
+/** 정복 시 해당 성의 원군을 본거지로 귀환시키고 기록을 지운다. */
 async function returnReinforcedUnitsHome(tx: Tx, missionKey: string, castleKey: string): Promise<void> {
   const rows = await tx.territoryDiplomacy.findMany({
-    where: { missionKey, type: "alliance", status: "active" },
-    select: { id: true, payload: true },
+    where: { missionKey, type: "alliance", status: "active", payload: { contains: JSON.stringify(castleKey) } },
+    orderBy: { id: "asc" },
+    select: { id: true },
   });
-  for (const row of rows) {
-    const all = parseReinforcements(row.payload);
-    const mine = all.filter((r) => r.castleKey === castleKey);
-    if (mine.length === 0) continue;
-    const rest = all.filter((r) => r.castleKey !== castleKey);
-    await acquireUserLocks(tx, "unit", mine.map((r) => r.lenderUserId));
-    for (const rec of mine) {
-      const lender = await tx.missionUser.findUnique({
-        where: { userId: rec.lenderUserId },
-        select: { data: true },
-      });
-      const units = loadUnits(lender?.data);
-      let changed = false;
-      const next = units.map((u) => {
-        if (u.id === rec.unitId && u.state === "garrisoned" && u.castleKey === castleKey) {
-          changed = true;
-          return { ...u, state: "field" as const, castleKey: null, lat: u.hq.lat, lon: u.hq.lon, lastMoveAt: Date.now() };
-        }
-        return u;
-      });
-      if (changed) {
-        await tx.missionUser.update({
-          where: { userId: rec.lenderUserId },
-          data: { data: withUnits(lender?.data, next) },
-        });
-      }
-    }
-    await tx.territoryDiplomacy.update({
-      where: { id: row.id },
-      data: { payload: JSON.stringify({ reinforcements: rest }).slice(0, 2000) },
-    });
-  }
+  for (const { id } of rows) await clearAllianceReinforcements(tx, id, (r) => r.castleKey === castleKey);
 }
 
 /** 동맹 해체·파기 시 원군 귀환 + 기록 정리. leaving을 주면 그에 맞는 원군만 돌려보낸다. */
 export async function clearAllianceReinforcements(tx: Tx, allianceId: string, leaving: (record: Omit<ReinforcementRecord, "allianceId">) => boolean = () => true): Promise<void> {
-  const row = await tx.territoryDiplomacy.findUnique({ where: { id: allianceId }, select: { payload: true } });
-  if (!row) return;
-  const sent = parseReinforcements(row.payload);
+  const read = async (): Promise<ReturnType<typeof parseReinforcements>> =>
+    parseReinforcements((await tx.territoryDiplomacy.findUnique({ where: { id: allianceId }, select: { payload: true } }))?.payload);
+  await acquireUserLocks(tx, "unit", (await read()).filter(leaving).map((r) => r.lenderUserId));
+  await lockReinforcements(tx, allianceId);
+  const sent = await read();
   const all = sent.filter(leaving);
   if (!all.length) return;
-  await acquireUserLocks(tx, "unit", all.map((r) => r.lenderUserId));
   for (const rec of all) {
     const lender = await tx.missionUser.findUnique({
       where: { userId: rec.lenderUserId },
@@ -833,7 +801,7 @@ export async function clearAllianceReinforcements(tx: Tx, allianceId: string, le
   }
   await tx.territoryDiplomacy.update({
     where: { id: allianceId },
-    data: { payload: JSON.stringify({ reinforcements: sent.filter((r) => !all.includes(r)) }).slice(0, 2000) },
+    data: { payload: JSON.stringify({ reinforcements: sent.filter((r) => !all.includes(r)) }) },
   });
 }
 
@@ -941,19 +909,16 @@ async function razeLordCastle(
 }
 
 /**
- * 성 정복/할양 본체. 소유권 이전 + 주둔 귀환 + 영향력 배분 + 계급 정산을 수행한다.
- * - 게이지 100 도달, 조공 할양, 기존 HP 공성 모두 이 경로로 수렴한다.
- * - skipShare: 조공처럼 영향력을 별도 이전했을 때 20% 추가 징수를 생략한다.
+ * 성 정복 본체. 소유권 이전 + 주둔 귀환 + 영향력 배분 + 계급 정산을 수행한다.
  */
 export async function conquerCastle(
   tx: Tx,
   missionKey: string,
   castle: LoadedCastle,
   attackerId: string,
-  opts?: { skipShare?: boolean },
 ): Promise<CastleDamageResult> {
   const prevOwner = castle.meta.owner;
-  if (!opts?.skipShare && prevOwner && prevOwner !== attackerId) {
+  if (prevOwner && prevOwner !== attackerId) {
     const defenderInfluence = await getInfluence(tx, prevOwner);
     const share = Math.floor(defenderInfluence * CONQUEST_INFLUENCE_SHARE);
     if (share > 0 && (await spendInfluence(tx, prevOwner, share))) {
@@ -1010,7 +975,7 @@ export async function conquerCastle(
   }
   await releaseVassals(tx, castle.castleKey);
   await returnReinforcedUnitsHome(tx, missionKey, castle.castleKey);
-  // 전적: 정복 1회 (HP 공성·게이지·조공 공통).
+  // 전적: 정복 1회 (공성 게이지 공통).
   await recordConquest(tx, missionKey, attackerId);
 
   const attackerClass = await getUserClass(tx, attackerId);

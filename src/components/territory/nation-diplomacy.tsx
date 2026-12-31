@@ -8,7 +8,7 @@ interface Relation {
   id: string;
   fromNationId: string;
   toNationId: string;
-  type: "nap" | "alliance" | "tribute" | "war";
+  type: "nap" | "alliance" | "war";
   status: "pending" | "active";
   expiresAt: string | null;
 }
@@ -19,7 +19,7 @@ interface DiplomacySnapshot {
   diplomacy: Relation[];
 }
 
-const TYPE_LABEL: Record<Relation["type"], string> = { alliance: "동맹", nap: "불가침", tribute: "조공", war: "전쟁" };
+const TYPE_LABEL: Record<Relation["type"], string> = { alliance: "동맹", nap: "불가침", war: "전쟁" };
 const ERROR_LABEL: Record<string, string> = {
   exists: "이미 약속을 맺었거나 답을 기다리는 제안이 있습니다.",
   alliance_full: "동맹은 세 나라까지만 맺을 수 있습니다.",
@@ -87,7 +87,7 @@ export function NationDiplomacy({ isKing, onChanged, onAllyCastle }: { onAllyCas
             {active.map((r) => (
               <div key={r.id} className="mt-1">
                 {r.expiresAt ? <p className="text-sm text-[#7a5a34]">{TYPE_LABEL[r.type]} {new Date(r.expiresAt).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}까지</p> : null}
-                {!isKing || r.type === "tribute" ? null : breaking === r.id ? (
+                {!isKing ? null : breaking === r.id ? (
                   <div className="flex items-center gap-2">
                     <p className="flex-1 text-sm">금의 20%를 잃습니다. 정말 깰까요?</p>
                     <GameButton tone="red" size="sm" disabled={busy} onClick={() => void send("/break", { diplomacyId: r.id }, `${nation.name}과(와)의 ${TYPE_LABEL[r.type]}을(를) 깼습니다.`)}>깨기</GameButton>

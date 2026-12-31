@@ -20,6 +20,7 @@ import { ATTACK_RANGE_M, ATTACK_RANGE_SLACK_M, SIEGE_ADJACENT_M } from "@/lib/au
 import { haversineM } from "@/lib/geo";
 import { HARBOR_BY_KEY } from "@/lib/harbors";
 import { isSameHousehold } from "@/lib/allegiance";
+import { unitTravelMs } from "@/lib/map-movement";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
 import { parseTownCity, troopTotal, type TroopCounts } from "@/lib/city";
@@ -52,7 +53,7 @@ import { acquirePgLock } from "@/lib/pg-advisory-lock";
 import prisma from "@/lib/prismadb";
 import { setGraphBaseUrl } from "@/lib/server-graph";
 import { setRasterBaseUrl } from "@/lib/server-walkable";
-import { CASTLE_DEFENDER_CAP, castleDefenderIds, loadUnits, lordGarrisonCastle, positionAtMoveTarget, stationedCommanderIds, type Unit } from "@/lib/units";
+import { CASTLE_DEFENDER_CAP, castleDefenderIds, loadUnits, lordGarrisonCastle, positionAtMoveTarget, readLordVoyage, stationedCommanderIds, type Unit } from "@/lib/units";
 import {
   loadCastle,
   ensureTownRow,
@@ -367,21 +368,31 @@ export async function POST(request: Request) {
       if (dist > reach) throw new BattleError("too_far", 400, tooFarMessage(dist, reach));
       // 먼저 도착한 선두가 전투를 열고, 이 성으로 행군 중인 지휘관은 도착하는 시각에 전장에 들어온다
       const myUnits = loadUnits(data);
+      const isNear = (at: { lat: number; lon: number }): boolean =>
+        Math.min(...[castle, ...(berth ? [berth] : [])].map((gate) => haversineM(at.lat, at.lon, gate.lat, gate.lon))) <= BATTLE_PROXIMITY_M * 2;
       for (const c of [...attackers]) {
         if (!c.commanderId || c.commanderId === atk.leadId) continue;
         let arrivesAt: number | null = null;
         if (c.commanderId === "lord") {
           // 영주 행군은 지도(브라우저)가 들고 있어 도착 시각을 함께 보내 준다
           const at = typeof body.lordArrivesAt === "number" && Number.isFinite(body.lordArrivesAt) ? body.lordArrivesAt : null;
-          arrivesAt = at !== null && at > now ? at : null;
+          const here = { lat: Number(user.lat), lon: Number(user.lon) };
+          const voyage = readLordVoyage(data);
+          // 저장된 자리에서 걸어서(배나 역마차를 탔으면 시간표대로) 올 수 있는 시각보다 이를 수는 없다
+          const soonest = voyage && voyage.endsAt > now && isNear(voyage) ? voyage.endsAt
+            : (user.location_updated_at?.getTime() ?? now) + unitTravelMs(haversineM(here.lat, here.lon, castle.lat, castle.lon));
+          if (at !== null && at > now) arrivesAt = Math.max(at, soonest);
+          else if (!isNear(here)) arrivesAt = Infinity;
         } else {
-          const mt = myUnits.find((u) => u.id === c.commanderId)?.moveTarget ?? null;
-          if (mt && mt.endsAt > now && Math.min(haversineM(mt.lat, mt.lon, castle.lat, castle.lon), berth ? haversineM(mt.lat, mt.lon, berth.lat, berth.lon) : Infinity) <= BATTLE_PROXIMITY_M * 2) arrivesAt = mt.endsAt;
+          const unit = myUnits.find((u) => u.id === c.commanderId);
+          const mt = unit?.moveTarget ?? null;
+          if (mt && mt.endsAt > now && isNear(mt)) arrivesAt = mt.endsAt;
+          else if (!unit || !isNear(mt ? positionAtMoveTarget(mt, now) : unit)) arrivesAt = Infinity;
         }
         if (arrivesAt === null) continue;
         const sec = (arrivesAt - now) / 1000;
         if (sec >= SIEGE_SAFETY_SECONDS - 60) {
-          // 전투가 끝날 때까지 못 오는 부대는 이번 전투에 넣지 않는다
+          // 이 성으로 오고 있지 않거나 전투가 끝날 때까지 못 오는 부대는 이번 전투에 넣지 않는다
           attackers.splice(attackers.indexOf(c), 1);
           const slot = atk.resolved.findIndex((r) => r.commanderId === c.commanderId);
           if (slot >= 0) atk.resolved.splice(slot, 1);

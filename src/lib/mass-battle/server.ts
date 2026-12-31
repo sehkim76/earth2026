@@ -10,12 +10,14 @@ import {
   settleDefenderLead,
   settleReinforcement,
 } from "@/lib/auto-battle-server";
-import { BattleError, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
+import { isSameHousehold } from "@/lib/allegiance";
+import { BattleError, makeBattleSeed, OUTLAW_HOLD_MS, parseClaim, toJsonObject } from "@/lib/battle-server";
 import { HUNT_FOOD, HUNT_GOLD, emptyTroops, TROOP_KINDS, troopTotal, type SiegeTroops, type TroopCounts } from "@/lib/city";
 import { applyTroopLossesInTx, findHomeCastle, grantFoodInTx, recordSiegeOnHomeInTx } from "@/lib/city-server";
 import { allyCommanderId, captureGold, defaultCastleLook, LOSS_SHARE, type CastleLook, type SquadSource } from "@/lib/mass-battle/armies";
 import {
   FORMATION_KEYS,
+  MAX_SPEED,
   runMassBattle,
   sanitizeOrders,
   TICKS_PER_SECOND,
@@ -26,8 +28,8 @@ import {
   battleSeconds,
 } from "@/lib/mass-battle/sim";
 import { placeAt, type BattlePlace } from "@/lib/mass-battle/terrain";
+import { calmSea, shipNews } from "@/lib/mass-battle/ships";
 import { settleShips, type SeaCrew } from "@/lib/mass-battle/sea-settle";
-import { shipNews } from "@/lib/mass-battle/ships";
 import { marchDefeatedHome } from "@/lib/mass-battle/retreat";
 import { approvedNation, canAttack, siegeFaction, siegeGain } from "@/lib/nations";
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
@@ -94,6 +96,8 @@ interface MassEncounter {
   expiresAt: number;
   /** 「전투 시작」을 눌렀나. 그 뒤로는 취소할 수 없다. */
   begun?: true;
+  /** 누른 시각. 싸울 시간이 지나기 전에 온 결과는 받지 않는다. */
+  begunAt?: number;
   result: MassResult | null;
 }
 
@@ -142,16 +146,28 @@ export async function settleExpiredEncounter(userId: string, missionKey: string)
   if (row && fight && !fight.result && fight.expiresAt <= Date.now()) await readMassEncounter(userId, missionKey, row.battleId);
 }
 
-/** 「전투 시작」을 눌렀다고 남긴다. */
-export async function markEncounterBegun(userId: string, missionKey: string, battleId: string): Promise<void> {
-  const begun = await withNamedLock(`autobattle:${userId}`, async (tx) => {
+/** 싸움의 운을 새로 뽑는다. 준비 화면에 미리 보인 운으로 결과를 계산해 볼 수 없게 한다. 바다 날씨는 보여 준 그대로 둔다. */
+function rollSeed({ spec }: MassEncounter): void {
+  if (spec.ships) spec.weather ??= calmSea(spec.seed);
+  spec.seed = makeBattleSeed();
+}
+
+/** 「전투 시작」을 눌렀다고 남기고, 새로 뽑은 운으로 싸울 명세를 돌려준다. */
+export async function markEncounterBegun(userId: string, missionKey: string, battleId: string): Promise<MassEncounterView> {
+  let begun: MassEncounter | null = null;
+  const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
     const fight = await load(tx, userId, missionKey, battleId);
-    if (fight.begun || fight.result) return null;
-    fight.begun = true;
-    await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
-    return fight;
+    if (!fight.begun && !fight.result) {
+      rollSeed(fight);
+      fight.begun = true;
+      fight.begunAt = Date.now();
+      await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
+      begun = fight;
+    }
+    return present(fight, battleId);
   });
   await alertDefender(userId, begun);
+  return view;
 }
 
 /** 공격받은 사람에게 알린다. 게임을 닫아 두었어도 알림을 켰으면 받는다. 잠금을 푼 뒤에 부른다. */
@@ -242,6 +258,7 @@ export async function readMassEncounter(userId: string, missionKey: string, batt
     const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
       const current = await load(tx, userId, missionKey, battleId);
       if (!current.result) {
+        if (!current.begun) rollSeed(current);
         retreat = await settleAndStore(tx, userId, missionKey, battleId, current, current.spec.armies[0].formation, [], Date.now(), true);
         settled = current;
       }
@@ -263,10 +280,12 @@ export async function finishMassEncounter(
 ): Promise<MassEncounterView> {
   const before = await load(prisma, userId, missionKey, battleId);
   if (before.result) return present(before, battleId);
+  if (!before.begun) throw new BattleError("not_begun", 409, "아직 시작하지 않은 전투입니다.");
   const formation = FORMATION_KEYS.includes(formationRaw as FormationKey) ? (formationRaw as FormationKey) : before.spec.armies[0].formation;
   const orders = sanitizeOrders(ordersRaw, battleSeconds(before.spec) * TICKS_PER_SECOND);
   // 다시 계산은 잠금 밖에서 (명세가 같으면 결과도 같다)
   const outcome = runMassBattle(before.spec, formation, orders);
+  if (Date.now() < (before.begunAt ?? 0) + (outcome.ticks / TICKS_PER_SECOND / MAX_SPEED) * 1000) throw new BattleError("too_early", 409, "아직 전투가 끝나지 않았습니다.");
   let retreat: Retreat | null = null;
   let settled: MassEncounter | null = null;
   const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
@@ -388,6 +407,10 @@ async function settle(
     });
     if (holder && !(await canAttack(tx, missionKey, (await siegeFaction(tx, userId, missionKey)).id, holder.nationId)).ok) {
       reward.push("외교 관계가 바뀌어 교전을 종료했습니다.");
+      return "draw";
+    }
+    if (await isSameHousehold(tx, missionKey, userId, defOwner)) {
+      reward.push("같은 주군을 섬기게 되어 교전을 종료했습니다.");
       return "draw";
     }
   }
@@ -516,6 +539,11 @@ async function settle(
   await recordBattleResult(tx, { missionKey, userId, won, outlaw: target.type === "outlaw" });
   if (defOwner && setup.defLead) {
     await settleDefenderLead(tx, defOwner, setup.defLead, winner === 1, Math.min(5, outcome.routed[1]), now);
+    // 귀환 행군을 걸지 못해도 상대가 접속하면 지도가 다시 건다
+    if (won && (await findHomeCastle(tx, defOwner, missionKey))) {
+      const row = await tx.missionUser.findUnique({ where: { userId: defOwner }, select: { data: true } });
+      if (row) await tx.missionUser.update({ where: { userId: defOwner }, data: { data: withPendingReturns(row.data, [...readPendingReturns(row.data), setup.defLead]) } });
+    }
     await recordBattleResult(tx, { missionKey, userId: defOwner, won: winner === 1, outlaw: false });
   }
   if (setup.crews && outcome.ships && defOwner) {

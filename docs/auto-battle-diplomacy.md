@@ -21,9 +21,8 @@
 
 ## 2단계 완료 범위 (게이지-정복 통합 + 외교 이행)
 
-- 정복 일원화: `conquerCastle()` (`src/lib/territory.ts`) — HP 공성·게이지 100·조공 할양 모두 수렴. 기존 `applyCastleDamage` 동작 유지.
+- 정복 일원화: `conquerCastle()` (`src/lib/territory.ts`) — 게이지 100이면 모두 이곳으로 온다. 기존 `applyCastleDamage` 동작 유지.
 - `POST /api/siege/report`: 외교 게이트(수비국과 동맹/불가침이면 409) → 게이지 적립 → 100이면 정복 + 게이지 초기화.
-- 조공 이행: 수락 시 영향력 이전(부족하면 402) + 지정한 요새(완공된 것만, 영주성 제외) `conquerCastle(skipShare)` 할양 + 게이지 초기화.
 - 파기: `POST /api/diplomacy/break` — 당사자 리더만, 파기 측 영향력 -20%, 원군 귀환.
 - 원군: 주둔 API(`POST /api/units/garrison` in/out)가 동맹국 성이면 `src/lib/reinforcements.ts`로 넘긴다. 성 100m 안에 도착한 부대만 들어가고(성당 1기·동맹당 3기), 출성은 상시 가능하며 성 앞에 선다. 정복·파기 시 자동 귀환.
 - 전쟁 수락 시 만료 없음(파기·평화까지 유지), 불가침 48h 만료 lazy 정산.

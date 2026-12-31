@@ -318,9 +318,6 @@ export function getBoundaryStyle(
   isSelected: boolean,
   isHovered: boolean,
 ): BoundaryStyle {
-  let baseOpacity: number;
-  let hoverOpacity: number;
-  let selectedOpacity: number;
   let baseWeight: number;
   let hoverWeight: number;
   let selectedWeight: number;

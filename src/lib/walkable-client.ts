@@ -190,19 +190,6 @@ const notifyWalkableData = (): void => {
   }, 400);
 };
 
-/** 로드된 모든 동의 도로선 (오버레이 표시용). */
-export const getLoadedRoadLines = (): LonLat[][] => {
-  const lines: LonLat[][] = [];
-  dongRoads.forEach((roads) => {
-    if (roads) {
-      for (const line of roads) {
-        lines.push(line);
-      }
-    }
-  });
-  return lines;
-};
-
 export interface WalkableGrid {
   key: string;
   dataUrl: string;
@@ -284,9 +271,6 @@ const decodeBakedRuns = (o: unknown): Array<Array<[number, number]>> | undefined
 
 /** 동별 격자 캐시 (표시 + 게이팅 공용). */
 const dongGrids = new Map<string, GridFull[]>();
-let mergedGridInputs: GridFull[] = [];
-let mergedGrids: GridFull[] = [];
-let mergedGridRevision = 0;
 
 const invalidateDongGrid = (dongId: string): void => {
   dongGrids.delete(dongId);
@@ -637,50 +621,6 @@ export const getWalkableGridImageForDong = (dongId: string): GridFull[] | null =
   return grids;
 };
 
-/** 지정된 동만의 격자 (이동가능 레이어 표시용). */
-export const getWalkableDongGrids = (dongIds: string[]): GridFull[] => {
-  const out: GridFull[] = [];
-  for (const id of new Set(dongIds)) {
-    out.push(...(getWalkableGridImageForDong(id) ?? []));
-  }
-  if (out.length === mergedGridInputs.length && out.every((grid, i) => grid === mergedGridInputs[i])) {
-    return mergedGrids;
-  }
-  const tiles = new Map<string, GridFull>();
-  mergedGridRevision += 1;
-  for (const grid of out) {
-    const key = `${grid.tileColumn}:${grid.tileRow}`;
-    const existing = tiles.get(key);
-    if (!existing) {
-      // 단일 출처 타일은 원본 그대로 재사용한다 (복사·다시 그리기 없음).
-      tiles.set(key, grid);
-      continue;
-    }
-    let union = existing.dongId === "union" ? existing : null;
-    if (!union) {
-      // 첫 충돌 때만 복사본을 만든다 (경계 겹침 타일만 해당).
-      union = {
-        ...existing,
-        dongId: "union",
-        key: `union:${mergedGridRevision}:${key}`,
-        filled: existing.filled.slice(),
-      };
-      tiles.set(key, union);
-    }
-    for (let i = 0; i < grid.filled.length; i += 1) {
-      union.filled[i] |= grid.filled[i];
-    }
-    // 합성 내용은 매번 달라질 수 있으므로 다시 그린다.
-    union.dataUrl = "";
-    union.borderDataUrl = "";
-  }
-  const combined = [...tiles.values()];
-  paintWalkableTiles(combined);
-  mergedGridInputs = out;
-  mergedGrids = combined;
-  return combined;
-};
-
 /** 표시용 타일 합성 캐시 (전역 타일 좌표 기준 — 멤버십이 바뀔 때만 다시 합성한다). */
 const overlayUnionCache = new Map<string, { membersSig: string; grid: GridFull }>();
 
@@ -751,17 +691,6 @@ const mergeOverlayTiles = (grids: GridFull[]): GridFull[] => {
     out.push(cached.grid);
   }
   return out;
-};
-
-/** 아직 메모리에 없는 오버레이 동 목록 (스피너 표시용, 부수효과 없음). */
-export const getWalkablePendingDongs = (dongIds: string[]): string[] => {
-  const pending: string[] = [];
-  for (const id of new Set(dongIds)) {
-    if (!dongGrids.has(id)) {
-      pending.push(id);
-    }
-  }
-  return pending;
 };
 
 /**
@@ -2142,22 +2071,6 @@ export const getAdjacentDongIds = (dongId: string): string[] => {
   return Array.isArray(list) ? list.filter((id) => typeof id === "string") : [];
 };
 
-/** 특정 동 + 인접 동의 도로망 로드를 예약한다 (오버레이 표시용). */
-export const ensureWalkableDong = (dongId: string): void => {
-  if (!dongId) {
-    return;
-  }
-  void loadIndex().then((loaded) => {
-    if (!loaded) {
-      return;
-    }
-    void loadDong(dongId);
-    for (const neighbor of getAdjacentDongIds(dongId)) {
-      void loadDong(neighbor);
-    }
-  });
-};
-
 /** 선택한 동의 도로망만 로드한다 (선택 동의 인접 동은 대상에서 제외). */
 export const ensureWalkableSelectedDong = (dongId: string): void => {
   if (!dongId) {
@@ -2546,70 +2459,3 @@ export const ensureWalkableData = (lat: number, lon: number): void => {
   });
 };
 
-/** 영역 밖에 있을 때 가장 가까운 이동가능 셀 방향으로 의도한 보폭만큼 내딛는다 (동기). */
-const stepIntoWalkable = (
-  fromLat: number,
-  fromLon: number,
-  toLat: number,
-  toLon: number,
-): [number, number] | null => {
-  const kx = 111320 * Math.cos((fromLat * Math.PI) / 180);
-  const stepM = Math.max(1, Math.hypot((toLon - fromLon) * kx, (toLat - fromLat) * 110540));
-  const cellLon = GRID_CELL_M / (111320 * Math.cos((GRID_REFERENCE_LAT * Math.PI) / 180));
-  const cellLat = GRID_CELL_M / 110540;
-  const originX = Math.floor(fromLon / cellLon);
-  const originY = Math.floor(fromLat / cellLat);
-  const DIRS = 12;
-  // 5m→120m 링을 넓혀가며 가장 먼저 걸리는 이동가능 셀을 찾는다.
-  for (let r = 1; r <= 24; r += 1) {
-    for (let k = 0; k < DIRS; k += 1) {
-      const gx = originX + Math.round(r * Math.cos((k * 2 * Math.PI) / DIRS));
-      const gy = originY + Math.round(r * Math.sin((k * 2 * Math.PI) / DIRS));
-      if (isWalkableGridSync((gy + 0.5) * cellLat, (gx + 0.5) * cellLon) !== true) {
-        continue;
-      }
-      const cellLatC = (gy + 0.5) * cellLat;
-      const cellLonC = (gx + 0.5) * cellLon;
-      const distM = Math.max(0.001, Math.hypot((cellLonC - fromLon) * kx, (cellLatC - fromLat) * 110540));
-      const t = Math.min(1, stepM / distM);
-      return [fromLat + (cellLatC - fromLat) * t, fromLon + (cellLonC - fromLon) * t];
-    }
-  }
-  return null;
-};
-
-/**
- * 이동 게이팅 + 벽 슬라이딩: 전진 → 위도만 → 경도만 → 제자리 순으로 시도한다.
- * 격자 셀 기준(오버레이와 동일), 데이터 미비(null)면 이동을 허용한다.
- * 현재 위치 자체가 영역 밖이면(=== false) 조이스틱 방향 대신
- * 가장 가까운 이동가능 셀 방향으로 한 걸음 내딛는다 (밖에서 갇힘 방지).
- */
-export const clampWalkableMove = (
-  fromLat: number,
-  fromLon: number,
-  toLat: number,
-  toLon: number,
-): [number, number] => {
-  ensureWalkableData(toLat, toLon);
-  const fromWalk = isWalkableGridSync(fromLat, fromLon);
-  if (fromWalk === false) {
-    const step = stepIntoWalkable(fromLat, fromLon, toLat, toLon);
-    if (step) {
-      return step;
-    }
-    return [fromLat, fromLon];
-  }
-  const full = isWalkableGridSync(toLat, toLon);
-  if (full !== false) {
-    return [toLat, toLon];
-  }
-  const latOnly = isWalkableGridSync(toLat, fromLon);
-  if (latOnly !== false) {
-    return [toLat, fromLon];
-  }
-  const lonOnly = isWalkableGridSync(fromLat, toLon);
-  if (lonOnly !== false) {
-    return [fromLat, toLon];
-  }
-  return [fromLat, fromLon];
-};

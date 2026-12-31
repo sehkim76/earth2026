@@ -21,6 +21,7 @@ import {
   FORMATION_KEYS,
   FORMATIONS,
   MAX_ORDERS,
+  MAX_SPEED,
   ORDER_ATTACK,
   ORDER_CHARGE,
   ORDER_FORFEIT,
@@ -75,7 +76,7 @@ const KIND_LABEL = ["보병", "궁병", "기병", "투석기", "대포"] as cons
 const KIND_IMAGE = ["soldier", "archer", "horse", "siege", "cannon"] as const;
 const LOOK_LABEL = ["", "멧돼지", "곰", "호랑이"] as const;
 const MODE_LABEL: Record<number, string> = { 0: "자동", 1: "이동", 2: "대기", 3: "후퇴" };
-const SPEEDS = [1, 2, 3] as const;
+const SPEEDS = [1, 2, MAX_SPEED] as const;
 
 function formatTime(s: number): string {
   const v = Math.max(0, Math.floor(s));
@@ -133,6 +134,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   const [speed, setSpeed] = useState<1 | 2 | 3>(1);
   const speedRef = useRef(1);
   const [muted, setMuted] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [confirmRetreat, setConfirmRetreat] = useState(false);
   const [fled, setFled] = useState(false);
   const [localWinner, setLocalWinner] = useState<0 | 1 | "draw" | null>(null);
@@ -367,13 +369,32 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
     if (selectedRef.current !== null) issue(ORDER_ATTACK, { x: si });
   };
 
-  const tell = (action: "begin" | "cancel"): Promise<unknown> =>
-    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }), keepalive: true })
-      .catch((e: unknown) => console.error("[battle] 전투 상태를 알리지 못했습니다", e));
+  const tell = (action: "begin" | "cancel"): Promise<Response> =>
+    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }), keepalive: true });
 
-  const start = (): void => {
-    if (phase !== "deploy") return;
-    if (!practice) void tell("begin");
+  const start = async (): Promise<void> => {
+    if (phase !== "deploy" || starting) return;
+    if (!practice) {
+      // 서버가 이때 정한 운으로 싸운다
+      setStarting(true);
+      setError("");
+      try {
+        const res = await tell("begin");
+        const data = (await res.json()) as MassBattleView & { message?: string };
+        if (!res.ok) throw new Error(data.message);
+        setView(data);
+        if (data.result) {
+          setPhase("result");
+          return;
+        }
+      } catch (e) {
+        console.error("[battle] 전투를 시작하지 못했습니다", e);
+        setError("전투를 시작하지 못했습니다. 다시 눌러 주세요.");
+        return;
+      } finally {
+        setStarting(false);
+      }
+    }
     orders.current = [];
     if (sea) setSelected("all");
     setPhase("fight");
@@ -568,7 +589,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
             } else if (phase === "deploy" && !practice) {
               // 싸우기 전에 돌아가면 출전을 취소하고 식량을 돌려받는다
               e.preventDefault();
-              void tell("cancel").then(() => window.location.assign(mapHref));
+              void tell("cancel").catch((e: unknown) => console.error("[battle] 전투 취소를 알리지 못했습니다", e)).then(() => window.location.assign(mapHref));
             }
           }}>
             <ArrowLeft aria-hidden="true" size={26} />
@@ -675,7 +696,8 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
                 </button>
               ))}
             </div>
-            <GameButton size="lg" tone="red" shine onClick={start} className="mt-3 w-full"><Swords aria-hidden="true" size={28} />전투 시작!</GameButton>
+            {error ? <p role="alert" className="gx-lack mt-2 text-center text-base">{error}</p> : null}
+            <GameButton size="lg" tone="red" shine disabled={starting} onClick={() => void start()} className="mt-3 w-full"><Swords aria-hidden="true" size={28} />{starting ? "시작하는 중…" : "전투 시작!"}</GameButton>
           </div>
         </div>
       ) : null}

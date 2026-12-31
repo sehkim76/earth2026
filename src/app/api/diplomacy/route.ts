@@ -7,14 +7,13 @@ import {
   canAttack,
   getMyNation,
   expiryFor,
-  parseTributePayload,
   type DiplomacyType,
 } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse, withNamedLock } from "@/lib/territory";
 
 const isDiplomacyType = (v: unknown): v is DiplomacyType =>
-  v === "nap" || v === "alliance" || v === "tribute" || v === "war";
+  v === "nap" || v === "alliance" || v === "war";
 
 /** GET /api/diplomacy — 다른 나라와, 우리와 맺었거나 답을 기다리는 외교 (만료 lazy 정산 포함). */
 export async function GET() {
@@ -50,15 +49,15 @@ export async function GET() {
   });
 }
 
-/** POST /api/diplomacy — 제안 { toNationId, type, payload? }. */
+/** POST /api/diplomacy — 제안 { toNationId, type }. */
 export async function POST(request: Request) {
   const userId = await requireSessionUserId();
   if (!userId) return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
   const ctx = await resolveTerritoryContext(userId);
   if (!ctx) return territoryDisabledResponse();
-  let body: { toNationId?: unknown; type?: unknown; payload?: unknown };
+  let body: { toNationId?: unknown; type?: unknown };
   try {
-    body = (await request.json()) as { toNationId?: unknown; type?: unknown; payload?: unknown };
+    body = (await request.json()) as { toNationId?: unknown; type?: unknown };
   } catch {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }
@@ -95,9 +94,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, code: "already_blocked", reason: gate.reason }, { status: 409 });
     }
   }
-  if (type === "tribute") {
-    parseTributePayload(body.payload);
-  }
 
   const row = await withNamedLock(`diplomacy-pair:${[mine.id, toNationId].sort().join(":")}`, async (tx) => {
     // 두 나라 사이에 답을 기다리는 제안이나 같은 약속은 하나만 둔다. 동맹 뒤의 불가침은 동맹을 덮으므로 막는다.
@@ -120,7 +116,6 @@ export async function POST(request: Request) {
         toNationId,
         type,
         status: "pending",
-        payload: body.payload === undefined ? null : JSON.stringify(body.payload).slice(0, 2000),
         expiresAt: expiryFor(type),
       },
     });

@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, type ReactElement } from "react";
-import { signOut } from "next-auth/react";
 
 import { GameButton } from "@/components/ui/game-ui";
+import { leave } from "@/lib/push-client";
 
 /** 설정의 탈퇴 칸. 닉네임을 그대로 적어야 지울 수 있다. */
 export function AccountDeletion({ nickname }: { nickname: string }): ReactElement {
@@ -26,7 +26,7 @@ export function AccountDeletion({ nickname }: { nickname: string }): ReactElemen
     }
     // 이 기기에 남은 닉네임·기기 구분값·시작 위치도 함께 지운다.
     try { localStorage.clear(); sessionStorage.clear(); } catch {}
-    await signOut({ callbackUrl: "/" });
+    await leave("/");
   };
 
   return (
