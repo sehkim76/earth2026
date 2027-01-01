@@ -719,7 +719,8 @@ export function serializeTownCity({ buildings, chi, build, training, settledAt, 
 
 /** 점령당한 항구·역참: 건물과 어선·무역선은 남고, 옛 주인의 공사·훈련·쌓인 물자·항해는 사라진다. 군선은 옛 주인의 부대가 타고 있을 수 있어 넘기지 않는다. */
 export function capturedTownCity(raw: string | null | undefined, now: number, town: Town): string {
-  const state = parseTownCity(raw, now, town);
+  // 이미 끝난 공사와 배는 새 주인이 받는다
+  const { state } = settleCity(parseTownCity(raw, now, town), now);
   const ships = state.ships && { ...state.ships, war: 0 };
   return serializeTownCity({ ...state, ships, build: null, shipJob: null, voyages: [], training: {}, settledAt: now, goldAcc: 0 }, emptyStock());
 }

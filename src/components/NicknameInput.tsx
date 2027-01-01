@@ -169,7 +169,7 @@ export default function NicknameInput({
     //const a = ['용감한', '반짝이는', '신비한', '빠른', '차분한', '똑똑한', '귀여운'];
     //const b = ['탐험가', '라이더', '마법사', '도전자', '챔피언', '연구자', '크리에이터'];
 
-    const a = ['용감한', '밝은', ' 웃긴', '사랑스런', '귀여운', '멋진', '씩씩한', '당당한', '똑똑한', '용감'];
+    const a = ['용감한', '밝은', '웃긴', '사랑스런', '귀여운', '멋진', '씩씩한', '당당한', '똑똑한', '용감'];
     const b = ['탐험가', '라이더', '마법사', '도전자', '챔피언', '연구자', '크리에이터', '히어로', '레전드', '어린이'];
 
     const checkNickname = useCallback(async (nickname: string) => {
@@ -219,7 +219,7 @@ export default function NicknameInput({
         let data = (await res.json()) as { result?: string };
 
         while (data.result === 'duplicate') {
-            rn = r + generateRandomNumber(0, 10000).toString();
+            rn = r + generateRandomNumber(0, 1000).toString();
             res = await fetch('/api/login/check_nickname', {
                 method: 'POST',
                 headers: {

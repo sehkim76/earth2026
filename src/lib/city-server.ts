@@ -1038,6 +1038,8 @@ export async function readTroopBonuses(
     await acquirePgLock(db, `city:${userId}`);
     state = await loadCityRow(db, userId, missionKey, now);
   }
+  // 주인이 접속하지 않은 사이 끝난 공사와 연구도 전투에 쓴다 (저장은 주인이 들어올 때 한다)
+  state = settleCity(state, now).state;
   return { troops: state.assigned, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall, chi: state.chi, buildings: state.buildings, food: Math.floor(state.res.food) };
 }
 

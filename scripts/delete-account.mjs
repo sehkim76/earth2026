@@ -1,19 +1,19 @@
 /**
  * 탈퇴를 요청한 이용자의 계정과 게임 기록을 지운다. 지운 자료는 되돌릴 수 없다.
  * 기본은 미리보기(아무것도 지우지 않음). 실제 삭제는 --apply. 지운 뒤 미리보기를 다시 돌려 모두 0인지 확인한다.
- *   node --import ./scripts/ts-ext-loader.mjs scripts/delete-account.mjs <닉네임 또는 userId>
- *   node --import ./scripts/ts-ext-loader.mjs scripts/delete-account.mjs <userId> --apply
+ *   node --experimental-transform-types --import ./tests/alias.mjs scripts/delete-account.mjs <닉네임 또는 userId>
+ *   node --experimental-transform-types --import ./tests/alias.mjs scripts/delete-account.mjs <userId> --apply
  * DB는 .env.production 의 DATABASE_URL 을 쓴다.
  */
 import { config } from "dotenv";
-import { collect, deleteAccount } from "../src/lib/account-deletion.ts";
 
 async function main() {
   config({ path: ".env.production" });
   const [target, flag] = process.argv.slice(2);
   if (!target || (flag && flag !== "--apply")) throw new Error("사용법: delete-account.mjs <닉네임 또는 userId> [--apply]");
-  const { PrismaClient } = await import("../src/generated/prisma/client.ts");
-  const prisma = new PrismaClient();
+  // DB 주소를 읽은 뒤에 불러와야 한다
+  const { default: prisma } = await import("@/lib/prismadb");
+  const { collect, deleteAccount } = await import("@/lib/account-deletion");
   try {
     const users = await prisma.missionUser.findMany({
       where: { OR: [{ userId: target }, { nickname: target }] },

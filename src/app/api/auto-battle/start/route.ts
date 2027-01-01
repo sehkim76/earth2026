@@ -23,7 +23,7 @@ import { isSameHousehold } from "@/lib/allegiance";
 import { unitTravelMs } from "@/lib/map-movement";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
-import { parseTownCity, troopTotal } from "@/lib/city";
+import { parseTownCity, settleCity, troopTotal } from "@/lib/city";
 import { CityError, findHomeCastle, readTroopBonuses, spendFoodInTx } from "@/lib/city-server";
 import {
   allyCommanderId,
@@ -405,7 +405,7 @@ export async function POST(request: Request) {
       let homeChi = 0;
       let castleLook: CastleLook;
       if (castle.meta.kind === "harbor" || castle.meta.kind === "station") {
-        const town = parseTownCity(castle.townCity, now, castle.meta.kind);
+        const town = settleCity(parseTownCity(castle.townCity, now, castle.meta.kind), now).state;
         homeWall = town.buildings.wall;
         homeChi = town.chi;
         castleLook = { [castle.meta.kind]: true, buildings: town.buildings };

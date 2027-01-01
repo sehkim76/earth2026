@@ -1,9 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type prisma from "@/lib/prismadb";
-import type { Tx } from "@/lib/territory";
-
-// scripts/delete-account.mjs 도 이 파일을 쓴다. Node는 "@/" 경로를 모르므로 값은 상대 경로로 가져온다.
-import { acquirePgLock } from "./pg-advisory-lock";
+import { acquirePgLock } from "@/lib/pg-advisory-lock";
+import { cancelJoin, type Tx } from "@/lib/territory";
 
 interface Reinforcement { castleKey: string; unitId: string; lenderUserId: string }
 type Row = [label: string, model: string, where: object];
@@ -94,6 +92,8 @@ export async function deleteAccount(tx: Tx, userId: string): Promise<void> {
     await tx.territoryDiplomacy.update({ where: { id }, data: { payload: JSON.stringify({ reinforcements: rest }) } });
   }
   await tx.missionTeam.updateMany({ where: { ...subjects, classId: "noble" }, data: { classId: "knight" } });
+  // 승인을 기다리던 사람은 신청을 거둔 것과 같다: 낸 금과 원래 주군을 돌려받는다
+  for (const row of await tx.missionTeam.findMany({ where: vassals, select: { userId: true } })) if (row.userId) await cancelJoin(tx, row.userId);
   await tx.missionTeam.updateMany({ where: vassals, data: { teamId: null, Features: "" } });
   const tables = tx as unknown as Record<string, { deleteMany(args: { where: object }): Promise<unknown> }>;
   for (const [, model, where] of rows) await tables[model].deleteMany({ where });
