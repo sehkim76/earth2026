@@ -436,12 +436,14 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
     setPov(-1);
   };
 
-  // 끝: 쓰러지는 연출을 잠깐 보여 주고 서버 판정을 받는다
+  // 끝: 서버 판정을 바로 받고, 쓰러지는 연출을 잠깐 보여 준 뒤 결과를 띄운다
   const submitted = useRef(false);
-  const submit = useCallback(async (): Promise<void> => {
+  const submit = useCallback(async (showMs = 0): Promise<void> => {
     const b = battle.current;
     if (!b || !view) return;
+    const shown = new Promise((resolve) => window.setTimeout(resolve, showMs));
     if (practice) {
+      await shown;
       const winner = b.winner ?? "draw";
       setView({
         ...view,
@@ -463,9 +465,11 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ formation, orders: orders.current }),
+        keepalive: true,
       });
       const data = (await res.json()) as MassBattleView & { message?: string };
       if (!res.ok) throw new Error(data.message ?? "전투 결과를 보내지 못했습니다.");
+      await shown;
       setView(data);
       setPhase("result");
     } catch (e) {
@@ -477,8 +481,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   useEffect(() => {
     if (phase !== "ending" || submitted.current) return;
     submitted.current = true;
-    const id = window.setTimeout(() => void submit(), battle.current?.ships ? 4500 : 2600); // 배가 가라앉는 모습까지 보여 준다
-    return () => window.clearTimeout(id);
+    void submit(battle.current?.ships ? 4500 : 2600); // 배가 가라앉는 모습까지 보여 준다
   }, [phase, submit]);
 
   // 결과: 첫 플레이 안내 (다음 할 일)
@@ -673,10 +676,9 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
               <HelpTip>{view.castle
                 ? "투석기는 성벽을, 보병은 성문을 부숩니다. 명령하지 않은 부대는 알아서 싸웁니다."
                 : sea ? "바다를 누르면 가고, 적 배를 누르면 공격합니다. 배 하나만 움직이려면 먼저 그 배를 누르세요. 나머지는 선장이 알아서 합니다. 적 배의 앞뒤를 쏘면 피해가 크고, 바람과 조류를 타면 빠릅니다. 배는 대포로만 가라앉고, 보병은 건너가 빼앗습니다."
-                : "명령하지 않은 부대는 알아서 싸웁니다. 전투 중에 부대를 골라 움직일 수 있습니다."}{sea ? "" : " 그림의 점은 부대가 서는 자리이고 위쪽이 적입니다. 파랑은 보병, 초록은 궁병, 노랑은 기병입니다. 아래 숫자는 그 진형으로 싸울 때 달라지는 힘입니다."}</HelpTip>
+                : "명령하지 않은 부대는 알아서 싸웁니다. 전투 중에 부대를 골라 움직일 수 있습니다."}{sea ? "" : " 그림의 점은 부대가 서는 자리이고 위쪽이 적입니다. 파랑은 보병, 초록은 궁병, 노랑은 기병입니다. 아래 숫자는 그 진형으로 싸울 때 달라지는 힘입니다."}{practice ? "" : " 싸우다가 화면을 닫거나 새로고침하면 자동 전투 결과로 끝납니다."}</HelpTip>
               <span className="ml-auto text-base text-[#b3301d]">적 {FORMATIONS[view.spec.armies[1].formation].name}{view.spec.walls ? ` · 성벽 Lv.${view.spec.walls.level}` : ""}</span>
             </header>
-            {view.begun ? <p className="mb-2 text-center text-base text-[#b3301d]">하던 전투입니다. 끝내야 새로 출전할 수 있습니다.</p> : null}
             {late.length ? (
               <ul aria-label="뒤따라 오는 부대" className="mb-2 flex flex-wrap justify-center gap-1.5 text-base">
                 {late.map(({ name, troops, sec }) => <li key={name} className="gx-pill px-2.5"><Footprints aria-hidden="true" size={18} />{name} +{troops}명 {sec}초 뒤 합류</li>)}

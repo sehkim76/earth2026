@@ -1,4 +1,4 @@
-// 배에 탄 영주는 싸울 수 없고, 공격한 사람이 떠나도 수비한 사람은 결과를 받는다.
+// 배에 탄 영주는 싸울 수 없고, 공격한 사람이 떠나도 수비한 사람은 결과를 받고, 시작한 전투는 다시 할 수 없다.
 // 실행: TEST_DATABASE_URL=postgresql://…@127.0.0.1:5432/이름 npm test (주소가 없으면 건너뛴다. 만든 자료는 끝나면 지운다.)
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ test("탑승 중인 영주와 떠난 공격자", { skip: !url && "TEST_DATABASE_
   const { default: prisma } = await import("@/lib/prismadb");
   const { resolveCommander } = await import("@/lib/battle-server");
   const { buildArmy } = await import("@/lib/mass-battle/armies");
-  const { markEncounterBegun, settleAttacksOn } = await import("@/lib/mass-battle/server");
+  const { markEncounterBegun, readMassEncounter, settleAttacksOn } = await import("@/lib/mass-battle/server");
 
   const now = Date.now(), minute = 60_000;
   const lord = { nickname: "영주", lat: 35, lon: 129, updatedAt: now };
@@ -45,7 +45,7 @@ test("탑승 중인 영주와 떠난 공격자", { skip: !url && "TEST_DATABASE_
       setup: {
         target: { type: "lord", targetId: "lord", targetOwnerId: owner }, defenderName: "영주", tier: null, home: false, reinforced: [],
         resolved: [{ kind: "lord", name: "영주", level: 1, commanderId: "lord" }], sources: [army.sources, army.sources],
-        atkTroops: {}, defTroops: {}, defOwner: owner, defLead: "lord",
+        defOwner: owner, defLead: "lord",
       },
     })) } });
   }
@@ -61,4 +61,8 @@ test("탑승 중인 영주와 떠난 공격자", { skip: !url && "TEST_DATABASE_
   await settleAttacksOn(owner, missionKey);
   const { state } = await prisma.territoryEncounter.findUniqueOrThrow({ where: { userId: "test-battle-unbegun" }, select: { state: true } });
   assert.equal((state as { result: unknown }).result, null, "방금 시작한 전투는 아직 끝나지 않는다");
+
+  // 지는 싸움을 새로고침하거나 다른 탭에서 시작해 같은 운으로 다시 할 수 없다
+  assert.equal((await readMassEncounter("test-battle-waiting", missionKey, "test-battle-waiting")).result?.auto, true, "다시 연 전투는 자동 전투로 끝난다");
+  assert.equal((await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun")).result?.auto, true, "두 번 시작한 전투는 자동 전투로 끝난다");
 });

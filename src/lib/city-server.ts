@@ -76,7 +76,6 @@ import {
   storageCap,
   settleCity,
   trainBatchMax,
-  armyStats,
   LORD_TROOPS_PER_LEVEL,
   troopTotal,
   troopMultipliers,
@@ -1022,7 +1021,6 @@ export async function readTroopBonuses(
   missionKey: string,
 ): Promise<{
   troops: Record<string, TroopCounts>;
-  bonus: Record<string, { hp: number; atk: number }>;
   mult: TroopMultipliers;
   wallLevel: number;
   chi: number;
@@ -1040,9 +1038,7 @@ export async function readTroopBonuses(
     await acquirePgLock(db, `city:${userId}`);
     state = await loadCityRow(db, userId, missionKey, now);
   }
-  const bonus: Record<string, { hp: number; atk: number }> = {};
-  for (const [id, t] of Object.entries(state.assigned)) bonus[id] = armyStats(id, t, state.tech, state.buildings);
-  return { troops: state.assigned, bonus, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall, chi: state.chi, buildings: state.buildings, food: Math.floor(state.res.food) };
+  return { troops: state.assigned, mult: troopMultipliers(state.tech, state.buildings), wallLevel: state.buildings.wall, chi: state.chi, buildings: state.buildings, food: Math.floor(state.res.food) };
 }
 
 /** 식량을 창고 한도까지 넣고, 실제로 들어간 양을 돌려준다. */

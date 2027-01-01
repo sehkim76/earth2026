@@ -1241,8 +1241,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             available: boolean;
             injuredUntil: number | null;
             troops?: TroopCounts;
-            bonusHp?: number;
-            bonusAtk?: number;
           }>;
         };
         if (!alive || !body.ok || !Array.isArray(body.commanders)) {

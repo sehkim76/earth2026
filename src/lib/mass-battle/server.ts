@@ -2,7 +2,7 @@
 //
 // 흐름: 시작(명세 저장) → 화면이 같은 시뮬레이션을 돌리며 명령을 기록 → 끝나면 진형·명령 기록을 보낸다
 // → 서버가 같은 명세·seed로 처음부터 다시 계산해 승패를 정하고 정산한다 (화면 결과는 믿지 않는다).
-// 기한(준비 화면이 열린 때부터, 시작을 누르면 그때부터 다시 OUTLAW_HOLD_MS) 안에 결과를 보내지 않으면 명령 없이 자동으로 싸운 결과로 정산한다.
+// 기한(준비 화면이 열린 때부터, 시작을 누르면 그때부터 다시 OUTLAW_HOLD_MS) 안에 결과를 보내지 않거나, 시작한 전투를 다시 열면 명령 없이 자동으로 싸운 결과로 정산한다.
 
 import { Prisma } from "@/generated/prisma/client";
 import {
@@ -60,8 +60,6 @@ export interface MassSetup {
   /** 공격 지휘관 (선두 먼저) — 경험치·부상 정산 */
   resolved: ResolvedSlot[];
   sources: [SquadSource[], SquadSource[]];
-  atkTroops: Record<string, TroopCounts>;
-  defTroops: Record<string, TroopCounts>;
   defOwner: string | null;
   defLead: string | null;
   reinforced: Array<{ lenderUserId: string; unitId: string }>;
@@ -84,7 +82,7 @@ export interface MassResult {
   ticks: number;
   kills: [number, number];
   reward: string[];
-  /** 기한이 지나 자동 전투로 정산했나 */
+  /** 끝까지 싸우지 않아 자동 전투로 정산했나 */
   auto: boolean;
 }
 
@@ -113,7 +111,6 @@ export interface MassEncounterView {
   place: BattlePlace | null;
   expiresAt: number;
   serverNow: number;
-  begun?: true;
   result: MassResult | null;
 }
 
@@ -135,7 +132,6 @@ function present(fight: MassEncounter, battleId: string): MassEncounterView {
     place: fight.setup.at ? { ...placeAt(fight.setup.at.lat, fight.setup.at.lon), ...(fight.setup.sea ? { sea: true as const } : {}) } : null,
     expiresAt: fight.expiresAt,
     serverNow: Date.now(),
-    begun: fight.begun,
     result: fight.result,
   };
 }
@@ -204,6 +200,8 @@ export async function markEncounterBegun(userId: string, missionKey: string, bat
     }
     return present(fight, battleId);
   });
+  // 다른 탭에서 이미 시작한 전투를 같은 운으로 다시 싸우지 못하게 바로 끝낸다
+  if (!begun && !view.result) return readMassEncounter(userId, missionKey, battleId);
   await alertDefender(userId, begun);
   return view;
 }
@@ -286,9 +284,10 @@ async function load(db: Tx | typeof prisma, userId: string, missionKey: string, 
   return fight;
 }
 
+/** 전투를 연다. 시작한 전투를 다시 열면 지는 싸움을 처음부터 다시 할 수 없게 자동 전투 결과로 끝낸다. */
 export async function readMassEncounter(userId: string, missionKey: string, battleId: string): Promise<MassEncounterView> {
   const fight = await load(prisma, userId, missionKey, battleId);
-  if (!fight.result && fight.expiresAt <= Date.now()) {
+  if (!fight.result && (fight.begun || fight.expiresAt <= Date.now())) {
     let retreat: Retreat | null = null;
     let settled: MassEncounter | null = null;
     const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
@@ -368,7 +367,7 @@ async function settleAndStore(
   const reward: string[] = [];
   const winner = await settle(tx, userId, missionKey, battleId, fight, outcome, reward, now);
   if (auto) {
-    reward.unshift("전투 시간이 지나 자동 전투 결과로 정산했습니다.");
+    reward.unshift("끝까지 싸우지 않아 자동 전투 결과로 정산했습니다.");
     await addNews(tx, userId, { at: now, message: `${fight.setup.defenderName}: 자동으로 싸워 ${winner === 0 ? "이겼습니다" : winner === 1 ? "졌습니다" : "승부를 내지 못했습니다"}.` });
   }
   fight.result = { winner, formation, ticks: outcome.ticks, kills: outcome.kills, reward, auto };

@@ -1,8 +1,5 @@
 // 전투 공용 상수·타입 (순수, 서버·화면 공용). 전투 계산은 @/lib/mass-battle.
 
-import type { TroopCounts } from "@/lib/city";
-import type { LordId } from "@/lib/lord-roster";
-
 /** 무법자·상대 부대·영주 공격 가능 거리 (m). 멀면 지도에서 먼저 다가간 뒤 전투한다. */
 export const ATTACK_RANGE_M = 20;
 /** 서버 판정 여유 (영주 위치 기록 주기·이동 보간 오차) */
@@ -14,14 +11,9 @@ export type AutoUnitKind = "lord" | "infantry" | "archer" | "cavalry" | "mage" |
 
 /** 출전 지휘관 한 명 (서버가 지휘관 목록에서 확인한 값) */
 export interface AutoSlot {
-  lordId?: LordId;
-  troops?: TroopCounts;
   kind: AutoUnitKind;
   name: string;
   level: number;
-  /** 병력(보병·궁병·기병·공성병)이 더하는 체력·공격력 (영주성 내정) */
-  bonusHp?: number;
-  bonusAtk?: number;
 }
 
 export type AutoFormation = Array<AutoSlot | null>;

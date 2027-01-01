@@ -23,7 +23,7 @@ import { isSameHousehold } from "@/lib/allegiance";
 import { unitTravelMs } from "@/lib/map-movement";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { buildAttackerFormation, formationFromList, outlawTierForId, OUTLAW_TIER_LABEL, toAutoBattleKind } from "@/lib/auto-battle-server";
-import { parseTownCity, troopTotal, type TroopCounts } from "@/lib/city";
+import { parseTownCity, troopTotal } from "@/lib/city";
 import { CityError, findHomeCastle, readTroopBonuses, spendFoodInTx } from "@/lib/city-server";
 import {
   allyCommanderId,
@@ -220,7 +220,7 @@ export async function POST(request: Request) {
       const begin = async (
         defenders: ArmyCommander[] | { tier: 1 | 2 | 3 },
         walls: MassBattleSpec["walls"],
-        meta: Omit<MassSetup, "target" | "resolved" | "sources" | "atkTroops">,
+        meta: Omit<MassSetup, "target" | "resolved" | "sources">,
       ): Promise<{ battleId: string }> => {
         const foeTotal = "tier" in defenders ? outlawTroops(defenders.tier) : commandersTroops(defenders);
         const sea = meta.sea && !("tier" in defenders) ? defenders : null;
@@ -236,7 +236,6 @@ export async function POST(request: Request) {
           target,
           resolved: atk.resolved,
           sources: [mine.sources, foe.sources],
-          atkTroops: myTroops.troops,
           food,
           ...meta,
         }, spec);
@@ -275,7 +274,6 @@ export async function POST(request: Request) {
           defenderName: OUTLAW_TIER_LABEL[tier],
           tier,
           at: { lat: pos.lat, lon: pos.lon },
-          defTroops: {},
           defOwner: null,
           defLead: null,
           reinforced: [],
@@ -337,7 +335,6 @@ export async function POST(request: Request) {
           tier: null,
           at: { lat: snap.defender.lat, lon: snap.defender.lon },
           ...(sea ? { sea: true as const, crews: [...crew(0, attackers, mineAfloat), ...crew(1, defenders, theirs)] } : {}),
-          defTroops: ownerTroops.troops,
           defOwner: target.targetOwnerId,
           defLead: built.leadId,
           reinforced: [],
@@ -404,7 +401,6 @@ export async function POST(request: Request) {
       const home = ownerId && castle.meta.kind === "lord" ? await findHomeCastle(tx, ownerId, ctx.missionKey) : null;
       const isHome = !!home && home.castleKey === target.castleKey;
       let defenders: ArmyCommander[] = garrisonCommanders(castle.meta.kind, target.castleKey);
-      let defTroops: Record<string, TroopCounts> = {};
       let homeWall: number | null = null;
       let homeChi = 0;
       let castleLook: CastleLook;
@@ -434,7 +430,6 @@ export async function POST(request: Request) {
             .map((c) => ({ ...c, available: true }));
           const built = formationFromList(ready);
           defenders = commandersFrom(built, ownerTroops, ownerRow.data);
-          defTroops = ownerTroops.troops;
           if (isHome) {
             homeWall = ownerTroops.wallLevel;
             homeChi = ownerTroops.chi;
@@ -456,7 +451,6 @@ export async function POST(request: Request) {
       return (await begin(defenders, wallSpec(castleWallLevel(castle.meta.kind, homeWall), homeChi, worn), {
         defenderName: castle.name,
         tier: null,
-        defTroops,
         defOwner: ownerId,
         defLead: null,
         reinforced,

@@ -8,21 +8,18 @@ import {
   BattleError,
   INJURY_MS,
   listCommanders,
-  makeBattleId,
-  makeBattleSeed,
   resolveCommander,
   toJsonObject,
   type JsonObject,
   type LordSnapshot,
 } from "@/lib/battle-server";
 import { battleXp, levelFromXp } from "@/lib/battle";
-import { OUTLAW_TIER_LABEL, effectiveOutlawTier, outlawTierForId } from "@/lib/battle/outlaw";
+import { OUTLAW_TIER_LABEL, outlawTierForId } from "@/lib/battle/outlaw";
 import {
   type AutoFormation,
   type AutoSlot,
   type AutoUnitKind,
 } from "@/lib/auto-battle";
-import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { isDefeatReturning, loadUnits, withShipLosses, withUnits } from "@/lib/units";
 
 import type { Tx } from "@/lib/territory";
@@ -34,7 +31,6 @@ export interface ResolvedSlot extends AutoSlot {
 export interface AutoBattleStartInput {
   /** 5칸 슬롯 (null = 빈 칸). 전위 0~2 + 후위 3~4, 위치 그대로 전투에 반영. */
   slots: Array<string | null>;
-  seed?: number;
 }
 
 export interface SettledCommander {
@@ -43,8 +39,6 @@ export interface SettledCommander {
   xpAfter: number;
   levelBefore: number;
   levelAfter: number;
-  wins: number;
-  battles: number;
 }
 
 const TROOP_KINDS: ReadonlyArray<AutoUnitKind> = ["infantry", "archer", "cavalry", "mage", "cannon"];
@@ -61,7 +55,7 @@ export function buildAttackerFormation(
   input: AutoBattleStartInput,
   lord: LordSnapshot,
   now: number,
-): { formation: AutoFormation; resolved: ResolvedSlot[]; leadId: string; leadPos: { lat: number; lon: number } } {
+): { resolved: ResolvedSlot[]; leadId: string; leadPos: { lat: number; lon: number } } {
   const idList = (Array.isArray(input.slots) ? input.slots : []).map((v) => (typeof v === "string" ? v.trim() : ""));
   if (idList.length > 5) throw new BattleError("invalid", 400, "편성은 1~5기입니다.");
   const ids = idList.filter(Boolean);
@@ -77,23 +71,11 @@ export function buildAttackerFormation(
       slot: { commanderId: c.id, kind: toAutoKind(c.kind), name: c.name, level: c.level },
     });
   }
-  const resolved: ResolvedSlot[] = [];
-  const formation: AutoFormation = [0, 1, 2, 3, 4].map((i) => {
-    const entry = idList[i] ? byId.get(idList[i] as string) : undefined;
-    if (!entry) return null;
-    if (!resolved.some((r) => r.commanderId === entry.slot.commanderId)) resolved.push(entry.slot);
-    return { kind: entry.slot.kind, name: entry.slot.name, level: entry.slot.level };
-  });
+  const resolved = [...byId.values()].map((entry) => entry.slot);
   const lead = resolved[0];
   const leadPos = lead ? byId.get(lead.commanderId)?.pos : undefined;
   if (!lead || !leadPos) throw new BattleError("invalid", 400, "편성이 비었습니다.");
-  applyLordAppearance(formation, data);
-  return { formation, resolved, leadId: lead.commanderId, leadPos };
-}
-
-export function applyLordAppearance(formation: AutoFormation, ownerData: unknown): void {
-  const lord = formation.find((slot) => slot?.kind === "lord");
-  if (lord) lord.lordId = extractMapUserSettingsFromData(ownerData).selectedCharacter;
+  return { resolved, leadId: lead.commanderId, leadPos };
 }
 
 /** 지휘관 목록 → 수비 편성. leadFirstId가 있으면 선두에 둔다. */
@@ -133,7 +115,6 @@ export function settleAutoBattle(input: AutoSettleInput): {
   data: JsonObject;
   progress: SettledCommander[];
   injuredUntil: number | null;
-  victory: boolean;
 } {
   const { resolved, winner, kills, outlawTier, now } = input;
   const victory = winner === 0;
@@ -162,8 +143,6 @@ export function settleAutoBattle(input: AutoSettleInput): {
       xpAfter,
       levelBefore,
       levelAfter,
-      wins: winsBefore + (idx === 0 && victory ? 1 : 0),
-      battles: battlesBefore + 1,
     });
   });
 
@@ -185,10 +164,10 @@ export function settleAutoBattle(input: AutoSettleInput): {
       }
     }
   }
-  return { data: out, progress, injuredUntil, victory };
+  return { data: out, progress, injuredUntil };
 }
 
-export { BattleError, makeBattleId, makeBattleSeed, effectiveOutlawTier, outlawTierForId, OUTLAW_TIER_LABEL };
+export { outlawTierForId, OUTLAW_TIER_LABEL };
 export type { Tx };
 
 /** 원군 참전 정산: 참가 XP +10만 (승수·부상 없음). 전투 결과(report)는 보낸 사람이 접속하면 소식으로 보여 준다. */
