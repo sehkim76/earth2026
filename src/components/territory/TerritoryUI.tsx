@@ -147,8 +147,6 @@ interface TerritoryUIProps {
   playerDongCode?: string | null;
   /** 화면에 보이는 동 시드 (동 코드 + 대표 좌표). */
   wildSeeds?: Array<{ dong: string; lat: number; lon: number }>;
-  /** 값이 바뀌면 무법자 목록을 즉시 다시 조회한다 (전투 결과 반영용). */
-  neutralRefreshNonce?: number;
   /** 축성 2단계: 위치 지정 모드 시작. */
   placingCastle: boolean;
   /** 내 요새 수 (짓고 있는 곳 포함) */
@@ -182,8 +180,6 @@ interface TerritoryUIProps {
   onLordSelectedChange?: (selected: boolean) => void;
   /** 성 공성 전투 진입 (오토배틀). */
   onCastleBattle?: (castleKey: string, name: string, defenders?: number) => void;
-  /** 값이 바뀌면 열린 성 상세 정보를 다시 조회한다 (전투 결과 반영용). */
-  castleRefreshNonce?: number;
 }
 
 export interface HarborFleet {
@@ -1394,12 +1390,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       neutralAppliedSeqRef.current = seq;
       neutralUnitsRef.current = rows;
       setNeutralUnits(rows);
-      try {
-        if (window.sessionStorage.getItem("map-perf-enabled") === "1") {
-          // eslint-disable-next-line no-console
-          console.log(`[perf] neutral fetch seeds=${seeds.length} got=${rows.length}`);
-        }
-      } catch {}
     } catch {
       // 조회 실패 시 기존 목록 유지
     }
@@ -1449,17 +1439,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   }, [earliestTrainingCompleteAt, refreshUnits]);
 
   useEffect(() => pollActiveMap(refreshNeutralUnits, 15_000, true, "travel"), [refreshNeutralUnits]);
-
-  useEffect(() => {
-    if (!props.neutralRefreshNonce) {
-      return;
-    }
-    void refreshNeutralUnits();
-    // 전투가 끝난 뒤에도 이 논스로 부르므로 부대(부상·경험치)도 함께 갱신한다.
-    void refreshUnits();
-    // 논스 변화에만 반응한다 (refreshNeutralUnits 변경은 위 폴링 effect가 처리).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.neutralRefreshNonce]);
 
   useEffect(() => {
     if (movingUnitIds.length === 0) {
@@ -1586,16 +1565,6 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     return () => { detailRequestRef.current = null; };
   }, [castleKey, stationedHere, refreshDetail]);
-
-  // 전투 종료 후 성 상세 갱신 (게이지·점령 반영).
-  const lastCastleRefreshRef = useRef(0);
-  useEffect(() => {
-    const nonce = props.castleRefreshNonce ?? 0;
-    if (castleKey && nonce !== 0 && nonce !== lastCastleRefreshRef.current) {
-      lastCastleRefreshRef.current = nonce;
-      void refreshDetail(castleKey);
-    }
-  }, [castleKey, props.castleRefreshNonce, refreshDetail]);
 
   // 성 다이얼로그가 열리면 지도 중앙을 해당 성으로 이동시킨다 (열릴 때 1회만).
   const pannedCastleKeyRef = useRef<string | null>(null);
@@ -4331,7 +4300,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               lordCharacter={props.selectedCharacter}
               lordClass={props.council.title}
               moving={isLordSelected ? lordActive : isSelectedUnitMoving}
-              refreshKey={(props.neutralRefreshNonce ?? 0) + commandersNonce * 100000}
+              refreshKey={commandersNonce}
             />}
             {chaseNames[selectedUnit] ? (
               <p className="mb-2 flex items-center gap-1.5 text-base text-[#a1520a]">

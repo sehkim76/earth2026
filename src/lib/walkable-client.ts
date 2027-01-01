@@ -502,14 +502,6 @@ export const getWalkableOverlayTilesBestEffort = (dongIds: string[]): {
     lastPendingSig = "";
     wlog("overlay ready", `tiles:${all.length}`);
   }
-  try {
-    (window as unknown as { __walkableDebug?: unknown }).__walkableDebug = {
-      pending,
-      at: Date.now(),
-    };
-  } catch {
-    // 디버그 노출 실패는 무시한다.
-  }
   return { tiles: mergeOverlayTiles(all), pending };
 };
 
@@ -1758,10 +1750,10 @@ const fetchJson = (url: string): Promise<unknown> =>
     .catch(() => null);
 
 const loadIndex = (): Promise<Record<string, BBox> | null> => {
-  if (index) {
+  if (index && adjacency) {
     return Promise.resolve(index);
   }
-  // 인덱스 404(데이터 배포 전)면 60초 후 재시도한다.
+  // 둘 중 하나라도 못 받았으면 60초 후 재시도한다.
   if (indexPromise && (indexFailedAt === 0 || Date.now() - indexFailedAt < INDEX_RETRY_MS)) {
     return indexPromise;
   }
@@ -1774,11 +1766,9 @@ const loadIndex = (): Promise<Record<string, BBox> | null> => {
         withIdbTimeout(readCachedMeta("index")),
         withIdbTimeout(readCachedMeta("adjacency")),
       ]);
-      if (cachedIndex && typeof cachedIndex === "object") {
+      if (cachedIndex && typeof cachedIndex === "object" && cachedAdjacency && typeof cachedAdjacency === "object") {
         index = cachedIndex as Record<string, BBox>;
-        if (cachedAdjacency && typeof cachedAdjacency === "object") {
-          adjacency = cachedAdjacency as Record<string, string[]>;
-        }
+        adjacency = cachedAdjacency as Record<string, string[]>;
         return index;
       }
     } catch {
@@ -1790,13 +1780,15 @@ const loadIndex = (): Promise<Record<string, BBox> | null> => {
     ]);
     if (!indexData || typeof indexData !== "object") {
       indexFailedAt = Date.now();
-      return null;
+      return index;
     }
     index = indexData as Record<string, BBox>;
     void writeCachedMeta("index", indexData);
     if (adjacencyData && typeof adjacencyData === "object") {
       adjacency = adjacencyData as Record<string, string[]>;
       void writeCachedMeta("adjacency", adjacencyData);
+    } else {
+      indexFailedAt = Date.now();
     }
     return index;
   })();
@@ -1909,7 +1901,7 @@ const loadRasterGrids = (dongId: string): Promise<GridFull[] | null> => {
     } finally {
       rasterDone.add(dongId);
       if (!dongGrids.has(dongId)) {
-        rasterFailed.add(dongId);
+        markRasterFailed(dongId);
       }
       pendingRasterLoads.delete(dongId);
       notifyWalkableData();
@@ -1921,6 +1913,23 @@ const loadRasterGrids = (dongId: string): Promise<GridFull[] | null> => {
 
 /** 래스터 확보 실패 동 (타임아웃·404 — 빈 타일로 간주해 무한 대기를 막는다). */
 const rasterFailed = new Set<string>();
+const RASTER_RETRY_MS = 10 * 1000;
+/** 실패한 동은 잠시 쉬었다가 다시 받는다 (끊긴 동안 쉬지 않고 요청하지 않게). */
+const markRasterFailed = (dongId: string): void => {
+  if (rasterFailed.has(dongId)) {
+    return;
+  }
+  rasterFailed.add(dongId);
+  setTimeout(() => {
+    rasterFailed.delete(dongId);
+    rasterDone.delete(dongId);
+    rasterReloaded.delete(dongId);
+    if (dongRoads.get(dongId) === null) {
+      dongRoads.delete(dongId);
+    }
+    notifyWalkableData();
+  }, RASTER_RETRY_MS);
+};
 
 /** 주변 동 래스터를 IDB에만 미리 받아둔다 (idle 프리페치용 — 메모리·화면은 건드리지 않음). */
 export const prefetchWalkableRasters = (dongIds: string[]): void => {
@@ -1951,7 +1960,7 @@ export const prefetchWalkableRasters = (dongIds: string[]): void => {
         } finally {
           rasterDone.add(id);
           if (!ok) {
-            rasterFailed.add(id);
+            markRasterFailed(id);
           }
           notifyWalkableData();
         }
@@ -1976,7 +1985,7 @@ export const ensureWalkableRaster = (dongId: string): void => {
     return;
   }
   void loadIndex().then((loaded) => {
-    if (!loaded) {
+    if (!loaded || rasterFailed.has(dongId)) {
       return;
     }
     void loadRasterGrids(dongId);
@@ -2024,10 +2033,8 @@ const loadDong = (dongId: string): Promise<GridFull[] | null> => {
   const task = (async (): Promise<GridFull[] | null> => {
     try {
       // 래스터는 공유 로더로 (오버레이가 이미 받았으면 재수신 안 함).
-      const [roads, gridsFromRaster] = await Promise.all([
-        fetchRoads(dongId),
-        loadRasterGrids(dongId),
-      ]);
+      const gridsFromRaster = await loadRasterGrids(dongId);
+      const roads = gridsFromRaster ? null : await fetchRoads(dongId);
       dongRoads.set(dongId, roads);
       if (dongRoads.size > 20) {
         const oldest = dongRoads.keys().next();

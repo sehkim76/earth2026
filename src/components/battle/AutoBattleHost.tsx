@@ -64,7 +64,6 @@ export interface SiegeMarchRequest {
 
 interface AutoBattleHostProps {
   lordId: LordId;
-  enabled: boolean;
   outlawRequest: OutlawBattleRequest | null;
   onOutlawRequestDone: () => void;
   castleRequest: CastleBattleRequest | null;
@@ -470,9 +469,9 @@ function FormationPicker({ lordId, target, leadId, firstSortie, onCancel, onSieg
   );
 }
 
-export function AutoBattleHost({ lordId, enabled, outlawRequest, onOutlawRequestDone, castleRequest, onCastleRequestDone, onSiegeMarch, onReleased }: AutoBattleHostProps) {
+export function AutoBattleHost({ lordId, outlawRequest, onOutlawRequestDone, castleRequest, onCastleRequestDone, onSiegeMarch, onReleased }: AutoBattleHostProps) {
   const request = outlawRequest ?? castleRequest;
-  if (!enabled || !request || typeof document === "undefined") return null;
+  if (!request || typeof document === "undefined") return null;
   return createPortal(
     <FormationPicker lordId={lordId} key={request.nonce} target={request.target} firstSortie={outlawRequest?.firstSortie} leadId={outlawRequest?.leadId}
       onCancel={outlawRequest ? onOutlawRequestDone : onCastleRequestDone} onSiegeMarch={outlawRequest ? undefined : onSiegeMarch} onReleased={onReleased} />,

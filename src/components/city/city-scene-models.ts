@@ -1491,7 +1491,8 @@ function patrolWalkways(c: Ctx, open: boolean): void {
 function buildWall(c: Ctx, lv: number, chi: number, open: boolean): number {
   const m = c.m;
   const { x0, x1, z0, z1, gate } = WALL;
-  const stage = lv <= 3 ? 1 : lv <= 6 ? 2 : lv <= 9 ? 3 : 4;
+  // 목책(1단계)은 wood-wall.ts가 늘 만들어 여기로 오지 않는다
+  const stage = lv <= 6 ? 2 : lv <= 9 ? 3 : 4;
   const sides: Array<[number, number, number, number]> = [
     [x0, z0, x1, z0],
     [x0, z0, x0, z1],
@@ -1507,47 +1508,6 @@ function buildWall(c: Ctx, lv: number, chi: number, open: boolean): number {
   };
   for (const x of CHI_X.slice(0, chi)) {
     box(c, CHI_HALF_W * 2, stage === 2 ? 3 : stage === 3 ? 4.2 : 5.2, CHI_DEPTH + 1.5, stage === 2 ? m.mud : m.wallStone, x, 0, z1 + CHI_DEPTH / 2 + 1);
-  }
-  if (stage === 1) {
-    // 목책: 끝을 깎은 통나무 말뚝
-    for (const [ax, az, bx, bz] of sides) {
-      along(ax, az, bx, bz, 0.75, (x, z, i) => {
-        const h = 2.6 + (i % 3) * 0.25;
-        cyl(c, 0.26, 0.3, h, m.trunk, x, 0, z, 6);
-        cone(c, 0.27, 0.6, m.trunk, x, h, z, 6);
-      });
-      const alongX = Math.abs(bx - ax) > Math.abs(bz - az);
-      box(c, alongX ? Math.abs(bx - ax) : 0.2, 0.2, alongX ? 0.2 : Math.abs(bz - az), m.wood, (ax + bx) / 2, 1.6, (az + bz) / 2);
-    }
-    for (const post of patrolPosts(open)) {
-      const x = post.x - (post.alongX ? 0 : Math.sign(post.x));
-      const z = post.z - (post.alongX ? 1 : 0);
-      box(c, post.alongX ? 15 : 1.8, 0.24, post.alongX ? 1.8 : 15, m.plank, x, 2.21, z);
-      for (const offset of [-6, 0, 6]) {
-        box(c, 0.3, 2.21, 0.3, m.wood, x + (post.alongX ? offset : -Math.sign(post.x) * 0.58), 0, z + (post.alongX ? -0.58 : offset));
-      }
-    }
-    // 나무 망루 (정문 양쪽·모서리)
-    const watch = (x: number, z: number): void => {
-      for (const [dx, dz] of [
-        [-1, -1],
-        [1, -1],
-        [-1, 1],
-        [1, 1],
-      ] as const)
-        cyl(c, 0.14, 0.16, 5, m.wood, x + dx * 1.1, 0, z + dz * 1.1, 5);
-      box(c, 2.8, 0.25, 2.8, m.plank, x, 4.4, z);
-      box(c, 2.8, 0.8, 0.12, m.plank, x, 4.65, z + 1.35);
-      thatchRoof(c, x, 5.6, z, 1.9, 1.9, 1.2);
-    };
-    watch(-gate - 1.4, z1);
-    watch(gate + 1.4, z1);
-    watch(x0, z0);
-    watch(x1, z0);
-    box(c, 2.4, 2.6, 0.25, m.plank, -2.4, 0, z1 + 1.6, -0.7);
-    box(c, 2.4, 2.6, 0.25, m.plank, 2.4, 0, z1 + 1.6, 0.7);
-    flag(c, gate + 1.4, z1, 6.8, m.flagRed, 0.4, 0, 1.1);
-    return 7.4;
   }
   if (stage === 2) {
     // 토성: 흙 둔덕 + 위에 목책, 정문은 돌 기단 위 기와 문루

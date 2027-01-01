@@ -18,12 +18,11 @@ interface CouncilSnapshot {
   diplomacyNews: { type: string; accepted: boolean; at: number; nation: string }[];
 }
 
-export function useNationCouncil(enabled: boolean) {
+export function useNationCouncil() {
   const [snapshot, setSnapshot] = useState<CouncilSnapshot | null>(null);
   const [loadError, setLoadError] = useState(false);
   const sequence = useRef(0);
   const refresh = useCallback(async (): Promise<void> => {
-    if (!enabled) return;
     const seq = ++sequence.current;
     try {
       const res = await fetch("/api/nations", { cache: "no-store" });
@@ -35,15 +34,14 @@ export function useNationCouncil(enabled: boolean) {
     } catch {
       if (seq === sequence.current) setLoadError(true);
     }
-  }, [enabled]);
+  }, []);
   useEffect(() => {
-    if (!enabled) return;
     const stopPolling = pollActiveMap(refresh, 15_000);
     return () => {
       sequence.current++;
       stopPolling();
     };
-  }, [enabled, refresh]);
+  }, [refresh]);
   const nation = snapshot?.nation;
   const title = nation ? (nation.myRole === "leader" ? "국왕" : "제후") : "부족장";
   return { snapshot, refresh, loadError, title };

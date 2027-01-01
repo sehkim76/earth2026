@@ -139,7 +139,6 @@ export default async function MapPage() {
         points={mapPoints}
         playerNickname={session.user.nickname || session.user.name || "PLAYER"}
         initialSettings={extractMapUserSettingsFromData(userRecord?.data)}
-        territoryEnabled
         missionKey={missionKey}
       />
     </div>

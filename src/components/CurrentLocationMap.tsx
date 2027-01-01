@@ -4,24 +4,11 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixed, Minus, Plus, Settings, Swords } from "lucide-react";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import type { LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileErrorEvent, TileEvent } from "leaflet";
-import type * as ThreeTypes from "three";
 
 import { adminFeaturesInBounds, getAdminFeatureBbox } from "@/lib/admin-feature-index";
 import { addSeaWeather } from "@/components/territory/sea-weather-layer";
 import { bufferLeafletRenderer } from "@/lib/leaflet-buffered-renderer";
 import { fillFromWiderTile } from "@/lib/map-tile-fallback";
-
-// three.js는 나침반 아이콘 1회 렌더에만 쓰므로 필요할 때 동적으로 불러온다 (초기 번들 축소).
-let threeModulePromise: Promise<typeof import("three")> | null = null;
-const loadThree = (): Promise<typeof import("three")> => {
-  if (!threeModulePromise) {
-    threeModulePromise = import("three").catch((error: unknown) => {
-      threeModulePromise = null;
-      throw error;
-    });
-  }
-  return threeModulePromise;
-};
 
 import { territoryOwnerColor } from "@/lib/territory-colors";
 import {
@@ -224,7 +211,6 @@ type CurrentLocationMapProps = {
   points?: MapPoint[];
   playerNickname?: string;
   initialSettings?: MapUserSettings;
-  territoryEnabled?: boolean;
   missionKey?: string;
 };
 
@@ -702,16 +688,15 @@ type NeutralOfficeRow = {
 
 let neutralOfficeCache: Promise<NeutralOfficeRow[]> | null = null;
 
-const loadNeutralOffices = (): Promise<NeutralOfficeRow[]> => {
-  if (!neutralOfficeCache) {
-    neutralOfficeCache = fetch("/boundaries/kor_offices.json", { credentials: "omit" })
-      .then((res) => (res.ok ? res.json() : []))
-      .then((json: unknown) => {
-        if (!Array.isArray(json)) {
-          return [];
-        }
-        return (json as unknown[]).filter(
-          (row): row is NeutralOfficeRow =>
+const NEUTRAL_OFFICE_RETRY_MS = 10_000;
+const fetchNeutralOffices = async (): Promise<NeutralOfficeRow[]> => {
+  for (;;) {
+    try {
+      const res = await fetch("/boundaries/kor_offices.json", { credentials: "omit" });
+      const json: unknown = res.ok ? await res.json() : null;
+      if (Array.isArray(json)) {
+        return json.filter(
+          (row: unknown): row is NeutralOfficeRow =>
             typeof row === "object" &&
             row !== null &&
             typeof (row as NeutralOfficeRow).key === "string" &&
@@ -719,11 +704,14 @@ const loadNeutralOffices = (): Promise<NeutralOfficeRow[]> => {
             Number.isFinite((row as NeutralOfficeRow).lat) &&
             Number.isFinite((row as NeutralOfficeRow).lon)
         );
-      })
-      .catch(() => []);
+      }
+    } catch {
+      // 통신이 끊겼다. 잠시 뒤 다시 받는다.
+    }
+    await new Promise((resolve) => setTimeout(resolve, NEUTRAL_OFFICE_RETRY_MS));
   }
-  return neutralOfficeCache;
 };
+const loadNeutralOffices = (): Promise<NeutralOfficeRow[]> => (neutralOfficeCache ??= fetchNeutralOffices());
 
 const formatEdgeIndicatorDistance = (distanceMeters: number): string => {
   if (!Number.isFinite(distanceMeters) || distanceMeters < 0) {
@@ -868,11 +856,10 @@ export default function CurrentLocationMap({
   points: initialPoints = EMPTY_POINTS,
   playerNickname,
   initialSettings = DEFAULT_MAP_USER_SETTINGS,
-  territoryEnabled = false,
   missionKey,
 }: CurrentLocationMapProps) {
-  useEffect(() => territoryEnabled ? watchFirstPlay(JSON.stringify([missionKey, locationCacheKey]), false, missionKey) : undefined, [territoryEnabled, missionKey, locationCacheKey]);
-  const council = useNationCouncil(territoryEnabled);
+  useEffect(() => watchFirstPlay(JSON.stringify([missionKey, locationCacheKey]), false, missionKey), [missionKey, locationCacheKey]);
+  const council = useNationCouncil();
   const [tileError, setTileError] = useState<string | null>(null);
   const [isMapReady, setIsMapReady] = useState(false);
   const [dialog, setDialog] = useState<MapDialog | null>(null);
@@ -899,7 +886,6 @@ export default function CurrentLocationMap({
 
   const [isHeadingUpMode, setIsHeadingUpMode] = useState(false);
   const [mapRotationDeg, setMapRotationDeg] = useState(0);
-  const [compassIconDataUrl, setCompassIconDataUrl] = useState<string | null>(null);
   const [edgeIndicatorIconDataUrl, setEdgeIndicatorIconDataUrl] = useState<string | null>(null);
   // 영토전 시작 위치 (GPS 미사용 모드). 없으면 선택 모달이 뜬다.
   const [territoryStart, setTerritoryStart] = useState<TerritoryStart | null>(null);
@@ -1068,88 +1054,24 @@ export default function CurrentLocationMap({
     if (playerManualBase && Number.isFinite(playerManualBase.lat) && Number.isFinite(playerManualBase.lon)) {
       return { lat: playerManualBase.lat, lon: playerManualBase.lon };
     }
-    if (territoryEnabled) {
-      if (
-        territoryStart &&
-        Number.isFinite(territoryStart.lat) &&
-        Number.isFinite(territoryStart.lon)
-      ) {
-        return { lat: territoryStart.lat, lon: territoryStart.lon };
-      }
-      return null;
+    if (territoryStart && Number.isFinite(territoryStart.lat) && Number.isFinite(territoryStart.lon)) {
+      return { lat: territoryStart.lat, lon: territoryStart.lon };
     }
     return null;
-  }, [playerMoveTarget, playerManualBase, territoryEnabled, territoryStart, playerMoveTick]);
+  }, [playerMoveTarget, playerManualBase, territoryStart, playerMoveTick]);
   // 최신 플레이어 위치 ref (영주 이동 중 500ms마다 바뀌는 객체를 이펙트 의존성 없이 읽기 위함).
   const playerLocationRef = useRef(playerLocation);
   useLayoutEffect(() => {
     playerLocationRef.current = playerLocation;
   }, [playerLocation]);
   // 주변 플레이어 폴링이 최신 영토전 상태를 읽기 위한 ref.
-  const territoryEnabledRef = useRef(territoryEnabled);
   const territoryStartRef = useRef(territoryStart);
   useLayoutEffect(() => {
-    territoryEnabledRef.current = territoryEnabled;
     territoryStartRef.current = territoryStart;
-  }, [territoryEnabled, territoryStart]);
+  }, [territoryStart]);
   // 약 100m 격자 좌표 (위치 변화에 둔감해도 되는 이펙트의 의존성용).
   const playerGridLat = playerLocation ? Math.round(playerLocation.lat * 1000) : null;
   const playerGridLon = playerLocation ? Math.round(playerLocation.lon * 1000) : null;
-  // ?vdebug=1 뷰포트 진단 오버레이 (아이폰 UI 잘림 원인 특정용).
-  const [viewportDebugLines, setViewportDebugLines] = useState<string[]>([]);
-  useEffect(() => {
-    if (!isViewportDebugEnabled()) {
-      return;
-    }
-    const measure = (): void => {
-      try {
-        const vv = window.visualViewport;
-        const de = document.documentElement;
-        const lines = [
-          `inner ${window.innerWidth}x${window.innerHeight}`,
-          `visual ${Math.round(vv?.width ?? -1)}x${Math.round(vv?.height ?? -1)} scale=${(vv?.scale ?? -1).toFixed(2)} left=${Math.round(vv?.offsetLeft ?? 0)} top=${Math.round(vv?.offsetTop ?? 0)}`,
-          `de client ${de.clientWidth} scroll ${de.scrollWidth}x${de.scrollHeight}`,
-          `body scroll ${document.body.scrollWidth}`,
-        ];
-        const over: Array<{ tag: string; cls: string; right: number; bottom: number }> = [];
-        const all = document.querySelectorAll("*");
-        for (let i = 0; i < all.length; i += 1) {
-          const el = all[i] as HTMLElement;
-          const r = el.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) {
-            continue;
-          }
-          if (r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1) {
-            over.push({
-              tag: el.tagName.toLowerCase(),
-              cls: (el.className && typeof el.className === "string" ? el.className : "").split(" ").slice(0, 3).join("."),
-              right: Math.round(r.right),
-              bottom: Math.round(r.bottom),
-            });
-            if (over.length >= 200) {
-              break;
-            }
-          }
-        }
-        over.sort((a, b) => Math.max(b.right - window.innerWidth, b.bottom - window.innerHeight) - Math.max(a.right - window.innerWidth, a.bottom - window.innerHeight));
-        for (const o of over.slice(0, 6)) {
-          lines.push(`OVER ${o.tag}.${o.cls} r=${o.right} b=${o.bottom}`);
-        }
-        setViewportDebugLines(lines);
-      } catch {
-        // 진단 실패 무시
-      }
-    };
-    measure();
-    const t = window.setInterval(measure, 2000);
-    window.addEventListener("resize", measure);
-    window.visualViewport?.addEventListener("resize", measure);
-    return () => {
-      window.clearInterval(t);
-      window.removeEventListener("resize", measure);
-      window.visualViewport?.removeEventListener("resize", measure);
-    };
-  }, []);
   const [clusterUnits, setClusterUnits] = useState<ClusterUnit[]>([]);
   const territoryCastleKey = dialog?.kind === "castle" ? dialog.castleKey : null;
   const castleAtRef = useRef<(point: { x: number; y: number }, rival?: { lat: number; lng: number }) => string | null>(() => null);
@@ -1205,13 +1127,6 @@ export default function CurrentLocationMap({
   // (종류를 몰라 구 병사 스프라이트가 잠깐 보이는 깜빡임을 막기 위함).
   const castleKindsLoadedRef = useRef(false);
   useEffect(() => {
-    if (!territoryEnabled) {
-      territoryCastlesSigRef.current = null;
-      castleKindsLoadedRef.current = false;
-      setTerritoryCastles([]);
-      setRegions([]);
-      return;
-    }
     let cancelled = false;
     let completion = 0;
     const sides = new Map<string, CastleSide>();
@@ -1335,7 +1250,7 @@ export default function CurrentLocationMap({
       cancelled = true;
       stopPolling();
     };
-  }, [territoryEnabled]);
+  }, []);
 
   const ownedDongMap = useMemo(() => new Map<string, TerritoryDongOwner>(
     showNationColors ? regions.map(r => [r.dong, { colorKey: r.id, label: r.name, relation: r.relation }]) : [],
@@ -1462,9 +1377,6 @@ export default function CurrentLocationMap({
 
   // 내 전투 승리 수 (첫 명령 안내용)와 영주 부상.
   useEffect(() => {
-    if (!territoryEnabled) {
-      return;
-    }
     let cancelled = false;
     void fetch("/api/territory/me")
       .then((res) => (res.ok ? res.json() : null))
@@ -1484,7 +1396,7 @@ export default function CurrentLocationMap({
     return () => {
       cancelled = true;
     };
-  }, [territoryEnabled]);
+  }, []);
 
   // 영주 부상 표시: 부상 중이면 body에 lord-injured를 달아 CSS가 내 영주 마커에 부상 애니메이션을 입힌다.
   // 해제 시각이 지나면 자동으로 뗀다.
@@ -1728,13 +1640,6 @@ interface UnitMoveAnimation {
   const [edgeIndicators, setEdgeIndicators] = useState<EdgeIndicator[]>([]);
   const showSettingsModal = dialog?.kind === "settings";
   const [selectedCharacter, setSelectedCharacter] = useState<PlayerCharacter>(initialSettings.selectedCharacter);
-  const [showAdminBoundaries, setShowAdminBoundaries] = useState(false);
-  // 영토전 모드에서는 행정구역 표시를 무조건 켠다.
-  useEffect(() => {
-    if (territoryEnabled) {
-      setShowAdminBoundaries(true);
-    }
-  }, [territoryEnabled]);
   const [adminCountry, setAdminCountry] = useState<string>("KOR");
   const [adminAutoCountry, setAdminAutoCountry] = useState(true);
   const [adminViewport, setAdminViewport] = useState<{ lat: number; lon: number } | null>(null);
@@ -1848,7 +1753,7 @@ interface UnitMoveAnimation {
   const castleBattleRequest = dialog?.kind === "castleFormation" ? dialog.request : null;
   const clearCastleBattleRequest = useCallback(() => closeDialog("castleFormation"), [closeDialog]);
   useEffect(() => {
-    if (!territoryEnabled || !isMapReady || !adminGeoJson || !Array.isArray(adminGeoJson.features) || !playerLocationRef.current) {
+    if (!isMapReady || !adminGeoJson || !Array.isArray(adminGeoJson.features) || !playerLocationRef.current) {
       return;
     }
     const compute = (): void => {
@@ -1924,7 +1829,7 @@ interface UnitMoveAnimation {
         map?.off("moveend", compute);
       } catch {}
     };
-  }, [territoryEnabled, isMapReady, adminGeoJson, playerGridLat, playerGridLon, selectedAdminCode]);
+  }, [isMapReady, adminGeoJson, playerGridLat, playerGridLon, selectedAdminCode]);
 
   useEffect(() => {
     adminGeoJsonRef.current = adminGeoJson;
@@ -1941,12 +1846,6 @@ interface UnitMoveAnimation {
     } catch {}
   }, [zoomLevel, locationCacheKey]);
   useEffect(() => {
-    if (!showAdminBoundaries) {
-      setAdminBaseGeoJson(null);
-      setSelectedAdminCode(null);
-      setSelectedAdminName(null);
-      return;
-    }
     let cancelled = false;
     setAdminLoading(true);
     fetchBoundary(adminCountry, adminLevel)
@@ -1975,7 +1874,7 @@ interface UnitMoveAnimation {
     return () => {
       cancelled = true;
     };
-  }, [showAdminBoundaries, adminCountry, adminLevel]);
+  }, [adminCountry, adminLevel]);
   useEffect(() => {
     adminSelectedRef.current = selectedAdminCode;
   }, [selectedAdminCode]);
@@ -2013,7 +1912,7 @@ interface UnitMoveAnimation {
 
   // 고해상도 동 경계 타일 로딩: 플레이어 주변은 항상, 화면 영역은 DONG_HD_MIN_ZOOM 이상에서.
   useEffect(() => {
-    if (!showAdminBoundaries || !useDongHd) {
+    if (!useDongHd) {
       return;
     }
     const boxes: Array<{ west: number; south: number; east: number; north: number }> = [];
@@ -2100,7 +1999,6 @@ interface UnitMoveAnimation {
     // 플레이어 좌표는 약 100m 단위로만 반영한다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    showAdminBoundaries,
     useDongHd,
     adminViewport,
     zoomLevel,
@@ -2123,13 +2021,13 @@ interface UnitMoveAnimation {
   }, []);
 
   useEffect(() => {
-    if (showAdminBoundaries && !adminViewport && playerLocation) {
+    if (!adminViewport && playerLocation) {
       updateAdminViewport(playerLocation.lat, playerLocation.lon);
     }
-  }, [showAdminBoundaries, adminViewport, playerLocation, updateAdminViewport]);
+  }, [adminViewport, playerLocation, updateAdminViewport]);
 
   useEffect(() => {
-    if (!showAdminBoundaries || !adminAutoCountry || !adminViewport) {
+    if (!adminAutoCountry || !adminViewport) {
       return;
     }
     const detected = detectCountryByLatLon(adminViewport.lat, adminViewport.lon);
@@ -2138,7 +2036,7 @@ interface UnitMoveAnimation {
       setSelectedAdminCode(null);
       setSelectedAdminName(null);
     }
-  }, [adminViewport, showAdminBoundaries, adminAutoCountry, adminCountry]);
+  }, [adminViewport, adminAutoCountry, adminCountry]);
 
   useEffect(() => {
     const style = document.createElement("style");
@@ -2180,14 +2078,13 @@ interface UnitMoveAnimation {
     castleDamagedKeys.has((eventKey ?? "").trim());
   /** 성 종류표가 아직 도착하지 않아 모양을 정할 수 없는 성이면 true (마커 생성 연기용). */
   const isCastleKindPending = (eventKey?: string | null): boolean =>
-    territoryEnabled &&
     !castleKindsLoadedRef.current &&
     (eventKey ?? "").trim().startsWith("castle-");
 
   // 영토전 중립성: 플레이어 20km 내 사무소 로딩 (500m 이상 이동 시 갱신).
   // 기준은 플레이어 위치 (조이스틱 기점 포함) — 직접 GPS 금지.
   useEffect(() => {
-    if (!territoryEnabled || !playerLocation) {
+    if (!playerLocation) {
       return;
     }
     const center = neutralCenterRef.current;
@@ -2227,11 +2124,11 @@ interface UnitMoveAnimation {
     return () => {
       cancelled = true;
     };
-  }, [territoryEnabled, playerLocation]);
+  }, [playerLocation]);
 
   // 선택 지역의 중립성은 플레이어와의 거리와 관계없이 표시한다.
   useEffect(() => {
-    if (!territoryEnabled || !selectedAdminCode || !adminGeoJson) {
+    if (!selectedAdminCode || !adminGeoJson) {
       setSelectedNeutralPoints([]);
       return;
     }
@@ -2266,19 +2163,16 @@ interface UnitMoveAnimation {
     return () => {
       cancelled = true;
     };
-  }, [territoryEnabled, selectedAdminCode, adminGeoJson]);
+  }, [selectedAdminCode, adminGeoJson]);
 
   const renderablePoiPoints = useMemo(() => {
     // 서버 지점은 성(castle- 키)만 그린다. EventType(옛 quiztype/URLType, 새 castle)과 무관.
     const base = points.filter((point) => (point.eventKey ?? "").trim().startsWith("castle-"));
-    if (!territoryEnabled) {
-      return base;
-    }
     const neutralById = new Map(
       [...neutralPoints, ...selectedNeutralPoints].map((point) => [point.id, point]),
     );
     return base.concat([...neutralById.values()]);
-  }, [points, territoryEnabled, neutralPoints, selectedNeutralPoints]);
+  }, [points, neutralPoints, selectedNeutralPoints]);
 
   /** 마커 표시용: 줌 15 미만에서는 중립성·성을 숨긴다 (이동가능영역과 동일 조건).
    *  근접 판정·개수·패널 로직은 renderablePoiPoints를 그대로 쓴다. */
@@ -2405,7 +2299,6 @@ interface UnitMoveAnimation {
   const pointsLayerRef = useRef<LayerGroup | null>(null);
   const nearbyPlayersLayerRef = useRef<LayerGroup | null>(null);
   const nearbyPlayerMarkerMapRef = useRef<Map<string, NearbyPlayerMarkerEntry>>(new Map());
-  const bottomToolbarRef = useRef<HTMLDivElement | null>(null);
   const leafletRef = useRef<typeof import("leaflet") | null>(null);
   const leafletRotateLoadedRef = useRef(false);
   const adminSelectedRef = useRef<string | null>(null);
@@ -2527,148 +2420,11 @@ interface UnitMoveAnimation {
   }, []);
 
   useEffect(() => {
-    if (!territoryEnabled) {
-      return;
-    }
     const frameId = window.requestAnimationFrame(() => {
       setTerritoryTargetMarkerUrl(createThreePoiMarkerDataUrl("unvisited"));
     });
     return () => window.cancelAnimationFrame(frameId);
-  }, [territoryEnabled, createThreePoiMarkerDataUrl]);
-
-  const createThreeCompassDataUrl = useCallback(async (): Promise<string | null> => {
-    if (typeof document === "undefined" || typeof window === "undefined") {
-      return null;
-    }
-    let THREE: typeof import("three");
-    try {
-      THREE = await loadThree();
-    } catch {
-      return null;
-    }
-
-    const size = 96;
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-
-    let renderer: ThreeTypes.WebGLRenderer | null = null;
-    let ringGeometry: ThreeTypes.TorusGeometry | null = null;
-    let coreGeometry: ThreeTypes.CylinderGeometry | null = null;
-    let needleGeometry: ThreeTypes.CylinderGeometry | null = null;
-    let northGeometry: ThreeTypes.ConeGeometry | null = null;
-    let southGeometry: ThreeTypes.ConeGeometry | null = null;
-
-    const scene = new THREE.Scene();
-
-    try {
-      renderer = new THREE.WebGLRenderer({
-        canvas,
-        alpha: true,
-        antialias: true,
-        premultipliedAlpha: true,
-        preserveDrawingBuffer: true,
-      });
-      renderer.setPixelRatio(1);
-      renderer.setSize(size, size, false);
-
-      const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 20);
-      camera.position.set(0, 0, 4.6);
-
-      const group = new THREE.Group();
-
-      ringGeometry = new THREE.TorusGeometry(1.08, 0.13, 24, 64);
-      const ringMaterial = new THREE.MeshStandardMaterial({
-        color: 0x7dd3fc,
-        emissive: 0x0f172a,
-        emissiveIntensity: 0.4,
-        roughness: 0.35,
-        metalness: 0.55,
-      });
-      const ring = new THREE.Mesh(ringGeometry, ringMaterial);
-      group.add(ring);
-
-      coreGeometry = new THREE.CylinderGeometry(0.9, 0.9, 0.08, 40);
-      const coreMaterial = new THREE.MeshStandardMaterial({
-        color: 0x0b1220,
-        roughness: 0.5,
-        metalness: 0.2,
-      });
-      const core = new THREE.Mesh(coreGeometry, coreMaterial);
-      core.position.z = -0.02;
-      group.add(core);
-
-      needleGeometry = new THREE.CylinderGeometry(0.08, 0.08, 1.55, 20);
-      const needleMaterial = new THREE.MeshStandardMaterial({
-        color: 0xe2e8f0,
-        roughness: 0.25,
-        metalness: 0.65,
-      });
-      const needle = new THREE.Mesh(needleGeometry, needleMaterial);
-      needle.position.z = 0.06;
-      group.add(needle);
-
-      northGeometry = new THREE.ConeGeometry(0.32, 0.7, 28);
-      const northMaterial = new THREE.MeshStandardMaterial({
-        color: 0xf43f5e,
-        emissive: 0x7f1d1d,
-        emissiveIntensity: 0.35,
-        roughness: 0.22,
-        metalness: 0.42,
-      });
-      const north = new THREE.Mesh(northGeometry, northMaterial);
-      north.position.set(0, 0.77, 0.09);
-      group.add(north);
-
-      southGeometry = new THREE.ConeGeometry(0.24, 0.52, 28);
-      const southMaterial = new THREE.MeshStandardMaterial({
-        color: 0x2563eb,
-        emissive: 0x1e3a8a,
-        emissiveIntensity: 0.28,
-        roughness: 0.25,
-        metalness: 0.4,
-      });
-      const south = new THREE.Mesh(southGeometry, southMaterial);
-      south.rotation.z = Math.PI;
-      south.position.set(0, -0.66, 0.09);
-      group.add(south);
-
-      scene.add(group);
-
-      const ambient = new THREE.AmbientLight(0xffffff, 0.7);
-      const key = new THREE.DirectionalLight(0xffffff, 0.95);
-      key.position.set(2.4, 2.2, 2.6);
-      const rim = new THREE.DirectionalLight(0x38bdf8, 0.55);
-      rim.position.set(-2.1, 1.3, 1.8);
-      scene.add(ambient, key, rim);
-
-      renderer.render(scene, camera);
-      return canvas.toDataURL("image/png");
-    } catch {
-      return null;
-    } finally {
-      ringGeometry?.dispose();
-      coreGeometry?.dispose();
-      needleGeometry?.dispose();
-      northGeometry?.dispose();
-      southGeometry?.dispose();
-      scene.traverse((node) => {
-        const mesh = node as ThreeTypes.Mesh;
-        if (!mesh.material) {
-          return;
-        }
-        if (Array.isArray(mesh.material)) {
-          mesh.material.forEach((material) => {
-            material.dispose();
-          });
-        } else {
-          mesh.material.dispose();
-        }
-      });
-      renderer?.dispose();
-      scene.clear();
-    }
-  }, []);
+  }, [createThreePoiMarkerDataUrl]);
 
   const createThreeEdgeIndicatorDataUrl = useCallback((): string | null => {
     if (typeof document === "undefined" || typeof window === "undefined") {
@@ -2801,9 +2557,6 @@ interface UnitMoveAnimation {
       } catch {}
     });
     prev.clear();
-    if (!territoryEnabled) {
-      return;
-    }
     const targets: Marker[] = [];
     const wildId = markerPanel?.wildId;
     if (wildId !== undefined) {
@@ -2832,7 +2585,7 @@ interface UnitMoveAnimation {
         prev.add(el);
       }
     }
-  }, [territoryEnabled, markerPanel, territoryCastleKey, ownedCastleKeys, unitMarks]);
+  }, [markerPanel, territoryCastleKey, ownedCastleKeys, unitMarks]);
 
 
   const playerLabel = useMemo(() => {
@@ -2844,7 +2597,7 @@ interface UnitMoveAnimation {
     return "PLAYER";
   }, [playerNickname]);
 
-  const playerMapLabel = territoryEnabled ? `${council.title} ${playerLabel}` : playerLabel;
+  const playerMapLabel = `${council.title} ${playerLabel}`;
 
   const applyZoomLevel = useCallback(
     (targetZoom: number) => {
@@ -3148,7 +2901,7 @@ interface UnitMoveAnimation {
             permanent: true,
             direction: "bottom",
             offset: [0, NAME_LABEL_BELOW_Y],
-            className: territoryEnabled ? "map-player-label map-player-label--mine" : "map-player-label",
+            className: "map-player-label map-player-label--mine",
           });
         } else {
           markerRef.current.setTooltipContent(playerMapLabel);
@@ -3162,7 +2915,7 @@ interface UnitMoveAnimation {
     return () => {
       isCancelled = true;
     };
-  }, [selectedCharacter, createPlayerMarkerElement, isMapReady, mapRotationDeg, isHeadingUpMode, playerMapLabel, lordGarrisonCastle, renderablePoiPoints, showMarkerPanel, territoryEnabled, playerLocation, playerMoveTarget]);
+  }, [selectedCharacter, createPlayerMarkerElement, isMapReady, mapRotationDeg, isHeadingUpMode, playerMapLabel, lordGarrisonCastle, renderablePoiPoints, showMarkerPanel, playerLocation, playerMoveTarget]);
 
   // 지도 위치만 매 프레임 보간한다. UI·서버 위치 갱신 주기는 독립적이다.
   useEffect(() => {
@@ -3188,7 +2941,7 @@ interface UnitMoveAnimation {
     }
 
     // 축성 위치 지정 중에는 근접 패널을 열지 않는다.
-    if (placementRef.current || (territoryEnabled && !territoryStart)) {
+    if (placementRef.current || !territoryStart) {
       return;
     }
 
@@ -3220,13 +2973,10 @@ interface UnitMoveAnimation {
     } else if (markerPanel?.isProximity && !nearby.has(markerPanel.eventKey ?? "")) {
       setDialog((current) => current?.kind === "marker" && current.panel === markerPanel ? null : current);
     }
-  }, [isMapReady, renderablePoiPoints, playerLocation, markerPanel, showMarkerPanel, territoryEnabled, territoryStart]);
+  }, [isMapReady, renderablePoiPoints, playerLocation, markerPanel, showMarkerPanel, territoryStart]);
 
   // ---- 영토전 도보 가능 영역: 현재 동 + 인접 동 + 선택 동 로드 ----
   useEffect(() => {
-    if (!territoryEnabled) {
-      return;
-    }
     const base = playerLocation;
     if (base) {
       // 위치를 도로 인덱스 ID로 변환해 현재 동과 인접 동을 로드한다.
@@ -3237,7 +2987,7 @@ interface UnitMoveAnimation {
       // 한국 동 경계의 shapeID는 도로 격자 ID와 동일하다.
       ensureWalkableSelectedDong(selectedAdminCode);
     }
-  }, [territoryEnabled, playerLocation, selectedAdminCode, adminGeoJson]);
+  }, [playerLocation, selectedAdminCode, adminGeoJson]);
 
   // 표시 중인 이동 경로가 화면 근처에서 지나는 동 (100m마다 확인).
   const routeDongKey = useMemo((): string => {
@@ -3284,9 +3034,6 @@ interface UnitMoveAnimation {
 
   // ---- 영토전 도로 오버레이: 로드 완료 시 다시 그리기 ----
   useEffect(() => {
-    if (!territoryEnabled) {
-      return;
-    }
     // 로드 완료 알림이 폭주하면 리렌더 폭주로 이어지므로 300ms로 합친다.
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = subscribeWalkableData(() => {
@@ -3304,7 +3051,7 @@ interface UnitMoveAnimation {
       }
       unsubscribe();
     };
-  }, [territoryEnabled]);
+  }, []);
 
   // 도보 오버레이는 플레이어 좌표 자체가 아니라 플레이어가 속한 도로망 동 집합에만 의존한다.
   // 영주 이동 중 500ms마다 오버레이 이펙트가 다시 돌지 않도록 동 집합 키로 의존성을 좁힌다.
@@ -3324,16 +3071,10 @@ interface UnitMoveAnimation {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playerLocation, walkableTick]);
 
-  const showWalkable = territoryEnabled && Boolean(playerLocation) && zoomLevel >= 15;
+  const showWalkable = Boolean(playerLocation) && zoomLevel >= 15;
   useEffect(() => {
     const base = playerLocationRef.current;
     if (!showWalkable || !base) {
-      setWalkableLoadingOnce(false);
-      return;
-    }
-    if (isWalkableDisabled()) {
-      setSurfaceTiles(previous => previous.length ? [] : previous);
-      setWalkableSurface(null);
       setWalkableLoadingOnce(false);
       return;
     }
@@ -3503,12 +3244,13 @@ interface UnitMoveAnimation {
     const map = mapInstanceRef.current;
     const pointById = new Map<number, MapPoint>();
     for (const point of renderablePoiPoints) {
-      pointById.set(point.id, point);
+      // 화살표는 성만 가리킨다 (중립성은 번호가 음수)
+      if (point.id > 0) pointById.set(point.id, point);
     }
 
     const edgeClusters = clusterUnits.flatMap(cluster => {
-      const candidates = cluster.id.split("-").flatMap(id => {
-        const poi = pointById.get(Number.parseInt(id, 10));
+      const candidates = cluster.id.split(",").flatMap(id => {
+        const poi = pointById.get(Number(id));
         return poi ? [poi] : [];
       });
       if (!candidates.length) return [];
@@ -3536,12 +3278,11 @@ interface UnitMoveAnimation {
       const width = size.x;
       const height = size.y;
       const padding = 52;
-      const toolbarHeight = bottomToolbarRef.current?.offsetHeight ?? EDGE_INDICATOR_FALLBACK_TOOLBAR_HEIGHT;
-      const bottomReserved = Math.max(0, toolbarHeight + EDGE_INDICATOR_BOTTOM_SAFE_GAP);
-      // 글자가 잘리지 않고, 영토전에서는 왼쪽 위 상황판과 오른쪽 단추에 가리지 않는 자리
+      const bottomReserved = EDGE_INDICATOR_FALLBACK_TOOLBAR_HEIGHT + EDGE_INDICATOR_BOTTOM_SAFE_GAP;
+      // 글자가 잘리지 않고, 왼쪽 위 상황판과 오른쪽 단추에 가리지 않는 자리
       const minX = 72;
-      const maxX = Math.max(minX + 1, width - (territoryEnabled ? 132 : 72));
-      const minY = territoryEnabled ? 236 : padding;
+      const maxX = Math.max(minX + 1, width - 132);
+      const minY = 236;
       const maxY = Math.max(minY + 1, height - padding - bottomReserved);
 
       const nextIndicators: EdgeIndicator[] = [];
@@ -3663,18 +3404,6 @@ interface UnitMoveAnimation {
   }, [isHeadingUpMode, mapRotationDeg, isMapReady, clusterUnits.length]);
 
   useEffect(() => {
-    let cancelled = false;
-    void createThreeCompassDataUrl().then((url) => {
-      if (!cancelled) {
-        setCompassIconDataUrl(url);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [createThreeCompassDataUrl]);
-
-  useEffect(() => {
     setEdgeIndicatorIconDataUrl(createThreeEdgeIndicatorDataUrl());
   }, [createThreeEdgeIndicatorDataUrl]);
 
@@ -3757,15 +3486,11 @@ interface UnitMoveAnimation {
 
       // 이펙트가 처음 실행된 시점의 값이 아니라 최신 값을 ref로 읽는다
       // (영토전 시작 위치가 지도 준비 후에 정해져도 기록·조회가 멈추지 않게).
-      const isTerritory = territoryEnabledRef.current;
       const start = territoryStartRef.current;
-      const startLocation =
-        isTerritory && start
-          ? { lat: start.lat, lon: start.lon }
-          : null;
+      const startLocation = start ? { lat: start.lat, lon: start.lon } : null;
       // 현재 영주 위치(이동 중 위치·수동 위치·시작 위치 순)를 기록한다.
       // 상대방 지도에는 이 위치에 영주 캐릭터가 표시된다.
-      const lordLocation = isTerritory ? playerLocationRef.current : null;
+      const lordLocation = playerLocationRef.current;
       const baseLocation = lordLocation ?? startLocation;
 
       const previousWriteLocation = lastLocationWriteRef.current;
@@ -3856,15 +3581,13 @@ interface UnitMoveAnimation {
         const applyNearbyInjury = (marker: Marker, player: NearbyPlayer): void => {
           const injured = typeof player.injuredUntil === "number" && player.injuredUntil > Date.now();
           marker.getElement()?.querySelector(".player-marker-root")?.classList.toggle("player-injured", injured);
-          const label = `${territoryEnabledRef.current ? (player.title ?? "부족장") + " " : ""}${player.nickname || "PLAYER"}${injured ? " · 부상" : ""}`;
+          const label = `${player.title ?? "부족장"} ${player.nickname || "PLAYER"}${injured ? " · 부상" : ""}`;
           marker.setTooltipContent(label);
-          if (territoryEnabledRef.current) {
-            const side = playerSidesRef.current[player.userId] ?? "foe";
-            const body = marker.getElement()?.querySelector<HTMLElement>(".map-rotation-upright");
-            if (body) markUnitSide(body, side);
-            const name = marker.getTooltip()?.getElement();
-            if (name) name.dataset.side = side;
-          }
+          const side = playerSidesRef.current[player.userId] ?? "foe";
+          const body = marker.getElement()?.querySelector<HTMLElement>(".map-rotation-upright");
+          if (body) markUnitSide(body, side);
+          const name = marker.getTooltip()?.getElement();
+          if (name) name.dataset.side = side;
         };
         const nextIds = new Set(players.map((player) => player.userId));
 
@@ -3898,29 +3621,27 @@ interface UnitMoveAnimation {
             }
 
             const marker = L.marker(position, { icon: markerVisual.icon, zIndexOffset: UNIT_MARKER_Z }).addTo(layer);
-            if (territoryEnabledRef.current) {
-              // 영토전: 다른 영주를 탭하면 정보 패널 + 공격 버튼.
-              const ownerId = player.userId;
-              marker.on("click", () => {
-                const latest = markerMap.get(ownerId)?.latest ?? player;
-                const raw = marker.getTooltip()?.getContent();
-                const label = typeof raw === "string" ? raw : player.nickname || "영주";
-                const injured = label.endsWith(" · 부상");
-                const name = label.replace(/ · 부상$/, "");
-                const me = getPlayerLocation();
-                const dist = me ? Math.round(haversineM(me.lat, me.lon, latest.lat, latest.lon)) : null;
-                showMarkerPanel({
-                  title: name,
-                  lines: [
-                    `상태: ${injured ? "부상 중" : "활동 중"}`,
-                    ...(dist !== null ? [`거리: ${dist}m`] : []),
-                  ],
-                  pvpTarget: { type: "lord", ownerId, targetId: "lord", name },
-                  lat: latest.lat,
-                  lon: latest.lon,
-                });
+            // 영토전: 다른 영주를 탭하면 정보 패널 + 공격 버튼.
+            const ownerId = player.userId;
+            marker.on("click", () => {
+              const latest = markerMap.get(ownerId)?.latest ?? player;
+              const raw = marker.getTooltip()?.getContent();
+              const label = typeof raw === "string" ? raw : player.nickname || "영주";
+              const injured = label.endsWith(" · 부상");
+              const name = label.replace(/ · 부상$/, "");
+              const me = getPlayerLocation();
+              const dist = me ? Math.round(haversineM(me.lat, me.lon, latest.lat, latest.lon)) : null;
+              showMarkerPanel({
+                title: name,
+                lines: [
+                  `상태: ${injured ? "부상 중" : "활동 중"}`,
+                  ...(dist !== null ? [`거리: ${dist}m`] : []),
+                ],
+                pvpTarget: { type: "lord", ownerId, targetId: "lord", name },
+                lat: latest.lat,
+                lon: latest.lon,
               });
-            }
+            });
             marker.bindTooltip(player.nickname || "PLAYER", {
               permanent: true,
               direction: "bottom",
@@ -4170,7 +3891,7 @@ interface UnitMoveAnimation {
 
   // 영토전: 부대 마커 레이어 (이동 중 깜빡임 방지: 마커 재사용 + 위치만 갱신)
   useEffect(() => {
-    if (!territoryEnabled || !isMapReady) {
+    if (!isMapReady) {
       return;
     }
     const map = mapInstanceRef.current;
@@ -4384,30 +4105,21 @@ interface UnitMoveAnimation {
       applyUnitWalk(marker);
       unitMarkerMapRef.current.set(mark.id, marker);
     }
-    const removedOutlaws: string[] = [];
     for (const [id, marker] of [...unitMarkerMapRef.current]) {
       if (!seen.has(id)) {
-        if (id.startsWith("neutral-")) {
-          removedOutlaws.push(id);
-        }
         unitLayerRef.current.removeLayer(marker);
         unitMarkerMapRef.current.delete(id);
         unitFacingRef.current.delete(id);
       }
     }
     wakeUnitMotion.current?.();
-    if (removedOutlaws.length > 0 && isMapPerfEnabled()) {
-      console.log(
-        `[perf] outlaw removed=${removedOutlaws.length} marks=${unitMarks.length} zoom=${zoomLevel} ids=${removedOutlaws.slice(0, 5).join(",")}`,
-      );
-    }
-  }, [territoryEnabled, isMapReady, unitMarks, playerSides, zoomLevel, handleUnitMarkerClick, showMarkerPanel, applyHostileInstant, getPlayerLocation, getTrackTargetPosition]);
+  }, [isMapReady, unitMarks, playerSides, zoomLevel, handleUnitMarkerClick, showMarkerPanel, applyHostileInstant, getPlayerLocation, getTrackTargetPosition]);
 
   // 영토전: 타인 부대 이동을 서버 주문서 기준으로 직접 애니메이션한다.
   // 서버 권위: 주문서에 확정 경로(path)가 들어있어 보는 쪽 재계산이 필요 없다.
   // (리로드 후 전체경로 A*가 여기서 돌아 프리징의 원인이었음)
   useEffect(() => {
-    if (!territoryEnabled || !isMapReady) {
+    if (!isMapReady) {
       return;
     }
     const anims = unitMoveAnimationsRef.current;
@@ -4462,10 +4174,10 @@ interface UnitMoveAnimation {
       }
     }
     wakeUnitMotion.current?.();
-  }, [territoryEnabled, isMapReady, unitMarks]);
+  }, [isMapReady, unitMarks]);
 
   useEffect(() => {
-    if (!territoryEnabled || !isMapReady) {
+    if (!isMapReady) {
       return;
     }
     const map = mapInstanceRef.current;
@@ -4560,13 +4272,13 @@ interface UnitMoveAnimation {
       window.cancelAnimationFrame(raf);
       wakeUnitMotion.current = null;
     };
-  }, [territoryEnabled, isMapReady]);
+  }, [isMapReady]);
 
   // 줌·이동이 끝나면 경로 화살표 개수를 다시 판정한다 (리렌더 없이 레이어만 갱신).
   // (스프라이트 프레임은 CSS 애니메이션이라 드래그·줌 중 일시정지가 필요 없다.)
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!territoryEnabled || !isMapReady || !map) {
+    if (!isMapReady || !map) {
       return;
     }
     const redraw = (): void => {
@@ -4580,11 +4292,11 @@ interface UnitMoveAnimation {
       map.off("moveend", redraw);
       map.off("zoomend", redraw);
     };
-  }, [territoryEnabled, isMapReady]);
+  }, [isMapReady]);
 
   // 영토전: 부대 이동 경로 녹색 점선
   useEffect(() => {
-    if (!territoryEnabled || !isMapReady) {
+    if (!isMapReady) {
       return;
     }
     const map = mapInstanceRef.current;
@@ -4597,7 +4309,7 @@ interface UnitMoveAnimation {
     }
     drawDirectedPath(unitMovePathLayerRef.current, L, map, unitMovePath ?? [], "#22c55e");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [territoryEnabled, isMapReady, unitMovePath]);
+  }, [isMapReady, unitMovePath]);
 
   // 무법자 이동경로 빨간 점선 (줌 15 미만에서는 무법자 마커와 동일하게 숨긴다).
   useEffect(() => {
@@ -4615,158 +4327,13 @@ interface UnitMoveAnimation {
     }
     drawDirectedPath(wildRouteLayerRef.current, L, map, wildRoutePath ?? [], "#ef4444");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [territoryEnabled, isMapReady, wildRoutePath, zoomLevel]);
-
-// ?nowalk=1 이동가능영역 오버레이 kill 스위치 (성능 A/B용 — URL 바뀌어도 유지).
-const isWalkableDisabled = (): boolean => {
-  if (typeof window === "undefined") {
-    return false;
-  }
-  try {
-    // ?walk=1 강제 표시 (킬 스위치 해제).
-    if (window.location.search.includes("walk=1")) {
-      window.sessionStorage.removeItem("map-nowalk");
-      return false;
-    }
-    if (window.location.search.includes("nowalk=1")) {
-      window.sessionStorage.setItem("map-nowalk", "1");
-      return true;
-    }
-    return window.sessionStorage.getItem("map-nowalk") === "1";
-  } catch {
-    return false;
-  }
-};
-
-// ?vdebug=1 플래그는 URL이 바뀌어도(sessionStorage) 유지된다.
-const isViewportDebugEnabled = (): boolean => {
-  if (typeof window === "undefined") {
-    return false;
-  }
-  try {
-    if (window.location.search.includes("vdebug=1")) {
-      window.sessionStorage.setItem("map-vdebug-enabled", "1");
-      return true;
-    }
-    return window.sessionStorage.getItem("map-vdebug-enabled") === "1";
-  } catch {
-    return false;
-  }
-};
-// ?perf=1 플래그는 URL이 바뀌어도(sessionStorage) 유지된다 — 점수 애니메이션 등이 router.replace("/map")으로 쿼리를 지우기 때문.
-const isMapPerfEnabled = (): boolean => {
-  if (typeof window === "undefined") {
-    return false;
-  }
-  try {
-    if (window.location.search.includes("perf=1")) {
-      window.sessionStorage.setItem("map-perf-enabled", "1");
-      return true;
-    }
-    return window.sessionStorage.getItem("map-perf-enabled") === "1";
-  } catch {
-    return false;
-  }
-};
-
-  // ?perf=1 일시 롱태스크 귀속 기록 (리로드 직후 프리징 원인 특정용 — 평소엔 미동작).
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-    if (!isMapPerfEnabled()) {
-      return;
-    }
-    try {
-      const observer = new PerformanceObserver((list) => {
-        for (const entry of list.getEntries()) {
-          const detail = entry as PerformanceEntry & {
-            attribution?: Array<{ name?: string; containerType?: string; containerName?: string }>;
-          };
-          const attr = (detail.attribution ?? [])
-            .map((a) => `${a.containerType ?? ""}:${a.containerName ?? a.name ?? ""}`)
-            .join(",");
-          console.log(`[perf] longtask ${Math.round(entry.duration)}ms ${entry.name} ${attr}`);
-        }
-      });
-      observer.observe({ entryTypes: ["longtask"] });
-      return () => observer.disconnect();
-    } catch {
-      return;
-    }
-  }, []);
-
-  // ?perf=1 드래그 잰크 계측 (movestart→moveend 프레임 간격 기록 — 평소엔 미동작).
-  useEffect(() => {
-    if (!isMapReady || typeof window === "undefined") {
-      return;
-    }
-    if (!isMapPerfEnabled()) {
-      return;
-    }
-    const map = mapInstanceRef.current;
-    if (!map) {
-      return;
-    }
-    let dragging = false;
-    let rafId = 0;
-    let frames = 0;
-    let jankFrames = 0;
-    let worstGap = 0;
-    let lastT = 0;
-    let startT = 0;
-    const loop = (t: number): void => {
-      if (!dragging) {
-        return;
-      }
-      frames += 1;
-      if (lastT > 0) {
-        const gap = t - lastT;
-        if (gap > worstGap) {
-          worstGap = gap;
-        }
-        if (gap > 50) {
-          jankFrames += 1;
-        }
-      }
-      lastT = t;
-      rafId = window.requestAnimationFrame(loop);
-    };
-    const onStart = (): void => {
-      dragging = true;
-      frames = 0;
-      jankFrames = 0;
-      worstGap = 0;
-      lastT = 0;
-      startT = performance.now();
-      rafId = window.requestAnimationFrame(loop);
-    };
-    const onEnd = (): void => {
-      if (!dragging) {
-        return;
-      }
-      dragging = false;
-      window.cancelAnimationFrame(rafId);
-      const duration = performance.now() - startT;
-      console.log(
-        `[perf] drag ${Math.round(duration)}ms frames=${frames} jank(>50ms)=${jankFrames} worst=${Math.round(worstGap)}ms fps=${(frames / (duration / 1000)).toFixed(1)}`,
-      );
-    };
-    map.on("movestart", onStart);
-    map.on("moveend", onEnd);
-    return () => {
-      dragging = false;
-      window.cancelAnimationFrame(rafId);
-      map.off("movestart", onStart);
-      map.off("moveend", onEnd);
-    };
-  }, [isMapReady]);
+  }, [isMapReady, wildRoutePath, zoomLevel]);
 
   // 영토전: 목적지 지정 중 출발점(영주·부대) → 지도 중앙 빨간 점선. 지도를 움직일 때마다 끝점을 갱신한다.
   const aimOriginLat = moveAimOrigin?.lat ?? null;
   const aimOriginLon = moveAimOrigin?.lon ?? null;
   useEffect(() => {
-    if (!territoryEnabled || !isMapReady || aimOriginLat === null || aimOriginLon === null) {
+    if (!isMapReady || aimOriginLat === null || aimOriginLon === null) {
       return;
     }
     const map = mapInstanceRef.current;
@@ -4820,7 +4387,7 @@ const isMapPerfEnabled = (): boolean => {
       line.remove();
       lockRing.remove();
     };
-  }, [territoryEnabled, isMapReady, aimOriginLat, aimOriginLon, findTrackTargetAtCenter]);
+  }, [isMapReady, aimOriginLat, aimOriginLon, findTrackTargetAtCenter]);
 
   // ── 영주성 내정: 자원지 마커 + 일꾼 부대 ──
   const [marches, setMarches] = useState<Array<LordReinforcement & { id: number }>>([]);
@@ -4871,13 +4438,13 @@ const isMapPerfEnabled = (): boolean => {
       window.removeEventListener(CITY_EVENT, on);
     };
   }, []);
-  const showResourceNodes = territoryEnabled && zoomLevel >= 15;
+  const showResourceNodes = zoomLevel >= 15;
   const heldTowns = useMemo(() => new Set(territoryCastles.filter((c) => townOf(c.castleKey) && c.owner).map((c) => c.castleKey)), [territoryCastles]);
   // 눌린 자리에 그려진 성·항구·역참. 이름표를 눌러도, 앞을 지나는 짐승과 겹쳐도 성이 열리게 한다.
   useEffect(() => {
     castleAtRef.current = (point, rival) => {
       const map = mapInstanceRef.current;
-      if (!territoryEnabled || !map || !isLeafletMapLoaded(map) || map.getZoom() < 12) return null;
+      if (!map || !isLeafletMapLoaded(map) || map.getZoom() < 12) return null;
       const awayFrom = (lat: number, lon: number): { x: number; y: number; d: number } => {
         const at = map.latLngToContainerPoint([lat, lon]);
         return { x: point.x - at.x, y: point.y - at.y, d: Math.hypot(point.x - at.x, point.y - at.y) };
@@ -4895,8 +4462,8 @@ const isMapPerfEnabled = (): boolean => {
       }
       return best;
     };
-  }, [territoryEnabled, territoryCastles]);
-  const harborSize = !territoryEnabled || zoomLevel < 8 ? 0 : zoomLevel < 10 ? 26 : zoomLevel < 12 ? 34 : 80;
+  }, [territoryCastles]);
+  const harborSize = zoomLevel < 8 ? 0 : zoomLevel < 10 ? 26 : zoomLevel < 12 ? 34 : 80;
   // 항구와 역참: 전국 고정 위치의 중립성. 누르면 성 창이 열리고, 주인이 있으면 편 표시가 붙는다.
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -5277,8 +4844,8 @@ const isMapPerfEnabled = (): boolean => {
   // 바다의 실제 구름·비·조류
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (territoryEnabled && isMapReady && map) return addSeaWeather(map);
-  }, [territoryEnabled, isMapReady]);
+    if (isMapReady && map) return addSeaWeather(map);
+  }, [isMapReady]);
   const voyageKey = JSON.stringify(fleets.flatMap((fleet) => fleet.voyages));
   const voyageSize = zoomLevel < 11 ? 0 : zoomLevel < 13 ? 44 : 72;
   useEffect(() => {
@@ -5379,7 +4946,6 @@ const isMapPerfEnabled = (): boolean => {
   const [visibleWorkers, setVisibleWorkers] = useState<VisibleWorker[]>([]);
   const selectedWorker = dialog?.kind === "worker" ? dialog.selection : null;
   useEffect(() => {
-    if (!territoryEnabled) return;
     const map = isMapReady ? mapInstanceRef.current : null;
     const L = leafletRef.current;
     if (!map || !L) return;
@@ -5488,7 +5054,7 @@ const isMapPerfEnabled = (): boolean => {
       clearTimeout(timer);
       workers.forEach((worker) => worker.remove());
     };
-  }, [territoryEnabled, isMapReady, cityForMap, visibleWorkers, playerSides, selectedWorker, openDialog]);
+  }, [isMapReady, cityForMap, visibleWorkers, playerSides, selectedWorker, openDialog]);
   const sendWorkers = useCallback(async (panel: MarkerPanel, worker?: GatherWorker): Promise<void> => {
     const nodeId = panel.resourceNodeId;
     if (!nodeId) return;
@@ -5568,7 +5134,7 @@ const isMapPerfEnabled = (): boolean => {
   // 영토전: 공성 게이지가 쌓인 성 위에 게이지 막대 (성 마커가 보이는 확대 15 이상)
   const siegeGaugeLayerRef = useRef<LayerGroup | null>(null);
   useEffect(() => {
-    if (!territoryEnabled || !isMapReady) {
+    if (!isMapReady) {
       return;
     }
     const map = mapInstanceRef.current;
@@ -5609,7 +5175,7 @@ const isMapPerfEnabled = (): boolean => {
       });
       L.marker([pos.lat, pos.lon], { icon, interactive: false, keyboard: false, zIndexOffset: 500 }).addTo(layer);
     }
-  }, [territoryEnabled, isMapReady, zoomLevel, siegeCastles, renderablePoiPoints]);
+  }, [isMapReady, zoomLevel, siegeCastles, renderablePoiPoints]);
   useEffect(
     () => () => {
       siegeGaugeLayerRef.current?.remove();
@@ -5620,7 +5186,7 @@ const isMapPerfEnabled = (): boolean => {
 
   // 영토전: 부대 이동 목적지 역삼각형 마커 (지시 후 유지)
   useEffect(() => {
-    if (!territoryEnabled || !isMapReady) {
+    if (!isMapReady) {
       return;
     }
     const map = mapInstanceRef.current;
@@ -5643,7 +5209,7 @@ const isMapPerfEnabled = (): boolean => {
       iconAnchor: [22, 0],
     });
     L.marker([unitMoveDestination.lat, unitMoveDestination.lon], { icon, interactive: false }).addTo(layer);
-  }, [territoryEnabled, isMapReady, unitMoveDestination]);
+  }, [isMapReady, unitMoveDestination]);
 
   const [poiViewport, setPoiViewport] = useState<import("leaflet").LatLngBounds | null>(null);
   useEffect(() => {
@@ -5695,7 +5261,7 @@ const isMapPerfEnabled = (): boolean => {
     // 같은 입력으로 이펙트가 반복 실행돼도 마커 전체 재빌드는 1회로 제한한다.
     // (콜백 identity 변경 등으로 이펙트가 3연타되던 것을 스킵 — clearLayers+191개 재생성이 블로킹 주범)
     // 줌을 제외한 입력 서명. 이것이 바뀌면 전체 재빌드, 줌만 바뀌면 마커 단위로 비교한다.
-    const baseSig = `${territoryEnabled}|${markerPoiPoints.map((p) => `${p.id}:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(";")}|d:${[...castleDamagedKeys].sort().join(",")}|c:${[...castleKindMap.entries()].map(([k, v]) => `${k}=${v.kind}.${v.tier}.${v.side}.${v.burn}.${v.building}`).join(",")}`;
+    const baseSig = `${markerPoiPoints.map((p) => `${p.id}:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`).join(";")}|d:${[...castleDamagedKeys].sort().join(",")}|c:${[...castleKindMap.entries()].map(([k, v]) => `${k}=${v.kind}.${v.tier}.${v.side}.${v.burn}.${v.building}`).join(",")}`;
     if (!poiViewport) return;
     const buildSig = `${zoomLevel}|${baseSig}|${poiViewport.toBBoxString()}`;
     if (
@@ -5703,20 +5269,6 @@ const isMapPerfEnabled = (): boolean => {
       poiMarkerEntriesLayerRef.current === pointsLayerRef.current
     ) {
       return;
-    }
-    if (isMapPerfEnabled() && markerBuildSigRef.current !== null) {
-      const prevParts = markerBuildSigRef.current.split("|");
-      const nextParts = buildSig.split("|");
-      const changed: string[] = [];
-      const labels = ["zoom", "territory", "points", "damaged", "castleKind"];
-      for (let i = 0; i < labels.length; i += 1) {
-        if (prevParts[i] !== nextParts[i]) {
-          const a = (prevParts[i] ?? "").length;
-          const b = (nextParts[i] ?? "").length;
-          changed.push(`${labels[i]}(${a}->${b})`);
-        }
-      }
-      console.log(`[perf] marker rebuild reason: ${changed.join(",") || "unknown"}`);
     }
     markerBuildSigRef.current = buildSig;
     markerBuildRunRef.current += 1;
@@ -5903,15 +5455,12 @@ const isMapPerfEnabled = (): boolean => {
 
       clusters.push({ center: point, points: clusterPoints });
     }
-    if (isMapPerfEnabled()) {
-      console.log(`[perf] satellite cluster n=${markerPoiPoints.length} clusters=${clusters.length}`);
-    }
 
     const nextClusterUnits: ClusterUnit[] = clusters.map((cluster) => ({
       id: cluster.points
         .map((point) => point.id)
         .sort((a, b) => a - b)
-        .join("-"),
+        .join(","),
       lat: cluster.center.lat,
       lon: cluster.center.lon,
       count: cluster.points.length,
@@ -6028,7 +5577,7 @@ const isMapPerfEnabled = (): boolean => {
         }
         //console.log(`[CurrentLocationMap] adding SINGLE marker ${index}: id=${point.id}, label=${point.label}, lat=${point.lat.toFixed(5)}, lon=${point.lon.toFixed(5)`);
         const { castleDamaged, castleKind } = describeSinglePoint(point);
-        const territorySoldierIcon = territoryEnabled && !isNeutralEventKey(point.eventKey) && castleKind === null
+        const territorySoldierIcon = !isNeutralEventKey(point.eventKey) && castleKind === null
           ? L.divIcon({
               className: "three-poi-marker-shell",
               html: `<div class="map-rotation-upright">${territorySoldierAnimationMarkup()}</div>`,
@@ -6053,7 +5602,7 @@ const isMapPerfEnabled = (): boolean => {
               return;
             }
             // 영토 미션의 성 마커는 영토 시트(W2)로 연결한다.
-            if (territoryEnabled && eventKey.trim().startsWith("castle-")) {
+            if (eventKey.trim().startsWith("castle-")) {
               if (!ownedCastleKeys.includes(eventKey)) {
                 applyHostileInstant(poiMarker, eventKey);
               }
@@ -6156,7 +5705,7 @@ const isMapPerfEnabled = (): boolean => {
       }
     })();
 
-  }, [createThreePoiMarkerDataUrl, isMapReady, markerPoiPoints, showMarkerPanel, zoomLevel, territoryEnabled, castleKindMap, castleDamagedKeys, poiLoadRetry, openCastle, poiViewport]);
+  }, [createThreePoiMarkerDataUrl, isMapReady, markerPoiPoints, showMarkerPanel, zoomLevel, castleKindMap, castleDamagedKeys, poiLoadRetry, openCastle, poiViewport]);
 
   // 영주 캐릭터 탭 폴백: 마커 클릭이 먹지 않는 경우에도 지도 탭으로 선택되게 한다.
   // (마커 자체 클릭이 동작하면 같은 시트를 다시 여는 것이라 무해하다)
@@ -6278,7 +5827,7 @@ const isMapPerfEnabled = (): boolean => {
       const isSel = code !== null && code === adminSelectedRef.current;
       const s = getBoundaryStyle(adminLevel, isSel, code !== null && code === adminHoverRef.current);
       // 건국이 성립된 동에만 국가 색을 채운다.
-      if (territoryEnabled && adminLevel === "dong" && code) {
+      if (adminLevel === "dong" && code) {
         const own = ownedDongMapRef.current.get(code);
         if (own) {
           return territoryFillStyle(own, s.strokeColor, s.strokeWeight);
@@ -6379,7 +5928,7 @@ const isMapPerfEnabled = (): boolean => {
       layer.remove();
       renderer.remove();
     };
-  }, [adminLevel, isMapReady, territoryEnabled]);
+  }, [adminLevel, isMapReady]);
 
   useEffect(() => { syncAdminFeaturesRef.current?.(); }, [adminGeoJson]);
 
@@ -6414,30 +5963,21 @@ const isMapPerfEnabled = (): boolean => {
   return (
     <section
       className={cn("relative isolate flex h-full w-full overflow-hidden", className)}
-      data-territory-map={territoryEnabled || undefined}
+      data-territory-map
       data-map-far={zoomLevel < 17 || undefined}
       aria-label="현재 위치 지도"
     >
-      {(territoryEnabled || showResourceNodes || harborSize > 0) && (
-        <div className="absolute bottom-0 left-1 z-[1000] flex gap-1 rounded bg-black/70 px-1 text-[9px] text-white">
-          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a>
-          {territoryEnabled && <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">바다 날씨 Open-Meteo · CC BY 4.0</a>}
-          <a href="/map-assets/harbors.json" download>항구 좌표</a>
-          <a href="/map-assets/ferries.json" download>여객선 노선</a>
-          <a href="/map-assets/ferry-schedule.json" download>여객선 시간표</a>
-          <a href="/map-assets/stations.json" download>KTX역 좌표</a>
-          <a href="/map-assets/rails.json" download>KTX 철로·시간표(한국철도공사)</a>
-          <a href="/map-assets/bank-mines.json" download>은행 좌표</a>
-          <a href="/map-assets/wooded-roadsides.json" download>수림 도로변 자료</a>
-        </div>
-      )}
-      {viewportDebugLines.length > 0 ? (
-        <div className="pointer-events-none fixed left-2 top-24 z-[5000] max-w-[92vw] overflow-hidden rounded-lg bg-black/85 p-2 font-mono text-[10px] leading-tight text-lime-200">
-          {viewportDebugLines.map((line, i) => (
-            <p key={i} className="whitespace-pre-wrap break-all">{line}</p>
-          ))}
-        </div>
-      ) : null}
+      <div className="absolute bottom-0 left-1 z-[1000] flex gap-1 rounded bg-black/70 px-1 text-[9px] text-white">
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a>
+        <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">바다 날씨 Open-Meteo · CC BY 4.0</a>
+        <a href="/map-assets/harbors.json" download>항구 좌표</a>
+        <a href="/map-assets/ferries.json" download>여객선 노선</a>
+        <a href="/map-assets/ferry-schedule.json" download>여객선 시간표</a>
+        <a href="/map-assets/stations.json" download>KTX역 좌표</a>
+        <a href="/map-assets/rails.json" download>KTX 철로·시간표(한국철도공사)</a>
+        <a href="/map-assets/bank-mines.json" download>은행 좌표</a>
+        <a href="/map-assets/wooded-roadsides.json" download>수림 도로변 자료</a>
+      </div>
       <div
         ref={mapContainerRef}
         className="absolute inset-0 h-full w-full overflow-hidden"
@@ -6458,34 +5998,6 @@ const isMapPerfEnabled = (): boolean => {
         </div>
       ) : null}
 
-      {!territoryEnabled && showAdminBoundaries && selectedAdminCode ? (
-        <div
-          className={cn(
-            "pointer-events-auto absolute left-3 z-[1210] flex max-w-[70%] items-center gap-2",
-            "top-[3.75rem]",
-            "rounded-full border border-amber-200/60 bg-black/60 px-3 py-1.5 backdrop-blur-xl",
-            "shadow-[0_10px_24px_rgba(0,0,0,0.34)]"
-          )}
-          role="status"
-          aria-label="선택된 행정구역"
-        >
-          <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
-          <p className="truncate text-sm text-white">
-            {selectedAdminDisplayName ?? selectedAdminCode}
-          </p>
-          <button
-            type="button"
-            aria-label="행정구역 선택 해제"
-            onClick={() => {
-              setSelectedAdminCode(null);
-              setSelectedAdminName(null);
-            }}
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/15 text-base leading-none text-white"
-          >
-            ×
-          </button>
-        </div>
-      ) : null}
 
 
       {selectedWorker && <WorkerPanel key={"slot" in selectedWorker ? selectedWorker.slot : selectedWorker.foreignId}
@@ -6495,8 +6007,7 @@ const isMapPerfEnabled = (): boolean => {
           role="dialog"
           data-map-panel="marker"
           aria-labelledby="map-marker-dialog-title"
-          className={cn("gx-panel pointer-events-auto fixed inset-x-2 z-[1200] mx-auto max-w-md p-3",
-            territoryEnabled ? "bottom-[calc(env(safe-area-inset-bottom)+0.5rem)]" : "bottom-[calc(env(safe-area-inset-bottom)+7.25rem)]")}
+          className="gx-panel pointer-events-auto fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-[1200] mx-auto max-w-md p-3"
         >
           <div className="flex items-center gap-3">
             <div
@@ -6578,10 +6089,10 @@ const isMapPerfEnabled = (): boolean => {
                   );
                 })()
               : null}
-            {territoryEnabled && markerPanel.resourceNodeId ? (
+            {markerPanel.resourceNodeId ? (
               <GatherDispatch view={cityForMap} send={(worker) => sendWorkers(markerPanel, worker)} />
             ) : null}
-            {territoryEnabled && markerPanel.wildId !== undefined ? (
+            {markerPanel.wildId !== undefined ? (
               <button
                 type="button"
                 onClick={() => {
@@ -6603,9 +6114,9 @@ const isMapPerfEnabled = (): boolean => {
                 <Swords aria-hidden="true" size={26} />사냥
               </button>
             ) : null}
-            {territoryEnabled && markerPanel.pvpTarget && playerSides[markerPanel.pvpTarget.ownerId] === "friend" ? (
+            {markerPanel.pvpTarget && playerSides[markerPanel.pvpTarget.ownerId] === "friend" ? (
               <p className="w-full text-center text-lg text-[#2f8a1c]">우리 편입니다</p>
-            ) : territoryEnabled && markerPanel.pvpTarget ? (
+            ) : markerPanel.pvpTarget ? (
               <button
                 type="button"
                 onClick={() => {
@@ -6687,72 +6198,68 @@ const isMapPerfEnabled = (): boolean => {
       ) : null}
 
       {/* 영토전 좌상단: 상황판 → 선택 동 → 범례를 세로로 쌓아 상황판 높이가 바뀌어도 겹치지 않게 한다 */}
-      <div className={`pointer-events-none absolute top-3 z-1200 ${territoryEnabled ? "left-3 right-12 flex flex-col items-start gap-2" : "left-3 flex w-auto max-w-[calc(100%-6rem)] items-center gap-1.5"}`}>
-        {territoryEnabled ? (
-          <>
-            <TerritoryDash title={council.title} castles={listedPoints && finishedCastleKeys.length} army={army} lord={selectedCharacter} />
-            {showWalkable && walkableSurface ? <RoadLegend color={WALKABLE_FILL_COLOR} /> : null}
-            {showAdminBoundaries && selectedAdminCode ? (
-              <div
-                className={cn(
-                  "pointer-events-auto flex max-w-full items-center gap-2",
-                  "rounded-full border border-amber-200/60 bg-black/60 px-3 py-1.5 backdrop-blur-xl",
-                  "shadow-[0_10px_24px_rgba(0,0,0,0.34)]"
-                )}
-                role="status"
-                aria-label="선택된 행정구역"
-              >
-                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
-                <p className="truncate text-sm text-white">
-                  {selectedAdminDisplayName ?? selectedAdminCode}
-                </p>
-                <button
-                  type="button"
-                  aria-label="행정구역 선택 해제"
-                  onClick={() => {
-                    setSelectedAdminCode(null);
-                    setSelectedAdminName(null);
+      <div className="pointer-events-none absolute top-3 right-12 left-3 z-1200 flex flex-col items-start gap-2">
+        <TerritoryDash title={council.title} castles={listedPoints && finishedCastleKeys.length} army={army} lord={selectedCharacter} />
+        {showWalkable && walkableSurface ? <RoadLegend color={WALKABLE_FILL_COLOR} /> : null}
+        {selectedAdminCode ? (
+          <div
+            className={cn(
+              "pointer-events-auto flex max-w-full items-center gap-2",
+              "rounded-full border border-amber-200/60 bg-black/60 px-3 py-1.5 backdrop-blur-xl",
+              "shadow-[0_10px_24px_rgba(0,0,0,0.34)]"
+            )}
+            role="status"
+            aria-label="선택된 행정구역"
+          >
+            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
+            <p className="truncate text-sm text-white">
+              {selectedAdminDisplayName ?? selectedAdminCode}
+            </p>
+            <button
+              type="button"
+              aria-label="행정구역 선택 해제"
+              onClick={() => {
+                setSelectedAdminCode(null);
+                setSelectedAdminName(null);
+              }}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/15 text-base leading-none text-white"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+        {territoryLegend.length > 0 ? (
+          <div
+            className="pointer-events-auto flex max-h-28 w-48 flex-col gap-0.5 overflow-y-auto rounded-2xl border-2 border-[#35200f] bg-[#3c2411d9] px-2.5 py-1.5"
+            aria-label="영토 범례"
+          >
+            {territoryLegend.map((entry) => (
+              <div key={entry.colorKey} className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-3 w-3 shrink-0 rounded-sm"
+                  style={{
+                    backgroundColor: territoryOwnerColor(entry.colorKey),
+                    boxShadow: TERRITORY_RELATION_STROKE[entry.relation]
+                      ? `0 0 0 1.5px ${TERRITORY_RELATION_STROKE[entry.relation]}`
+                      : undefined,
                   }}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/15 text-base leading-none text-white"
-                >
-                  ×
-                </button>
+                />
+                <span className="min-w-0 truncate text-sm text-[#fff1d0]">{entry.label}</span>
+                {TERRITORY_RELATION_LABEL[entry.relation] ? (
+                  <span
+                    className="shrink-0 rounded-md px-1 text-[13px] leading-tight text-black"
+                    style={{ backgroundColor: TERRITORY_RELATION_STROKE[entry.relation] ?? "#ddd" }}
+                  >
+                    {TERRITORY_RELATION_LABEL[entry.relation]}
+                  </span>
+                ) : null}
+                <span className="ml-auto text-sm tabular-nums text-[#ffd9a0]">
+                  {entry.count}
+                </span>
               </div>
-            ) : null}
-            {territoryLegend.length > 0 ? (
-              <div
-                className="pointer-events-auto flex max-h-28 w-48 flex-col gap-0.5 overflow-y-auto rounded-2xl border-2 border-[#35200f] bg-[#3c2411d9] px-2.5 py-1.5"
-                aria-label="영토 범례"
-              >
-                {territoryLegend.map((entry) => (
-                  <div key={entry.colorKey} className="flex items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className="inline-block h-3 w-3 shrink-0 rounded-sm"
-                      style={{
-                        backgroundColor: territoryOwnerColor(entry.colorKey),
-                        boxShadow: TERRITORY_RELATION_STROKE[entry.relation]
-                          ? `0 0 0 1.5px ${TERRITORY_RELATION_STROKE[entry.relation]}`
-                          : undefined,
-                      }}
-                    />
-                    <span className="min-w-0 truncate text-sm text-[#fff1d0]">{entry.label}</span>
-                    {TERRITORY_RELATION_LABEL[entry.relation] ? (
-                      <span
-                        className="shrink-0 rounded-md px-1 text-[13px] leading-tight text-black"
-                        style={{ backgroundColor: TERRITORY_RELATION_STROKE[entry.relation] ?? "#ddd" }}
-                      >
-                        {TERRITORY_RELATION_LABEL[entry.relation]}
-                      </span>
-                    ) : null}
-                    <span className="ml-auto text-sm tabular-nums text-[#ffd9a0]">
-                      {entry.count}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </>
+            ))}
+          </div>
         ) : null}
       </div>
 
@@ -6777,16 +6284,12 @@ className="gx-round pointer-events-auto"
             >
               N
             </span>
-            {compassIconDataUrl ? (
-              <img
-                src={compassIconDataUrl}
-                alt="나침반"
-                className="h-8 w-8 object-contain"
-                style={{ transform: `rotate(${mapVisualRotationDeg.toFixed(2)}deg)` }}
-              />
-            ) : (
-              <span className="text-xs font-black leading-none text-emerald-200">◎</span>
-            )}
+            <svg viewBox="0 0 32 32" aria-hidden="true" className="h-8 w-8" style={{ transform: `rotate(${mapVisualRotationDeg.toFixed(2)}deg)` }}>
+              <circle cx="16" cy="16" r="12" fill="#0b1220" stroke="#6fb9dd" strokeWidth="3" />
+              <path d="M16 3.5 19.6 16h-7.2z" fill="#f43f5e" />
+              <path d="M16 28.5 12.4 16h7.2z" fill="#4f83f0" />
+              <circle cx="16" cy="16" r="1.8" fill="#e2e8f0" />
+            </svg>
           </button>
 
           <button type="button" aria-label="지도 확대" onClick={handleZoomIn} className="gx-round pointer-events-auto"><Plus aria-hidden="true" size={30} strokeWidth={3.5} /></button>
@@ -6795,36 +6298,13 @@ className="gx-round pointer-events-auto"
         </div>
       </div>
 
-      {walkableLoading && territoryEnabled ? (
+      {walkableLoading ? (
         <div className="pointer-events-none absolute left-1/2 top-1/2 z-[1250] -translate-x-1/2 -translate-y-1/2">
           <div className="gx-panel-dark flex items-center gap-2 px-4 py-2 text-base">
             <Footprints aria-hidden="true" size={24} className="gx-bob text-[#ffd166]" />
             길 여는 중{walkablePending ? ` ${walkablePending.done}/${walkablePending.total}` : "…"}
           </div>
         </div>
-      ) : null}
-
-      {!territoryEnabled ? (
-      <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-[1000]">
-        <div
-          ref={bottomToolbarRef}
-          className="pointer-events-auto relative flex w-full justify-center border-t border-indigo-900/50 px-4 py-1"
-        >
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(99,102,241,0.55),rgba(49,46,129,0.85)_80%,rgba(49,46,129,1))]" />
-          <div className="relative flex items-center gap-6">
-            <button
-              type="button"
-              onClick={() => {
-                void handleExit();
-              }}
-              className="relative h-14 w-14 shrink-0 rounded-lg border border-white/20 bg-white/10 backdrop-blur-md shadow-lg shadow-indigo-900/30 active:translate-y-0.5"
-            >
-              <img src="/exit_icon.png" alt="나가기" className="h-full w-full rounded-lg object-contain px-1 pt-[2px] pb-4" />
-              <span className="absolute inset-x-0 bottom-1 text-center text-[13px] leading-none text-white drop-shadow-md">나가기</span>
-            </button>
-          </div>
-        </div>
-      </div>
       ) : null}
 
       {showSettingsModal ? (
@@ -6851,77 +6331,65 @@ className="gx-round pointer-events-auto"
                 </div>
               </section>
 
-              {territoryEnabled ? <AlertSwitch /> : null}
-              {territoryEnabled ? (
-                <button type="button" className="gx-card flex w-full items-center gap-3 px-3 py-3 text-left text-base"
-                  onClick={() => {
-                    if (dialog) openDialog({ kind: "start", parent: dialog });
-                  }}>
-                  <Flag aria-hidden="true" size={30} className="text-[#c53a28]" />
-                  <span className="min-w-0 flex-1">시작 동네<span className="block truncate text-sm text-[#7a5a34]">{territoryStart ? `${territoryStart.sigungu} ${territoryStart.dong}` : "미설정"}</span></span>
-                  <ChevronRight aria-hidden="true" size={26} />
-                </button>
-              ) : null}
+              <AlertSwitch />
+              <button type="button" className="gx-card flex w-full items-center gap-3 px-3 py-3 text-left text-base"
+                onClick={() => {
+                  if (dialog) openDialog({ kind: "start", parent: dialog });
+                }}>
+                <Flag aria-hidden="true" size={30} className="text-[#c53a28]" />
+                <span className="min-w-0 flex-1">시작 동네<span className="block truncate text-sm text-[#7a5a34]">{territoryStart ? `${territoryStart.sigungu} ${territoryStart.dong}` : "미설정"}</span></span>
+                <ChevronRight aria-hidden="true" size={26} />
+              </button>
 
               <details className="gx-card px-3 py-2 text-base">
                 <summary className="cursor-pointer py-1">행정구역 표시</summary>
                 <div className="space-y-3 py-2">
-                {territoryEnabled ? null : (
-                  <label className="flex items-center justify-between">
-                    <span>지도에 보이기</span>
-                    <input type="checkbox" checked={showAdminBoundaries} onChange={(e) => setShowAdminBoundaries(e.target.checked)} className="size-6 accent-[#58b02c]" />
-                  </label>
-                )}
-                {territoryEnabled || showAdminBoundaries ? (
-                  <>
-                    <label className="flex cursor-pointer items-center justify-between">
-                      <span>
-                        보는 곳에 맞춰 전환{adminAutoCountry && adminCountry ? ` (${adminCountry})` : ""}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={adminAutoCountry}
-                        onChange={(e) => setAdminAutoCountry(e.target.checked)}
-                        className="size-6 accent-[#58b02c]"
-                      />
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <select
-                        value={adminCountry}
-                        disabled={adminAutoCountry}
-                        onChange={(e) => {
-                          setAdminCountry(e.target.value);
-                          setSelectedAdminCode(null);
-                          setSelectedAdminName(null);
-                        }}
-                        className="min-h-11 rounded-xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base disabled:opacity-50"
-                      >
-                        {SUPPORTED_COUNTRIES.map((iso) => (
-                          <option key={iso} value={iso}>
-                            {iso}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={adminLevel}
-                        onChange={(e) => {
-                          setAdminLevel(e.target.value as AdminLevel);
-                          setSelectedAdminCode(null);
-                          setSelectedAdminName(null);
-                        }}
-                        className="min-h-11 rounded-xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base"
-                      >
-                        {(["country", "sido", "sigungu", "dong"] as AdminLevel[]).map((lv) => (
-                          <option key={lv} value={lv}>
-                            {ADMIN_LEVEL_LABEL[lv]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    {adminLoading ? <p>불러오는 중…</p> : null}
-                    {selectedAdminName ? <p>선택: {selectedAdminName}</p> : null}
-                  </>
-                ) : null}
+                <label className="flex cursor-pointer items-center justify-between">
+                  <span>
+                    보는 곳에 맞춰 전환{adminAutoCountry && adminCountry ? ` (${adminCountry})` : ""}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={adminAutoCountry}
+                    onChange={(e) => setAdminAutoCountry(e.target.checked)}
+                    className="size-6 accent-[#58b02c]"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={adminCountry}
+                    disabled={adminAutoCountry}
+                    onChange={(e) => {
+                      setAdminCountry(e.target.value);
+                      setSelectedAdminCode(null);
+                      setSelectedAdminName(null);
+                    }}
+                    className="min-h-11 rounded-xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base disabled:opacity-50"
+                  >
+                    {SUPPORTED_COUNTRIES.map((iso) => (
+                      <option key={iso} value={iso}>
+                        {iso}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={adminLevel}
+                    onChange={(e) => {
+                      setAdminLevel(e.target.value as AdminLevel);
+                      setSelectedAdminCode(null);
+                      setSelectedAdminName(null);
+                    }}
+                    className="min-h-11 rounded-xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base"
+                  >
+                    {(["country", "sido", "sigungu", "dong"] as AdminLevel[]).map((lv) => (
+                      <option key={lv} value={lv}>
+                        {ADMIN_LEVEL_LABEL[lv]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {adminLoading ? <p>불러오는 중…</p> : null}
+                {selectedAdminName ? <p>선택: {selectedAdminName}</p> : null}
                 </div>
               </details>
 
@@ -6936,7 +6404,7 @@ className="gx-round pointer-events-auto"
           </div>
         </div>
       ) : null}
-      {territoryEnabled && startRestored && (!territoryStart || startPickerOpen) ? (
+      {startRestored && (!territoryStart || startPickerOpen) ? (
         <TerritoryStartPicker
           required={!territoryStart}
           initial={territoryStart}
@@ -6953,7 +6421,6 @@ className="gx-round pointer-events-auto"
       ) : null}
       <AutoBattleHost
         lordId={selectedCharacter}
-        enabled={territoryEnabled}
         outlawRequest={outlawBattleRequest}
         onOutlawRequestDone={clearOutlawBattleRequest}
         castleRequest={castleBattleRequest}
@@ -6973,129 +6440,126 @@ className="gx-round pointer-events-auto"
           }
         }}
       />
-      {territoryEnabled ? (
-        <TerritoryUI
-          firstLord={battleWins === null ? null : battleWins === 0}
-          guideKey={JSON.stringify([missionKey, locationCacheKey])}
-          council={council}
-          selectedCharacter={selectedCharacter}
-          playerNickname={playerLabel}
-          castleKey={territoryCastleKey}
-          dialog={dialog}
-          openDialog={openDialog}
-          closeDialog={closeDialog}
-          castlePoints={castlePoints}
-          castleBlocks={castleBlocks}
-          myLocation={playerLocation}
-          getMapCenter={getTerritoryCenter}
-          getPlayerLocation={getPlayerLocation}
-          isLocationVisible={isTerritoryVisible}
-          army={army}
-          onArmyChange={setArmy}
-          onUnitMarks={setUnitMarks}
-          workerCity={cityForMap}
-          onReinforce={startReinforcement}
-          onVisibleWorkers={setVisibleWorkers}
-          onFleets={setFleets}
-          panToLocation={panTerritoryTo}
-          revealAbovePanel={revealAbovePanel}
-          onMapDrag={onMapDrag}
-          territoryStart={territoryStart}
-          ownedCastleKeys={finishedCastleKeys}
-          territories={ownTerritories}
-          playerSides={playerSides}
-          onAllyCastle={(nationId) => {
-            const castle = territoryCastles.find((c) => c.nationId === nationId && !c.building);
-            const point = castle && castlePoints.find((p) => p.eventKey === castle.castleKey);
-            if (!point) return;
-            panTerritoryTo(point.lat, point.lon);
-            openCastle(point.eventKey);
-          }}
-          joinRequestCastle={joinRequestCastle}
-          joinableCastleKeys={joinableCastleKeys}
-          castleNames={castleNameMap}
-          unitMarkerSelection={unitMarkerSelection}
-          onUnitMarkerSelectionHandled={clearUnitMarkerSelection}
-          targetMarkerUrl={territoryTargetMarkerUrl}
-          onMovePath={setUnitMovePath}
-          onMoveDestination={setUnitMoveDestination}
-          onMoveTargetCenter={setMoveTargetCenter}
-          onMoveAimOrigin={setMoveAimOrigin}
-          findTrackTargetAtCenter={findTrackTargetAtCenter}
-          getTrackTargetPosition={getTrackTargetPosition}
-          attackApproach={attackApproach}
-          onAttackApproachHandled={clearAttackApproach}
-          siegeMarch={siegeMarch}
-          onSiegeMarchHandled={clearSiegeMarch}
-          onLordSelectedChange={setLordSelected}
-          onCastleBattle={(castleKey, name, defenders) =>
-            openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, defenders, image: castleSheetImage(townOf(castleKey) ?? castleKindMap.get(castleKey)?.kind), at: castlePoints.find((c) => c.eventKey === castleKey), lordAt: getPlayerLocation() }, nonce: Date.now() } })
+      <TerritoryUI
+        firstLord={battleWins === null ? null : battleWins === 0}
+        guideKey={JSON.stringify([missionKey, locationCacheKey])}
+        council={council}
+        selectedCharacter={selectedCharacter}
+        playerNickname={playerLabel}
+        castleKey={territoryCastleKey}
+        dialog={dialog}
+        openDialog={openDialog}
+        closeDialog={closeDialog}
+        castlePoints={castlePoints}
+        castleBlocks={castleBlocks}
+        myLocation={playerLocation}
+        getMapCenter={getTerritoryCenter}
+        getPlayerLocation={getPlayerLocation}
+        isLocationVisible={isTerritoryVisible}
+        army={army}
+        onArmyChange={setArmy}
+        onUnitMarks={setUnitMarks}
+        workerCity={cityForMap}
+        onReinforce={startReinforcement}
+        onVisibleWorkers={setVisibleWorkers}
+        onFleets={setFleets}
+        panToLocation={panTerritoryTo}
+        revealAbovePanel={revealAbovePanel}
+        onMapDrag={onMapDrag}
+        territoryStart={territoryStart}
+        ownedCastleKeys={finishedCastleKeys}
+        territories={ownTerritories}
+        playerSides={playerSides}
+        onAllyCastle={(nationId) => {
+          const castle = territoryCastles.find((c) => c.nationId === nationId && !c.building);
+          const point = castle && castlePoints.find((p) => p.eventKey === castle.castleKey);
+          if (!point) return;
+          panTerritoryTo(point.lat, point.lon);
+          openCastle(point.eventKey);
+        }}
+        joinRequestCastle={joinRequestCastle}
+        joinableCastleKeys={joinableCastleKeys}
+        castleNames={castleNameMap}
+        unitMarkerSelection={unitMarkerSelection}
+        onUnitMarkerSelectionHandled={clearUnitMarkerSelection}
+        targetMarkerUrl={territoryTargetMarkerUrl}
+        onMovePath={setUnitMovePath}
+        onMoveDestination={setUnitMoveDestination}
+        onMoveTargetCenter={setMoveTargetCenter}
+        onMoveAimOrigin={setMoveAimOrigin}
+        findTrackTargetAtCenter={findTrackTargetAtCenter}
+        getTrackTargetPosition={getTrackTargetPosition}
+        attackApproach={attackApproach}
+        onAttackApproachHandled={clearAttackApproach}
+        siegeMarch={siegeMarch}
+        onSiegeMarchHandled={clearSiegeMarch}
+        onLordSelectedChange={setLordSelected}
+        onCastleBattle={(castleKey, name, defenders) =>
+          openDialog({ kind: "castleFormation", parent: dialog?.kind === "castle" ? dialog : undefined, request: { target: { type: "castle", castleKey, name, defenders, image: castleSheetImage(townOf(castleKey) ?? castleKindMap.get(castleKey)?.kind), at: castlePoints.find((c) => c.eventKey === castleKey), lordAt: getPlayerLocation() }, nonce: Date.now() } })
+        }
+        choosingStart={!territoryStart}
+        dongCode={selectedAdminCode}
+        playerDongCode={playerDongCode}
+        wildSeeds={wildSeeds}
+        onExit={() => void handleExit()}
+        lordGarrisonCastle={lordGarrisonCastle}
+        onLordGarrisonChange={setLordGarrisonCastle}
+        lordMoveTarget={playerMoveTarget}
+        onLordMoveOrder={(target) => {
+          try {
+            window.localStorage.setItem(LORD_ORDER_STORAGE_KEY, JSON.stringify(target));
+          } catch {
+            // 무시
           }
-          choosingStart={!territoryStart}
-          dongCode={selectedAdminCode}
-          playerDongCode={playerDongCode}
-          wildSeeds={wildSeeds}
-          onExit={() => void handleExit()}
-          lordGarrisonCastle={lordGarrisonCastle}
-          onLordGarrisonChange={setLordGarrisonCastle}
-          lordMoveTarget={playerMoveTarget}
-          onLordMoveOrder={(target) => {
-            try {
-              window.localStorage.setItem(LORD_ORDER_STORAGE_KEY, JSON.stringify(target));
-            } catch {
-              // 무시
-            }
-            setPlayerManualBase(null);
-            setPlayerMoveTarget(target);
-          }}
-          onLordMoveStop={() => {
-            setPlayerMoveTarget((current) => {
-              if (current) {
-                const pos = positionAtMoveTarget(current, Date.now());
-                if (Number.isFinite(pos.lat) && Number.isFinite(pos.lon)) {
-                  try {
-                    window.localStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: pos.lat, lon: pos.lon }));
-                  } catch {
-                    // 무시
-                  }
-                  setPlayerManualBase({ lat: pos.lat, lon: pos.lon });
+          setPlayerManualBase(null);
+          setPlayerMoveTarget(target);
+        }}
+        onLordMoveStop={() => {
+          setPlayerMoveTarget((current) => {
+            if (current) {
+              const pos = positionAtMoveTarget(current, Date.now());
+              if (Number.isFinite(pos.lat) && Number.isFinite(pos.lon)) {
+                try {
+                  window.localStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: pos.lat, lon: pos.lon }));
+                } catch {
+                  // 무시
                 }
+                setPlayerManualBase({ lat: pos.lat, lon: pos.lon });
               }
-              try {
-                window.localStorage.removeItem(LORD_ORDER_STORAGE_KEY);
-              } catch {
-                // 무시
-              }
-              return null;
-            });
-          }}
-          onLordSetBase={(pos) => {
+            }
             try {
-              window.localStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: pos.lat, lon: pos.lon }));
+              window.localStorage.removeItem(LORD_ORDER_STORAGE_KEY);
             } catch {
               // 무시
             }
-            setPlayerManualBase({ lat: pos.lat, lon: pos.lon });
-          }}
-          placingCastle={castlePlacement !== null}
-          fortressCount={fortressCount}
-          onStartPlacement={(draft) => {
-            closeMarkerPanel();
-            // 자리마다 어느 동인지 확인해야 한다
-            setShowAdminBoundaries(true);
-            setAdminLevel("dong");
-            const map = mapInstanceRef.current;
-            const center = getTerritoryCenter();
-            if (map && center) {
-              const at = !draft.home && home && cityDistanceM(home, center) > GATHER_MAX_DISTANCE_M ? home : center;
-              // 확대한 채로는 둘레의 길과 다른 성이 보이지 않는다
-              map.setView([at.lat, at.lon], Math.min(map.getZoom(), draft.home ? 16 : 15));
-            }
-            setCastlePlacement({ ...draft, site: null, problem: null });
-          }}
-          placementNotice={placementNotice}
-        />
-      ) : null}
+            return null;
+          });
+        }}
+        onLordSetBase={(pos) => {
+          try {
+            window.localStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: pos.lat, lon: pos.lon }));
+          } catch {
+            // 무시
+          }
+          setPlayerManualBase({ lat: pos.lat, lon: pos.lon });
+        }}
+        placingCastle={castlePlacement !== null}
+        fortressCount={fortressCount}
+        onStartPlacement={(draft) => {
+          closeMarkerPanel();
+          // 자리마다 어느 동인지 확인해야 한다
+          setAdminLevel("dong");
+          const map = mapInstanceRef.current;
+          const center = getTerritoryCenter();
+          if (map && center) {
+            const at = !draft.home && home && cityDistanceM(home, center) > GATHER_MAX_DISTANCE_M ? home : center;
+            // 확대한 채로는 둘레의 길과 다른 성이 보이지 않는다
+            map.setView([at.lat, at.lon], Math.min(map.getZoom(), draft.home ? 16 : 15));
+          }
+          setCastlePlacement({ ...draft, site: null, problem: null });
+        }}
+        placementNotice={placementNotice}
+      />
       {castlePlacement && !castlePlacement.site ? (
         <CastlePlacementGhost src={placementImage} size={buildingMarkerPx(castlePlacement.home ? "lord" : "noble")} />
       ) : null}

@@ -1149,6 +1149,8 @@ export function createCityWorld(host: HTMLElement, opts: CityWorldOptions): City
       smokeMatBase.dispose();
       for (const tx of tex.all) tx.dispose();
       renderer.dispose();
+      // 다시 쓰는 건물 모델이 이 렌더러를 붙잡고 있어, 연결을 끊어야 그래픽 메모리가 비워진다
+      renderer.forceContextLoss();
       canvas.remove();
     },
   };
