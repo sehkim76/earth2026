@@ -40,7 +40,7 @@ export async function collect(db: Tx | typeof prisma, userId: string) {
     ["로그인 연결", "socialAccount", { userId }],
     ["전투 기록 (본인)", "territoryEncounter", { userId }],
     ["전투 기록 (이 사람을 공격한 다른 이용자)", "territoryEncounter", { state: { path: ["setup", "defOwner"], equals: userId } }],
-    ["공성 기록", "territorySiege", { OR: [...castles.map((c) => ({ missionKey: c.ARMissionKey, castleKey: c.EventKey })), { attackerNationId: { in: nationIds } }] }],
+    ["공성 기록", "territorySiege", { OR: [...castles.map((c) => ({ missionKey: c.ARMissionKey, castleKey: c.EventKey })), { attackerNationId: { in: [...nationIds, `solo:${userId}`] } }] }],
     ["국가 투표", "territoryDeclarationVote", { userId }],
     ["국가 선포", "territoryDeclaration", { OR: [{ proposerId: userId }, { nationId: { in: nationIds } }] }],
     ["다스리는 국가 (외교·구성원 포함)", "territoryNation", { leaderUserId: userId }],

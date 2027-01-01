@@ -175,7 +175,7 @@ const deadline = (spec: MassBattleSpec, from: number): number =>
   from + OUTLAW_HOLD_MS + Math.max(0, ...spec.armies.flatMap((a) => a.squads.map((q) => q.arrive ?? 0))) * 1000;
 
 /** 「전투 시작」을 눌렀다고 남기고, 새로 뽑은 운으로 싸울 명세를 돌려준다. 같은 화면(beginId)이 다시 누르면 같은 전투를 돌려준다. */
-export async function markEncounterBegun(userId: string, missionKey: string, battleId: string, beginId?: string): Promise<MassEncounterView> {
+export async function markEncounterBegun(userId: string, missionKey: string, battleId: string, beginId?: string, formation?: unknown): Promise<MassEncounterView> {
   let begun: MassEncounter | null = null;
   let again = false;
   const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
@@ -183,6 +183,8 @@ export async function markEncounterBegun(userId: string, missionKey: string, bat
     if (!fight.begun && !fight.result) {
       rollSeed(fight);
       fight.begun = true;
+      // 싸우다 나가도 고른 진형으로 정산한다
+      if (FORMATION_KEYS.includes(formation as FormationKey)) fight.spec.armies[0].formation = formation as FormationKey;
       fight.beginId = beginId;
       const now = fight.begunAt = Date.now();
       // 준비 화면에서 보낸 시간 때문에 싸우는 도중에 자동으로 정산되지 않게 한다

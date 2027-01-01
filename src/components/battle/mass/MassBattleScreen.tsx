@@ -372,7 +372,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   };
 
   const tell = (action: "begin" | "cancel"): Promise<Response> =>
-    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, beginId }), keepalive: true });
+    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, beginId, formation }), keepalive: true });
 
   const start = async (): Promise<void> => {
     if (phase !== "deploy" || starting) return;

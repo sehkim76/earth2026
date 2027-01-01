@@ -52,7 +52,7 @@ export async function POST(request: Request) {
         if (a >= ALLIANCE_CAP || b >= ALLIANCE_CAP) throw new Error("alliance_full");
         return tx.territoryDiplomacy.update({
           where: { id: row.id },
-          data: { status: "active", decidedAt: new Date(), payload: JSON.stringify({ reinforcements: [] }) },
+          data: { status: "active", decidedAt: new Date(), expiresAt: null, payload: JSON.stringify({ reinforcements: [] }) },
         });
       }
 

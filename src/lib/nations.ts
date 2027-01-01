@@ -7,6 +7,8 @@ import { SEASON_ID, type LoadedCastle, type Tx } from "@/lib/territory";
 
 export const ALLIANCE_CAP = 3;
 export const NAP_HOURS = 48;
+/** 동맹 제안에 답을 기다리는 날 수. 맺은 동맹에는 기한이 없다. */
+const ALLIANCE_OFFER_DAYS = 7;
 export const SOLO_GAUGE_PER_WIN = 25;
 export const NATION_GAUGE_PER_WIN = 15;
 /** 같은 쪽이 주인 있는 성을 다시 치기까지 쉬는 시간 */
@@ -126,10 +128,9 @@ export async function allianceCount(
   });
 }
 
-export function expiryFor(type: DiplomacyType): Date | null {
-  const now = Date.now();
-  if (type === "nap") return new Date(now + NAP_HOURS * 3600_000);
-  return null;
+/** 제안의 기한. 불가침은 받아들인 때부터 다시 잰다. */
+export function expiryFor(type: DiplomacyType): Date {
+  return new Date(Date.now() + (type === "nap" ? NAP_HOURS : ALLIANCE_OFFER_DAYS * 24) * 3600_000);
 }
 
 // ---------------------------------------------------------------------------

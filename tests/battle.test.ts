@@ -11,6 +11,7 @@ test("탑승 중인 영주와 떠난 공격자", { skip: !url && "TEST_DATABASE_
   const { default: prisma } = await import("@/lib/prismadb");
   const { resolveCommander } = await import("@/lib/battle-server");
   const { buildArmy } = await import("@/lib/mass-battle/armies");
+  const { FORMATION_KEYS } = await import("@/lib/mass-battle/sim");
   const { markEncounterBegun, readMassEncounter, settleAttacksOn } = await import("@/lib/mass-battle/server");
 
   const now = Date.now(), minute = 60_000;
@@ -56,8 +57,9 @@ test("탑승 중인 영주와 떠난 공격자", { skip: !url && "TEST_DATABASE_
   const { data } = await prisma.missionUser.findUniqueOrThrow({ where: { userId: owner }, select: { data: true } });
   assert.equal((data as { commanders?: { lord?: { battles: number } } }).commanders?.lord?.battles, 1, "수비한 영주의 전적에 한 번만 남는다");
 
+  const picked = FORMATION_KEYS.find((key) => key !== army.army.formation)!;
   // 준비 화면에서 기한을 다 보내고 시작해도 싸우는 도중에 정산하지 않는다
-  const begun = await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun", "screen-1");
+  const begun = await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun", "screen-1", picked);
   await settleAttacksOn(owner, missionKey);
   const { state } = await prisma.territoryEncounter.findUniqueOrThrow({ where: { userId: "test-battle-unbegun" }, select: { state: true } });
   assert.equal((state as { result: unknown }).result, null, "방금 시작한 전투는 아직 끝나지 않는다");
@@ -69,5 +71,7 @@ test("탑승 중인 영주와 떠난 공격자", { skip: !url && "TEST_DATABASE_
 
   // 지는 싸움을 새로고침하거나 다른 탭에서 시작해 같은 운으로 다시 할 수 없다
   assert.equal((await readMassEncounter("test-battle-waiting", missionKey, "test-battle-waiting")).result?.auto, true, "다시 연 전투는 자동 전투로 끝난다");
-  assert.equal((await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun", "screen-2")).result?.auto, true, "두 번 시작한 전투는 자동 전투로 끝난다");
+  const twice = (await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun", "screen-2")).result;
+  assert.equal(twice?.auto, true, "두 번 시작한 전투는 자동 전투로 끝난다");
+  assert.equal(twice?.formation, picked, "자동 전투도 고른 진형으로 싸운다");
 });

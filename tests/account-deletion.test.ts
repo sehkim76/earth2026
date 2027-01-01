@@ -34,6 +34,8 @@ test("국왕 탈퇴", { skip: !url && "TEST_DATABASE_URL 없음" }, async () => 
       members: { create: [{ userId: king, role: "leader" }, { userId: vassal }] },
     } });
     await tx.territoryDeclaration.create({ data: { missionKey, seasonId: SEASON_ID, dong: "1", castleKey: `castle-${king}`, proposerId: king, name: king, status: "approved", nationId } });
+    // 나라를 세우기 전에 혼자 공성한 기록에는 나라 대신 이용자 번호가 있다
+    await tx.territorySiege.create({ data: { missionKey, castleKey: "castle-other", attackerNationId: `solo:${king}`, gauge: 25 } });
     // 신하가 국왕을 공격한 적이 있으면 그 전투 기록에도 국왕의 번호가 있다
     await tx.territoryEncounter.create({ data: { userId: vassal, missionKey, battleId: "test-del", state: { setup: { defOwner: king } } } });
 

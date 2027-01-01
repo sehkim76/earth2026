@@ -14,7 +14,7 @@ test("영주 순간이동과 동맹 한도", { skip: !url && "TEST_DATABASE_URL 
   const { default: prisma } = await import("@/lib/prismadb");
   const { loadFerryNetwork } = await import("@/lib/ferries");
   const { haversineM, SEASON_ID } = await import("@/lib/territory");
-  const { ALLIANCE_CAP } = await import("@/lib/nations");
+  const { ALLIANCE_CAP, expiryFor } = await import("@/lib/nations");
   const { POST: payFare } = await import("@/app/api/units/fare/route");
   const { POST: saveLocation } = await import("@/app/api/player-location/route");
   const { POST: found } = await import("@/app/api/castles/route");
@@ -76,8 +76,8 @@ test("영주 순간이동과 동맹 한도", { skip: !url && "TEST_DATABASE_URL 
     nations.push(id);
   }
   const offers = await Promise.all(nations.slice(1).map((fromNationId) =>
-    prisma.territoryDiplomacy.create({ data: { missionKey, fromNationId, toNationId: nations[0]!, type: "alliance", status: "pending" } })));
+    prisma.territoryDiplomacy.create({ data: { missionKey, fromNationId, toNationId: nations[0]!, type: "alliance", status: "pending", expiresAt: expiryFor("alliance") } })));
   const answers = await Promise.all(offers.map(({ id }) => post(respond, { diplomacyId: id, accept: true })));
   assert.equal(answers.filter((status) => status === 200).length, ALLIANCE_CAP);
-  assert.equal(await prisma.territoryDiplomacy.count({ where: { missionKey, status: "active" } }), ALLIANCE_CAP);
+  assert.equal(await prisma.territoryDiplomacy.count({ where: { missionKey, status: "active", expiresAt: null } }), ALLIANCE_CAP, "맺은 동맹에는 기한이 없다");
 });

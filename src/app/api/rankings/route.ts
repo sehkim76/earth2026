@@ -57,7 +57,8 @@ export async function GET(request: Request) {
         ? await prisma.territoryNation.findUnique({ where: { id: myNationId }, select: { name: true } })
         : null;
       me = {
-        rank: ahead + 1,
+        // 순위표 안의 사람과 기록이 같아도 표 다음 순위부터 매긴다
+        rank: Math.max(ahead, rows.length) + 1,
         row: {
           userId,
           nickname: nick?.nickname ?? "나",

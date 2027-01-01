@@ -69,7 +69,7 @@ export function NationDiplomacy({ isKing, onChanged, onAllyCastle }: { onAllyCas
 
   return (
     <section className="mt-3">
-      <h4 className="flex flex-wrap items-center gap-2 text-lg">외교 <HelpTip>동맹을 맺으면 서로 공격하지 못하고 상대의 성을 지나갈 수 있습니다. 세 나라까지 맺을 수 있습니다. 불가침은 48시간 동안 서로 공격하지 못합니다. 약속을 먼저 깨면 가진 금의 20%를 잃습니다.</HelpTip></h4>
+      <h4 className="flex flex-wrap items-center gap-2 text-lg">외교 <HelpTip>동맹을 맺으면 서로 공격하지 못하고 상대의 성을 지나갈 수 있습니다. 세 나라까지 맺을 수 있습니다. 불가침은 48시간 동안 서로 공격하지 못합니다. 동맹 제안은 7일, 불가침 제안은 48시간 안에 답이 없으면 사라집니다. 약속을 먼저 깨면 가진 금의 20%를 잃습니다.</HelpTip></h4>
       {!snapshot && !message ? <p role="status">불러오는 중…</p> : null}
       {snapshot && !snapshot.nations.length ? <p className="text-base">아직 다른 나라가 없습니다.</p> : null}
       {snapshot?.nations.map((nation) => {
