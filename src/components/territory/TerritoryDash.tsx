@@ -64,14 +64,14 @@ export default function TerritoryDash({ title, castles, army, lord }: { title: s
   const shown = army ?? me;
   const resources = RESOURCE_KINDS.map((kind) => [kind, res?.[kind] ?? (kind === "gold" ? me?.influence : undefined)] as const);
   return (
-    <section aria-label="영토전 지휘 상황" className="pointer-events-auto w-[min(17.5rem,72vw)]">
+    <section aria-label="영토전 지휘 상황" className="pointer-events-auto w-[min(17.5rem,calc(100vw_-_5rem))]">
       <div className="gx-panel-dark relative ml-5 flex h-[58px] items-center gap-2 pr-3 pl-12">
         <span className="absolute -left-5 grid size-[68px] place-items-center overflow-hidden rounded-full border-[3px] border-[#35200f] bg-[radial-gradient(circle_at_50%_30%,#fff4cf,#d79b43)] shadow-[inset_0_0_0_2px_#ffd166,0_4px_8px_#0008]">
           <UiImage src={`/map-assets/lords/${lord}-portrait.webp`} size={64} />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-base leading-tight">{me?.nickname || "내 영지"}</p>
-          <div className="flex items-center gap-2.5 text-sm leading-tight tabular-nums text-[#ffd9a0]">
+          <div className="flex items-center gap-2.5 whitespace-nowrap text-sm leading-tight tabular-nums text-[#ffd9a0]">
             <span className="flex items-center gap-0.5" title={title}><DashboardIcon kind={title === "국왕" ? "king" : title === "제후" ? "vassal" : "chief"} size={22} />{title}</span>
             <span className="flex items-center gap-0.5" title="보유 성"><Castle aria-label="보유 성" size={18} />{castles ?? "·"}</span>
             <span className="flex items-center gap-0.5" title="부대"><Flag aria-label="부대" size={17} />{shown ? `${shown.unitsAlive}/${shown.unitCap}` : "·"}</span>

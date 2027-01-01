@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, Footprints, GraduationCap, Handshake, HeartPulse, House, LocateFixed, LogOut, MapPin, MessageCircle, Octagon, Sailboat, Shield, Swords, Telescope, Trophy, Wheat, X } from "lucide-react";
+import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, Footprints, GraduationCap, Handshake, HeartPulse, House, LocateFixed, MapPin, MessageCircle, Octagon, Sailboat, Shield, Swords, Telescope, Trophy, Wheat, X } from "lucide-react";
 
 import { FirstOrders } from "@/components/territory/first-orders";
 import { castleSheetImage, FortressProgress, FortressSheet } from "@/components/territory/fortress-sheet";
@@ -15,6 +15,7 @@ import { ChatSheet, useUnreadChat } from "@/components/territory/chat-sheet";
 import { CourtSheet } from "@/components/territory/court-sheet";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
 import { territoryOwnerColor } from "@/lib/territory-colors";
+import { FIGHTING_KEY } from "@/lib/fighting-key";
 import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
 import { CITY_EVENT, fetchCity, fmtRemain, whenLabel, type CityHome, type CityViewData, fmtNum } from "@/components/city/city-client";
 import { CityView, SHIP_IMAGE, Warships, type CityCrewUnit } from "@/components/city/CityView";
@@ -154,8 +155,6 @@ interface TerritoryUIProps {
   onStartPlacement: (draft: CastleBuildDraft) => void;
   /** 위치 지정 완료/실패 알림 (표시용). */
   placementNotice: { id: number; message: string } | null;
-  /** 나가기(로그아웃). */
-  onExit: () => void;
   /** 영주(플레이어) 이동 주문 상태 (부대와 동일한 이동 지시 방식). */
   lordGarrisonCastle: string | null;
   onLordGarrisonChange: (castleKey: string | null) => void;
@@ -1103,6 +1102,19 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       setHealingLord(false);
     }
   };
+  // 싸우다 말고 지도로 왔으면 바로 정산하고 결과를 소식으로 알린다
+  useEffect(() => {
+    let battleId: string | null = null;
+    try { battleId = sessionStorage.getItem(FIGHTING_KEY); } catch {}
+    if (!battleId) return;
+    void fetch(`/api/encounters/${encodeURIComponent(battleId)}`, { cache: "no-store" }).then(async (res) => {
+      if (!res.ok && res.status !== 404) return;
+      try { sessionStorage.removeItem(FIGHTING_KEY); } catch {}
+      if (!res.ok) return;
+      setCommandersNonce((n) => n + 1);
+      await refreshUnits();
+    }).catch((error: unknown) => console.error("[map] 떠난 전투를 정산하지 못했습니다", error));
+  }, [refreshUnits]);
   const lordInjuredUntilRef = useRef<number | null>(null);
   // ── 영주성 내정: 상태 폴링(상황판·지도도 같은 값을 받음), 성 안 화면, 첫 영주성 세우기 안내 ──
   const [cityLoaded, setCityLoaded] = useState(false);
@@ -4221,7 +4233,8 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
           }} />
       )}
       {!dialog && !props.placingCastle && (
-        <div className="fixed bottom-32 left-3 z-[1101] grid gap-2">
+        // 가로 화면에서 길 색 설명에 덮이지 않게 상황판보다 위에 둔다
+        <div className="fixed bottom-32 left-3 z-[1201] grid gap-2">
           {incoming.length ? (
             <RoundButton label="적 접근" tone="red" className="gx-alert" onClick={() => openSheet("lands")}><Swords aria-hidden="true" size={30} /></RoundButton>
           ) : null}
@@ -4394,8 +4407,9 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
         </nav>
       )}
 
+      {/* 낮은 화면에서는 두 줄로 서고, 더 낮으면(가로) 오른쪽 위 지도 단추 왼쪽으로 비켜선다 */}
       {!dialog && !props.placingCastle ? (
-        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] right-2 z-[1100] flex flex-col gap-2.5 [@media(max-height:740px)]:grid [@media(max-height:740px)]:grid-cols-2">
+        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] right-2 z-[1100] flex flex-col gap-2.5 [@media(max-height:740px)]:grid [@media(max-height:740px)]:grid-cols-2 [@media(max-height:560px)]:right-[4.5rem]">
           <RoundButton label={healingLord ? "치료 중" : "치료"} tone="green" disabled={healingLord} onClick={() => void healLord()}><HeartPulse aria-hidden="true" size={28} /></RoundButton>
           {props.territories.length || shipLosses.length ? <RoundButton label="내 영토" onClick={() => openSheet("lands")}><Castle aria-hidden="true" size={26} /></RoundButton> : null}
           <RoundButton label="계급도" onClick={() => openSheet("court")}><DashboardIcon kind="king" size={30} /></RoundButton>
@@ -4405,7 +4419,6 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               if (props.territoryStart) panToLocation(props.territoryStart.lat, props.territoryStart.lon);
             }}><Flag aria-hidden="true" size={26} /></RoundButton>
           ) : null}
-          <RoundButton label="나가기" tone="red" onClick={() => void props.onExit()}><LogOut aria-hidden="true" size={25} /></RoundButton>
         </div>
       ) : null}
 

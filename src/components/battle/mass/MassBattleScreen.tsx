@@ -10,6 +10,7 @@ import { fetchCity } from "@/components/city/city-client";
 import { loadSfxMuted, playSfx, setSfxMuted } from "@/components/battle/auto-battle-sfx";
 import { MassStage } from "@/components/battle/mass/mass-stage";
 import { availableGatherWorkers } from "@/lib/city";
+import { FIGHTING_KEY } from "@/lib/fighting-key";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import type { MassEncounterView } from "@/lib/mass-battle/server";
 import { compassOf, skyOf, strengthOf } from "@/lib/sea-weather";
@@ -389,6 +390,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
           setPhase("result");
           return;
         }
+        try { sessionStorage.setItem(FIGHTING_KEY, battleId); } catch {}
       } catch (e) {
         console.error("[battle] 전투를 시작하지 못했습니다", e);
         setError("전투를 시작하지 못했습니다. 다시 눌러 주세요.");
@@ -461,6 +463,8 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
       setPhase("result");
       return;
     }
+    // 여기서부터는 끝까지 싸운 결과다. 지도가 자동 전투로 먼저 정산하지 않게 한다.
+    try { sessionStorage.removeItem(FIGHTING_KEY); } catch {}
     try {
       const res = await fetch(url, {
         method: "POST",

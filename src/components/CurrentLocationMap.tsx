@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixed, Minus, Plus, Settings, Swords } from "lucide-react";
+import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixed, LogOut, Minus, Plus, Settings, Swords } from "lucide-react";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import type { LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileErrorEvent, TileEvent } from "leaflet";
 
@@ -332,72 +332,18 @@ type RotatableMapOptions = MapOptions & {
   bearing?: number;
 };
 
-const EDGE_INDICATOR_MERGE_DISTANCE_RATIO = 0.1;
+/** 화살표 하나가 차지하는 크기(px). 이보다 가까우면 하나로 묶는다. */
+const EDGE_INDICATOR_SIZE = { width: 76, height: 52 };
 
-const mergeOverlappingIndicators = (
-  indicators: EdgeIndicator[],
-  browserWidthPx: number
-): EdgeIndicator[] => {
-  if (indicators.length === 0) {
-    return [];
+/** 겹치는 화살표는 가장 가까운 성의 자리와 방향으로 묶고 성 수만 더한다. */
+const mergeOverlappingIndicators = (indicators: EdgeIndicator[]): EdgeIndicator[] => {
+  const kept: EdgeIndicator[] = [];
+  for (const one of [...indicators].sort((a, b) => (a.nearestDistanceMeters ?? Infinity) - (b.nearestDistanceMeters ?? Infinity) || 0)) {
+    const near = kept.find((k) => Math.abs(k.left - one.left) < EDGE_INDICATOR_SIZE.width && Math.abs(k.top - one.top) < EDGE_INDICATOR_SIZE.height);
+    if (near) near.count += one.count;
+    else kept.push({ ...one });
   }
-
-  const mergeDistancePx = Math.max(0, browserWidthPx * EDGE_INDICATOR_MERGE_DISTANCE_RATIO);
-
-  const result: EdgeIndicator[] = [];
-  const used = new Set<string>();
-
-  for (let i = 0; i < indicators.length; i++) {
-    if (used.has(indicators[i].id)) {
-      continue;
-    }
-
-    const merged: EdgeIndicator = { ...indicators[i] };
-    let mergedCount = merged.count;
-    let mergedLeft = merged.left * merged.count;
-    let mergedTop = merged.top * merged.count;
-    let mergedAngle = merged.angle * merged.count;
-    let mergedNearestDistance = merged.nearestDistanceMeters;
-    let totalWeight = merged.count;
-
-    for (let j = i + 1; j < indicators.length; j++) {
-      if (used.has(indicators[j].id)) {
-        continue;
-      }
-
-      const other = indicators[j];
-      const dx = merged.left - other.left;
-      const dy = merged.top - other.top;
-      const distance = Math.hypot(dx, dy);
-
-      if (distance <= mergeDistancePx) {
-        mergedLeft += other.left * other.count;
-        mergedTop += other.top * other.count;
-        mergedAngle += other.angle * other.count;
-        totalWeight += other.count;
-        mergedCount += other.count;
-        if (other.nearestDistanceMeters !== null) {
-          mergedNearestDistance =
-            mergedNearestDistance === null
-              ? other.nearestDistanceMeters
-              : Math.min(mergedNearestDistance, other.nearestDistanceMeters);
-        }
-        used.add(other.id);
-      }
-    }
-
-    result.push({
-      id: merged.id,
-      left: mergedLeft / totalWeight,
-      top: mergedTop / totalWeight,
-      angle: mergedAngle / totalWeight,
-      count: mergedCount,
-      nearestDistanceMeters: mergedNearestDistance,
-    });
-    used.add(merged.id);
-  }
-
-  return result;
+  return kept;
 };
 
 const MIN_ZOOM_LEVEL = 3;
@@ -3179,9 +3125,13 @@ interface UnitMoveAnimation {
       const padding = 52;
       const bottomReserved = EDGE_INDICATOR_FALLBACK_TOOLBAR_HEIGHT + EDGE_INDICATOR_BOTTOM_SAFE_GAP;
       // 글자가 잘리지 않고, 왼쪽 위 상황판과 오른쪽 단추에 가리지 않는 자리
-      const minX = 72;
-      const maxX = Math.max(minX + 1, width - 132);
-      const minY = 236;
+      // 낮은 화면에서는 오른쪽 단추가 두 줄로 서고(TerritoryUI), 상황판 옆이 빈다
+      const low = height <= 560;
+      const right = width - (low ? 230 : height <= 740 ? 174 : 104);
+      const minX = low ? 336 : 44;
+      // 좁아서 오른쪽 끝이 화면 가운데쯤이면 영주를 가리니 위아래 가장자리로 보낸다
+      const maxX = Math.max(minX + 1, right < width / 2 + 60 ? width / 2 - 1 : right);
+      const minY = low ? 44 : 258;
       const maxY = Math.max(minY + 1, height - padding - bottomReserved);
 
       const nextIndicators: EdgeIndicator[] = [];
@@ -3212,11 +3162,7 @@ interface UnitMoveAnimation {
         });
       }
 
-      const browserWidth =
-        typeof window !== "undefined" && Number.isFinite(window.innerWidth) && window.innerWidth > 0
-          ? window.innerWidth
-          : width;
-      const mergedIndicators = mergeOverlappingIndicators(nextIndicators, browserWidth);
+      const mergedIndicators = mergeOverlappingIndicators(nextIndicators);
       setEdgeIndicators((previousIndicators) => {
         if (previousIndicators.length !== mergedIndicators.length) {
           return mergedIndicators;
@@ -3307,36 +3253,6 @@ interface UnitMoveAnimation {
   }, [createThreeEdgeIndicatorDataUrl]);
 
   const mapVisualRotationDeg = isHeadingUpMode ? mapRotationDeg : 0;
-
-  const resolveIndicatorEdge = useCallback((indicator: EdgeIndicator): "left" | "right" | "top" | "bottom" => {
-    const container = mapContainerRef.current;
-    const width = container?.clientWidth ?? (typeof window !== "undefined" ? window.innerWidth : 0);
-    const height = container?.clientHeight ?? (typeof window !== "undefined" ? window.innerHeight : 0);
-
-    const distLeft = indicator.left;
-    const distRight = Math.max(0, width - indicator.left);
-    const distTop = indicator.top;
-    const distBottom = Math.max(0, height - indicator.top);
-
-    let edge: "left" | "right" | "top" | "bottom" = "left";
-    let best = distLeft;
-
-    if (distRight < best) {
-      edge = "right";
-      best = distRight;
-    }
-
-    if (distTop < best) {
-      edge = "top";
-      best = distTop;
-    }
-
-    if (distBottom < best) {
-      edge = "bottom";
-    }
-
-    return edge;
-  }, []);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
@@ -5811,10 +5727,6 @@ interface UnitMoveAnimation {
     previousAdminStyle.current = { selectedAdminCode, hoveredAdminCode, ownedDongMap };
   }, [selectedAdminCode, hoveredAdminCode, ownedDongMap]);
 
-  const handleExit = useCallback(async () => {
-    await leave("/");
-  }, []);
-
   return (
     <section
       className={cn("relative isolate flex h-full w-full overflow-hidden", className)}
@@ -5822,16 +5734,12 @@ interface UnitMoveAnimation {
       data-map-far={zoomLevel < 17 || undefined}
       aria-label="현재 위치 지도"
     >
-      <div className="absolute bottom-0 left-1 z-[1000] flex gap-1 rounded bg-black/70 px-1 text-[9px] text-white">
-        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a>
-        <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">바다 날씨 Open-Meteo · CC BY 4.0</a>
-        <a href="/map-assets/harbors.json" download>항구 좌표</a>
-        <a href="/map-assets/ferries.json" download>여객선 노선</a>
-        <a href="/map-assets/ferry-schedule.json" download>여객선 시간표</a>
-        <a href="/map-assets/stations.json" download>KTX역 좌표</a>
-        <a href="/map-assets/rails.json" download>KTX 철로·시간표(한국철도공사)</a>
-        <a href="/map-assets/bank-mines.json" download>은행 좌표</a>
-        <a href="/map-assets/wooded-roadsides.json" download>수림 도로변 자료</a>
+      {/* 휴대전화에서도 아래 메뉴 밑에 한 줄로 보이게 짧게 적고, 나머지는 소개 페이지에 둔다 */}
+      <div className="absolute bottom-[env(safe-area-inset-bottom)] left-1 z-[1000] flex gap-1 whitespace-nowrap rounded bg-black/70 px-1 text-[9px] leading-[14px] text-white">
+        <a href="https://www.esri.com" target="_blank" rel="noreferrer">Esri, Vantor, Earthstar Geographics</a>
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
+        <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>
+        <a href="/about#sources" target="_blank">자료 출처</a>
       </div>
       <div
         ref={mapContainerRef}
@@ -5999,8 +5907,6 @@ interface UnitMoveAnimation {
       {edgeIndicators.length > 0 ? (
         <div className="pointer-events-none absolute inset-0 z-[1100]">
           {edgeIndicators.map((indicator) => {
-            const edge = resolveIndicatorEdge(indicator);
-
             const indicatorNode = (
               <span className="inline-flex shrink-0 items-center gap-1 leading-none">
                 {edgeIndicatorIconDataUrl ? (
@@ -6028,10 +5934,6 @@ interface UnitMoveAnimation {
               </span>
             ) : null;
 
-            const directionClass =
-              edge === "top" || edge === "bottom" ? "flex-col items-center" : "flex-row items-center";
-            const rightEdgeWidthClass = edge === "right" ? "min-w-[88px] pr-3" : "";
-
             return (
               <div
                 key={indicator.id}
@@ -6039,12 +5941,10 @@ interface UnitMoveAnimation {
                 style={{ left: `${indicator.left}px`, top: `${indicator.top}px` }}
               >
                 <div
-                  className={`select-none whitespace-nowrap flex ${directionClass} ${rightEdgeWidthClass} gap-1 rounded-full border-2 border-[#35200f] bg-[#4a2c14e6] px-2.5 py-1 text-base text-[#fff4d8] shadow-[inset_0_0_0_1.5px_#d79b43]`}
+                  className="flex select-none flex-col items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#35200f] bg-[#4a2c14e6] px-2.5 py-1 text-base text-[#fff4d8] shadow-[inset_0_0_0_1.5px_#d79b43]"
                 >
-                  {edge === "right" ? distanceNode : null}
-                  {edge === "bottom" ? distanceNode : null}
+                  {distanceNode}
                   {indicatorNode}
-                  {edge === "left" || edge === "top" ? distanceNode : null}
                 </div>
               </div>
             );
@@ -6248,6 +6148,7 @@ className="gx-round pointer-events-auto"
                 </div>
               </details>
 
+              <GameButton tone="paper" className="w-full" icon={<LogOut aria-hidden="true" size={24} />} onClick={() => void leave("/")}>로그아웃</GameButton>
               <details className="gx-card px-3 py-2 text-base">
                 <summary className="cursor-pointer py-1">계정 정보</summary>
                 <dl className="space-y-1 py-2 text-sm">
@@ -6356,7 +6257,6 @@ className="gx-round pointer-events-auto"
         dongCode={selectedAdminCode}
         playerDongCode={playerDongCode}
         wildSeeds={wildSeeds}
-        onExit={() => void handleExit()}
         lordGarrisonCastle={lordGarrisonCastle}
         onLordGarrisonChange={setLordGarrisonCastle}
         onLordInjuredChange={setLordInjuredUntil}
