@@ -451,9 +451,9 @@ async function findSeaRoute(from: { lat: number; lon: number }, to: { lat: numbe
   const net = await loadFerryNetwork().catch(() => null);
   if (!net) return { sea: false, voyage: null };
   const sea = needsFerry(net, from, to);
-  if (!sea && !planFerry(net, from, to, Date.now())) return { sea, voyage: null };
+  if (!sea && !planFerry(net, from, to, serverNow())) return { sea, voyage: null };
   const voyage = (await requestRoute<{ voyage: FerryVoyage | null }>(from, to, "ferry"))?.voyage ?? null;
-  const poor = !sea && voyage && totalFare(scheduleVoyage(net, voyage, Date.now())?.rides) > gold;
+  const poor = !sea && voyage && totalFare(scheduleVoyage(net, voyage, serverNow())?.rides) > gold;
   return { sea, voyage: poor ? null : voyage };
 }
 
@@ -470,7 +470,7 @@ const ferryLabel = (rides: readonly FerryRide[] | undefined, now: number): strin
 };
 
 /** 떠날 때 알리는 글: 탈 편과 낸 운임 */
-const departLabel = (rides: readonly FerryRide[]): string => `${ferryLabel(rides, Date.now()) ?? ""} · 운임 ${fmtNum(totalFare(rides))}금`;
+const departLabel = (rides: readonly FerryRide[]): string => `${ferryLabel(rides, serverNow()) ?? ""} · 운임 ${fmtNum(totalFare(rides))}금`;
 
 /** 역참 창: 다음에 떠나는 역마차들 */
 function TrainBoard({ castleKey }: { castleKey: string }): React.ReactNode {
@@ -632,7 +632,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // 지도를 다시 열어도 가던 영주의 길을 이어서 보여 준다
   useEffect(() => {
     const target = props.lordMoveTarget;
-    if (target && target.endsAt > Date.now() && !routeCacheRef.current.has(LORD_UNIT_ID)) publishRouteLive(LORD_UNIT_ID, movePolyline(target), { lat: target.lat, lon: target.lon });
+    if (target && target.endsAt > serverNow() && !routeCacheRef.current.has(LORD_UNIT_ID)) publishRouteLive(LORD_UNIT_ID, movePolyline(target), { lat: target.lat, lon: target.lon });
   }, [props.lordMoveTarget, publishRouteLive]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -833,12 +833,12 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     return paid;
   };
   const refundLordFare = (): void => {
-    if (unusedFare(props.lordMoveTarget?.rides, Date.now()) > 0) {
+    if (unusedFare(props.lordMoveTarget?.rides, serverNow()) > 0) {
       payLordFare(null).catch((error: unknown) => console.error("[fare] 영주 운임을 돌려받지 못했습니다", error));
     }
   };
   /** 운임으로 낼 수 있는 금. 지금 이동에서 돌려받을 운임도 센다. */
-  const spendable = (target: { rides?: FerryRide[] } | null | undefined): number => (props.workerCity?.gold ?? 0) + unusedFare(target?.rides, Date.now());
+  const spendable = (target: { rides?: FerryRide[] } | null | undefined): number => (props.workerCity?.gold ?? 0) + unusedFare(target?.rides, serverNow());
   const orderLord = (order: UnitMoveTarget): void => {
     if (!order.rides) refundLordFare();
     if (props.lordMoveTarget?.buildHome && !order.buildHome) flash("성 짓기를 멈췄습니다.");
@@ -849,7 +849,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const returningIn = (list: readonly UnitInfo[], cid: string): boolean => {
     if (cid === LORD_UNIT_ID) {
       return !props.lordGarrisonCastle &&
-        (pendingReturns.includes("lord") || props.lordMoveTarget?.defeated === true || lordReturnUntil > Date.now());
+        (pendingReturns.includes("lord") || props.lordMoveTarget?.defeated === true || lordReturnUntil > serverNow());
     }
     const unit = list.find((item) => item.id === cid);
     return unit?.state === "field" && (pendingReturns.includes(cid) || unit.moveTarget?.defeated === true);
@@ -858,7 +858,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const isReturning = (cid: string): boolean => returningIn(unitsRef.current, cid);
   /** 배를 타고 바다 위에 있는지. 내릴 때까지 명령을 받지 않는다. */
   const isAboard = (cid: string): boolean =>
-    isAboardFerry(cid === LORD_UNIT_ID ? props.lordMoveTarget : activeUnitRoutes.current.get(cid), Date.now());
+    isAboardFerry(cid === LORD_UNIT_ID ? props.lordMoveTarget : activeUnitRoutes.current.get(cid), serverNow());
   /** 지금 귀환 명령을 처리 중인 지휘관 */
   const returningRef = useRef(new Set<string>());
   const lastMoveRef = useRef(0);
@@ -901,7 +901,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       setUnitsLoaded(true);
       const pending = Array.isArray(data.pendingReturns) ? data.pendingReturns.filter((id): id is string => typeof id === "string") : [];
       setPendingReturns((cur) => (cur.join(",") === pending.join(",") ? cur : pending));
-      const until = data.lordReturnMs ? Date.now() + data.lordReturnMs : 0;
+      const until = data.lordReturnMs ? serverNow() + data.lordReturnMs : 0;
       setLordReturnUntil((cur) => (Math.abs(cur - until) < 3000 ? cur : until));
       const nextUnits = Array.isArray(data.units) ? (data.units as UnitInfo[]) : [];
       if (typeof data.cap === "number") onArmyChange(armyCount(activeUnits(nextUnits).filter((unit) => !isWarshipId(unit.id)).length, data.cap));
@@ -924,19 +924,19 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         setUnits(merged);
         unitsRef.current = merged;
       }
-      setTrainingNow(nextUnits.some((unit) => unit.state === "training") ? Date.now() : null);
+      setTrainingNow(nextUnits.some((unit) => unit.state === "training") ? serverNow() : null);
       // 새로고침 후에도 진행 중 이동이 있으면 이어받는다 (서버 도착시각 기준).
       if (movingUnitIdsRef.current.size > 0) {
         // 다른 부대가 이동 중이어도, 져서 돌아가는 부대는 바로 행군을 보여 준다
         for (const unit of nextUnits) {
-          if (unit.state === "field" && unit.moveTarget?.defeated && unit.moveTarget.endsAt > Date.now() && !movingUnitIdsRef.current.has(unit.id)) {
+          if (unit.state === "field" && unit.moveTarget?.defeated && unit.moveTarget.endsAt > serverNow() && !movingUnitIdsRef.current.has(unit.id)) {
             void resumeUnitMovementRef.current(unit);
           }
         }
       } else {
         const activeIds = new Set<string>();
         for (const unit of nextUnits) {
-          if (unit.moveTarget && unit.moveTarget.endsAt > Date.now()) {
+          if (unit.moveTarget && unit.moveTarget.endsAt > serverNow()) {
             activeIds.add(unit.id);
           }
         }
@@ -949,7 +949,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           (unit) =>
             unit.state === "field" &&
             unit.moveTarget &&
-            unit.moveTarget.endsAt > Date.now() &&
+            unit.moveTarget.endsAt > serverNow() &&
             !resumedMoveIdsRef.current.has(unit.id),
         );
         for (const resumable of resumables) {
@@ -1020,8 +1020,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             lon: row.lon as number,
             mine: false as const,
             selected: false as const,
-            moving: !!moveTarget && moveTarget.endsAt > Date.now(),
-            injured: typeof row.injuredUntil === "number" && row.injuredUntil > Date.now(),
+            moving: !!moveTarget && moveTarget.endsAt > serverNow(),
+            injured: typeof row.injuredUntil === "number" && row.injuredUntil > serverNow(),
             ship: typeof row.ship === "string",
             ownerId: typeof row.ownerId === "string" ? row.ownerId : undefined,
             ownerName: typeof row.ownerNickname === "string" ? row.ownerNickname : undefined,
@@ -1040,7 +1040,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           mine: true as const,
           moving: movingIds.has(unit.id),
           selected: isDialogSelected(unit.id),
-          injured: typeof unit.injuredUntil === "number" && unit.injuredUntil > Date.now(),
+          injured: typeof unit.injuredUntil === "number" && unit.injuredUntil > serverNow(),
           ship: !!unit.ship,
           moveTarget: movingIds.has(unit.id) ? activeUnitRoutes.current.get(unit.id) ?? null : null,
         }));
@@ -1199,7 +1199,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     return () => window.clearTimeout(timer);
   }, [cityOpen, props.workerCity]);
   const openHomePrompt = (): void => {
-    if (props.lordMoveTarget?.buildHome && props.lordMoveTarget.endsAt > Date.now()) flash("영주가 성을 지으러 가는 중입니다. 도착하면 바로 섭니다.");
+    if (props.lordMoveTarget?.buildHome && props.lordMoveTarget.endsAt > serverNow()) flash("영주가 성을 지으러 가는 중입니다. 도착하면 바로 섭니다.");
     else openDialog({ kind: "homePrompt" });
   };
   const openCity = (office?: CitySpotKey, targetCastle?: string): void => {
@@ -1245,7 +1245,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         const lordRow = body.commanders.find((c) => c.kind === "lord");
         lordInjuredUntilRef.current =
           lordRow && typeof lordRow.injuredUntil === "number"
-            ? lordRow.injuredUntil + (Date.now() - (body.serverNow ?? Date.now()))
+            ? lordRow.injuredUntil
             : null;
         const kinds: readonly string[] = ["lord", "infantry", "archer", "cavalry", "mage", "cannon"];
         const avail: EstimateCommander[] = body.commanders
@@ -1420,7 +1420,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       if (document.hidden) {
         return;
       }
-      const delay = Math.max(0, earliestTrainingCompleteAt - Date.now()) + 500;
+      const delay = Math.max(0, earliestTrainingCompleteAt - serverNow()) + 500;
       timerId = window.setTimeout(() => {
         // 성 안에서는 지도 조회가 쉬므로 여기서 직접 부른다. 기기 시계가 빨라 아직 훈련 중이면 다시 묻는다.
         timerId = window.setInterval(() => void refreshUnits(), 5000);
@@ -1446,7 +1446,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     const timerId = window.setInterval(() => {
       noteMapTravel();
-      setMoveNow(Date.now());
+      setMoveNow(serverNow());
     }, 500);
     return () => window.clearInterval(timerId);
   }, [movingUnitIds]);
@@ -1456,7 +1456,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       return;
     }
     const timerId = window.setInterval(() => {
-      setTrainingNow(Date.now());
+      setTrainingNow(serverNow());
     }, 1000);
     return () => window.clearInterval(timerId);
   }, [hasUnitTraining, cityOpen]);
@@ -1472,7 +1472,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   // 내 부대 부상이 풀리는 시각에 마커를 다시 내보내 부상 모습을 해제한다.
   const [injuryTick, setInjuryTick] = useState(0);
   useEffect(() => {
-    const now = Date.now();
+    const now = serverNow();
     let earliest: number | null = null;
     for (const unit of units) {
       if (typeof unit.injuredUntil === "number" && unit.injuredUntil > now) {
@@ -1505,7 +1505,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
             mine: true as const,
             moving: movingUnitIds.includes(s.id),
             selected: s.id === selectedUnit && sheet === "move",
-            injured: typeof s.injuredUntil === "number" && s.injuredUntil > Date.now(),
+            injured: typeof s.injuredUntil === "number" && s.injuredUntil > serverNow(),
             ship: !!s.ship,
             moveTarget: movingUnitIds.includes(s.id) ? activeUnitRoutes.current.get(s.id) ?? null : null,
           })),
@@ -1838,7 +1838,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         let moving: boolean;
         if (cid === LORD_UNIT_ID) {
           cur = props.getPlayerLocation();
-          moving = !!props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now();
+          moving = !!props.lordMoveTarget && props.lordMoveTarget.endsAt > serverNow();
         } else {
           const unit = unitsRef.current.find((u) => u.id === cid);
           if (!unit || unit.state !== "field") {
@@ -1989,7 +1989,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     attackIntentRef.current.delete(cid);
     endChase(cid);
     if (cid === LORD_UNIT_ID) {
-      if (props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()) {
+      if (props.lordMoveTarget && props.lordMoveTarget.endsAt > serverNow()) {
         stopLordMovement();
       }
     } else if (movingUnitIdsRef.current.has(cid)) {
@@ -2043,7 +2043,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       flash(`${req.name} 놓침`);
       return;
     }
-    const now = Date.now();
+    const now = serverNow();
     const candidates: Array<{ id: string; pos: { lat: number; lon: number } }> = [];
     const lordPos = props.getPlayerLocation();
     const atSea = req.target.type !== "outlaw" && !!req.target.ship;
@@ -2171,8 +2171,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   }, [unitsLoaded, siegeStorageKey]);
   const commanderMoving = (cid: string): boolean =>
     cid === LORD_UNIT_ID
-      ? !!props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()
-      : movingUnitIdsRef.current.has(cid) || (unitsRef.current.find((unit) => unit.id === cid)?.moveTarget?.endsAt ?? 0) > Date.now();
+      ? !!props.lordMoveTarget && props.lordMoveTarget.endsAt > serverNow()
+      : movingUnitIdsRef.current.has(cid) || (unitsRef.current.find((unit) => unit.id === cid)?.moveTarget?.endsAt ?? 0) > serverNow();
   const dropSiege = (nonce: number): void => {
     siegeIntentRef.current.delete(nonce);
     setReadySieges((rows) => rows.filter((row) => row.nonce !== nonce));
@@ -2184,11 +2184,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     let lordArrivesAt: number | undefined;
     for (const cid of march.members) {
       if (cid !== first) {
-        if (cid === LORD_UNIT_ID && props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()) lordArrivesAt = props.lordMoveTarget.endsAt;
+        if (cid === LORD_UNIT_ID && props.lordMoveTarget && props.lordMoveTarget.endsAt > serverNow()) lordArrivesAt = props.lordMoveTarget.endsAt;
         continue;
       }
       if (cid === LORD_UNIT_ID) {
-        if (props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now()) stopLordMovement();
+        if (props.lordMoveTarget && props.lordMoveTarget.endsAt > serverNow()) stopLordMovement();
         const pos = props.getPlayerLocation();
         if (pos) {
           try {
@@ -2506,8 +2506,8 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           fromLon: startLon,
           lat: toLat,
           lon: toLon,
-          startedAt: Date.now(),
-          endsAt: Date.now(),
+          startedAt: serverNow(),
+          endsAt: serverNow(),
           via: null,
           path: null,
         });
@@ -2564,7 +2564,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         if (!quiet) flash(`${gate.name} 앞에서 멈춥니다`);
       }
       const end = (gate || sailing ? path.at(-1) : null) ?? { lat: toLat, lon: toLon };
-      const startedAt = Date.now();
+      const startedAt = serverNow();
       const order: UnitMoveTarget = {
         returnCastleKey: opts?.returnCastleKey,
         buildHome: opts?.buildHome,
@@ -2594,7 +2594,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       order.endsAt = sailing ? sailing.endsAt : startedAt + durationMs;
       orderLord(order);
       publishRouteLive(LORD_UNIT_ID, line, end, true);
-      setMoveNow(Date.now());
+      setMoveNow(serverNow());
       return "ok";
     } catch (error) {
       if (!quiet) {
@@ -2698,7 +2698,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     } else {
     totalEst = unitTravelMs(straightOf(fromLat, fromLon, destLat, destLon));
     setMoveProgressMap((prev) => ({ ...prev, [unitId]: { startedAt: tripStartedAt, durationMs: totalEst, destLat, destLon } }));
-    setMoveNow(Date.now());
+    setMoveNow(serverNow());
     // 서버 권위: 경로는 먼저 계산하고 주문서는 확정 경로와 함께 1회만 등록한다.
     // (등록 후 재계산·재동기화 없음 — 리로드 후 A* 재실행의 원인이었음)
       // 1단계: 경유지 스냅 + 무도로(void) 경유지 제거. 스냅 반경은 좁게 잡는다.
@@ -3075,7 +3075,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         ...(shownDest ? { finalLat: shownDest.lat, finalLon: shownDest.lon } : null),
       },
     }));
-    setMoveNow(Date.now());
+    setMoveNow(serverNow());
     // 확정 경로와 함께 주문서 1회 등록 (서버가 경로 길이로 소요시간 검증).
     // finalPath의 모든 현은 격자 검증済み — 인덱스 솎아내기(미검증 현 생성) 금지.
     // 상한 2000 초과 시 검증 기반 RDP 솎음: chordWalkable 통과 현만 건너뛴다.
@@ -3170,7 +3170,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           ...(voyage ? { voyage } : { path: orderPath }),
           returnCastleKey: partial ? undefined : args.returnCastleKey,
           durationMs: totalEst,
-          orderStartedAt: Date.now(),
+          orderStartedAt: serverNow(),
           reorder: true,
           action: "move",
         })) as Record<string, unknown>;
@@ -3292,7 +3292,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           return;
         }
         await runMoveChain({
-          returnCastleKey, unitId, fromLat, fromLon, destLat: end.lat, destLon: end.lon, via: [], tripStartedAt: Date.now(),
+          returnCastleKey, unitId, fromLat, fromLon, destLat: end.lat, destLon: end.lon, via: [], tripStartedAt: serverNow(),
           register: true, displayDest: end, presetPath: path,
         });
         return;
@@ -3364,7 +3364,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         destLat: toLat,
         destLon: toLon,
         via,
-        tripStartedAt: Date.now(),
+        tripStartedAt: serverNow(),
         register: true,
         displayDest: { lat: toLat, lon: toLon },
         ...(presetPath ? { presetPath } : null),
@@ -3430,14 +3430,14 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           : null),
       },
     }));
-    setMoveNow(Date.now());
+    setMoveNow(serverNow());
     let lastPos = { lat: fromLat, lon: fromLon };
     // 실시간 위치는 프레임마다 계산하되, 상태 커밋은 지도 마커 전달 스로틀(200ms)에
     // 맞춰 200ms 간격 + 도착/중지 시 1회만 한다 (매 프레임 setUnits 재렌더 방지).
     let lastCommitAt = 0;
     let committedPos: { lat: number; lon: number } | null = null;
     const commitPos = (pos: { lat: number; lon: number }): void => {
-      lastCommitAt = Date.now();
+      lastCommitAt = serverNow();
       committedPos = pos;
       setUnits((prev) =>
         prev.map((u) => (u.id === unitId ? { ...u, lat: pos.lat, lon: pos.lon } : u)),
@@ -3467,7 +3467,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           resolve();
           return;
         }
-        const now = Date.now();
+        const now = serverNow();
         const pos = positionAtMoveTarget(orderLike, now);
         lastPos = { lat: pos.lat, lon: pos.lon };
         if (pos.arrived || now - lastCommitAt >= 200) {
@@ -3529,7 +3529,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         destLon: unit.lon,
         action: "move",
       });
-      if (unusedFare(activeUnitRoutes.current.get(unitId)?.rides, Date.now()) > 0) void fetchCity();
+      if (unusedFare(activeUnitRoutes.current.get(unitId)?.rides, serverNow()) > 0) void fetchCity();
     } catch (error) {
       showActionDialog({ title: "이동 중지를 실패했습니다", message: messageOf(error) });
       return false;
@@ -3559,7 +3559,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     }
     const finishMovement = addMovingUnit(unit.id);
     try {
-      if (target.endsAt <= Date.now()) {
+      if (target.endsAt <= serverNow()) {
         await refreshUnits();
         return;
       }
@@ -3578,7 +3578,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         ...prev,
         [unit.id]: { startedAt: target.startedAt, durationMs, destLat: target.lat, destLon: target.lon },
       }));
-      setMoveNow(Date.now());
+      setMoveNow(serverNow());
       publishRouteLive(
         unit.id,
         [{ lat: fromLat, lon: fromLon }, ...displayLine],
@@ -3675,10 +3675,10 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const incoming = props.territories.flatMap((own) => {
     const at = props.castlePoints.find((c) => c.eventKey === own.castleKey);
     return !at ? [] : otherUnitMarks.flatMap(({ id, name, ownerId, ownerName, moveTarget: to }) =>
-      to && to.endsAt > Date.now() && props.playerSides[ownerId ?? ""] !== "friend" && meterDist(to, at) <= 150
+      to && to.endsAt > serverNow() && props.playerSides[ownerId ?? ""] !== "friend" && meterDist(to, at) <= 150
         ? [{ id, castleKey: own.castleKey, who: `${ownerName || "상대"}의 ${name}`, endsAt: to.endsAt }] : []);
   }).sort((a, b) => a.endsAt - b.endsAt);
-  const buildingHome = props.lordMoveTarget?.buildHome && props.lordMoveTarget.endsAt > Date.now() ? props.lordMoveTarget : null;
+  const buildingHome = props.lordMoveTarget?.buildHome && props.lordMoveTarget.endsAt > serverNow() ? props.lordMoveTarget : null;
   const inviteOwner = async (key: string): Promise<void> => {
     const res = await fetch("/api/nations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "invite", castleKey: key }) }).catch(() => null);
     const data = (await res?.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
@@ -3744,12 +3744,12 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       flash("현재 위치를 확인할 수 없습니다.");
       return false;
     }
-    if (activeRoute?.returnCastleKey === base.castleKey && activeRoute.endsAt > Date.now()) {
+    if (activeRoute?.returnCastleKey === base.castleKey && activeRoute.endsAt > serverNow()) {
       if (!defeated) flash(`이미 ${port ? "항구" : "영주성"}로 이동 중입니다.`);
       // 스스로 돌아가던 길에 졌으면 같은 행군을 지금 위치부터 패배 귀환 속도로 이어 가고, 다른 명령을 막는다
       else if (isLord && props.lordMoveTarget) {
         const { startedAt, endsAt, defeated: already } = props.lordMoveTarget;
-        const now = Date.now();
+        const now = serverNow();
         const rate = already ? 1 : DEFEAT_RETURN_SPEED_MULTIPLIER;
         orderLord({ ...props.lordMoveTarget, defeated: true, startedAt: now - (now - startedAt) / rate, endsAt: now + (endsAt - now) / rate });
       }
@@ -3765,7 +3765,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       const result = await moveLordToCenter({ dest: cityHome, returnCastleKey: cityHome.castleKey, quiet: defeated, defeated });
       if (defeated && result === "fail") {
         // 길이 없거나 포위됐으면 직선으로 돌아온다 (서버가 보내는 귀환과 같은 규칙)
-        const startedAt = Date.now();
+        const startedAt = serverNow();
         const order: UnitMoveTarget = {
           returnCastleKey: cityHome.castleKey, defeated: true, fromLat: pos.lat, fromLon: pos.lon, lat: cityHome.lat, lon: cityHome.lon,
           startedAt, endsAt: startedAt + unitTravelMs(meterDist(pos, cityHome), true), via: null, path: null,
@@ -3803,7 +3803,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         if (!(await returnToCastle(LORD_UNIT_ID, true))) return false;
         // 도착할 때까지 서버도 영주의 다른 명령을 막는다
         const order = lordOrderRef.current as UnitMoveTarget | null;
-        lordMs = order ? Math.max(0, order.endsAt - Date.now()) : 0;
+        lordMs = order ? Math.max(0, order.endsAt - serverNow()) : 0;
       }
       await callApi("/api/units/returns", { ids: [id], lordMs });
       await refreshUnits();
@@ -3824,7 +3824,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     if (!cityLoaded || busy) return;
     const ids = new Set(pendingReturns);
     // 다른 기기에서 열었거나 저장된 주문이 사라졌으면 영주의 귀환을 다시 잇는다 (막 도착한 때는 빼고)
-    if (!props.lordGarrisonCastle && !lordMarching && lordReturnUntil > Date.now() + 5000) ids.add("lord");
+    if (!props.lordGarrisonCastle && !lordMarching && lordReturnUntil > serverNow() + 5000) ids.add("lord");
     const waiting = [...ids].filter((id) => !returningRef.current.has(id));
     if (!waiting.length) return;
     if (cityHome) flash("전투에서 진 부대가 성으로 귀환합니다.");
@@ -3928,21 +3928,21 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   const lordTarget = props.lordMoveTarget ?? null;
   const [, setLordTick] = useState(0);
   useEffect(() => {
-    if (!lordTarget || Date.now() >= lordTarget.endsAt) {
+    if (!lordTarget || serverNow() >= lordTarget.endsAt) {
       return;
     }
     const id = window.setInterval(() => {
       setLordTick((t) => t + 1);
-      setMoveNow(Date.now());
+      setMoveNow(serverNow());
     }, 1000);
     return () => window.clearInterval(id);
   }, [lordTarget]);
-  const lordActive = lordTarget !== null && Date.now() < lordTarget.endsAt;
+  const lordActive = lordTarget !== null && serverNow() < lordTarget.endsAt;
   // 영주를 선택하면 이동 주문(새로고침 후 복원된 것 포함)에서 경로·목적지를 다시 그린다.
   // (경로 표시는 이동 지시 때만 하던 것이라, 새로고침하면 영주를 선택해도 보이지 않았다)
   const lordRouteKey = lordTarget ? `${lordTarget.startedAt}:${lordTarget.endsAt}:${lordTarget.lat}:${lordTarget.lon}` : null;
   useEffect(() => {
-    if (sheet !== "move" || selectedUnit !== LORD_UNIT_ID || !lordTarget || Date.now() >= lordTarget.endsAt) {
+    if (sheet !== "move" || selectedUnit !== LORD_UNIT_ID || !lordTarget || serverNow() >= lordTarget.endsAt) {
       return;
     }
     const line = movePolyline(lordTarget);
@@ -3957,14 +3957,14 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       return 0;
     }
     const total = Math.max(1, lordTarget.endsAt - lordTarget.startedAt);
-    const elapsed = Math.max(0, Math.min(total, Date.now() - lordTarget.startedAt));
+    const elapsed = Math.max(0, Math.min(total, serverNow() - lordTarget.startedAt));
     return Math.min(100, (elapsed / total) * 100);
   })();
   const lordCountdownLabel = (() => {
     if (!lordTarget) {
       return "";
     }
-    return `${fmtRemain(lordTarget.endsAt - Date.now())} 남음`;
+    return `${fmtRemain(lordTarget.endsAt - serverNow())} 남음`;
   })();
   // 이동 목표 지정 중 지도 중앙까지의 거리를 마커 아래에 표시한다.
   const [targetCenter, setTargetCenter] = useState<{ lat: number; lon: number } | null>(null);
@@ -4058,7 +4058,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     const timer = window.setTimeout(() => {
       loadFerryNetwork().then((net) => {
         if (!alive) return;
-        const now = Date.now();
+        const now = serverNow();
         const found = estimateTrip(net, { lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon }, now, tripGold);
         setTrip({ key: tripKey, label: !found ? "그곳까지 가는 배가 없습니다"
           : `약 ${whenLabel(found.arriveAt, now)} 도착${found.fare ? ` · 운임 ${fmtNum(found.fare)}금` : ""}` });
@@ -4190,7 +4190,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         (!cityHome || growthStep || (!props.workerCity.state.gatheredBefore && availableGatherWorkers(props.workerCity.state, serverNow()).length > 0)) && (
         <FirstOrders key={cityHome ? growthStep ?? "gather" : props.firstLord ? "sortie" : "castle"} scope={props.guideKey}
           onGrow={(step) => openCity(step)}
-          stage={cityHome ? growthStep ?? "gather" : props.firstLord && (props.workerCity.state.assigned.lord?.infantry ?? 0) > 0 && !props.lordGarrisonCastle && (lordInjuredUntilRef.current ?? 0) <= Date.now() ? "sortie" : "castle"}
+          stage={cityHome ? growthStep ?? "gather" : props.firstLord && (props.workerCity.state.assigned.lord?.infantry ?? 0) > 0 && !props.lordGarrisonCastle && (lordInjuredUntilRef.current ?? 0) <= serverNow() ? "sortie" : "castle"}
           stock={(kind) => kind === "gold" ? props.workerCity?.gold ?? 0 : props.workerCity?.state.res[kind] ?? 0}
           requested={nextOrder === "gather"} troops={props.workerCity.state.assigned.lord?.infantry ?? 0}
           origin={cityHome ? () => cityHome : props.getPlayerLocation}
@@ -4440,8 +4440,8 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 })}
                 {!patrol.length && <p className="text-base text-[#7a5a34]">비어 있음</p>}
                 {[
-                  ...(!props.lordGarrisonCastle ? [{ id: LORD_UNIT_ID, name: props.playerNickname || "영주", pos: playerLoc, moving: !!props.lordMoveTarget && props.lordMoveTarget.endsAt > Date.now() }] : []),
-                  ...units.filter(u => u.state === "field" && !isWarshipId(u.id)).map(u => ({ id: u.id, name: u.name, pos: u, moving: movingUnitIds.includes(u.id) || !!u.moveTarget && u.moveTarget.endsAt > Date.now() })),
+                  ...(!props.lordGarrisonCastle ? [{ id: LORD_UNIT_ID, name: props.playerNickname || "영주", pos: playerLoc, moving: !!props.lordMoveTarget && props.lordMoveTarget.endsAt > serverNow() }] : []),
+                  ...units.filter(u => u.state === "field" && !isWarshipId(u.id)).map(u => ({ id: u.id, name: u.name, pos: u, moving: movingUnitIds.includes(u.id) || !!u.moveTarget && u.moveTarget.endsAt > serverNow() })),
                 ].map(unit => {
                   const berth = units.find((item) => item.id === unit.id)?.ship ? HARBOR_BY_KEY.get(castleKey)?.berth : null;
                   const near = unit.pos && meterDist(unit.pos, berth ?? detail) <= 100;
@@ -4560,7 +4560,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                       <span className="block truncate text-base">{own.name}</span>
                       <span className={cn("flex items-center gap-1 text-sm", own.garrison || own.building ? "text-[#7a5a34]" : "gx-lack")}><House aria-hidden="true" size={16} />{own.building ? "짓는 중" : own.garrison ? `주둔 ${own.garrison}부대` : "지키는 부대 없음"}</span>
                       {own.siegeGauge > 0 ? <GameBar value={own.siegeGauge} label="공성 게이지" tone="red" className="mt-1">공성 {Math.min(100, own.siegeGauge)}%</GameBar> : null}
-                      {threats.map((row) => <span key={row.id} className="block text-sm text-[#b3401f]">{row.who} · {fmtRemain(Math.max(0, row.endsAt - Date.now()))} 뒤 도착</span>)}
+                      {threats.map((row) => <span key={row.id} className="block text-sm text-[#b3401f]">{row.who} · {fmtRemain(Math.max(0, row.endsAt - serverNow()))} 뒤 도착</span>)}
                     </span>
                     <ChevronRight aria-hidden="true" size={22} />
                   </button>
@@ -4571,7 +4571,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
           {shipLosses.length ? <section className="mt-3">
             <h3 className="text-lg">지난 소식</h3>
             <ul className="grid gap-1 text-base">
-              {[...shipLosses].reverse().map((loss) => <li key={`${loss.at}-${loss.message}`}><span className="mr-1.5 text-sm text-[#7a5a34]">{whenLabel(loss.at, Date.now())}</span>{loss.message}</li>)}
+              {[...shipLosses].reverse().map((loss) => <li key={`${loss.at}-${loss.message}`}><span className="mr-1.5 text-sm text-[#7a5a34]">{whenLabel(loss.at, serverNow())}</span>{loss.message}</li>)}
             </ul>
           </section> : null}
         </div>
@@ -4712,7 +4712,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-base">
                     {props.council.title}{props.lordGarrisonCastle ? <span className="ml-1 text-sm text-[#7a5a34]">주둔</span> : null}
-                    {(lordInjuredUntilRef.current ?? 0) > Date.now() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((lordInjuredUntilRef.current! - Date.now()) / 60_000))}분</span> : null}
+                    {(lordInjuredUntilRef.current ?? 0) > serverNow() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((lordInjuredUntilRef.current! - serverNow()) / 60_000))}분</span> : null}
                   </span>
                   <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned.lord : null} />
                 </span>
@@ -4747,7 +4747,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-base">
                       {s.name} {s.state === "field" ? null : <span className="text-sm text-[#7a5a34]">{s.state === "training" ? "육성 중" : s.state === "garrisoned" ? isLent(s) ? `원군 · ${props.castleNames?.[s.castleKey!] ?? "동맹국 성"}` : "주둔" : "사망"}</span>}
-                      {(s.injuredUntil ?? 0) > Date.now() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((s.injuredUntil! - Date.now()) / 60_000))}분</span> : null}
+                      {(s.injuredUntil ?? 0) > serverNow() ? <span className="ml-1 text-sm text-[#c0301d]">부상 {Math.max(1, Math.ceil((s.injuredUntil! - serverNow()) / 60_000))}분</span> : null}
                     </span>
                     {isWarshipId(s.id) ? <span className="block text-sm text-[#7a5a34]">빈 배 · {HARBOR_BY_KEY.get(s.ship ?? "")?.name}</span> : <RosterTroops troops={props.workerCity ? props.workerCity.state.assigned[s.id] : null} />}
                   </span>

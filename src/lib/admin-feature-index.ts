@@ -100,3 +100,23 @@ export function adminFeaturesInBounds(data: GeoJSON.FeatureCollection, area: Adm
   }
   return matches.sort((a, b) => a.order - b.order).map(entry => entry.feature);
 }
+
+/** 좌표가 든 행정구역의 코드. 구멍 테두리까지 세어, 다른 동네 안에 든 동네도 가려낸다 (서버의 isInDongServer와 같은 규칙). */
+export function findAdminCodeAt(data: GeoJSON.FeatureCollection | null, lon: number, lat: number): string | null {
+  if (!data || !Array.isArray(data.features)) return null;
+  let best: string | null = null;
+  for (const { geometry, properties } of adminFeaturesInBounds(data, { minLon: lon, maxLon: lon, minLat: lat, maxLat: lat })) {
+    if (geometry?.type !== "Polygon" && geometry?.type !== "MultiPolygon") continue;
+    const polys = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+    let inside = false;
+    for (const ring of polys.flat()) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+        const [xi, yi] = ring[i], [xj, yj] = ring[j];
+        if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+    }
+    const code: unknown = inside ? properties?._normCode ?? properties?.code : null;
+    if (typeof code === "string" && code && (!best || code.length > best.length)) best = code;
+  }
+  return best;
+}

@@ -5,7 +5,7 @@ import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixe
 import { milestone, watchFirstPlay } from "@/lib/first-play";
 import type { LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileErrorEvent, TileEvent } from "leaflet";
 
-import { adminFeaturesInBounds, getAdminFeatureBbox } from "@/lib/admin-feature-index";
+import { adminFeaturesInBounds, findAdminCodeAt, getAdminFeatureBbox } from "@/lib/admin-feature-index";
 import { addSeaWeather } from "@/components/territory/sea-weather-layer";
 import { bufferLeafletRenderer } from "@/lib/leaflet-buffered-renderer";
 import { fillFromWiderTile } from "@/lib/map-tile-fallback";
@@ -622,58 +622,6 @@ function CastlePlacementGhost({ src, size = BUILDING_MARKER_PX }: { src: string;
   );
 }
 
-/** 행정구역 GeoJSON에서 좌표를 포함하는 피처의 정규 코드를 찾는다. */
-const findAdminCodeAt = (
-  collection: GeoJSON.FeatureCollection | null,
-  lon: number,
-  lat: number
-): string | null => {
-  if (!collection || !Array.isArray(collection.features)) {
-    return null;
-  }
-  const inRing = (ring: number[][], x: number, y: number): boolean => {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
-      const xi = ring[i][0];
-      const yi = ring[i][1];
-      const xj = ring[j][0];
-      const yj = ring[j][1];
-      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
-        inside = !inside;
-      }
-    }
-    return inside;
-  };
-  for (const feature of collection.features) {
-    const geometry = feature.geometry as
-      | { type?: unknown; coordinates?: unknown }
-      | null;
-    if (!geometry || (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon")) {
-      continue;
-    }
-    const polys = (
-      geometry.type === "Polygon"
-        ? [geometry.coordinates]
-        : geometry.coordinates
-    ) as number[][][][];
-    let inside = false;
-    for (const poly of polys) {
-      if (Array.isArray(poly) && poly.length > 0 && inRing(poly[0] as number[][], lon, lat)) {
-        inside = !inside;
-      }
-    }
-    if (!inside) {
-      continue;
-    }
-    const props = feature.properties as Record<string, unknown> | null;
-    const raw = props?.["_normCode"] ?? props?.["code"];
-    if (typeof raw === "string" && raw) {
-      return raw;
-    }
-  }
-  return null;
-};
-
 /** 플레이어 중심 중립성 로딩 반경/갱신 간격 (m). */
 const NEUTRAL_OFFICE_RADIUS_M = 20000;
 const NEUTRAL_OFFICE_REFRESH_M = 500;
@@ -1030,13 +978,13 @@ export default function CurrentLocationMap({
       setPlayerMoveTarget(null);
     };
     const tick = (): void => {
-      if (Date.now() >= playerMoveTarget.endsAt) {
+      if (serverNow() >= playerMoveTarget.endsAt) {
         void settle();
         return;
       }
       noteMapTravel();
       setPlayerMoveTick((t) => t + 1);
-      timer = window.setTimeout(tick, Math.min(500, playerMoveTarget.endsAt - Date.now()));
+      timer = window.setTimeout(tick, Math.min(500, playerMoveTarget.endsAt - serverNow()));
     };
     tick();
     return () => { cancelled = true; window.clearTimeout(timer); };
@@ -1046,7 +994,7 @@ export default function CurrentLocationMap({
   // - 영토전이면 저장된 시작 위치.
   const playerLocation = useMemo(() => {
     if (playerMoveTarget) {
-      const pos = positionAtMoveTarget(playerMoveTarget, Date.now());
+      const pos = positionAtMoveTarget(playerMoveTarget, serverNow());
       if (Number.isFinite(pos.lat) && Number.isFinite(pos.lon)) {
         return { lat: pos.lat, lon: pos.lon };
       }
@@ -1686,47 +1634,7 @@ interface UnitMoveAnimation {
   const [adminLoading, setAdminLoading] = useState(false);
   // 플레이어가 위치한 동 코드 (중립 부대 스폰·조회 기준 — 선택 동과 무관하게 고정).
   const playerDongCode = useMemo(() => {
-    if (!playerLocation || !adminGeoJson || !Array.isArray(adminGeoJson.features)) {
-      return null;
-    }
-    const lat = playerLocation.lat;
-    const lon = playerLocation.lon;
-    const inRing = (ring: number[][], x: number, y: number): boolean => {
-      let inside = false;
-      for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
-        const xi = ring[i][0];
-        const yi = ring[i][1];
-        const xj = ring[j][0];
-        const yj = ring[j][1];
-        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
-          inside = !inside;
-        }
-      }
-      return inside;
-    };
-    let best: string | null = null;
-    for (const feature of adminFeaturesInBounds(adminGeoJson, { minLat: lat, maxLat: lat, minLon: lon, maxLon: lon })) {
-      const geometry = feature.geometry as { type?: unknown; coordinates?: unknown } | null;
-      if (!geometry || (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon")) {
-        continue;
-      }
-      const polys = (geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates) as number[][][][];
-      let inside = false;
-      for (const poly of polys) {
-        if (Array.isArray(poly) && poly.length > 0 && inRing(poly[0] as number[][], lon, lat)) {
-          inside = !inside;
-        }
-      }
-      if (!inside) {
-        continue;
-      }
-      const props = feature.properties as Record<string, unknown> | null;
-      const raw = props?.["_normCode"] ?? props?.["code"];
-      if (typeof raw === "string" && raw && (!best || raw.length > best.length)) {
-        best = raw;
-      }
-    }
-    return best;
+    return playerLocation && findAdminCodeAt(adminGeoJson, playerLocation.lon, playerLocation.lat);
   }, [
     // 100m 그리드로 반올림해 이동 시에만 재계산한다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2796,7 +2704,6 @@ interface UnitMoveAnimation {
       }
 
       if (!isMapReady) {
-        // console.log("[CurrentLocationMap] map initialized");
         setIsMapReady(true);
       }
 
@@ -2814,7 +2721,7 @@ interface UnitMoveAnimation {
       const playerMoved = previousFollow?.lat !== centerLat || previousFollow?.lon !== centerLon;
       // 영주 이동 중에는, 그리고 멈추거나 도착한 순간에도 자동 추적을 하지 않는다 (보던 곳을 빼앗지 않게).
       // 진행률은 부대 메뉴에서 확인하고, 지도는 사용자가 자유롭게 본다.
-      const lordMovingNow = playerMoveTarget !== null && Date.now() < playerMoveTarget.endsAt;
+      const lordMovingNow = playerMoveTarget !== null && serverNow() < playerMoveTarget.endsAt;
       const lordOrdered = playerMoveTarget !== null || previousFollow?.ordered === true;
       // POI 목록 변경은 현재 뷰를 유지하고, 플레이어 이동은 지역 선택 여부와 무관하게 따라간다.
       // 단, 아직 중심·줌을 한 번도 받지 못한 지도(새 지도)는 영주 이동 중이어도 반드시 위치를 정한다.
@@ -2868,7 +2775,6 @@ interface UnitMoveAnimation {
           interactive: true,
           zIndexOffset: UNIT_MARKER_Z,
         }).addTo(map);
-        markerRef.current.on("click", () => handleUnitMarkerClick(LORD_UNIT_ID));
 
         syncPlayerMarkerFacingDirection(markerLon);
       } else if (markerRef.current) {
@@ -2906,8 +2812,6 @@ interface UnitMoveAnimation {
         } else {
           markerRef.current.setTooltipContent(playerMapLabel);
         }
-
-        markerRef.current.off("click");
       }
 
     })();
@@ -2924,7 +2828,7 @@ interface UnitMoveAnimation {
     let stopped = false;
     const draw = (): void => {
       if (stopped) return;
-      const p = positionAtMoveTarget(playerMoveTarget, Date.now());
+      const p = positionAtMoveTarget(playerMoveTarget, serverNow());
       const map = mapInstanceRef.current;
       if (map && markerRef.current) moveLeafletSprite(map, markerRef.current, p.lat, p.lon);
       if (!p.arrived) frame = requestAnimationFrame(draw);
@@ -3579,7 +3483,7 @@ interface UnitMoveAnimation {
         const players = Array.isArray(payload.players) ? payload.players : [];
         // 다른 영주의 부상 표시 (마커 상자에 player-injured, 이름표에 "· 부상").
         const applyNearbyInjury = (marker: Marker, player: NearbyPlayer): void => {
-          const injured = typeof player.injuredUntil === "number" && player.injuredUntil > Date.now();
+          const injured = typeof player.injuredUntil === "number" && player.injuredUntil > serverNow();
           marker.getElement()?.querySelector(".player-marker-root")?.classList.toggle("player-injured", injured);
           const label = `${player.title ?? "부족장"} ${player.nickname || "PLAYER"}${injured ? " · 부상" : ""}`;
           marker.setTooltipContent(label);
@@ -3733,7 +3637,7 @@ interface UnitMoveAnimation {
     if (anim && !anim.done) {
       const pos = positionAtMoveTarget(
         anim.target,
-        targetId.startsWith("neutral-") ? serverNow() : Date.now(),
+        serverNow(),
       );
       if (Number.isFinite(pos.lat) && Number.isFinite(pos.lon)) {
         return { lat: pos.lat, lon: pos.lon };
@@ -4203,13 +4107,12 @@ interface UnitMoveAnimation {
       lastTick = time;
       let hasWork = false;
       const viewport = map.getBounds().pad(0.15);
-      const now = Date.now();
-      const neutralNow = serverNow();
+      const now = serverNow();
       for (const [id, anim] of unitMoveAnimationsRef.current) {
         if (anim.done) continue;
         const marker = unitMarkerMapRef.current.get(id);
         if (!marker) continue;
-        const pos = positionAtMoveTarget(anim.target, id.startsWith("neutral-") ? neutralNow : now);
+        const pos = positionAtMoveTarget(anim.target, now);
         hasWork ||= !pos.arrived;
         // Share the geographic viewport across the batch. Move stale markers out of view too.
         if (!pos.arrived && !viewport.contains([pos.lat, pos.lon]) && !viewport.contains(marker.getLatLng())) continue;
@@ -4393,7 +4296,7 @@ interface UnitMoveAnimation {
   const [marches, setMarches] = useState<Array<LordReinforcement & { id: number }>>([]);
   const marchSequence = useRef(0);
   const getMarchTarget = useCallback(() => playerMoveTarget
-    ? positionAtMoveTarget(playerMoveTarget, Date.now())
+    ? positionAtMoveTarget(playerMoveTarget, serverNow())
     : getPlayerLocation(), [playerMoveTarget, getPlayerLocation]);
   const projectMarch = useCallback(({ lat, lon }: LordReinforcement["origin"]) => {
     return mapInstanceRef.current?.latLngToContainerPoint([lat, lon]) ?? null;
@@ -5232,29 +5135,16 @@ interface UnitMoveAnimation {
   }, [isMapReady]);
 
   useEffect(() => {
-    // console.log("[CurrentLocationMap] marker effect start", {
-    //   isMapReady,
-    //   pointsCount: points.length,
-    //   hasLeaflet: Boolean(leafletRef.current),
-    //   hasMapInstance: Boolean(mapInstanceRef.current),
-    //   pointsSample: points.slice(0, 3).map(p => ({ id: p.id, lat: p.lat.toFixed(5), lon: p.lon.toFixed(5) })),
-    // });
 
     if (!isMapReady) {
-      // console.warn("[CurrentLocationMap] skip marker render: map not ready yet");
       return;
     }
 
     if (!leafletRef.current || !mapInstanceRef.current) {
-      // console.warn("[CurrentLocationMap] skip marker render: leaflet/map instance missing", {
-      //   hasLeaflet: Boolean(leafletRef.current),
-      //   hasMapInstance: Boolean(mapInstanceRef.current),
-      // });
       return;
     }
 
     if (!pointsLayerRef.current) {
-      // console.log("[CurrentLocationMap] creating points layer group");
       pointsLayerRef.current = leafletRef.current.layerGroup().addTo(mapInstanceRef.current);
     }
 
@@ -5291,21 +5181,14 @@ interface UnitMoveAnimation {
     if (!markerPoiPoints.length) {
       clearAllPoiMarkers();
       setClusterUnits((previousUnits) => (previousUnits.length === 0 ? previousUnits : []));
-      // console.warn("[CurrentLocationMap] no GPS points to render - points array is empty");
       return;
     }
 
-    // console.log("[CurrentLocationMap] rendering GPS markers", {
-    //   count: points.length,
-    //   sample: points.slice(0, 5).map(p => ({ id: p.id, label: p.label, lat: p.lat.toFixed(5), lon: p.lon.toFixed(5) })),
-    // });
 
     const L = leafletRef.current;
     if (!poiIconRef.current) {
-      // console.log("[CurrentLocationMap] creating poi icon with Three.js");
       const poiIconDataUrl = createThreePoiMarkerDataUrl("unvisited");
       if (poiIconDataUrl) {
-        // console.log("[CurrentLocationMap] poi icon created successfully, generating divIcon");
         poiIconRef.current = L.divIcon({
           className: "three-poi-marker-shell",
           html: `<div class="map-rotation-upright"><div class="three-poi-marker-spin"><img src="${poiIconDataUrl}" alt="" class="three-poi-marker" /></div></div>`,
@@ -5313,7 +5196,6 @@ interface UnitMoveAnimation {
           iconAnchor: [15, 29],
         });
       } else {
-        // console.warn("[CurrentLocationMap] poi icon dataURL is null, using fallback");
         poiIconRef.current = L.divIcon({
           className: "three-poi-marker-shell",
           html: '<div class="map-rotation-upright"><div class="three-poi-marker-fallback" aria-hidden="true"></div></div>',
@@ -5322,14 +5204,9 @@ interface UnitMoveAnimation {
         });
       }
 
-      // console.log("[CurrentLocationMap] poi icon prepared", {
-      //   usingThreeIcon: Boolean(poiIconDataUrl),
-      //   iconClassName: poiIconRef.current.options?.className,
-      // });
     }
     const poiIcon = poiIconRef.current;
     if (!poiIcon) {
-      // console.error("[CurrentLocationMap] CRITICAL: poiIcon is still null after creation!");
       return;
     }
 
@@ -5365,17 +5242,11 @@ interface UnitMoveAnimation {
       return icon;
     };
 
-    // console.log("[CurrentLocationMap] starting clustering calculation", {
-    //   totalPoints: points.length,
-    //   clusterDistancePx: CLUSTER_DISTANCE_PX,
-    //   currentZoom: mapInstanceRef.current.getZoom(),
-    // });
 
 
     // 클러스터링: 가까운 마커들을 그룹화
     const map = mapInstanceRef.current;
     if (!map) {
-      // console.warn("[CurrentLocationMap] skip clustering: map not ready");
       return;
     }
     if (!isLeafletMapLoaded(map)) {
@@ -5388,7 +5259,6 @@ interface UnitMoveAnimation {
     }
 
     if (!poiIcon) {
-      // console.warn("[CurrentLocationMap] skip markers: poiIcon not ready");
       return;
     }
 
@@ -5483,13 +5353,6 @@ interface UnitMoveAnimation {
       return hasDifference ? nextClusterUnits : previousUnits;
     });
 
-    // console.log("[CurrentLocationMap] clustering result", {
-    //   totalPoints: points.length,
-    //   clusters: clusters.length,
-    //   clusterSizes: clusters.map(c => c.points.length),
-    //   uniqueMarkers: clusters.filter(c => c.points.length === 1).length,
-    //   clusteredMarkers: clusters.filter(c => c.points.length > 1).length,
-    // });
 
     // 단일 마커 아이콘 종류 판정 (마커 키와 생성에 공통 사용).
     const describeSinglePoint = (point: MapPoint): {
@@ -5575,7 +5438,6 @@ interface UnitMoveAnimation {
         if (isCastleKindPending(point.eventKey)) {
           continue;
         }
-        //console.log(`[CurrentLocationMap] adding SINGLE marker ${index}: id=${point.id}, label=${point.label}, lat=${point.lat.toFixed(5)}, lon=${point.lon.toFixed(5)`);
         const { castleDamaged, castleKind } = describeSinglePoint(point);
         const territorySoldierIcon = !isNeutralEventKey(point.eventKey) && castleKind === null
           ? L.divIcon({
@@ -5663,8 +5525,6 @@ interface UnitMoveAnimation {
       } else {
         // 클러스터 마커
         const count = cluster.points.length;
-        //console.log(`[CurrentLocationMap] adding CLUSTER marker ${index}: count=${count}, lat=${cluster.center.lat.toFixed(5)}, lon=${cluster.center.lon.toFixed(5)}`);
-        //console.log(`[CurrentLocationMap] cluster members:`, cluster.points.map(p => ({ id: p.id, label: p.label })));
         const clusterIcon = L.divIcon({
           className: "cluster-marker-shell",
           html: `<div class="cluster-marker map-rotation-upright"><span>${count}</span></div>`,
@@ -6517,7 +6377,7 @@ className="gx-round pointer-events-auto"
         onLordMoveStop={() => {
           setPlayerMoveTarget((current) => {
             if (current) {
-              const pos = positionAtMoveTarget(current, Date.now());
+              const pos = positionAtMoveTarget(current, serverNow());
               if (Number.isFinite(pos.lat) && Number.isFinite(pos.lon)) {
                 try {
                   window.localStorage.setItem(LORD_BASE_STORAGE_KEY, JSON.stringify({ lat: pos.lat, lon: pos.lon }));
