@@ -16,7 +16,6 @@ interface TerritoryMe extends ArmyCount {
   nickname: string;
   class: string;
   influence: number;
-  contribution: number;
 }
 
 /** 영토전 모드 좌상단 플레이어 대시. */
@@ -53,8 +52,6 @@ export default function TerritoryDash({ title, castles, army, lord }: { title: s
           unitsAlive:
             typeof payload.unitsAlive === "number" ? payload.unitsAlive : 0,
           unitCap: typeof payload.unitCap === "number" ? payload.unitCap : 0,
-          contribution:
-            typeof payload.contribution === "number" ? payload.contribution : 0,
         };
         setMe(next);
       })

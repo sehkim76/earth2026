@@ -118,6 +118,8 @@ export interface CityCrewUnit {
 
 interface CityViewProps {
   crew: CityCrewUnit[];
+  /** 바다에 나간 이 항구의 군선 수 (빈 배 포함) */
+  warshipsAway: number;
   onCrew: (unitId: string, mode: "board" | "land") => void;
   /** 점령한 항구의 내정을 열 때. 없으면 영주성 */
   townKey?: string;
@@ -146,7 +148,7 @@ const serverDocument = (): boolean => false;
 const serverNow = (v: CityViewData | null): number => Date.now() - (v?.skew ?? 0);
 
 /** 성 안 화면: 자원 막대, 건물 마당, 건설·연구·훈련·병력 배치·일꾼 */
-export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinforce, initialOffice, offices, keepFooter, notice, recruitEndsAt, recruitMs, recruits, onRecruitFinished }: CityViewProps) {
+export function CityView({ open, townKey, crew, warshipsAway, onCrew, patrol, onClose, onReinforce, initialOffice, offices, keepFooter, notice, recruitEndsAt, recruitMs, recruits, onRecruitFinished }: CityViewProps) {
   const hasDocument = useSyncExternalStore(subscribeToDocument, clientDocument, serverDocument);
   const town = townOf(townKey);
   const view = useSyncExternalStore(subscribeCityView, () => townKey ? lastHarborView(townKey) : lastCityView(), () => null);
@@ -351,7 +353,7 @@ export function CityView({ open, townKey, crew, onCrew, patrol, onClose, onReinf
   }
   // 바다에 나간 배를 뺀 나머지가 항구에 머문다. 자원을 기다리는 무역선도 항구에 있다 (지도와 같게)
   const docked = (ship: ShipKind): number => (s?.ships?.[ship] ?? 0) - (ship === "war"
-    ? crew.filter((unit) => unit.ship === townKey).length : (s?.voyages ?? []).filter((v) => v.ship === ship && !v.waitUntil).length);
+    ? warshipsAway : (s?.voyages ?? []).filter((v) => v.ship === ship && !v.waitUntil).length);
   const fleet: CitySceneFleet[] = s?.ships
     ? SHIP_KINDS.map((ship) => ({ key: `ship-${ship}` as const, name: `${SHIP_LABEL[ship]} 부두`, docked: Math.max(0, docked(ship)), owned: s.ships?.[ship] ?? 0 })) : [];
   if (s?.ships && ferries) fleet.push({ key: "ship-ferry", name: "여객선 부두", docked: ferries.docked, owned: ferries.ships });

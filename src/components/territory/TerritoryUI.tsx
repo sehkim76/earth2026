@@ -159,6 +159,8 @@ interface TerritoryUIProps {
   /** 영주(플레이어) 이동 주문 상태 (부대와 동일한 이동 지시 방식). */
   lordGarrisonCastle: string | null;
   onLordGarrisonChange: (castleKey: string | null) => void;
+  /** 영주 부상이 낫는 서버 시각 (없으면 null) */
+  onLordInjuredChange: (until: number | null) => void;
   lordMoveTarget?: UnitMoveTarget | null;
   /** 영주 이동 주문 등록. */
   onLordMoveOrder?: (target: UnitMoveTarget) => void;
@@ -552,6 +554,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     onUnitMarks,
     onArmyChange,
     onLordGarrisonChange,
+    onLordInjuredChange,
     onVisibleWorkers,
     onFleets,
     unitMarkerSelection,
@@ -662,7 +665,11 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   } | null>(null);
   const [rankLoading, setRankLoading] = useState(false);
 
+  const rankRequestRef = useRef<symbol | null>(null);
   const refreshRank = useCallback(async (scope: RankScope) => {
+    const request = Symbol();
+    rankRequestRef.current = request;
+    setRankRows(null);
     setRankLoading(true);
     try {
       const data = await callApi<{
@@ -671,22 +678,21 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         myNationId?: string | null;
         me?: { rank: number; row: unknown } | null;
       }>(`/api/rankings?scope=${scope}&limit=20`);
-      setRankRows((prev) => ({
-        users: scope !== "nation" ? (data.rows as RankUserRow[]) : (prev?.users ?? []),
-        nations: scope === "nation" ? (data.rows as RankNationRow[]) : (prev?.nations ?? []),
-        meUser: scope !== "nation" ? ((data.me as { rank: number; row: RankUserRow } | null | undefined) ?? null) : (prev?.meUser ?? null),
-        meNation:
-          scope === "nation" ? ((data.me as { rank: number; row: RankNationRow } | null | undefined) ?? null) : (prev?.meNation ?? null),
-        myUserId: data.myUserId ?? prev?.myUserId ?? null,
-        myNationId: data.myNationId !== undefined ? data.myNationId : (prev?.myNationId ?? null),
-      }));
+      // 먼저 누른 탭의 늦은 답은 버린다
+      if (request !== rankRequestRef.current) return;
+      const nation = scope === "nation";
+      setRankRows({
+        users: nation ? [] : (data.rows as RankUserRow[]),
+        nations: nation ? (data.rows as RankNationRow[]) : [],
+        meUser: nation ? null : ((data.me as { rank: number; row: RankUserRow } | null | undefined) ?? null),
+        meNation: nation ? ((data.me as { rank: number; row: RankNationRow } | null | undefined) ?? null) : null,
+        myUserId: data.myUserId ?? null,
+        myNationId: data.myNationId ?? null,
+      });
     } catch {
-      setRankRows(
-        (prev) =>
-          prev ?? { users: [], nations: [], meUser: null, meNation: null, myUserId: null, myNationId: null },
-      );
+      // 목록이 비어 있으면 화면이 실패를 알린다
     } finally {
-      setRankLoading(false);
+      if (request === rankRequestRef.current) setRankLoading(false);
     }
   }, []);
   const [notice, setNotice] = useState<string | null>(null);
@@ -876,6 +882,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
   }, [props.placementNotice, flash]);
 
   const workerRequestRef = useRef<symbol | null>(null);
+  const otherRowsRef = useRef<Record<string, unknown>[]>([]);
   const refreshUnits = useCallback(async () => {
     const request = Symbol();
     workerRequestRef.current = request;
@@ -956,7 +963,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           void resumeUnitMovementRef.current(resumable);
         }
       }
-      const otherRows = others && Array.isArray(others.units) ? (others.units as Record<string, unknown>[]) : [];
+      // 남의 부대 조회만 실패하면 직전 목록을 그대로 쓴다
+      if (Array.isArray(others?.units)) otherRowsRef.current = others.units as Record<string, unknown>[];
+      const otherRows = otherRowsRef.current;
       const otherMarks = otherRows
         .filter(
           (row) =>
@@ -1242,11 +1251,13 @@ export default function TerritoryUI(props: TerritoryUIProps) {
         if (!alive || !body.ok || !Array.isArray(body.commanders)) {
           return;
         }
+        noteServerTime(body.serverNow, Date.now());
         const lordRow = body.commanders.find((c) => c.kind === "lord");
         lordInjuredUntilRef.current =
           lordRow && typeof lordRow.injuredUntil === "number"
             ? lordRow.injuredUntil
             : null;
+        onLordInjuredChange(lordInjuredUntilRef.current);
         const kinds: readonly string[] = ["lord", "infantry", "archer", "cavalry", "mage", "cannon"];
         const avail: EstimateCommander[] = body.commanders
           .filter((c) => c.available && (c.injuredUntil === null || c.injuredUntil <= (body.serverNow ?? Date.now())))
@@ -1271,7 +1282,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       alive = false;
       stopPolling();
     };
-  }, [commandersNonce]);
+  }, [commandersNonce, onLordInjuredChange]);
   const toNeutralMarks = (rows: NeutralUnitRow[]): Parameters<TerritoryUIProps["onUnitMarks"]>[0] =>
     rows.map((row) => {
       const tier = outlawTierForId(row.id);
@@ -4402,6 +4413,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
         <CityView open townKey={castleKey && townOf(castleKey) ? castleKey : undefined} patrol={patrol} initialOffice={dialog.office} notice={notice}
           onClose={() => closeDialog("city")} onReinforce={props.onReinforce}
           crew={castleKey ? crewAt(castleKey) : []}
+          warshipsAway={units.filter((unit) => unit.ship && unit.ship === castleKey).length}
           onCrew={(unitId, mode) => void runAction(async () => { if (castleKey) await stationUnit(unitId, castleKey, mode); return null; })}
           recruitMs={trainingMs}
           recruitEndsAt={trainingUnit?.trainingCompleteAt ?? null}
@@ -4594,8 +4606,8 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               </button>
             ))}
           </div>
-          {rankLoading && !rankRows ? (
-            <p className="py-3 text-center text-base">불러오는 중…</p>
+          {!rankRows ? (
+            <p className="py-3 text-center text-base">{rankLoading ? "불러오는 중…" : "랭킹을 불러오지 못했습니다."}</p>
           ) : (
             (() => {
               const isUser = rankScope !== "nation";
@@ -4667,7 +4679,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               }
               return (
                 <>
-                  <ul className={`flex max-h-[46vh] flex-col gap-1.5 overflow-y-auto ${rankLoading ? "opacity-60" : ""}`}>
+                  <ul className="flex max-h-[46vh] flex-col gap-1.5 overflow-y-auto">
                     {list.map((e, i) => (
                       <RankRow key={e.key} entry={e} rank={i + 1} showOutlaw={isUser} land={rankScope === "land"} />
                     ))}

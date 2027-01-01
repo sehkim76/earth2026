@@ -1323,7 +1323,7 @@ export default function CurrentLocationMap({
     placementRef.current = castlePlacement;
   }, [castlePlacement]);
 
-  // 내 전투 승리 수 (첫 명령 안내용)와 영주 부상.
+  // 내 전투 승리 수 (첫 명령 안내용).
   useEffect(() => {
     let cancelled = false;
     void fetch("/api/territory/me")
@@ -1332,13 +1332,8 @@ export default function CurrentLocationMap({
         if (cancelled || !data || typeof data !== "object") {
           return;
         }
-        const payload = data as { wins?: unknown; lordInjuredUntil?: unknown; serverNow?: unknown };
+        const payload = data as { wins?: unknown };
         if (typeof payload.wins === "number") setBattleWins(payload.wins);
-        // 영주 부상 해제 시각 (서버 시각 → 내 기기 시각으로 보정).
-        const skew = typeof payload.serverNow === "number" ? Date.now() - payload.serverNow : 0;
-        setLordInjuredUntil(
-          typeof payload.lordInjuredUntil === "number" ? payload.lordInjuredUntil + skew : null,
-        );
       })
       .catch(() => {});
     return () => {
@@ -1349,7 +1344,7 @@ export default function CurrentLocationMap({
   // 영주 부상 표시: 부상 중이면 body에 lord-injured를 달아 CSS가 내 영주 마커에 부상 애니메이션을 입힌다.
   // 해제 시각이 지나면 자동으로 뗀다.
   useEffect(() => {
-    const now = Date.now();
+    const now = serverNow();
     const injured = lordInjuredUntil !== null && lordInjuredUntil > now;
     document.body.classList.toggle("lord-injured", injured);
     if (!injured) {
@@ -6364,6 +6359,7 @@ className="gx-round pointer-events-auto"
         onExit={() => void handleExit()}
         lordGarrisonCastle={lordGarrisonCastle}
         onLordGarrisonChange={setLordGarrisonCastle}
+        onLordInjuredChange={setLordInjuredUntil}
         lordMoveTarget={playerMoveTarget}
         onLordMoveOrder={(target) => {
           try {
