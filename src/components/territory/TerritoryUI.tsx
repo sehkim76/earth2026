@@ -4941,7 +4941,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 </p>
               ) : null}
               {canServe && detail.needsTransfer && detail.joinMode === "manual" ? (
-                <p className="text-base text-[#7a5a34]">이적을 신청하면 지금 든 성에서 나오고, 성주가 받아 주면 주군이 바뀝니다.</p>
+                <p className="text-base text-[#7a5a34]">이적을 신청하면 지금 든 성에서 나오고, 성주가 받아 주면 주군이 바뀝니다. 거절하면 금 100을 돌려받습니다.</p>
               ) : null}
               {canServe && detail.needsTransfer ? (
                 <CastleActionButton

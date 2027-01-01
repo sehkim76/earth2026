@@ -500,7 +500,7 @@ export async function loadCastle(
 /** 성의 주인이 바뀌거나 사라지면 신하와 신청자의 소속을 푼다: 새 주인의 신하로 저절로 넘어가지 않는다. */
 const releaseVassals = async (tx: Tx, castleKey: string): Promise<void> => {
   for (const { userId, Features } of await tx.missionTeam.findMany({ where: { teamId: castleKey }, select: { userId: true, Features: true } })) {
-    if (userId && isJoinPending(Features)) await cancelJoin(tx, userId, Features);
+    if (userId && isJoinPending(Features)) await cancelJoin(tx, userId);
   }
   await tx.missionTeam.updateMany({ where: { teamId: castleKey }, data: { teamId: null, Features: "" } });
 };
@@ -511,9 +511,17 @@ export const pendingTag = (at: number, lordId: string | null): string => `join-p
 export const isJoinPending = (features: string | null | undefined): boolean => !!features?.startsWith("join-pending:");
 export const lordOfTag = (features: string | null | undefined): string | null => /^(?:lord|join-pending:\d+):(.+)$/.exec(features ?? "")?.[1] ?? null;
 
-/** 신청을 거둔다. 신청하기 전의 주군은 그대로 섬긴다. */
-export async function cancelJoin(tx: Tx, userId: string, features: string | null): Promise<void> {
-  const lord = lordOfTag(features);
+/** 기다리던 신청이 있으면 거둔다. 신청하기 전의 주군은 그대로 섬기고, 이적에 쓴 금과 월 1회 기회를 돌려준다. */
+export async function cancelJoin(tx: Tx, userId: string): Promise<void> {
+  const row = await tx.missionTeam.findFirst({ where: { userId }, select: { teamId: true, Features: true } });
+  if (!row?.Features || !isJoinPending(row.Features)) return;
+  // 이적 기록은 신청과 한 트랜잭션에서 남는다. 시각이 초 단위로 반올림되므로 1분 앞까지 본다.
+  const since = new Date(parseInt(row.Features.slice("join-pending:".length), 10) - 60_000);
+  const { count } = await tx.aRMissionUserScore.deleteMany({
+    where: { UserId: userId, EventKey: row.teamId, answer: { startsWith: "moved:" }, scoredate: { gte: since } },
+  });
+  if (count) await grantInfluence(tx, userId, TRANSFER_COST);
+  const lord = lordOfTag(row.Features);
   await tx.missionTeam.updateMany({ where: { userId }, data: { teamId: null, Features: lord ? lordTag(lord) : "" } });
 }
 

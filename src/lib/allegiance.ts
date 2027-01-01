@@ -4,7 +4,7 @@ import { approvedNation } from "@/lib/nations";
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import type prisma from "@/lib/prismadb";
 import {
-  clearAllianceReinforcements, isJoinPending, lordOfTag, lordTag, parseCastleMeta, parseReinforcements, pendingTag, performJoin,
+  cancelJoin, clearAllianceReinforcements, isJoinPending, lordOfTag, lordTag, parseCastleMeta, parseReinforcements, pendingTag, performJoin,
   SEASON_ID, type CastleClass, type LoadedCastle, type Tx,
 } from "@/lib/territory";
 
@@ -148,6 +148,7 @@ export async function moveHousehold(tx: Tx, missionKey: string, bonds: Allegianc
 /** 성을 거치지 않고 신하가 되거나(초대) 주군을 떠난다(독립). 다른 사람의 성에 든 소속과 신청은 푼다. */
 export async function changeLord(tx: Tx, missionKey: string, bonds: Allegiance, userId: string, lordId: string | null): Promise<void> {
   await moveHousehold(tx, missionKey, bonds, userId, lordId);
+  await cancelJoin(tx, userId);
   await tx.missionTeam.updateMany({ where: { userId }, data: { teamId: null, Features: "" } });
   if (lordId) await writeLord(tx, missionKey, userId, lordId);
 }
@@ -168,6 +169,8 @@ export async function joinCastle(
   const lord = bonds.lords.get(userId) ?? null;
   const from = seat ?? (lord && lord !== owner ? `lord:${lord}` : null);
   if (seat === castle.castleKey || (from && !consent.transfer)) throw new Error("already_member");
+  // 다른 성의 답을 기다리고 있었으면 그 신청을 거두고 새로 신청한다
+  await cancelJoin(tx, userId);
   const joined = await performJoin(tx, missionKey, userId, klass, castle, from, lord);
   if (!joined.pending) await moveHousehold(tx, missionKey, bonds, userId, owner);
   return joined;

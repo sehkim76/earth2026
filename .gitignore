@@ -25,6 +25,7 @@
 *.pem
 
 # debug
+.next-dev.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -44,6 +45,7 @@ next-env.d.ts
 .claude/
 .omo/
 .opencode/
+.sisyphus/
 CLAUDE.local.md
 
 # sst / open-next build artifacts
@@ -53,3 +55,5 @@ sst-env.d.ts
 
 # prisma engine binary
 *.so.node
+*.dylib.node
+*.node.tmp*

@@ -21,7 +21,7 @@ export async function GET(request: Request) {
   const myNationId = myNation?.nationId ?? null;
   if (scope === "nation") {
     // 전체를 계산해 내 국가 순위도 함께 낸다 (국가 수는 많지 않다).
-    const all = await getNationRankings(prisma, ctx.missionKey, 50);
+    const all = await getNationRankings(prisma, ctx.missionKey);
     const myIdx = myNationId ? all.findIndex((r) => r.nationId === myNationId) : -1;
     return NextResponse.json({
       ok: true,

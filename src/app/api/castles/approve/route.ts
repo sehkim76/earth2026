@@ -135,7 +135,7 @@ export async function POST(request: Request) {
       }
       if (action === "reject" || Date.now() - stamp > JOIN_APPROVAL_EXPIRE_HOURS * 3600 * 1000) {
         // 줄을 지우면 신청자의 계급까지 사라지므로 소속만 비운다
-        await cancelJoin(tx, targetUserId, pending.Features);
+        await cancelJoin(tx, targetUserId);
         return { approved: false as const };
       }
       const members = await tx.missionTeam.findMany({

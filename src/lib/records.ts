@@ -144,7 +144,6 @@ async function toUserRows(
 export async function getNationRankings(
   db: Db,
   missionKey: string,
-  limit: number,
 ): Promise<NationRankingRow[]> {
   const client = db as typeof prisma;
   const [counts, nations, records] = await Promise.all([
@@ -174,5 +173,5 @@ export async function getNationRankings(
     return { nationId: n.id, nationName: n.name, memberCount: n.members.length, wins, losses, outlawWins, conquests, castles };
   });
   rows.sort((a, b) => b.wins - a.wins || b.conquests - a.conquests);
-  return rows.slice(0, Math.max(1, Math.min(50, limit)));
+  return rows;
 }
