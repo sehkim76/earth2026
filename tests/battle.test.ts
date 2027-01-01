@@ -57,12 +57,17 @@ test("탑승 중인 영주와 떠난 공격자", { skip: !url && "TEST_DATABASE_
   assert.equal((data as { commanders?: { lord?: { battles: number } } }).commanders?.lord?.battles, 1, "수비한 영주의 전적에 한 번만 남는다");
 
   // 준비 화면에서 기한을 다 보내고 시작해도 싸우는 도중에 정산하지 않는다
-  await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun");
+  const begun = await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun", "screen-1");
   await settleAttacksOn(owner, missionKey);
   const { state } = await prisma.territoryEncounter.findUniqueOrThrow({ where: { userId: "test-battle-unbegun" }, select: { state: true } });
   assert.equal((state as { result: unknown }).result, null, "방금 시작한 전투는 아직 끝나지 않는다");
 
+  // 시작했다는 답을 받지 못해 같은 화면에서 다시 누르면 같은 전투를 잇는다
+  const again = await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun", "screen-1");
+  assert.equal(again.result, null, "같은 화면의 재시도는 전투를 끝내지 않는다");
+  assert.equal(again.spec.seed, begun.spec.seed, "같은 운으로 싸운다");
+
   // 지는 싸움을 새로고침하거나 다른 탭에서 시작해 같은 운으로 다시 할 수 없다
   assert.equal((await readMassEncounter("test-battle-waiting", missionKey, "test-battle-waiting")).result?.auto, true, "다시 연 전투는 자동 전투로 끝난다");
-  assert.equal((await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun")).result?.auto, true, "두 번 시작한 전투는 자동 전투로 끝난다");
+  assert.equal((await markEncounterBegun("test-battle-unbegun", missionKey, "test-battle-unbegun", "screen-2")).result?.auto, true, "두 번 시작한 전투는 자동 전투로 끝난다");
 });

@@ -97,6 +97,8 @@ interface MassEncounter {
   begun?: true;
   /** 누른 시각. 싸울 시간이 지나기 전에 온 결과는 받지 않는다. */
   begunAt?: number;
+  /** 시작을 누른 화면의 번호. 답을 받지 못해 다시 누른 것인지 가린다. */
+  beginId?: string;
   result: MassResult | null;
 }
 
@@ -172,14 +174,16 @@ function rollSeed({ spec }: MassEncounter): void {
 const deadline = (spec: MassBattleSpec, from: number): number =>
   from + OUTLAW_HOLD_MS + Math.max(0, ...spec.armies.flatMap((a) => a.squads.map((q) => q.arrive ?? 0))) * 1000;
 
-/** 「전투 시작」을 눌렀다고 남기고, 새로 뽑은 운으로 싸울 명세를 돌려준다. */
-export async function markEncounterBegun(userId: string, missionKey: string, battleId: string): Promise<MassEncounterView> {
+/** 「전투 시작」을 눌렀다고 남기고, 새로 뽑은 운으로 싸울 명세를 돌려준다. 같은 화면(beginId)이 다시 누르면 같은 전투를 돌려준다. */
+export async function markEncounterBegun(userId: string, missionKey: string, battleId: string, beginId?: string): Promise<MassEncounterView> {
   let begun: MassEncounter | null = null;
+  let again = false;
   const view = await withNamedLock(`autobattle:${userId}`, async (tx) => {
     const fight = await load(tx, userId, missionKey, battleId);
     if (!fight.begun && !fight.result) {
       rollSeed(fight);
       fight.begun = true;
+      fight.beginId = beginId;
       const now = fight.begunAt = Date.now();
       // 준비 화면에서 보낸 시간 때문에 싸우는 도중에 자동으로 정산되지 않게 한다
       fight.expiresAt = deadline(fight.spec, now);
@@ -197,11 +201,11 @@ export async function markEncounterBegun(userId: string, missionKey: string, bat
       }
       await tx.territoryEncounter.update({ where: { userId }, data: { state: fight as unknown as object } });
       begun = fight;
-    }
+    } else again = !!beginId && fight.beginId === beginId && fight.expiresAt > Date.now();
     return present(fight, battleId);
   });
   // 다른 탭에서 이미 시작한 전투를 같은 운으로 다시 싸우지 못하게 바로 끝낸다
-  if (!begun && !view.result) return readMassEncounter(userId, missionKey, battleId);
+  if (!begun && !again && !view.result) return readMassEncounter(userId, missionKey, battleId);
   await alertDefender(userId, begun);
   return view;
 }

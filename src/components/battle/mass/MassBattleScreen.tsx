@@ -135,6 +135,8 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   const speedRef = useRef(1);
   const [muted, setMuted] = useState(false);
   const [starting, setStarting] = useState(false);
+  // 시작 답을 받지 못해 다시 눌러도 서버가 같은 전투로 알아보게 한다. 새로 열면 바뀐다.
+  const [beginId] = useState(() => crypto.randomUUID());
   const [confirmRetreat, setConfirmRetreat] = useState(false);
   const [fled, setFled] = useState(false);
   const [localWinner, setLocalWinner] = useState<0 | 1 | "draw" | null>(null);
@@ -370,7 +372,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
   };
 
   const tell = (action: "begin" | "cancel"): Promise<Response> =>
-    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }), keepalive: true });
+    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, beginId }), keepalive: true });
 
   const start = async (): Promise<void> => {
     if (phase !== "deploy" || starting) return;
