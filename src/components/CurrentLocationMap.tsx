@@ -3108,10 +3108,11 @@ interface UnitMoveAnimation {
     };
   }, [createNearbyPlayerMarkerVisual, ensureNearbyPlayerLayer, isMapReady, LORD_ORDER_STORAGE_KEY]);
 
-  const getTerritoryCenter = useCallback((): { lat: number; lon: number } | null => {
+  const getTerritoryCenter = useCallback((): { lat: number; lon: number; radiusM: number } | null => {
     try {
       const map = mapInstanceRef.current as unknown as {
         getCenter?: () => { lat?: unknown; lng?: unknown } | null;
+        getBounds?: () => { getNorthEast: () => { lat: number; lng: number } };
       } | null;
       const center = map?.getCenter?.() ?? null;
       if (!center) {
@@ -3122,7 +3123,8 @@ interface UnitMoveAnimation {
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
         return null;
       }
-      return { lat, lon };
+      const corner = map?.getBounds?.().getNorthEast();
+      return { lat, lon, radiusM: corner ? haversineM(lat, lon, corner.lat, corner.lng) : 0 };
     } catch {
       return null;
     }

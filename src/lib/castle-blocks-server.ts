@@ -1,5 +1,6 @@
 import { household, loadAllegiance, topLord } from "@/lib/allegiance";
 import type { CastleBlock } from "@/lib/castle-blocks";
+import { castleEvents, castleSpots } from "@/lib/changed-rows";
 import { approvedNation } from "@/lib/nations";
 import prisma from "@/lib/prismadb";
 import { activeCastleMembers, loadCastle, parseCastleMeta, parseLatLon, SEASON_ID, type CastleMeta, type Tx } from "@/lib/territory";
@@ -88,10 +89,9 @@ export async function liegeCastleKey(tx: Tx, userId: string, missionKey: string)
 }
 
 export async function loadCastleBlocks(userId: string, missionKey: string): Promise<CastleBlock[]> {
-  const where = { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } };
   const [events, gps, friends, home] = await Promise.all([
-    prisma.aRMissionEvent.findMany({ where, select: { EventKey: true, string_param1: true } }),
-    prisma.aRMissionGPS.findMany({ where, select: { EventKey: true, location: true, locationname: true } }),
+    castleEvents(prisma, missionKey),
+    castleSpots(missionKey),
     loadFriends(userId, missionKey),
     memberCastleKey(userId),
   ]);

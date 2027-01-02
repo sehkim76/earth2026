@@ -1,5 +1,7 @@
 // 계급 구조: 누가 누구의 신하인지 (서버 전용).
 // 주군은 소속 줄(MissionTeam.Features)에 적고, 나라 사람은 주군이 따로 없으면 국왕의 신하로 본다.
+import { Prisma } from "@/generated/prisma/client";
+import { castleEvents, changedRows } from "@/lib/changed-rows";
 import { approvedNation } from "@/lib/nations";
 import { acquirePgLock, acquireUserLocks } from "@/lib/pg-advisory-lock";
 import type prisma from "@/lib/prismadb";
@@ -24,13 +26,10 @@ export const proclamationLock = (missionKey: string): string => `proclamation:${
 export async function loadAllegiance(db: Db, missionKey: string): Promise<Allegiance> {
   const client = db as typeof prisma;
   const [teams, events, members] = await Promise.all([
-    client.missionTeam.findMany({
-      where: { ARMissionKey: missionKey, OR: [{ teamId: { not: null } }, { Features: { contains: ":" } }] },
-      select: { userId: true, teamId: true, Features: true },
-    }),
-    client.aRMissionEvent.findMany({
-      where: { ARMissionKey: missionKey, EventKey: { startsWith: "castle-" } }, select: { EventKey: true, string_param1: true },
-    }),
+    changedRows<{ userId: string | null; teamId: string | null; Features: string | null }>(db, `teams:${missionKey}`, Prisma.sql`
+      SELECT "userId", "teamId", "Features" FROM "MissionTeam"
+      WHERE "ARMissionKey" = ${missionKey} AND ("teamId" IS NOT NULL OR "Features" LIKE '%:%') ORDER BY id`),
+    castleEvents(db, missionKey),
     client.territoryNationMember.findMany({
       where: { nation: approvedNation(missionKey) }, select: { userId: true, nationId: true, nation: { select: { leaderUserId: true } } },
     }),

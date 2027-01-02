@@ -107,7 +107,8 @@ interface TerritoryUIProps {
   /** 같은 국가도 동맹도 아니라서 지나갈 수 없는 성 */
   castleBlocks: readonly CastleBlock[];
   myLocation: { lat: number; lon: number; accuracy?: number } | null;
-  getMapCenter: () => { lat: number; lon: number } | null;
+  /** 지도 가운데. radiusM은 화면 모서리까지의 거리 */
+  getMapCenter: () => { lat: number; lon: number; radiusM: number } | null;
   panToLocation: (lat: number, lon: number) => void;
   /** 위치가 창(화면 좌표)에 가려질 때만 창 위쪽으로 지도를 옮긴다. follow면 가려지지 않아도 늘 옮긴다. */
   revealAbovePanel: (lat: number, lon: number, panel: DOMRect, follow: boolean) => void;
@@ -890,7 +891,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
     try {
       const [own, others] = await Promise.all([
         callApi<{ cap: number; units: UnitInfo[]; lordGarrisonCastle: string | null; pendingReturns?: unknown; lordReturnMs?: number; shipLosses?: ShipLoss[]; fleets?: HarborFleet[] }>("/api/units"),
-        callApi<{ units?: unknown; workers?: VisibleWorker[]; serverNow?: number }>(`/api/units/visible${center ? `?lat=${center.lat}&lon=${center.lon}` : ""}`)
+        callApi<{ units?: unknown; workers?: VisibleWorker[]; serverNow?: number }>(`/api/units/visible${center ? `?lat=${center.lat}&lon=${center.lon}&r=${Math.ceil(center.radiusM * 3)}` : ""}`)
           .then((snapshot) => {
             if (request === workerRequestRef.current && Array.isArray(snapshot.workers)) {
               noteServerTime(snapshot.serverNow, Date.now());

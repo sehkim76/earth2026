@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 
 import { NextResponse } from "next/server";
 
+import { Prisma } from "@/generated/prisma/client";
 import { castleBlocksFor, isForeignLeader, isFriendlyCastle, loadFriends, memberCastleKey } from "@/lib/castle-blocks-server";
 import type { CastleBlock } from "@/lib/castle-blocks";
-import { approvedNation } from "@/lib/nations";
+import { castleEvents, castleSpots, changedRows } from "@/lib/changed-rows";
 import prisma from "@/lib/prismadb";
 import {
   parseCastleMeta,
@@ -29,16 +30,8 @@ export async function GET(request: Request) {
 
   try {
     const [events, gpsRows, regions] = await Promise.all([
-      prisma.aRMissionEvent.findMany({
-        where: { ARMissionKey: ctx.missionKey, EventKey: { startsWith: "castle-" } },
-        select: { EventKey: true, string_param1: true },
-        // 순서가 늘 같아야 바뀌지 않은 목록을 알아본다
-        orderBy: { EventKey: "asc" },
-      }),
-      prisma.aRMissionGPS.findMany({
-        where: { ARMissionKey: ctx.missionKey, EventKey: { startsWith: "castle-" } },
-        select: { id: true, EventKey: true, locationname: true, location: true },
-      }),
+      castleEvents(prisma, ctx.missionKey),
+      castleSpots(ctx.missionKey),
       prisma.territoryDeclaration.findMany({
         where: { missionKey: ctx.missionKey, seasonId: SEASON_ID, status: "approved" },
         select: { dong: true, nationId: true, name: true, nation: { select: { leaderUserId: true } } },
@@ -71,10 +64,10 @@ export async function GET(request: Request) {
       String(a.meta.createdAt ?? "").localeCompare(String(b.meta.createdAt ?? "")) || a.key.localeCompare(b.key))) {
       if (meta.kind === "lord" && meta.owner && !homes.has(meta.owner)) homes.set(meta.owner, key);
     }
-    const cityRows = homes.size ? await prisma.$queryRaw<{ userId: string; keep: string | null; build: { key?: string; endsAt?: number; toLevel?: number } | null }[]>`
+    const cityRows = homes.size ? await changedRows<{ userId: string; keep: string | null; build: { key?: string; endsAt?: number; toLevel?: number } | null }>(prisma, `castle-keeps:${ctx.missionKey}`, Prisma.sql`
       SELECT "userId", data #>> '{buildings,keep}' AS keep, data -> 'build' AS build
-      FROM "TerritoryCity" WHERE "missionKey" = ${ctx.missionKey}
-    ` : [];
+      FROM "TerritoryCity" WHERE "missionKey" = ${ctx.missionKey} ORDER BY "userId"
+    `) : [];
     const keepByCastle = new Map<string, number>();
     const now = Date.now();
     for (const row of cityRows) {
@@ -82,13 +75,9 @@ export async function GET(request: Request) {
       if (key) keepByCastle.set(key, row.build?.key === "keep" && Number(row.build.endsAt) <= now ?
         Number(row.build.toLevel) : Number(row.keep) || 1);
     }
-    const nickRows =
-      ownerIds.size > 0
-        ? await prisma.missionUser.findMany({
-            where: { userId: { in: [...ownerIds] } },
-            select: { userId: true, nickname: true },
-          })
-        : [];
+    const nickRows = ownerIds.size ? await changedRows<{ userId: string; nickname: string | null }>(prisma, `castle-owners:${ctx.missionKey}`, Prisma.sql`
+      SELECT "userId", nickname FROM "MissionUser" WHERE "userId" IN (${Prisma.join([...ownerIds])}) ORDER BY "userId"
+    `) : [];
     const nickById = new Map(nickRows.map((row) => [row.userId, row.nickname ?? ""]));
 
     // 국가·외교·공성 게이지 (지도 국가별 색칠·게이지 표시용). 실패해도 성 목록은 낸다.
@@ -105,13 +94,14 @@ export async function GET(request: Request) {
     // 우리 편이 아닌 나라가 선포한 동 (요새를 지을 수 없다)
     let foreignDongs: string[] = [];
     try {
-      const memberRows = await prisma.territoryNationMember.findMany({
-        where: { userId: { in: [...ownerIds, userId] }, nation: approvedNation(ctx.missionKey) },
-        select: { userId: true, nation: { select: { id: true, name: true, _count: { select: { members: true } } } } },
-      });
-      for (const row of memberRows) {
-        nationByUser.set(row.userId, { id: row.nation.id, name: row.nation.name, solo: row.nation._count.members <= 1 });
-      }
+      const memberRows = await changedRows<{ userId: string; id: string; name: string; members: number }>(prisma, `nation-members:${ctx.missionKey}`, Prisma.sql`
+        SELECT m."userId", n.id, n.name, count(*) OVER (PARTITION BY n.id) AS members
+        FROM "TerritoryNationMember" m
+        JOIN "TerritoryNation" n ON n.id = m."nationId"
+        JOIN "TerritoryDeclaration" d ON d."nationId" = n.id AND d.status = 'approved'
+        WHERE n."missionKey" = ${ctx.missionKey} AND n."seasonId" = ${SEASON_ID} ORDER BY m."joinedAt", m.id
+      `);
+      for (const row of memberRows) nationByUser.set(row.userId, { id: row.id, name: row.name, solo: row.members <= 1 });
       myNationId = nationByUser.get(userId)?.id ?? null;
       const [friends, home] = await Promise.all([loadFriends(userId, ctx.missionKey), memberCastleKey(userId)]);
       foreignDongs = regions.filter((r) => isForeignLeader(r.nation?.leaderUserId, userId, friends)).map((r) => r.dong);
