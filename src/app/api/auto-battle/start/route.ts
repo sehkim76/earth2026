@@ -96,8 +96,9 @@ function tooFarMessage(d: number, max = BATTLE_PROXIMITY_M): string {
   return `대상과 너무 멉니다 (${Math.round(d)}m, 최대 ${max}m).`;
 }
 
-/** 대인전 수비 측 확인 (락 없이 읽기 — 스냅샷). */
+/** 대인전 수비 측 확인 (락 없이 읽기 — 스냅샷). 연결을 하나 더 빌리지 않게 전투 시작의 tx로 읽는다. */
 async function resolveDefenderSnapshot(
+  tx: Tx,
   attackerId: string,
   ownerId: string,
   targetId: string,
@@ -105,8 +106,8 @@ async function resolveDefenderSnapshot(
 ): Promise<{ defender: { id: string; kind: string; name: string; level: number; lat: number; lon: number; ship?: boolean }; ownerName: string | null; ownerData: ReturnType<typeof toJsonObject>; ownerNickname: string | null }> {
   if (!ownerId || ownerId === attackerId) throw new BattleError("invalid", 400, "공격할 수 없는 대상입니다.");
   const [me, owner] = await Promise.all([
-    prisma.missionUser.findUnique({ where: { userId: attackerId }, select: { ARMissionKey: true } }),
-    prisma.missionUser.findUnique({
+    tx.missionUser.findUnique({ where: { userId: attackerId }, select: { ARMissionKey: true } }),
+    tx.missionUser.findUnique({
       where: { userId: ownerId },
       select: { ARMissionKey: true, data: true, nickname: true, lat: true, lon: true, location_updated_at: true },
     }),
@@ -282,7 +283,7 @@ export async function POST(request: Request) {
       }
 
       if (target.type === "unit" || target.type === "lord") {
-        const snap = await resolveDefenderSnapshot(userId, target.targetOwnerId, target.targetId, now);
+        const snap = await resolveDefenderSnapshot(tx, userId, target.targetOwnerId, target.targetId, now);
         const sea = !!snap.defender.ship;
         if (aboard !== (sea ? atk.resolved.length : 0)) {
           throw new BattleError("aboard_ship", 409, sea ? "바다 위의 군선은 군선에 탄 부대만 공격할 수 있습니다." : "군선에 탄 부대는 뭍의 부대를 공격할 수 없습니다.");

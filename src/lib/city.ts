@@ -771,6 +771,11 @@ export const gatherLoad = (campLevel: number): number => 300 + Math.max(0, campL
 export function gatherRatePerSec(state: Pick<CityState, "tech">): number {
   return 1.5 * (1 + (state.tech.gathering * TECH_BY_KEY.gathering.perLevel) / 100);
 }
+/** 자원지 창에 보여 줄, 한 번에 나르는 양과 다녀오는 시간. 길은 곧은 거리보다 30%쯤 길다고 본다. */
+export function gatherTripLine(state: CityState, distM: number, left: number): string {
+  const load = Math.min(gatherLoad(state.buildings.camp), left);
+  return `한 번에: ${Math.floor(load).toLocaleString("ko-KR")} · 약 ${Math.ceil(distM / workerSpeedMps(state) / 60 * 2 * 1.3) + Math.ceil(load / gatherRatePerSec(state) / 60)}분`;
+}
 export function workerSpeedMps(state: Pick<CityState, "tech">): number {
   return WORKER_BASE_SPEED_MPS * (1 + (state.tech.marching * TECH_BY_KEY.marching.perLevel) / 100);
 }

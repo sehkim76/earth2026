@@ -5,7 +5,7 @@ import { Castle, Check, ChevronRight, Clock, Crosshair, Crown, DoorOpen, Flag, F
 
 import { FirstOrders } from "@/components/territory/first-orders";
 import { castleSheetImage, FortressProgress, FortressSheet } from "@/components/territory/fortress-sheet";
-import { availableGatherWorkers, RESOURCE_LABEL, SHIP_LABEL, TOWN_LABEL, troopTotal, gatherParties, gatherPhase, isBuildingFortress, VOYAGE_PHASE_LABEL, WORKER_PHASE_LABEL, type VisibleWorker, type Voyage, type ShipKind, type LordReinforcement, type Town, type TroopCounts } from "@/lib/city";
+import { availableGatherWorkers, gatherTripLine, RESOURCE_LABEL, SHIP_LABEL, TOWN_LABEL, troopTotal, gatherParties, gatherPhase, isBuildingFortress, VOYAGE_PHASE_LABEL, WORKER_PHASE_LABEL, type VisibleWorker, type Voyage, type ShipKind, type LordReinforcement, type Town, type TroopCounts } from "@/lib/city";
 import { STATIONS, townOf } from "@/lib/towns";
 import type { LordId } from "@/lib/lord-roster";
 import { noteServerTime, serverNow } from "@/lib/server-clock";
@@ -17,6 +17,7 @@ import { CourtSheet } from "@/components/territory/court-sheet";
 import { NationCouncil, type NationCouncilState } from "@/components/territory/nation-council";
 import { territoryOwnerColor } from "@/lib/territory-colors";
 import { FIGHTING_KEY } from "@/lib/fighting-key";
+import { noteResponse } from "@/lib/connection";
 import { mapPollingActive, noteMapTravel, pollActiveMap } from "@/lib/map-polling";
 import { CITY_EVENT, fetchCity, fmtRemain, whenLabel, type CityHome, type CityViewData, fmtNum } from "@/components/city/city-client";
 import { CityView, SHIP_IMAGE, Warships, type CityCrewUnit } from "@/components/city/CityView";
@@ -416,7 +417,8 @@ async function callApi<T>(url: string, body?: unknown): Promise<T> {
     method: body === undefined ? "GET" : "POST",
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  }).catch((error: unknown) => { noteResponse(null); throw error; });
+  noteResponse(res.status);
   let payload: unknown = null;
   try {
     payload = await res.json();
@@ -4222,42 +4224,9 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           ))}
         </div>
       ) : null}
-      {!dialog && buildingHome ? (
-        <aside className="gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] z-[1100] mr-[4.6rem] ml-0 flex max-w-sm items-center gap-2 p-2">
-          <UnitImage kind="builder" size={52} className="gx-bob" />
-          <p role="status" className="min-w-0 flex-1 text-base">성 지으러 가는 중<span className="block text-sm text-[#7a5a34]">{lordCountdownLabel} · 도착하면 바로 섭니다</span></p>
-          <GameButton size="sm" onClick={() => {
-            const at = props.getPlayerLocation();
-            if (at) panToLocation(at.lat, at.lon);
-          }}>영주 보기</GameButton>
-        </aside>
-      ) : null}
-      {!dialog && !buildingHome && !props.placingCastle && cityLoaded && props.workerCity && (cityHome || props.firstLord !== null) && (enrolled || nextOrder === "gather" || (!cityHome && !props.firstLord)) &&
-        (!cityHome || growthStep || (!props.workerCity.state.gatheredBefore && availableGatherWorkers(props.workerCity.state, serverNow()).length > 0)) && (
-        <FirstOrders key={cityHome ? growthStep ?? "gather" : props.firstLord ? "sortie" : "castle"} scope={props.guideKey}
-          onGrow={(step) => openCity(step)}
-          stage={cityHome ? growthStep ?? "gather" : props.firstLord && (props.workerCity.state.assigned.lord?.infantry ?? 0) > 0 && !props.lordGarrisonCastle && (lordInjuredUntilRef.current ?? 0) <= serverNow() ? "sortie" : "castle"}
-          stock={(kind) => kind === "gold" ? props.workerCity?.gold ?? 0 : props.workerCity?.state.res[kind] ?? 0}
-          requested={nextOrder === "gather"} troops={props.workerCity.state.assigned.lord?.infantry ?? 0}
-          origin={cityHome ? () => cityHome : props.getPlayerLocation}
-          boars={neutralUnits.filter(u => outlawTierForId(u.id) === 1)}
-          used={props.workerCity.state.nodeUsed} occupied={props.workerCity.state.gathers.map(g => g.nodeId)}
-          onCastle={openHomePrompt}
-          onHunt={id => {
-            const pos = props.getTrackTargetPosition?.(`neutral-${id}`);
-            if (pos) panToLocation(pos.lat, pos.lon);
-            beginAttackApproach({ target: { type: "outlaw", wildId: id }, trackId: `neutral-${id}`, name: OUTLAW_TIER_LABEL[1], nonce: Date.now(), firstSortie: true });
-          }}
-          onGather={node => {
-            setNextOrder("");
-            panToLocation(node.lat, node.lon);
-            openDialog({ kind: "marker", panel: { title: `${RESOURCE_LABEL[node.kind]} 자원지`, lat: node.lat, lon: node.lon,
-resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amount, left: node.mine?.available ?? Math.max(0, node.amount - (props.workerCity?.state.nodeUsed[node.id] ?? 0)) } } });
-          }} />
-      )}
       {!dialog && !props.placingCastle && (
-        // 가로 화면에서 길 색 설명에 덮이지 않게 상황판보다 위에 둔다
-        <div className="fixed bottom-32 left-3 z-[1201] grid gap-2">
+        // 가로 화면에서 길 색 설명에 덮이지 않게 상황판보다 위에 둔다. 알림 단추는 안내 창 위에 쌓아 글을 가리지 않는다.
+        <div className="pointer-events-none fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] z-[1201] mr-[4.6rem] grid justify-items-start gap-2 [&>*]:pointer-events-auto [@media(min-height:561px)_and_(max-height:740px)]:bottom-[calc(env(safe-area-inset-bottom)+12.2rem)] [@media(min-height:561px)_and_(max-height:740px)]:mr-0">
           {incoming.length ? (
             <RoundButton label="적 접근" tone="red" className="gx-alert" onClick={() => openSheet("lands")}><Swords aria-hidden="true" size={30} /></RoundButton>
           ) : null}
@@ -4270,6 +4239,41 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
           {props.council.snapshot?.proposals ? (
             <RoundButton label="외교 제안" className="gx-alert" onClick={() => openCity("keep")}><Handshake aria-hidden="true" size={34} /></RoundButton>
           ) : null}
+        {buildingHome ? (
+          <aside className="gx-panel flex w-full max-w-sm items-center gap-2 p-2">
+            <UnitImage kind="builder" size={52} className="gx-bob" />
+            <p role="status" className="min-w-0 flex-1 text-base">성 지으러 가는 중<span className="block text-sm text-[#7a5a34]">{lordCountdownLabel} · 도착하면 바로 섭니다</span></p>
+            <GameButton size="sm" onClick={() => {
+              const at = props.getPlayerLocation();
+              if (at) panToLocation(at.lat, at.lon);
+            }}>영주 보기</GameButton>
+          </aside>
+        ) : null}
+        {!buildingHome && cityLoaded && props.workerCity && (cityHome || props.firstLord !== null) && (enrolled || nextOrder === "gather" || (!cityHome && !props.firstLord)) &&
+          (!cityHome || growthStep || (!props.workerCity.state.gatheredBefore && availableGatherWorkers(props.workerCity.state, serverNow()).length > 0)) && (
+          <FirstOrders key={cityHome ? growthStep ?? "gather" : props.firstLord ? "sortie" : "castle"} scope={props.guideKey}
+            onGrow={(step) => openCity(step)}
+            stage={cityHome ? growthStep ?? "gather" : props.firstLord && (props.workerCity.state.assigned.lord?.infantry ?? 0) > 0 && !props.lordGarrisonCastle && (lordInjuredUntilRef.current ?? 0) <= serverNow() ? "sortie" : "castle"}
+            stock={(kind) => kind === "gold" ? props.workerCity?.gold ?? 0 : props.workerCity?.state.res[kind] ?? 0}
+            requested={nextOrder === "gather"} troops={props.workerCity.state.assigned.lord?.infantry ?? 0}
+            origin={cityHome ? () => cityHome : props.getPlayerLocation}
+            boars={neutralUnits.filter(u => outlawTierForId(u.id) === 1)}
+            used={props.workerCity.state.nodeUsed} occupied={props.workerCity.state.gathers.map(g => g.nodeId)}
+            onCastle={openHomePrompt}
+            onHunt={id => {
+              const pos = props.getTrackTargetPosition?.(`neutral-${id}`);
+              if (pos) panToLocation(pos.lat, pos.lon);
+              beginAttackApproach({ target: { type: "outlaw", wildId: id }, trackId: `neutral-${id}`, name: OUTLAW_TIER_LABEL[1], nonce: Date.now(), firstSortie: true });
+            }}
+            onGather={node => {
+              setNextOrder("");
+              const left = node.mine?.available ?? Math.max(0, node.amount - (props.workerCity?.state.nodeUsed[node.id] ?? 0));
+              panToLocation(node.lat, node.lon);
+              openDialog({ kind: "marker", panel: { title: `${RESOURCE_LABEL[node.kind]} 자원지`, lat: node.lat, lon: node.lon,
+                resourceNodeId: node.id, lines: props.workerCity && cityHome ? [gatherTripLine(props.workerCity.state, haversineM(cityHome.lat, cityHome.lon, node.lat, node.lon), left)] : [],
+                resource: { kind: node.kind, total: node.amount, left } } });
+            }} />
+        )}
         </div>
       )}
       {noticeBox}
@@ -4430,9 +4434,9 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
         </nav>
       )}
 
-      {/* 낮은 화면에서는 두 줄로 서고, 더 낮으면(가로) 오른쪽 위 지도 단추 왼쪽으로 비켜선다 */}
+      {/* 낮은 화면에서는 가로 한 줄로 서고, 더 낮으면(가로 화면) 두 줄로 오른쪽 위 지도 단추 왼쪽으로 비켜선다 */}
       {!dialog && !props.placingCastle ? (
-        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] right-2 z-[1100] flex flex-col gap-2.5 [@media(max-height:740px)]:grid [@media(max-height:740px)]:grid-cols-2 [@media(max-height:560px)]:right-[4.5rem]">
+        <div className="fixed bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] right-2 z-[1100] flex flex-col gap-2.5 [@media(max-height:740px)]:flex-row [@media(max-height:740px)]:gap-2 [@media(max-height:560px)]:right-[4.5rem] [@media(max-height:560px)]:grid [@media(max-height:560px)]:grid-cols-2">
           <RoundButton label={healingLord ? "치료 중" : "치료"} tone="green" disabled={healingLord} onClick={() => void healLord()}><HeartPulse aria-hidden="true" size={28} /></RoundButton>
           {props.territories.length || shipLosses.length ? <RoundButton label="내 영토" onClick={() => openSheet("lands")}><Castle aria-hidden="true" size={26} /></RoundButton> : null}
           <RoundButton label="계급도" onClick={() => openSheet("court")}><DashboardIcon kind="king" size={30} /></RoundButton>

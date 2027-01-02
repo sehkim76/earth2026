@@ -18,10 +18,9 @@ import {
   castleSiteProblem,
   fortressMs,
   distanceM as cityDistanceM,
-  gatherLoad,
   gatherPhase,
-  gatherRatePerSec,
   type ResourceNode,
+  gatherTripLine,
   workerSpeedMps,
   workerPath,
   type GatherMovement,
@@ -73,6 +72,9 @@ import { haversineM } from "@/lib/geo";
 import { BOARD_REACH_M, HARBOR_BY_KEY } from "@/lib/harbors";
 import { addCastleFire, castleBurn, markCastleSide, markUnitSide, type CastleBurn, type CastleSide } from "@/lib/castle-side";
 import { leave } from "@/lib/push-client";
+import { useBackClose } from "@/lib/back-close";
+import type { SavedLord } from "@/lib/lord-position";
+import { ConnectionNotice } from "@/components/connection-notice";
 import { snapToNearestWalkableLocation } from "@/lib/walkable-client";
 import {
   ensureWalkableData,
@@ -206,6 +208,8 @@ type CurrentLocationMapProps = {
   playerNickname?: string;
   initialSettings?: MapUserSettings;
   missionKey?: string;
+  /** 서버에 저장된 영주의 자리. 새 영주면 null */
+  savedLord?: SavedLord | null;
 };
 
 /** Leaflet 지도가 중심·줌을 받아 좌표 변환을 할 수 있는 상태인가 (_loaded 는 setView 후 true). */
@@ -632,7 +636,9 @@ export default function CurrentLocationMap({
   playerNickname,
   initialSettings = DEFAULT_MAP_USER_SETTINGS,
   missionKey,
+  savedLord: initialSavedLord,
 }: CurrentLocationMapProps) {
+  const [savedLord] = useState(initialSavedLord);
   useEffect(() => watchFirstPlay(JSON.stringify([missionKey, locationCacheKey]), false, missionKey), [missionKey, locationCacheKey]);
   const council = useNationCouncil();
   const [tileError, setTileError] = useState<string | null>(null);
@@ -650,6 +656,8 @@ export default function CurrentLocationMap({
   const closeDialog = useCallback((kind: MapDialog["kind"]): void => {
     setDialog((current) => current?.kind === kind ? current.parent ?? null : current);
   }, []);
+  // 전투를 시작하는 동안에는 되돌릴 수 없다
+  useBackClose(dialog?.parent?.parent ? 3 : dialog?.parent ? 2 : dialog ? 1 : 0, () => setDialog((current) => current?.kind === "battle" ? current : current?.parent ?? null));
   const markerPanel = dialog?.kind === "marker" ? dialog.panel : null;
   const [showPanelEventKey, setShowPanelEventKey] = useState(false);
   const [zoomLevel, setZoomLevel] = useState<number>(() => {
@@ -657,6 +665,7 @@ export default function CurrentLocationMap({
   });
   const [castlePlacement, setCastlePlacement] = useState<CastlePlacement | null>(null);
   // 성 자리를 고를 때는 확대해도 다른 나라 땅이 보여야 한다
+  useBackClose(castlePlacement ? 1 : 0, () => { if (!placementBusy) setCastlePlacement(null); });
   const showNationColors = zoomLevel >= 1 && (zoomLevel < 15 || castlePlacement !== null);
 
   // 영토전 시작 위치 (GPS 미사용 모드). 없으면 선택 모달이 뜬다.
@@ -664,14 +673,11 @@ export default function CurrentLocationMap({
   const [startRestored, setStartRestored] = useState(false);
   const startPickerOpen = dialog?.kind === "start";
   useEffect(() => {
-    try {
-      setTerritoryStart(readTerritoryStart(locationCacheKey));
-    } catch {
-      setTerritoryStart(null);
-    }
+    // 새 기기에는 저장된 시작 동네가 없다. 이미 성이 있는 영주에게는 다시 묻지 않고 성을 시작점으로 쓴다.
+    setTerritoryStart(readTerritoryStart(locationCacheKey) ?? (savedLord ? { lat: savedLord.home.lat, lon: savedLord.home.lon, sido: "", sigungu: "", dong: savedLord.home.name } : null));
     setStartRestored(true);
     setDialog(null);
-  }, [locationCacheKey]);
+  }, [locationCacheKey, savedLord]);
   // 영주(플레이어) 이동 주문 (부대와 동일한 이동 지시 방식, 클라이언트 권위).
   // 주문 종료(도착/중지) 후에는 그 자리 정착 지점에서 머문다. 정착지와 진행 중
   // 주문은 localStorage에 저장해 창을 닫았다 열어도 이어받는다.
@@ -729,7 +735,7 @@ export default function CurrentLocationMap({
       if (savedOrder) {
         setPlayerMoveTarget(savedOrder);
       } else {
-        const savedBase = readStoredLordBase();
+        const savedBase = readStoredLordBase() ?? savedLord?.at;
         if (savedBase) {
           setPlayerManualBase(savedBase);
         }
@@ -1079,6 +1085,7 @@ export default function CurrentLocationMap({
     [territoryCastles],
   );
   const [foundedHome, setFoundedHome] = useState<{ name: string; shielded: boolean } | null>(null);
+  useBackClose(foundedHome ? 1 : 0, () => setFoundedHome(null));
   const [placementBusy, setPlacementBusy] = useState(false);
   const [placementNotice, setPlacementNotice] = useState<{ id: number; message: string } | null>(null);
   const [battleWins, setBattleWins] = useState<number | null>(null);
@@ -2832,6 +2839,9 @@ interface UnitMoveAnimation {
                 window.localStorage.setItem(LORD_ORDER_STORAGE_KEY, JSON.stringify(order));
               } catch { /* 저장소가 비활성화되어도 이동은 따른다. */ }
               setPlayerMoveTarget(order);
+              // 다른 기기에서 옮긴 영주를 따라간다. 그대로 두면 지도가 영주 없는 곳에 남는다.
+              const at = positionAtMoveTarget(order, serverNow());
+              if (!map.getBounds().contains([at.lat, at.lon])) map.setView([at.lat, at.lon], map.getZoom());
             }
           }
           if (response.ok) {
@@ -4014,11 +4024,8 @@ interface UnitMoveAnimation {
       const lines: string[] = node.mine?.name ? [`은행: ${node.mine.name}`] : [];
       if (c?.home) {
         const dist = cityDistanceM(c.home, node);
-        const load = Math.min(gatherLoad(c.state.buildings.camp), node.mine?.available ?? remain);
-        const travelMin = dist / workerSpeedMps(c.state) / 60;
-        const gatherMin = load / gatherRatePerSec(c.state) / 60;
         lines.push(`거리: ${(dist / 1000).toFixed(1)}km${dist > 4000 ? " (너무 멀어요)" : ""}`);
-        lines.push(`한 번에: ${Math.floor(load).toLocaleString("ko-KR")} · 약 ${Math.ceil(travelMin * 2 * 1.3) + Math.ceil(gatherMin)}분`);
+        lines.push(gatherTripLine(c.state, dist, node.mine?.available ?? remain));
       } else {
         lines.push("내 성을 세우면 일꾼을 보낼 수 있어요");
       }
@@ -5392,7 +5399,7 @@ interface UnitMoveAnimation {
         ) : null}
         {territoryLegend.length > 0 ? (
           <div
-            className="pointer-events-auto flex max-h-28 w-48 flex-col gap-0.5 overflow-y-auto rounded-2xl border-2 border-[#35200f] bg-[#3c2411d9] px-2.5 py-1.5"
+            className={cn("pointer-events-auto flex max-h-28 w-48 flex-col gap-0.5 overflow-y-auto rounded-2xl border-2 border-[#35200f] bg-[#3c2411d9] px-2.5 py-1.5", castlePlacement && "max-sm:hidden")}
             aria-label="영토 범례"
           >
             {territoryLegend.map((entry) => (
@@ -5472,7 +5479,7 @@ interface UnitMoveAnimation {
                   if (dialog) openDialog({ kind: "start", parent: dialog });
                 }}>
                 <Flag aria-hidden="true" size={30} className="text-[#c53a28]" />
-                <span className="min-w-0 flex-1">시작 동네<span className="block truncate text-sm text-[#7a5a34]">{territoryStart ? `${territoryStart.sigungu} ${territoryStart.dong}` : "미설정"}</span></span>
+                <span className="min-w-0 flex-1">시작 동네<span className="block truncate text-sm text-[#7a5a34]">{territoryStart ? `${territoryStart.sigungu} ${territoryStart.dong}`.trim() : "미설정"}</span></span>
                 <ChevronRight aria-hidden="true" size={26} />
               </button>
 
@@ -5636,7 +5643,11 @@ interface UnitMoveAnimation {
           if (map && center) {
             const at = !draft.home && home && cityDistanceM(home, center) > GATHER_MAX_DISTANCE_M ? home : center;
             // 확대한 채로는 둘레의 길과 다른 성이 보이지 않는다
-            map.setView([at.lat, at.lon], Math.min(map.getZoom(), draft.home ? 16 : 15));
+            const zoom = Math.min(map.getZoom(), 15);
+            // 첫 성은 지금 있는 동에만 세운다. 동이 화면에 다 들어오면 노란 테두리가 보이게 동 한가운데를 본다.
+            const here = draft.home ? adminGeoJson?.features.find((f) => f.properties?._normCode === playerDongCode) : null;
+            const border = here && leafletRef.current?.geoJSON(here).getBounds();
+            map.setView(border && map.getBoundsZoom(border) >= zoom ? border.getCenter() : [at.lat, at.lon], zoom);
           }
           setCastlePlacement({ ...draft, site: null, problem: null });
         }}
@@ -5669,6 +5680,7 @@ interface UnitMoveAnimation {
           </GameButton>
         </section>
       ) : null}
+      <ConnectionNotice />
       {foundedHome !== null && (
         <GameResultPanel outcome="castle" title="성 완성!" subject={foundedHome.name} image={CASTLE_IMAGE_BY_KIND.lord}
           onDismiss={() => setFoundedHome(null)}

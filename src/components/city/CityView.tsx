@@ -80,6 +80,7 @@ import { BuildingIcon, ResourceIcon, TroopIcon, UiImage, UnitImage } from "@/com
 import { SiegeReport } from "@/components/city/siege-report";
 import { SendWorkers } from "@/components/territory/worker-panel";
 import { CloseButton, GameBar, GameButton, HelpTip, LevelBadge } from "@/components/ui/game-ui";
+import { useBackClose } from "@/lib/back-close";
 import { coverMap, mapPollingActive, pollActiveMap } from "@/lib/map-polling";
 import { cityAction, cityTestAction, fetchCity, fmtNum, fmtRemain, whenLabel, lastCityView, lastHarborView, subscribeCityView, type CityViewData } from "@/components/city/city-client";
 import type { CityPatrolMember, CitySceneFleet, CitySceneLot } from "@/components/city/CityScene3D";
@@ -154,6 +155,7 @@ export function CityView({ open, townKey, crew, warshipsAway, onCrew, patrol, on
   const view = useSyncExternalStore(subscribeCityView, () => townKey ? lastHarborView(townKey) : lastCityView(), () => null);
   const [tab, setTab] = useState<CityDistrict>("buildings");
   const [selected, setSelected] = useState<CitySpotKey | null>(initialOffice ?? null);
+  useBackClose(selected ? 1 : 0, () => setSelected(null));
   const [busy, setBusy] = useState(false);
   const [siegeReport, setSiegeReport] = useState<CitySiege | null>(null);
   const [testPanelOpen, setTestPanelOpen] = useState(false);
@@ -398,7 +400,7 @@ export function CityView({ open, townKey, crew, warshipsAway, onCrew, patrol, on
                     <GameBar value={s ? liveRes(k) / cap * 100 : 0} tone={full ? "red" : k === "gold" ? "gold" : "green"}
                       label={`${RESOURCE_LABEL[k]} 저장량, 한도 ${fmtNum(cap)}`} className="h-[26px] w-full min-w-0 shrink-0 sm:w-auto sm:flex-1">{fmtNum(liveRes(k))}</GameBar>
                   </span>
-                  <span className="text-[13px] leading-none text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : k === "food" ? "사냥·조업" : town === "harbor" ? "무역" : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
+                  <span className="text-[13px] leading-none whitespace-nowrap text-[#c8ee93]">{full ? <span className="text-[#ff9d86]">가득 참</span> : k === "food" ? "사냥·조업" : town === "harbor" ? "무역" : `+${fmtNum(rates?.[k] ?? 0)}/시간`}</span>
                 </dd>
               </div>
             );

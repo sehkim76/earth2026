@@ -15,7 +15,7 @@ export const GET = async (request: Request): Promise<NextResponse> => {
     const dong = (url.searchParams.get("dong") ?? "").trim();
     const lat = Number(url.searchParams.get("lat"));
     const lon = Number(url.searchParams.get("lon"));
-    if (!dong || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+    if (!dong || dong.includes("\0") || !Number.isFinite(lat) || !Number.isFinite(lon)) {
       return NextResponse.json({ ok: false, code: "invalid" }, { status: 400 });
     }
     const units = await listNeutralUnits(dong, lat, lon);
@@ -45,7 +45,7 @@ export const POST = async (request: Request): Promise<NextResponse> => {
         continue;
       }
       const r = s as Record<string, unknown>;
-      if (typeof r.dong !== "string" || !r.dong.trim()) {
+      if (typeof r.dong !== "string" || !r.dong.trim() || r.dong.includes("\0")) {
         continue;
       }
       if (typeof r.lat !== "number" || !Number.isFinite(r.lat)) {

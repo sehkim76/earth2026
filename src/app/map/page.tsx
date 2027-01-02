@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import CurrentLocationMap from "@/components/CurrentLocationMap";
 import { getSafeServerSession } from "@/lib/auth-session";
 import { townOf } from "@/lib/towns";
+import { savedLord } from "@/lib/lord-position";
 import { extractMapUserSettingsFromData } from "@/lib/map-settings";
 import { settleAttacksOn, settleExpiredEncounter } from "@/lib/mass-battle/server";
 import prisma from "@/lib/prismadb";
@@ -68,6 +69,8 @@ export default async function MapPage() {
     select: {
       ARMissionKey: true,
       data: true,
+      lat: true,
+      lon: true,
     },
   });
 
@@ -99,6 +102,8 @@ export default async function MapPage() {
       ON evt."ARMissionKey" = ${missionKey} AND evt."EventKey" = gps."EventKey"
     WHERE gps."ARMissionKey" = ${missionKey}
   `;
+
+  const saved = userRecord && await savedLord(session.user.id, missionKey, userRecord);
 
   const mapPoints = rows.reduce<MapPoint[]>((acc, row) => {
     // 퀴즈 마커(성이 아닌 GPS 지점 — 지도에 병사 모양으로 표시되던 것)는 표시하지 않는다.
@@ -140,6 +145,7 @@ export default async function MapPage() {
         playerNickname={session.user.nickname || session.user.name || "PLAYER"}
         initialSettings={extractMapUserSettingsFromData(userRecord?.data)}
         missionKey={missionKey}
+        savedLord={saved}
       />
     </div>
   );

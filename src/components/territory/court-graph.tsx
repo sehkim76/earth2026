@@ -6,6 +6,7 @@ import { Crown, LocateFixed, Maximize, Minus, Plus } from "lucide-react";
 import { UiImage } from "@/components/city/CityIcons";
 import type { CourtPerson } from "@/components/territory/court-sheet";
 import { CloseButton, RoundButton } from "@/components/ui/game-ui";
+import { useBackClose } from "@/lib/back-close";
 import { cn } from "@/lib/utils";
 
 const NODE_W = 136, NODE_H = 148, GAP_X = 18, GAP_Y = 60, PAD = 28;
@@ -68,6 +69,7 @@ export function CourtGraph({ nation, people, onClose }: { nation: string | null;
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
+  useBackClose(1, () => dialog.current?.close());
   useEffect(() => {
     const box = stage.current;
     if (!box) return;

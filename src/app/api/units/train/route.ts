@@ -48,7 +48,7 @@ export async function POST(request: Request) {
   const castleKey = typeof body.castleKey === "string" ? body.castleKey.trim().slice(0, 255) : "";
   // 이름을 비우면 역사 인물 이름을 무작위로 붙인다(아래에서 보유 부하와 겹치지 않게 고른다).
   const typedName = typeof body.name === "string" ? body.name.trim().slice(0, 12) : "";
-  if (!castleKey) {
+  if (!castleKey || castleKey.includes("\0")) {
     return NextResponse.json({ ok: false, code: "training_castle_required" }, { status: 400 });
   }
 

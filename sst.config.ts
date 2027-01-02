@@ -78,6 +78,7 @@ export default $config({
                         "map-assets/**",
                         "boundaries/**",
                         "walkable/**",
+                        "models/**",
                         "*.png",
                     ],
                     cacheControl: "public,max-age=3600,s-maxage=86400,stale-while-revalidate=86400",

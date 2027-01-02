@@ -36,6 +36,12 @@ interface LoadedRegions {
 }
 const EMPTY_REGIONS: LoadedRegions = { sido: [], sigungu: [], dong: [] };
 
+/** 행정동 이름에는 없지만 흔히 찾는 동네 이름 */
+const NICKNAMES: Readonly<Record<string, string>> = {
+  홍대: "마포구 서교동", 강남역: "강남구 역삼1동", 코엑스: "강남구 삼성1동", 가로수길: "강남구 신사동", 건대: "광진구 화양동", 여의도: "영등포구 여의동",
+  대학로: "종로구 혜화동", 광화문: "종로구 사직동", 인사동: "종로구 종로1", 서울역: "용산구 남영동", 서면: "부산진구 부전", 센텀: "해운대구 우2동",
+};
+
 interface StartIndex {
   sido: string[];
   sigungu: [string, number][];
@@ -138,11 +144,12 @@ export default function TerritoryStartPicker({
 
   const dongList = useMemo(() => {
     const q = query.trim();
+    const known = q.length > 1 ? Object.entries(NICKNAMES).find(([name]) => q.startsWith(name) || name.startsWith(q))?.[1] : undefined;
     if (q.length > 0) {
       return regions.dong
         .filter(d => { const parent = regions.sigungu[Number(d.parentCode)]; const full = `${regions.sido[Number(parent.parentCode)].name} ${parent.name} ${d.name}`;
           // "망원동"으로 망원1동도 찾는다
-          return full.includes(q) || full.replace(/[\d·.,]+(동|가)$/, "$1").includes(q); })
+          return full.includes(q) || (known !== undefined && full.includes(known)) || full.replace(/[\d·.,]+(동|가)$/, "$1").includes(q); })
         .sort((a, b) => a.name.localeCompare(b.name, "ko"))
         .slice(0, 200);
     }
@@ -167,7 +174,7 @@ export default function TerritoryStartPicker({
         {required ? <div className="mx-auto -mt-2"><UiImage src="/markers/castle-t4.webp" size={130} className="gx-bob" /></div> : null}
         <header className="gx-title">
           <h2 id="start-picker-title">어디서 시작할까요?</h2>
-          <HelpTip>GPS는 쓰지 않습니다. 고른 동네에서 영주가 출발합니다.{initial ? ` 지금은 ${initial.sigungu} ${initial.dong}입니다.` : ""}</HelpTip>
+          <HelpTip>GPS는 쓰지 않습니다. 고른 동네에서 영주가 출발합니다.{initial ? ` 지금은 ${`${initial.sigungu} ${initial.dong}`.trim()}입니다.` : ""}</HelpTip>
           {!required && onClose ? <CloseButton onClick={onClose} /> : null}
         </header>
         {!loadedRegions && !loadError ? (
@@ -209,7 +216,7 @@ export default function TerritoryStartPicker({
                 ))}
               </div>
               <div className={listClass} aria-label="동·읍·면">
-                {dongList.length === 0 && <p className="p-2 text-base">찾는 동네가 없어요.</p>}
+                {dongList.length === 0 && <p className="p-2 text-base">찾는 동네가 없어요. “서교동”처럼 동 이름으로 찾아 주세요.</p>}
                 {dongList.map((d) => (
                   <button key={d.code} type="button" aria-pressed={selectedDong?.code === d.code} onClick={() => setSelection({ level: "dong", region: d })} className={rowClass}>
                     {query.trim() ? [address(d).sido, address(d).sigungu, d.name].join(" ") : d.name}
@@ -218,7 +225,7 @@ export default function TerritoryStartPicker({
               </div>
             </div>}
             {!desktop && query.trim() && <div className="gx-card mt-2 min-h-0 overflow-y-auto p-1.5">
-              {dongList.length === 0 && <p className="p-2 text-base">찾는 동네가 없어요.</p>}
+              {dongList.length === 0 && <p className="p-2 text-base">찾는 동네가 없어요. “서교동”처럼 동 이름으로 찾아 주세요.</p>}
               {dongList.map(d => <button type="button" key={d.code} aria-pressed={selectedDong?.code === d.code}
                 onClick={() => setSelection({ level: "dong", region: d })} className={rowClass}>
                 {[address(d).sido, address(d).sigungu, d.name].join(" ")}

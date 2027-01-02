@@ -156,6 +156,9 @@
     @apply bg-background text-foreground;
     font-family: var(--font-game), "Malgun Gothic", "맑은 고딕", sans-serif;
     font-synthesis: none;
+    /* 한글이 낱말 중간에서 줄바꿈되지 않게 하되, 칸보다 긴 낱말은 끊는다 */
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
 }
 

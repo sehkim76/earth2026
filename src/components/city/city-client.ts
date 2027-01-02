@@ -1,5 +1,6 @@
 // 영주성 내정 API 호출 + 갱신 알림 (상황판·지도·성 화면이 같은 값을 쓰도록).
 
+import { noteResponse } from "@/lib/connection";
 import type { CityTestAction } from "@/lib/city-test-tasks";
 import type { BattlePlace } from "@/lib/mass-battle/terrain";
 import type { CastleDamage, CityState, GatherWorker, LordReinforcement, ResourceKind, ShipKind, TroopCounts } from "@/lib/city";
@@ -76,8 +77,10 @@ async function call(url: string, init?: RequestInit): Promise<{ ok: true; view: 
   try {
     res = await fetch(url, { credentials: "include", cache: "no-store", ...init });
   } catch {
+    noteResponse(null);
     return { ok: false, code: "network", message: "네트워크 오류입니다." };
   }
+  noteResponse(res.status);
   const body = (await res.json().catch(() => null)) as (Record<string, unknown> & { ok?: boolean }) | null;
   if (!body || body.ok !== true) {
     return {

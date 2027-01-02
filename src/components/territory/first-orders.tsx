@@ -101,7 +101,7 @@ export function FirstOrders(props: Props): ReactElement | null {
     return () => clearTimeout(timer);
   }, [props.requested, props.stage]);
   if (hidden) return null;
-  return <aside className="gx-panel fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+7.6rem)] z-[1100] mr-[4.6rem] ml-0 max-w-sm p-2">
+  return <aside className="gx-panel w-full max-w-sm p-2">
     {isGrowth(props.stage) && <p className="mb-2 px-1 text-base">{GROWTH[props.stage].hint}</p>}
     {message && <p role="status" className="mb-2 px-1 text-base">{message}</p>}
     <div className="flex items-center gap-2">

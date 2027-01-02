@@ -6,6 +6,7 @@ import { DashboardIcon } from "@/components/territory/dashboard-icon";
 import { NationDiplomacy } from "@/components/territory/nation-diplomacy";
 import { CloseButton, GameButton, HelpTip } from "@/components/ui/game-ui";
 import { FOUNDING_GOLD, FOUNDING_KEEP_LEVEL } from "@/lib/city";
+import { useBackClose } from "@/lib/back-close";
 import { pollActiveMap } from "@/lib/map-polling";
 
 interface CouncilSnapshot {
@@ -79,6 +80,7 @@ export function NationCouncil({ council, castleKey, onAllyCastle }: CouncilProps
   useEffect(() => {
     if (panelOpen && !panel.current?.open) panel.current?.showModal();
   }, [panelOpen]);
+  useBackClose(panelOpen ? 1 : 0, () => { if (!inFlight.current) panel.current?.close(); });
   const submit = async (body: CouncilAction): Promise<void> => {
     if (inFlight.current) return;
     inFlight.current = true;
