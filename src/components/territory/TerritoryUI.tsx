@@ -435,6 +435,8 @@ async function callApi<T>(url: string, body?: unknown): Promise<T> {
 
 /** 길찾기 전체 제한 시간. 서버가 먼저 찾고, 남은 시간만 화면에서 더 찾는다. */
 const ROUTE_TOTAL_MS = 19_000;
+/** 이보다 먼 길은 서버가 먼저 찾는다 (m). 휴대전화로는 몇 km만 돼도 몇 초씩 걸린다. */
+const SERVER_ROUTE_MIN_M = 3000;
 const ROUTE_SERVER_MS = 15_000;
 
 /** 서버 길찾기. 제때 답이 없거나 길이 없으면 null. */
@@ -2564,7 +2566,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       if (sea && opts?.defeated) return "fail";
       const sailing = voyage && !opts?.defeated ? await payLordFare(voyage) : null;
       let path: Array<{ lat: number; lon: number }> | null = sailing?.path ?? null;
-      if (!path && distM > 20000) {
+      if (!path && distM > SERVER_ROUTE_MIN_M) {
         const routed = await requestRoute<{ path?: Array<{ lat: number; lon: number }> }>(lordFrom, lordTo);
         const trimmed = untangle(routed?.path ?? []);
         if (trimmed.length >= 2) path = trimmed;
@@ -3374,7 +3376,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
           });
         }
       }
-      // 장거리(20km 초과)는 서버 통합 그래프를 먼저 시도한다.
+      // SERVER_ROUTE_MIN_M보다 멀면 서버 통합 그래프를 먼저 시도한다.
       // 성공하면 클라이언트 라우팅을 스킵하고 바로 주문·출발한다.
       // 실패하면 기존 클라이언트 라우팅으로 폴백한다.
       let presetPath: Array<{ lat: number; lon: number }> | undefined;
@@ -3387,7 +3389,7 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       }
       if (voyage) {
         presetPath = voyage.walks.flat();
-      } else if (distM > 20000) {
+      } else if (distM > SERVER_ROUTE_MIN_M) {
         const routed = await requestRoute<{ path?: Array<{ lat: number; lon: number }> }>(unitFrom, unitTo);
         if (routed?.path && routed.path.length >= 2) presetPath = routed.path;
       }

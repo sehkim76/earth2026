@@ -1,12 +1,10 @@
 /**
  * 동별 도로망 기반 도보 가능 판정 (동기, 로컬 정적 데이터).
  * 조이스틱 이동 게이팅용 — 네트워크 왕복 없이 프레임 단위 판정한다.
- * 데이터는 빌드 스크립트(/tmp/opencode/osm/build_walkable.py)가
- * Geofabrik PBF에서 생성한 `/walkable/roads/{dongId}.json`이다.
+ * 데이터는 scripts/build-walkable-raster.py가 구운 `/walkable/raster/{dongId}.json`이다.
  * 데이터가 아직 없으면 null 반환(fail-open, 이동 허용).
  */
 
-/** 도로 중심선으로부터 도보 가능 버퍼 (m). */
 import { CASTLE_BLOCK_M, pointBlocked, segmentBlocked, type RouteBlock } from "@/lib/castle-blocks";
 import { loadGraphDong, searchGraphs } from "@/lib/walkable-graph";
 import {
@@ -18,8 +16,6 @@ import {
   writeCachedMeta,
   writeCachedRaster,
 } from "@/lib/walkable-cache";
-
-export const WALKABLE_BUFFER_M = 15;
 
 /** 이동가능영역 디버그 로그 (console.debug — 평소엔 숨겨져 있어 UX 영향 없음). */
 let wlogCount = 0;
@@ -47,14 +43,12 @@ export const wlog = (...args: unknown[]): void => {
 /** 오버레이 표시 중인 동 (LRU에서 밀어내지 않는다 — 행군 재현 로드가 덮어쓰는 것 방지). */
 const overlayPinned = new Set<string>();
 
-type LonLat = [number, number];
 type BBox = [number, number, number, number];
 
 const INDEX_URL = "/walkable/index.json";
 const ADJACENCY_URL = "/walkable/adjacency.json";
-const roadUrl = (dongId: string): string => `/walkable/roads/${encodeURIComponent(dongId)}.json`;
 
-/** 빌드타임 구움 래스터 (scripts/build-walkable-raster.py). 없으면 런타임에 직접 굽는다. */
+/** 빌드타임 구움 래스터 (scripts/build-walkable-raster.py). */
 const rasterUrl = (dongId: string): string => `/walkable/raster/${encodeURIComponent(dongId)}.json`;
 
 /** 구움 타일 비트팩 디코딩 (MSB-first, raw deflate). */
@@ -91,7 +85,7 @@ const decodeBakedTile = async (b64: string, nx: number, ny: number): Promise<Uin
   }
 };
 
-/** 구움 래스터 JSON → GridFull. 하나라도 깨지면 null (런타임 래스터로 폴백). */
+/** 구움 래스터 JSON → GridFull. 하나라도 깨지면 null. */
 const gridsFromBaked = async (dongId: string, data: unknown): Promise<GridFull[] | null> => {
   if (!data || typeof data !== "object") {
     return null;
@@ -150,8 +144,6 @@ const gridsFromBaked = async (dongId: string, data: unknown): Promise<GridFull[]
   return grids;
 };
 
-const dongRoads = new Map<string, LonLat[][] | null>();
-const pendingLoads = new Map<string, Promise<GridFull[] | null>>();
 let index: Record<string, BBox> | null = null;
 let indexPromise: Promise<Record<string, BBox> | null> | null = null;
 let indexFailedAt = 0;
@@ -194,7 +186,7 @@ export interface WalkableGrid {
   north: number;
 }
 
-/** 래스터 격자 해상도. 버퍼는 WALKABLE_BUFFER_M을 그대로 굽는다. */
+/** 래스터 격자 해상도. */
 const GRID_CELL_M = 5;
 export const GRID_TILE_CELLS = 800;
 // 모든 동이 같은 격자 원점/해상도를 사용해야 중복 도로의 윤곽이 일치한다.
@@ -213,156 +205,6 @@ export interface GridFull extends WalkableGrid {
 
 /** 동별 격자 캐시 (표시 + 게이팅 공용). */
 const dongGrids = new Map<string, GridFull[]>();
-
-const invalidateDongGrid = (dongId: string): void => {
-  dongGrids.delete(dongId);
-};
-
-/** 도로선을 작은 래스터 타일로 굽는다. 한 동 전체 크기에 상한을 두지 않는다. */
-const rasterizeTile = (
-  dongId: string,
-  lines: LonLat[][],
-  west: number,
-  south: number,
-  east: number,
-  north: number,
-  refLat: number,
-  key: string,
-  tileColumn: number,
-  tileRow: number,
-): GridFull | null => {
-  const kx = 111320 * Math.cos((refLat * Math.PI) / 180);
-  const cellLon = GRID_CELL_M / kx;
-  const cellLat = GRID_CELL_M / 110540;
-  const nx = GRID_TILE_CELLS;
-  const ny = GRID_TILE_CELLS;
-  if (nx * ny > GRID_TILE_CELLS ** 2) {
-    return null;
-  }
-  const filled = new Uint8Array(nx * ny);
-  const radiusCells = Math.ceil(WALKABLE_BUFFER_M / GRID_CELL_M);
-  const stamp = (cx: number, cy: number): void => {
-    for (let dx = -radiusCells; dx <= radiusCells; dx += 1) {
-      for (let dy = -radiusCells; dy <= radiusCells; dy += 1) {
-        if (dx * dx + dy * dy > radiusCells * radiusCells) {
-          continue;
-        }
-        const ix = cx + dx;
-        const iy = cy + dy;
-        if (ix >= 0 && iy >= 0 && ix < nx && iy < ny) {
-          filled[iy * nx + ix] = 1;
-        }
-      }
-    }
-  };
-  for (const line of lines) {
-    for (let i = 1; i < line.length; i += 1) {
-      const lon1 = line[i - 1][0];
-      const lat1 = line[i - 1][1];
-      const lon2 = line[i][0];
-      const lat2 = line[i][1];
-      if (
-        Math.max(lon1, lon2) < west - WALKABLE_BUFFER_M / kx ||
-        Math.min(lon1, lon2) > east + WALKABLE_BUFFER_M / kx ||
-        Math.max(lat1, lat2) < south - WALKABLE_BUFFER_M / 110540 ||
-        Math.min(lat1, lat2) > north + WALKABLE_BUFFER_M / 110540
-      ) {
-        continue;
-      }
-      const ix1 = Math.floor((lon1 - west) / cellLon);
-      const iy1 = Math.floor((lat1 - south) / cellLat);
-      const ix2 = Math.floor((lon2 - west) / cellLon);
-      const iy2 = Math.floor((lat2 - south) / cellLat);
-      const steps = Math.max(Math.abs(ix2 - ix1), Math.abs(iy2 - iy1), 1);
-      for (let s = 0; s <= steps; s += 1) {
-        stamp(Math.round(ix1 + ((ix2 - ix1) * s) / steps), Math.round(iy1 + ((iy2 - iy1) * s) / steps));
-      }
-    }
-  }
-  return {
-    key,
-    dongId,
-    tileColumn,
-    tileRow,
-    west,
-    south,
-    east,
-    north,
-    cellLon,
-    cellLat,
-    nx,
-    ny,
-    filled,
-  };
-};
-
-/** 동 bbox를 도로가 지나는 타일만 생성해 큰 읍·면도 5m 해상도로 표시한다. */
-const rasterizeToGrid = (
-  dongId: string,
-  lines: LonLat[][],
-  west: number,
-  south: number,
-  east: number,
-  north: number,
-  refLat: number,
-): GridFull[] => {
-  const kx = 111320 * Math.cos((refLat * Math.PI) / 180);
-  const cellLon = GRID_CELL_M / kx;
-  const cellLat = GRID_CELL_M / 110540;
-  const firstColumn = Math.floor(west / (GRID_TILE_CELLS * cellLon));
-  const firstRow = Math.floor(south / (GRID_TILE_CELLS * cellLat));
-  west = firstColumn * GRID_TILE_CELLS * cellLon;
-  south = firstRow * GRID_TILE_CELLS * cellLat;
-  const nx = Math.max(1, Math.ceil((east - west) / cellLon));
-  const ny = Math.max(1, Math.ceil((north - south) / cellLat));
-  const tileColumns = Math.ceil(nx / GRID_TILE_CELLS);
-  const tileRows = Math.ceil(ny / GRID_TILE_CELLS);
-  const radius = Math.ceil(WALKABLE_BUFFER_M / GRID_CELL_M);
-  const occupied = new Set<string>();
-  for (const line of lines) {
-    for (let i = 1; i < line.length; i += 1) {
-      const x1 = Math.floor((line[i - 1][0] - west) / cellLon);
-      const y1 = Math.floor((line[i - 1][1] - south) / cellLat);
-      const x2 = Math.floor((line[i][0] - west) / cellLon);
-      const y2 = Math.floor((line[i][1] - south) / cellLat);
-      const minColumn = Math.max(0, Math.floor((Math.min(x1, x2) - radius) / GRID_TILE_CELLS));
-      const maxColumn = Math.min(tileColumns - 1, Math.floor((Math.max(x1, x2) + radius) / GRID_TILE_CELLS));
-      const minRow = Math.max(0, Math.floor((Math.min(y1, y2) - radius) / GRID_TILE_CELLS));
-      const maxRow = Math.min(tileRows - 1, Math.floor((Math.max(y1, y2) + radius) / GRID_TILE_CELLS));
-      for (let column = minColumn; column <= maxColumn; column += 1) {
-        for (let row = minRow; row <= maxRow; row += 1) {
-          occupied.add(`${column},${row}`);
-        }
-      }
-    }
-  }
-  const grids: GridFull[] = [];
-  for (const tile of occupied) {
-    const [column, row] = tile.split(",").map(Number);
-    const globalColumn = firstColumn + column;
-    const globalRow = firstRow + row;
-    const tileWest = globalColumn * GRID_TILE_CELLS * cellLon;
-    const tileSouth = globalRow * GRID_TILE_CELLS * cellLat;
-    const tileEast = tileWest + GRID_TILE_CELLS * cellLon;
-    const tileNorth = tileSouth + GRID_TILE_CELLS * cellLat;
-    const grid = rasterizeTile(
-      dongId,
-      lines,
-      tileWest,
-      tileSouth,
-      tileEast,
-      tileNorth,
-      refLat,
-      `dong:${dongId}:${globalColumn}:${globalRow}`,
-      globalColumn,
-      globalRow,
-    );
-    if (grid) {
-      grids.push(grid);
-    }
-  }
-  return grids;
-};
 
 /** 표시용 타일 합성 캐시 (전역 타일 좌표 기준 — 멤버십이 바뀔 때만 다시 합성한다). */
 const overlayUnionCache = new Map<string, { membersSig: string; grid: GridFull }>();
@@ -435,9 +277,6 @@ const mergeOverlayTiles = (grids: GridFull[]): GridFull[] => {
  * 표시용 타일 (전부 로드될 때까지 null — 동이 따로 도착할 때마다
  * 합성·윤곽을 처음부터 다시 만드는 누적 블로킹을 없애기 위해 한 번에 그린다).
  */
-/** IDB 재로드 1회 시도 기록 (무한 대기 방지). */
-const rasterReloaded = new Set<string>();
-
 /** Ready 대기 로그 (pending 집합이 바뀔 때만). */
 let lastPendingSig = "";
 
@@ -464,33 +303,12 @@ export const getWalkableOverlayTilesBestEffort = (dongIds: string[]): {
       all.push(...grids);
       continue;
     }
-    // 래스터 확보 불가면 도로 경로로 폴백한다 (미베이크 동 대응).
+    // 받지 못한 동은 잠시 뒤 다시 받는다 (markRasterFailed)
     if (rasterFailed.has(id)) {
-      if (dongRoads.get(id) === undefined) {
-        void loadDong(id);
-        pending.push(id);
-        continue;
-      }
       continue;
     }
-    if (!rasterDone.has(id)) {
-      void loadRasterGrids(id);
-      pending.push(id);
-      continue;
-    }
-    if (!rasterReloaded.has(id)) {
-      // 프리페치(IDB만)된 경우는 메모리로 1회 재로드한다.
-      rasterReloaded.add(id);
-      void loadRasterGrids(id);
-      pending.push(id);
-      continue;
-    }
-    // 구움 없음 → 도로 경로로 폴백 (이동 시점에 로드됨). 준비될 때까지 대기.
-    if (dongRoads.get(id) === undefined) {
-      void loadDong(id);
-      pending.push(id);
-      continue;
-    }
+    void loadRasterGrids(id);
+    pending.push(id);
   }
   if (pending.length > 0) {
     const sig = pending.join(",");
@@ -523,9 +341,9 @@ export const ensureWalkableLocation = (lat: number, lon: number): void => {
       return;
     }
     for (const id of getWalkableDongIdsAt(lat, lon)) {
-      void loadDong(id);
+      void loadRasterGrids(id);
       for (const neighbor of getAdjacentDongIds(id)) {
-        void loadDong(neighbor);
+        void loadRasterGrids(neighbor);
       }
     }
   });
@@ -554,7 +372,7 @@ export const isWalkableGridSync = (lat: number, lon: number): boolean | null => 
     const grids = dongGrids.get(id) ?? routeGrids.get(id);
     if (!grids) {
       missing = true;
-      if (!dongRoads.has(id)) void loadDong(id);
+      if (!rasterFailed.has(id)) void loadRasterGrids(id);
       continue;
     }
     for (const grid of grids) {
@@ -1808,7 +1626,7 @@ export const ensureWalkableSelectedDong = (dongId: string): void => {
   }
   void loadIndex().then((loaded) => {
     if (loaded) {
-      void loadDong(dongId);
+      void loadRasterGrids(dongId);
     }
   });
 };
@@ -1835,21 +1653,31 @@ const evictOldestGrid = (): void => {
   for (const key of dongGrids.keys()) {
     if (!overlayPinned.has(key)) {
       dongGrids.delete(key);
-      rasterReloaded.delete(key);
       return;
     }
   }
 };
 
-/** 구움 래스터만 로드한다 (표시·스냅용. 도로 선은 받지 않는다). */
+/** 구움 래스터를 IDB에서, 없으면 네트워크에서 받는다 (표시·길찾기 공용). 실패하면 null. */
+const fetchBakedGrids = async (dongId: string): Promise<GridFull[] | null> => {
+  let data: unknown = await readCachedRaster(dongId);
+  if (data == null) {
+    const res = await queuedFetch(rasterUrl(dongId), 15000, { credentials: "omit" });
+    const rawText = res && res.ok ? await res.text() : "";
+    if (!rawText) {
+      return null;
+    }
+    data = JSON.parse(rawText) as unknown;
+    void writeCachedRaster(dongId, rawText);
+  }
+  return gridsFromBaked(dongId, data);
+};
+
+/** 구움 래스터를 표시 캐시에 로드한다 (표시·스냅용). */
 const loadRasterGrids = (dongId: string): Promise<GridFull[] | null> => {
   const hit = dongGrids.get(dongId);
   if (hit) {
     return Promise.resolve(hit);
-  }
-  if (rasterDone.has(dongId)) {
-    // 캐시에서 밀려났으면 다시 받는다.
-    rasterDone.delete(dongId);
   }
   const ongoing = pendingRasterLoads.get(dongId);
   if (ongoing) {
@@ -1859,34 +1687,7 @@ const loadRasterGrids = (dongId: string): Promise<GridFull[] | null> => {
   wlog("raster load start", dongId);
   const task = (async (): Promise<GridFull[] | null> => {
     try {
-      // 1) IDB 먼저 (리로드 재검증 회피 — 네트워크 없이 즉시 그린다).
-      let rasterData: unknown = await readCachedRaster(dongId);
-      let rawText: string | null = null;
-      if (rasterData == null) {
-        try {
-          const res = await queuedFetch(rasterUrl(dongId), 15000, { credentials: "omit" });
-          rawText = res && res.ok ? await res.text() : null;
-        } catch {
-          rawText = null;
-        }
-        if (rawText) {
-          try {
-            rasterData = JSON.parse(rawText) as unknown;
-          } catch {
-            rasterData = null;
-          }
-          void writeCachedRaster(dongId, rawText);
-        }
-      }
-      let grids: GridFull[] | null = null;
-      try {
-        const baked = await gridsFromBaked(dongId, rasterData);
-        if (baked && baked.length > 0) {
-          grids = baked;
-        }
-      } catch {
-        grids = null;
-      }
+      const grids = await fetchBakedGrids(dongId);
       if (grids && grids.length > 0) {
         dongGrids.set(dongId, grids);
         evictOldestGrid();
@@ -1923,10 +1724,6 @@ const markRasterFailed = (dongId: string): void => {
   setTimeout(() => {
     rasterFailed.delete(dongId);
     rasterDone.delete(dongId);
-    rasterReloaded.delete(dongId);
-    if (dongRoads.get(dongId) === null) {
-      dongRoads.delete(dongId);
-    }
     notifyWalkableData();
   }, RASTER_RETRY_MS);
 };
@@ -1977,7 +1774,7 @@ export const prefetchWalkableRasters = (dongIds: string[]): void => {
   }
 };
 
-/** 특정 동의 구움 래스터 로드를 예약한다 (오버레이 표시용, 도로 선 제외).
+/** 특정 동의 구움 래스터 로드를 예약한다 (오버레이 표시용).
  *  인접 동은 미리 받지 않는다 — 집합에 들어올 때 Ready가 직접 로드한다.
  *  (콜드 스타트 폭주 방지: 12개 집합이 40개 로드로 불어나지 않게) */
 export const ensureWalkableRaster = (dongId: string): void => {
@@ -1992,96 +1789,15 @@ export const ensureWalkableRaster = (dongId: string): void => {
   });
 };
 
-/** 인덱스만 보장한다 (표시용 — 도로 선은 받지 않는다). */
+/** 인덱스만 보장한다. */
 export const ensureWalkableIndex = (): void => {
   void loadIndex().then(() => {
     notifyWalkableData();
   });
 };
 
-const fetchRoads = async (dongId: string): Promise<LonLat[][] | null> => {
-  try {
-    const res = await queuedFetch(roadUrl(dongId), 15000, { credentials: "omit" });
-    const data: unknown = res && res.ok ? await res.json() : null;
-    const parsed =
-      data && typeof data === "object" && Array.isArray((data as { roads?: unknown }).roads)
-        ? ((data as { roads: unknown }).roads as LonLat[][])
-        : null;
-    return parsed && parsed.length > 0 ? parsed : null;
-  } catch {
-    return null;
-  }
-};
-const loadDong = (dongId: string): Promise<GridFull[] | null> => {
-  // 격자가 이미 있으면 도로 선을 다시 받지 않는다 (표시·스냅·탐색은 격자+그래프로 충분).
-  const gridHit = dongGrids.get(dongId);
-  if (gridHit && gridHit.length > 0) {
-    return Promise.resolve(gridHit);
-  }
-  const cached = dongRoads.get(dongId);
-  if (cached !== undefined) {
-    const hit = dongGrids.get(dongId);
-    if (hit && hit.length > 0) {
-      return Promise.resolve(hit);
-    }
-    // 캐시는 있으나 격자가 비었으면 아래에서 새로 만든다.
-  }
-  const ongoing = pendingLoads.get(dongId);
-  if (ongoing) {
-    return ongoing;
-  }
-  const task = (async (): Promise<GridFull[] | null> => {
-    try {
-      // 래스터는 공유 로더로 (오버레이가 이미 받았으면 재수신 안 함).
-      const gridsFromRaster = await loadRasterGrids(dongId);
-      const roads = gridsFromRaster ? null : await fetchRoads(dongId);
-      dongRoads.set(dongId, roads);
-      if (dongRoads.size > 20) {
-        const oldest = dongRoads.keys().next();
-        if (!oldest.done && oldest.value !== dongId) {
-          dongRoads.delete(oldest.value);
-        }
-      }
-      // 구움 래스터 우선: 있으면 스탬프 과정을 통째로 건너뛴다.
-      // 지역 변수에 들고 반환한다 (반환 직전 캐시 재조회는 병렬 eviction에 어긋난다).
-      let grids: GridFull[] | null = gridsFromRaster;
-      if (!grids && roads && roads.length > 0 && index) {
-        const bbox = index[dongId];
-        if (bbox) {
-          const kx = 111320 * Math.cos((GRID_REFERENCE_LAT * Math.PI) / 180);
-          grids = rasterizeToGrid(
-            dongId,
-            roads,
-            bbox[0] - 30 / kx,
-            bbox[1] - 30 / 110540,
-            bbox[2] + 30 / kx,
-            bbox[3] + 30 / 110540,
-            GRID_REFERENCE_LAT,
-          );
-        }
-      }
-      if (grids && grids.length > 0) {
-        dongGrids.set(dongId, grids);
-        evictOldestGrid();
-        return grids;
-      }
-      invalidateDongGrid(dongId);
-      return null;
-    } catch {
-      dongRoads.set(dongId, null);
-      return null;
-    } finally {
-      pendingLoads.delete(dongId);
-      notifyWalkableData();
-    }
-  })();
-  pendingLoads.set(dongId, task);
-  return task;
-};
-
 /** 라우팅 전용 격자 캐시 (표시 캐시를 밀어내지 않는다 — 행군 복도 로드용). */
 const routeGrids = new Map<string, GridFull[]>();
-const routeRoads = new Map<string, LonLat[][] | null>();
 const pendingRouteLoads = new Map<string, Promise<GridFull[] | null>>();
 const ROUTE_CACHE_LIMIT = 32;
 
@@ -2096,55 +1812,7 @@ const loadRouteDong = (dongId: string): Promise<GridFull[] | null> => {
   }
   const task = (async (): Promise<GridFull[] | null> => {
     try {
-      // IDB→네트워크(큐 경유, gentle). 표시용 로더와 네트워크를 공유하지 않는다.
-      let rasterData: unknown = await readCachedRaster(dongId);
-      if (rasterData == null) {
-        try {
-          const res = await queuedFetch(rasterUrl(dongId), 15000, { credentials: "omit" });
-          const rawText = res && res.ok ? await res.text() : null;
-          if (rawText) {
-            try {
-              rasterData = JSON.parse(rawText) as unknown;
-            } catch {
-              rasterData = null;
-            }
-            void writeCachedRaster(dongId, rawText);
-          }
-        } catch {
-          rasterData = null;
-        }
-      }
-      let grids: GridFull[] | null = null;
-      try {
-        const baked = await gridsFromBaked(dongId, rasterData);
-        if (baked && baked.length > 0) {
-          grids = baked;
-        }
-      } catch {
-        grids = null;
-      }
-      if (!grids) {
-        let roads = routeRoads.get(dongId);
-        if (roads === undefined) {
-          roads = await fetchRoads(dongId);
-          routeRoads.set(dongId, roads);
-        }
-        if (roads && roads.length > 0 && index) {
-          const bbox = index[dongId];
-          if (bbox) {
-            const kx = 111320 * Math.cos((GRID_REFERENCE_LAT * Math.PI) / 180);
-            grids = rasterizeToGrid(
-              dongId,
-              roads,
-              bbox[0] - 30 / kx,
-              bbox[1] - 30 / 110540,
-              bbox[2] + 30 / kx,
-              bbox[3] + 30 / 110540,
-              GRID_REFERENCE_LAT,
-            );
-          }
-        }
-      }
+      const grids = await fetchBakedGrids(dongId);
       if (grids && grids.length > 0) {
         routeGrids.set(dongId, grids);
         if (routeGrids.size > ROUTE_CACHE_LIMIT) {
@@ -2199,7 +1867,7 @@ export const ensureWalkableData = (lat: number, lon: number): void => {
     }
     const ids = candidateDongIds(lat, lon) ?? [];
     for (const id of ids) {
-      void loadDong(id);
+      void loadRasterGrids(id);
     }
   });
 };

@@ -307,38 +307,10 @@ const routeInDong = async (
   }
   // 동 안 클리핑: 앞에서부터 동 안인 점만 유지한다.
   // 데이터 없음(null)은 실패로 취급한다 (fail-closed: 래스터 미로드 시 바깥 경로 방지).
-  // 단, 경계 도로를 따라 동 밖으로 잠깐(80m 미만) 나갔다 들어오는 경우는 허용한다.
-  // 그런 구간에서 경로 전체를 버리면 새 목적지 찾기가 매번 실패한다.
   const clipped: Array<{ lat: number; lon: number }> = [];
-  let excursion: Array<{ lat: number; lon: number }> = [];
-  let excursionM = 0;
-  const flushExcursion = (): void => {
-    // 복귀 시 이탈 구간 전체를 유지한다 (도로 위이므로 보행 가능).
-    for (const ep of excursion) {
-      clipped.push(ep);
-    }
-    excursion = [];
-    excursionM = 0;
-  };
   for (const p of result.path) {
-    const inDong = isInDongServer(dong, p.lat, p.lon);
-    if (inDong !== true) {
-      // 동 경계 데이터 없음(null)도 이탈로 취급한다 (fail-closed).
-      const prev = excursion.length > 0 ? excursion[excursion.length - 1] : clipped[clipped.length - 1];
-      if (prev) {
-        excursionM += haversineM(prev.lat, prev.lon, p.lat, p.lon);
-      }
-      excursion.push(p);
-      if (excursionM >= 80) {
-        break;
-      }
-      continue;
-    }
-    if (isWalkableServer(dong, p.lat, p.lon) !== true) {
+    if (isInDongServer(dong, p.lat, p.lon) !== true || isWalkableServer(dong, p.lat, p.lon) !== true) {
       break;
-    }
-    if (excursion.length > 0) {
-      flushExcursion();
     }
     clipped.push(p);
   }

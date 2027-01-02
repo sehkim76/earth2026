@@ -65,6 +65,8 @@ export const loadGraphDong = (dongId: string): Promise<GraphData | null> => {
     }
   })()
     .then((parsed) => {
+      // 받지 못한 동은 기억하지 않고 다음에 다시 받는다
+      if (!parsed) return null;
       graphCache.set(dongId, parsed);
       if (graphCache.size > 24) {
         const oldest = graphCache.keys().next();

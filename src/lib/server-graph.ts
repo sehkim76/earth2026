@@ -317,7 +317,8 @@ const fetchServerGraphBatch = async (missing: string[]): Promise<Map<string, Gra
         } catch {
           parsed = null;
         }
-        graphMemCache.set(id, parsed);
+        // 받지 못한 동은 기억하지 않고 다음에 다시 받는다
+        if (parsed) graphMemCache.set(id, parsed);
       }),
     );
   }
