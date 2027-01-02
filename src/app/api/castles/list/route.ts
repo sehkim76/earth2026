@@ -6,6 +6,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { castleBlocksFor, isForeignLeader, isFriendlyCastle, loadFriends, memberCastleKey } from "@/lib/castle-blocks-server";
 import type { CastleBlock } from "@/lib/castle-blocks";
 import { castleEvents, castleSpots, changedRows } from "@/lib/changed-rows";
+import { countVisit } from "@/lib/daily-visitors";
 import prisma from "@/lib/prismadb";
 import {
   parseCastleMeta,
@@ -27,6 +28,7 @@ export async function GET(request: Request) {
   if (!ctx) {
     return territoryDisabledResponse();
   }
+  await countVisit(userId, ctx.missionKey);
 
   try {
     const [events, gpsRows, regions] = await Promise.all([

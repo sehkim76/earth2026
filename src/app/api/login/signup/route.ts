@@ -83,7 +83,6 @@ export async function POST(request: NextRequest) {
             MainSceneName: "",
             device_id: deviceId,
             Features: "",
-            access_time: new Date(),
             location: "",
             edboxModel: "",
             isCMSAdmin: 0,

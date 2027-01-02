@@ -32,6 +32,14 @@ export default $config({
         const { skipUnchangedAssets } = await import("./scripts/sst-skip-unchanged-assets.mjs");
         skipUnchangedAssets($util, $cli.paths.work);
 
+        // 하루 접속자가 10명 늘 때마다 운영자에게 메일을 보낸다 (src/lib/daily-visitors.ts). 받는 사람이 AWS의 확인 메일에서 한 번 승인해야 온다.
+        // 주소를 글자로 적어 둔다. 만들어진 뒤에야 아는 값을 웹 서버에 넘기면 sst diff가 서버를 모두 지우는 것처럼 보인다.
+        const alertTopic = $app.stage === "production" ? "arn:aws:sns:ap-northeast-2:022520097536:tribes-alerts" : undefined;
+        if (alertTopic) {
+            const topic = new aws.sns.Topic("Alerts", { name: "tribes-alerts" });
+            new aws.sns.TopicSubscription("AlertsEmail", { topic: topic.arn, protocol: "email", endpoint: "sehkim76@gmail.com" });
+        }
+
         const site = new sst.aws.Nextjs("Web", {
         path: ".",
         // 운영 도메인은 production 스테이지에만 연결한다 (검증용 스테이지가 같은 도메인을 점유하지 않게).
@@ -83,7 +91,10 @@ export default $config({
             ],
         },
 
+        permissions: alertTopic ? [{ actions: ["sns:Publish"], resources: [alertTopic] }] : [],
+
         environment: {
+            ...(alertTopic ? { ALERT_TOPIC_ARN: alertTopic } : {}),
             NEXT_PUBLIC_STAGE: $app.stage,
             DATABASE_URL: process.env.DATABASE_URL!,
             ...loginKeys,
