@@ -9,13 +9,11 @@ export function bufferLeafletRenderer<T extends Renderer>(renderer: T, map: Leaf
   let paintOrigin: ReturnType<LeafletMap["getPixelOrigin"]> | undefined;
   let paintSize: ReturnType<LeafletMap["getSize"]> | undefined;
   let paintZoom = -1;
-  let paintBearing = 0;
   renderer.on("update", () => {
     paintCenter = map.getCenter();
     paintOrigin = map.getPixelOrigin();
     paintSize = map.getSize();
     paintZoom = map.getZoom();
-    paintBearing = map.getBearing?.() || 0;
   });
   const cancel = (): void => {
     cancelAnimationFrame(frame);
@@ -28,7 +26,7 @@ export function bufferLeafletRenderer<T extends Renderer>(renderer: T, map: Leaf
     function displacement(): number {
       const size = map.getSize();
       if (!paintCenter || !paintSize || !size.equals(paintSize) || paintZoom !== map.getZoom() ||
-        paintBearing !== (map.getBearing?.() || 0) || !paintOrigin?.equals(map.getPixelOrigin())) return Infinity;
+        !paintOrigin?.equals(map.getPixelOrigin())) return Infinity;
       const p = map.latLngToContainerPoint(paintCenter);
       return Math.max(Math.abs(p.x / size.x - 0.5), Math.abs(p.y / size.y - 0.5));
     }
@@ -42,7 +40,7 @@ export function bufferLeafletRenderer<T extends Renderer>(renderer: T, map: Leaf
       move: (event) => {
         events.move?.call(renderer, event);
         const distance = displacement();
-        // viewreset/zoom and rotation have their own Leaflet update events.
+        // viewreset/zoom have their own Leaflet update events.
         if (!Number.isFinite(distance) || distance < threshold) return;
         if (distance >= padding) {
           cancel();

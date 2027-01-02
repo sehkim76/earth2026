@@ -48,10 +48,12 @@ async function sendAlert(topic: string, subject: string, message: string): Promi
   const region = topic.split(":")[3];
   const aws = new AwsClient({
     accessKeyId: process.env.AWS_ACCESS_KEY_ID!, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!, sessionToken: process.env.AWS_SESSION_TOKEN,
-    service: "sns", region,
+    service: "sns", region, retries: 1,
   });
   const response = await aws.fetch(`https://sns.${region}.amazonaws.com/`, {
     method: "POST",
+    // 성 목록이 이 발송을 기다리므로 오래 붙잡지 않는다
+    signal: AbortSignal.timeout(3000),
     headers: { "content-type": "application/x-www-form-urlencoded" },
     // SNS 제목은 영문만 받는다
     body: new URLSearchParams({ Action: "Publish", Version: "2010-03-31", TopicArn: topic, Subject: subject, Message: message }).toString(),

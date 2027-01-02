@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 
 /* 정적 에셋(public/, 수백 MB의 JSON·모델)은 클래스 소스가 아니므로 자동 스캔에서 제외 (PostCSS 타임아웃 방지). */
 @source not "../../public";
@@ -160,7 +159,7 @@
   }
 }
 
-/* Axis-aligned tiles share their zoom layer. Fractional zooms and rotated tiles retain Leaflet's seam blending. */
+/* Axis-aligned tiles share their zoom layer. Fractional zooms retain Leaflet's seam blending. */
 .leaflet-container:not(.leaflet-zoom-anim) .satellite-aligned-tiles img.leaflet-tile {
   mix-blend-mode: normal;
 }

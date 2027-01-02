@@ -39,8 +39,9 @@ function cloudSprite(shape: number, color: string): HTMLCanvasElement {
 
 /** 날씨 그림을 지도에 얹는다. 돌려준 함수를 부르면 걷어 낸다. */
 export function addSeaWeather(map: LeafletMap): () => void {
-  const pane = map.getPane(PANE) ?? map.createPane(PANE, map.getPane("norotatePane"));
-  pane.style.zIndex = "1";
+  const pane = map.getPane(PANE) ?? map.createPane(PANE);
+  // 경계선(450)보다 위, 표시들(500부터)보다 아래
+  pane.style.zIndex = "460";
   pane.style.pointerEvents = "none";
   const canvas = document.createElement("canvas");
   canvas.setAttribute("aria-hidden", "true");
@@ -78,8 +79,7 @@ export function addSeaWeather(map: LeafletMap): () => void {
     if (!grid || !sea) return;
     const middle = map.getCenter(), here = weatherAt(grid, middle.lat, middle.lng);
     if (here) drift = [drift[0] + here.wind[0] * CLOUD_PX * dt, drift[1] - here.wind[1] * CLOUD_PX * dt];
-    const turn = ((map as LeafletMap & { getBearing?: () => number }).getBearing?.() ?? 0) * (Math.PI / 180);
-    const toScreen = ([east, north]: [number, number]): [number, number] => [east * Math.cos(turn) + north * Math.sin(turn), east * Math.sin(turn) - north * Math.cos(turn)];
+    const toScreen = ([east, north]: [number, number]): [number, number] => [east, -north];
     const t = now / 1000;
 
     // 조류: 흐르는 쪽으로 짧은 물결이 지나간다
@@ -131,7 +131,7 @@ export function addSeaWeather(map: LeafletMap): () => void {
   // 확대·축소하는 동안에는 자리가 맞지 않으므로 숨긴다
   const zoomStart = (): void => { zooming = true; canvas.style.display = "none"; };
   const zoomEnd = (): void => { zooming = false; canvas.style.display = ""; redraw(); };
-  map.on("move rotate resize", redraw).on("zoomstart", zoomStart).on("zoomend", zoomEnd);
+  map.on("move resize", redraw).on("zoomstart", zoomStart).on("zoomend", zoomEnd);
   const load = (): void => {
     void Promise.all([fetchSeaWeather(), loadSea()]).then(([weather, chart]) => {
       if (gone || !weather) return;
@@ -147,7 +147,7 @@ export function addSeaWeather(map: LeafletMap): () => void {
     gone = true;
     cancelAnimationFrame(frame);
     window.clearInterval(timer);
-    map.off("move rotate resize", redraw).off("zoomstart", zoomStart).off("zoomend", zoomEnd);
+    map.off("move resize", redraw).off("zoomstart", zoomStart).off("zoomend", zoomEnd);
     canvas.remove();
   };
 }

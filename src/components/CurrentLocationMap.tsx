@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Clock, Flag, Footprints, Hammer, House, LocateFixed, LogOut, Minus, Plus, Settings, Swords } from "lucide-react";
 import { milestone, watchFirstPlay } from "@/lib/first-play";
-import type { LayerGroup, Map as LeafletMap, MapOptions, Marker, Point, TileErrorEvent, TileEvent } from "leaflet";
+import type { LayerGroup, Map as LeafletMap, Marker, Point, TileErrorEvent, TileEvent } from "leaflet";
 
 import { adminFeaturesInBounds, findAdminCodeAt, getAdminFeatureBbox } from "@/lib/admin-feature-index";
 import { addSeaWeather } from "@/components/territory/sea-weather-layer";
@@ -300,16 +300,6 @@ type PlayerMarkerVisual = {
   applyFacingDirection: (facingLeft: boolean) => void;
 };
 
-type RotatableLeafletMap = LeafletMap & {
-  setBearing: (theta: number) => void;
-  getBearing: () => number;
-};
-
-type RotatableMapOptions = MapOptions & {
-  rotate?: boolean;
-  bearing?: number;
-};
-
 const MIN_ZOOM_LEVEL = 3;
 const MAX_ZOOM_LEVEL = 19;
 /** 방금 누른 것이 지도 끌기였는지 (타입에는 없는 Leaflet 기능) */
@@ -343,12 +333,9 @@ function moveLeafletSprite(map: LeafletMap, marker: Marker, lat: number, lon: nu
   marker.setLatLng([lat, lon]);
   const el = marker.getElement();
   if (!el) return;
-  // Leaflet rounds markers to whole pixels. Preserve the subpixel offset even on a rotated map.
-  const dx = projected.x - Math.round(projected.x);
-  const dy = projected.y - Math.round(projected.y);
-  const angle = (map.getBearing?.() || 0) * Math.PI / 180;
-  const x = Math.round((dx * Math.cos(angle) - dy * Math.sin(angle)) * 8) / 8;
-  const y = Math.round((dx * Math.sin(angle) + dy * Math.cos(angle)) * 8) / 8;
+  // Leaflet rounds markers to whole pixels. Preserve the subpixel offset.
+  const x = Math.round((projected.x - Math.round(projected.x)) * 8) / 8;
+  const y = Math.round((projected.y - Math.round(projected.y)) * 8) / 8;
   const translate = `${x}px ${y}px`;
   if (el.style.translate !== translate) el.style.translate = translate;
 }
@@ -408,21 +395,8 @@ const NEARBY_PLAYERS_BOUNDS_PAD_RATIO = 0.15;
 const PLAYER_LOCATION_MIN_MOVE_METERS = 2;
 /** 제자리여도 위치를 다시 기록하는 주기 (NEARBY_PLAYERS_SINCE_SEC보다 충분히 짧게). */
 const PLAYER_LOCATION_HEARTBEAT_MS = 15_000;
-const MAP_ROTATION_STATE_COMMIT_INTERVAL_MS = 50;
-const MAP_ROTATION_MIN_DEG_TO_COMMIT = 0.5;
 const SPRITE_DIRECTION_LON_THRESHOLD = 0.000001;
 const EMPTY_POINTS: MapPoint[] = [];
-
-const normalizeHeadingDeg = (headingDeg: number): number => {
-  let normalized = headingDeg % 360;
-  if (normalized > 180) {
-    normalized -= 360;
-  }
-  if (normalized <= -180) {
-    normalized += 360;
-  }
-  return normalized;
-};
 
 /** 무법자 패널의 등급·권장 전력·예상 승률 줄 (서버와 같은 등급 계산). */
 const outlawTierLines = (wildId: number, winRate: number | null | undefined): string[] => {
@@ -685,8 +659,6 @@ export default function CurrentLocationMap({
   // 성 자리를 고를 때는 확대해도 다른 나라 땅이 보여야 한다
   const showNationColors = zoomLevel >= 1 && (zoomLevel < 15 || castlePlacement !== null);
 
-  const [isHeadingUpMode, setIsHeadingUpMode] = useState(false);
-  const [mapRotationDeg, setMapRotationDeg] = useState(0);
   // 영토전 시작 위치 (GPS 미사용 모드). 없으면 선택 모달이 뜬다.
   const [territoryStart, setTerritoryStart] = useState<TerritoryStart | null>(null);
   const [startRestored, setStartRestored] = useState(false);
@@ -1760,8 +1732,6 @@ interface UnitMoveAnimation {
 
   const hasSyncedSettingsRef = useRef(false);
   const hasRestoredZoomRef = useRef(false);
-  const mapRotationDegRef = useRef(0);
-  const lastMapRotationCommitTimeRef = useRef<number | null>(null);
   const [neutralPoints, setNeutralPoints] = useState<MapPoint[]>([]);
   const satelliteFollowPositionRef = useRef<{ map: LeafletMap; lat: number; lon: number; ordered: boolean } | null>(null);
   const [selectedNeutralPoints, setSelectedNeutralPoints] = useState<MapPoint[]>([]);
@@ -1929,74 +1899,8 @@ interface UnitMoveAnimation {
     };
   }, [selectedCharacter]);
 
-  const viewHeadingDegRef = useRef(0);
-  const commitMapRotation = useCallback((nextRotationDeg: number, timestamp: number) => {
-    mapRotationDegRef.current = nextRotationDeg;
-
-    const lastCommitTime = lastMapRotationCommitTimeRef.current;
-    if (
-      lastCommitTime !== null &&
-      timestamp - lastCommitTime < MAP_ROTATION_STATE_COMMIT_INTERVAL_MS
-    ) {
-      return;
-    }
-
-    lastMapRotationCommitTimeRef.current = timestamp;
-    setMapRotationDeg((previous) => {
-      if (Math.abs(previous - nextRotationDeg) < MAP_ROTATION_MIN_DEG_TO_COMMIT) {
-        return previous;
-      }
-
-      return nextRotationDeg;
-    });
-  }, []);
-
-
-  useEffect(() => {
-    viewHeadingDegRef.current = normalizeHeadingDeg(-mapRotationDeg);
-  }, [mapRotationDeg]);
-
-  useEffect(() => {
-    if (!isHeadingUpMode) {
-      return;
-    }
-    const handleOrientation = (event: DeviceOrientationEvent): void => {
-      const withCompass = event as DeviceOrientationEvent & { webkitCompassHeading?: unknown };
-      let heading: number | null = null;
-      if (
-        typeof withCompass.webkitCompassHeading === "number" &&
-        Number.isFinite(withCompass.webkitCompassHeading)
-      ) {
-        heading = withCompass.webkitCompassHeading;
-      } else if (
-        event.absolute === true &&
-        typeof event.alpha === "number" &&
-        Number.isFinite(event.alpha)
-      ) {
-        heading = (360 - event.alpha) % 360;
-      }
-      if (heading === null) {
-        return;
-      }
-      commitMapRotation(-normalizeHeadingDeg(heading), performance.now());
-    };
-    window.addEventListener("deviceorientation", handleOrientation);
-    return () => window.removeEventListener("deviceorientation", handleOrientation);
-  }, [isHeadingUpMode, commitMapRotation]);
-
-  const enableHeadingUpMode = useCallback(() => {
-    setIsHeadingUpMode(true);
-    const orientationEvent = window.DeviceOrientationEvent as unknown as
-      | { requestPermission?: () => Promise<string> }
-      | undefined;
-    if (typeof orientationEvent?.requestPermission === "function") {
-      void orientationEvent.requestPermission().catch(() => undefined);
-    }
-  }, []);
-
-
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapInstanceRef = useRef<RotatableLeafletMap | null>(null);
+  const mapInstanceRef = useRef<LeafletMap | null>(null);
   const markerRef = useRef<Marker | null>(null);
   // 기반 타일 레이어 (팬 방향 프리페치용).
   const imageryLayerRef = useRef<import("leaflet").TileLayer | null>(null);
@@ -2004,7 +1908,6 @@ interface UnitMoveAnimation {
   const nearbyPlayersLayerRef = useRef<LayerGroup | null>(null);
   const nearbyPlayerMarkerMapRef = useRef<Map<string, NearbyPlayerMarkerEntry>>(new Map());
   const leafletRef = useRef<typeof import("leaflet") | null>(null);
-  const leafletRotateLoadedRef = useRef(false);
   const adminSelectedRef = useRef<string | null>(null);
   const adminHoverRef = useRef<string | null>(null);
   const syncAdminFeaturesRef = useRef<(() => void) | null>(null);
@@ -2332,17 +2235,10 @@ interface UnitMoveAnimation {
     void (async () => {
       if (!leafletRef.current) {
         leafletRef.current = await import("leaflet");
-      }
-
-      if (!leafletRotateLoadedRef.current) {
-        const windowWithLeaflet = window as Window & { L?: unknown };
-        windowWithLeaflet.L = leafletRef.current;
-        await import("leaflet-rotate");
         // 지도를 미는 동안 소수점 픽셀에 서면 타일 사이에 가는 줄이 깜빡인다. 항상 정수 픽셀로 옮긴다.
         const pan = leafletRef.current.PosAnimation as unknown as { prototype: { _runFrame: (progress: number, round?: boolean) => void }; include: (methods: object) => void };
         const runFrame = pan.prototype._runFrame;
         pan.include({ _runFrame(this: object, progress: number) { runFrame.call(this, progress, true); } });
-        leafletRotateLoadedRef.current = true;
       }
 
       const L = leafletRef.current;
@@ -2351,16 +2247,12 @@ interface UnitMoveAnimation {
       }
 
       if (!mapInstanceRef.current) {
-        const mapOptions: RotatableMapOptions = {
+        mapInstanceRef.current = L.map(container, {
           zoomControl: false,
           attributionControl: false,
           minZoom: MIN_ZOOM_LEVEL,
           maxZoom: MAX_ZOOM_LEVEL,
-          rotate: true,
-          bearing: 0,
-        };
-
-        mapInstanceRef.current = L.map(container, mapOptions) as RotatableLeafletMap;
+        });
       }
 
       const map = mapInstanceRef.current;
@@ -2408,11 +2300,11 @@ interface UnitMoveAnimation {
         };
         const tilePane = map.getPane("tilePane");
         const updateTileBlend = (): void => {
-          tilePane?.classList.toggle("satellite-aligned-tiles", !map.getBearing() && Number.isInteger(window.devicePixelRatio));
+          tilePane?.classList.toggle("satellite-aligned-tiles", Number.isInteger(window.devicePixelRatio));
         };
         updateTileBlend();
         map.on("zoomstart", () => tilePane?.classList.remove("satellite-aligned-tiles"));
-        map.on("rotate zoomend resize", updateTileBlend);
+        map.on("zoomend resize", updateTileBlend);
         satelliteTileLayer.on("tileloadstart", placeTile);
         labelTileLayer.on("tileloadstart", placeTile);
         satelliteTileLayer.on("tileerror", handleTileError);
@@ -2539,7 +2431,7 @@ interface UnitMoveAnimation {
     return () => {
       isCancelled = true;
     };
-  }, [selectedCharacter, createPlayerMarkerElement, isMapReady, mapRotationDeg, isHeadingUpMode, playerMapLabel, lordGarrisonCastle, renderablePoiPoints, showMarkerPanel, playerLocation, playerMoveTarget]);
+  }, [selectedCharacter, createPlayerMarkerElement, isMapReady, playerMapLabel, lordGarrisonCastle, renderablePoiPoints, showMarkerPanel, playerLocation, playerMoveTarget]);
 
   // 지도 위치만 매 프레임 보간한다. UI·서버 위치 갱신 주기는 독립적이다.
   useEffect(() => {
@@ -2858,17 +2750,6 @@ interface UnitMoveAnimation {
       map.off("moveend", syncAdminViewport);
     };
   }, [isMapReady, updateAdminViewport, locationCacheKey]);
-
-  const mapVisualRotationDeg = isHeadingUpMode ? mapRotationDeg : 0;
-
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    if (!isMapReady || !map) {
-      return;
-    }
-
-    map.setBearing(isHeadingUpMode ? mapRotationDeg : 0);
-  }, [isHeadingUpMode, isMapReady, mapRotationDeg]);
 
   useEffect(() => {
     if (!isMapReady) {
@@ -3645,7 +3526,7 @@ interface UnitMoveAnimation {
         }
         // 군선은 나아가는 쪽으로 뱃머리를 돌린다
         if (Math.abs(pos.lat - anim.at.lat) + Math.abs(pos.lon - anim.at.lon) > 1e-6) {
-          turnShip(marker.getElement(), courseOf(anim.at, pos) + (map.getBearing?.() ?? 0));
+          turnShip(marker.getElement(), courseOf(anim.at, pos));
           anim.at = { lat: pos.lat, lon: pos.lon };
         }
         // 마커 엘리먼트는 재생성 전까지 동일하므로 스프라이트를 캐시해 매 프레임 querySelector를 피한다.
@@ -4063,7 +3944,7 @@ interface UnitMoveAnimation {
           markers.set(ride, entry);
         }
         entry.marker.setLatLng([lat, lon]);
-        const frame = ((Math.round((position.course + (map.getBearing?.() ?? 0)) / 22.5) % 16) + 16) % 16;
+        const frame = ((Math.round(position.course / 22.5) % 16) + 16) % 16;
         entry.image.style.backgroundPositionX = `${(frame * 100) / 15}%`;
         // 역마차는 많아서 가까이에서만 이름을 단다
         entry.caption.hidden = !!berth || shipSize < 96 || (ride.sheet === "wagon" && !railsNear);
@@ -4306,7 +4187,7 @@ interface UnitMoveAnimation {
         const fishing = v.ship === "fishing" && at.phase === "gathering";
         marker.getElement()?.toggleAttribute("data-fishing", fishing);
         if (fishing) turnShip(marker.getElement(), FISHING_COURSE);
-        else if (at.lat !== before.lat || at.lon !== before.lon) turnShip(marker.getElement(), courseOf(before, at) + (map.getBearing?.() ?? 0));
+        else if (at.lat !== before.lat || at.lon !== before.lon) turnShip(marker.getElement(), courseOf(before, at));
       }
     };
     update();
@@ -4650,8 +4531,8 @@ interface UnitMoveAnimation {
       setPoiViewport(bounds.pad(0.7));
     };
     sync();
-    map.on("move zoomend rotate resize", sync);
-    return () => { map.off("move zoomend rotate resize", sync); };
+    map.on("move zoomend resize", sync);
+    return () => { map.off("move zoomend resize", sync); };
   }, [isMapReady]);
 
   useEffect(() => {
@@ -5184,9 +5065,7 @@ interface UnitMoveAnimation {
     };
     // 3,500여 개 동 폴리곤을 SVG DOM 대신 단일 canvas로 그린다 (전용 pane, 오버레이 아래).
     if (!map.getPane(ADMIN_LEAFLET_PANE)) {
-      // leaflet-rotate: 기본 pane들은 rotatePane 안에 있다. 커스텀 pane도 그 안에 만들어야
-      // 회전·이동이 함께 적용된다 (mapPane에 두면 canvas가 엉뚱한 위치에 그려진다).
-      const pane = map.createPane(ADMIN_LEAFLET_PANE, map.getPane("rotatePane") ?? undefined);
+      const pane = map.createPane(ADMIN_LEAFLET_PANE);
       pane.style.zIndex = "450";
     }
     const padding = 0.5;
@@ -5267,9 +5146,9 @@ interface UnitMoveAnimation {
       }
     };
     sync();
-    map.on("move zoomend resize rotate", sync);
+    map.on("move zoomend resize", sync);
     return () => {
-      map.off("move zoomend resize rotate", sync);
+      map.off("move zoomend resize", sync);
       syncAdminFeaturesRef.current = null;
       restyleAdminRef.current = null;
       layer.remove();
@@ -5548,33 +5427,6 @@ interface UnitMoveAnimation {
 
       <div data-map-panel="controls" className="pointer-events-none absolute top-3 right-2 z-[1200]">
         <div className="relative grid gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (isHeadingUpMode) {
-                setIsHeadingUpMode(false);
-              } else {
-                enableHeadingUpMode();
-              }
-            }}
-className="gx-round pointer-events-auto"
-            aria-label={isHeadingUpMode ? "북쪽 고정 모드로 전환" : "진행방향 고정 모드로 전환"}
-            title={isHeadingUpMode ? "진행방향 고정 모드: 켜짐" : "북쪽 고정 모드: 켜짐"}
-          >
-            <span
-              className="pointer-events-none absolute text-sm leading-none text-[#ff8f73] [text-shadow:0_1px_2px_#000]"
-              style={{ transform: `rotate(${mapVisualRotationDeg.toFixed(2)}deg) translateY(-17px)` }}
-            >
-              N
-            </span>
-            <svg viewBox="0 0 32 32" aria-hidden="true" className="h-8 w-8" style={{ transform: `rotate(${mapVisualRotationDeg.toFixed(2)}deg)` }}>
-              <circle cx="16" cy="16" r="12" fill="#0b1220" stroke="#6fb9dd" strokeWidth="3" />
-              <path d="M16 3.5 19.6 16h-7.2z" fill="#f43f5e" />
-              <path d="M16 28.5 12.4 16h7.2z" fill="#4f83f0" />
-              <circle cx="16" cy="16" r="1.8" fill="#e2e8f0" />
-            </svg>
-          </button>
-
           <button type="button" aria-label="지도 확대" onClick={handleZoomIn} className="gx-round pointer-events-auto"><Plus aria-hidden="true" size={30} strokeWidth={3.5} /></button>
           <button type="button" aria-label="지도 축소" onClick={handleZoomOut} className="gx-round pointer-events-auto"><Minus aria-hidden="true" size={30} strokeWidth={3.5} /></button>
           <button type="button" aria-label="설정" onClick={() => openDialog({ kind: "settings" })} className="gx-round pointer-events-auto"><Settings aria-hidden="true" size={28} /></button>
