@@ -9,6 +9,7 @@ import { availableGatherWorkers, RESOURCE_LABEL, SHIP_LABEL, TOWN_LABEL, troopTo
 import { STATIONS, townOf } from "@/lib/towns";
 import type { LordId } from "@/lib/lord-roster";
 import { noteServerTime, serverNow } from "@/lib/server-clock";
+import { GameResultPanel } from "@/components/game-result-panel";
 import { cn } from "@/lib/utils";
 import { AlertSwitch } from "@/components/territory/alert-switch";
 import { ChatSheet, useUnreadChat } from "@/components/territory/chat-sheet";
@@ -264,7 +265,7 @@ interface CastleDetail {
   captureGold: number;
   garrisonTroops: TroopCounts | null;
   siegeGauge: number;
-  attackWait: { ms: number; reason: "shield" | "rest" } | null;
+  attackWait: { ms: number; reason: "home" | "shield" | "rest" } | null;
   canInvite: boolean;
   /** 다른 주군을 떠나 옮겨야 하는지 */
   needsTransfer: boolean;
@@ -1181,6 +1182,18 @@ export default function TerritoryUI(props: TerritoryUIProps) {
       localStorage.setItem(key, String(Math.max(...news.map((loss) => loss.at))));
     } catch {}
   }, [shipLosses, props.guideKey]);
+  // 성을 잃은 소식은 직접 닫을 때까지 큰 창으로 알린다
+  const [lostSeen, setLostSeen] = useState(Infinity);
+  const lostSeenKey = "tribes:castle-lost:" + props.guideKey;
+  useEffect(() => {
+    try { setLostSeen(Number(localStorage.getItem(lostSeenKey))); } catch { setLostSeen(0); }
+  }, [lostSeenKey]);
+  const lostCastles = shipLosses.filter((loss) => loss.lost && loss.at > lostSeen);
+  const closeLostCastles = (): void => {
+    const at = Math.max(...lostCastles.map((loss) => loss.at));
+    setLostSeen(at);
+    try { localStorage.setItem(lostSeenKey, String(at)); } catch {}
+  };
   const diplomacyNews = props.council.snapshot?.diplomacyNews;
   useEffect(() => {
     if (!diplomacyNews?.length) return;
@@ -4180,9 +4193,16 @@ export default function TerritoryUI(props: TerritoryUIProps) {
 
   return (
     <>
+      {lostCastles.length ? (
+        <GameResultPanel outcome="defeat" title="성을 잃었습니다" subject={whenLabel(lostCastles.at(-1)!.at, serverNow())} onDismiss={closeLostCastles}
+          actions={<GameButton onClick={closeLostCastles}>확인</GameButton>}>
+          {lostCastles.map((loss) => <p key={loss.at}>{loss.message}</p>)}
+          {lostCastles.some((loss) => loss.lost === "home") && !cityHome ? <p>지은 건물과 병력은 남아 있습니다. 새 자리에 다시 성을 세우세요.</p> : null}
+        </GameResultPanel>
+      ) : null}
       {!dialog && recap.length ? <p role="status" className="gx-panel-dark pointer-events-none fixed top-56 left-3 z-[1250] flex max-w-[min(17rem,70vw)] items-center gap-1.5 px-2 py-1 text-sm">
         <DashboardIcon kind="scroll" size={26} />
-        <span className="line-clamp-2">{recap.at(-1)}</span>
+        <span className="line-clamp-4">{recap.at(-1)}</span>
         {recap.length > 1 ? <span className="shrink-0">외 {recap.length - 1}건</span> : null}
       </p> : null}
       {readySieges.length ? (
@@ -4924,7 +4944,10 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
                 <FortressProgress startedAt={detail.createdAt} readyAt={detail.readyAt} onDone={() => void refreshDetail(detail.castleKey)} />
               ) : null}
               {detail.siegeGauge > 0 ? <GameBar value={detail.siegeGauge} label="공성 게이지" tone="red">공성 {detail.siegeGauge}%</GameBar> : null}
-              {detail.attackWait ? <p className="flex items-center gap-1.5 text-base text-[#b3401f]"><Shield aria-hidden="true" size={22} className="shrink-0" />{detail.attackWait.reason === "shield" ? "새로 지은 요새라" : "방금 공성을 치러"} 약 {Math.max(1, Math.ceil(detail.attackWait.ms / 60_000))}분 동안 공격할 수 없습니다.</p> : null}
+              {detail.attackWait?.reason === "home" ? <p className={cn("flex items-center gap-1.5 text-base", detail.isOwner ? "text-[#2f6b1c]" : "text-[#b3401f]")}><Shield aria-hidden="true" size={22} className="shrink-0" />{detail.isOwner
+                ? `${fmtRemain(detail.attackWait.ms)} 동안 아무도 이 성을 공격하지 못합니다. 먼저 다른 영주를 공격하면 보호가 풀립니다.`
+                : `새로 세운 영주성이라 ${fmtRemain(detail.attackWait.ms)} 동안 공격할 수 없습니다.`}</p>
+                : detail.attackWait ? <p className="flex items-center gap-1.5 text-base text-[#b3401f]"><Shield aria-hidden="true" size={22} className="shrink-0" />{detail.attackWait.reason === "shield" ? "새로 지은 요새라" : "방금 공성을 치러"} 약 {Math.max(1, Math.ceil(detail.attackWait.ms / 60_000))}분 동안 공격할 수 없습니다.</p> : null}
               {!detail.owner ? <p className="text-base text-[#7a5a34]">{townOf(detail.castleKey) ? `주인 없는 ${TOWN_LABEL[townOf(detail.castleKey)!]} · 한 번 이기면 점령합니다` : "주인 없는 성"}</p> : null}
               {detail.defenderTroops && detail.status === "active" ? <p className="flex items-center gap-1 text-base"><UnitImage kind="soldier" size={30} />지키는 병력 약 {fmtNum(detail.defenderTroops)}명</p> : null}
               {detail.garrisonTroops && detail.status === "active" ? <div className="gx-card flex flex-wrap items-center gap-2 p-2 text-base"><RosterTroops troops={detail.garrisonTroops} /><span className="ml-auto flex items-center"><ResourceIcon kind="gold" size={26} />점령 보상 {fmtNum(detail.captureGold)}</span></div> : null}
@@ -4951,7 +4974,7 @@ resourceNodeId: node.id, lines: [], resource: { kind: node.kind, total: node.amo
               {!detail.isOwner && !detail.reinforce && !detail.sameHousehold && detail.status === "active" && detail.myMemberCastle !== detail.castleKey ? (
                 <CastleActionButton
                   icon="soldier"
-                  disabled={busy}
+                  disabled={busy || detail.attackWait?.reason === "home"}
                   onClick={() => {
                     if (castleKey) props.onCastleBattle?.(castleKey, detail.name, detail.defenderTroops);
                   }}

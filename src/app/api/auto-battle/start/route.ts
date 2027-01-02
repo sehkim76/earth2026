@@ -150,7 +150,7 @@ export async function POST(request: Request) {
 
   let body: { requestId?: unknown; slots?: unknown; target?: unknown; lordArrivesAt?: unknown; marched?: unknown };
   try {
-    body = (await request.json()) as typeof body;
+    body = ((await request.json()) ?? {}) as typeof body;
   } catch {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }
@@ -355,6 +355,7 @@ export async function POST(request: Request) {
       const wait = await siegeWait(tx, ctx.missionKey, castle, mine.id);
       if (wait) {
         const minutes = Math.ceil((wait.until - now) / 60_000);
+        if (wait.reason === "home") throw new BattleError("siege_home", 409, `새로 세운 영주성이라 ${minutes < 60 ? `${minutes}분` : `${Math.ceil(minutes / 60)}시간`} 동안 보호받고 있습니다.`);
         throw new BattleError(`siege_${wait.reason}`, 409, wait.reason === "shield" ? `갓 지은 요새라 ${minutes}분 동안 공격할 수 없습니다.` : `방금 공성한 성입니다. ${minutes}분 뒤에 다시 공격할 수 있습니다.`);
       }
       // 배로 온 부대는 항구 앞바다까지의 거리로 본다

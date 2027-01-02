@@ -41,7 +41,7 @@ export async function POST(request: Request) {
 
   let body: GarrisonBody;
   try {
-    body = (await request.json()) as GarrisonBody;
+    body = ((await request.json()) ?? {}) as GarrisonBody;
   } catch {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }

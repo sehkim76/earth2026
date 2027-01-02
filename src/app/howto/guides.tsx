@@ -15,7 +15,7 @@ import { battleSeconds, FORMATION_KEYS, FORMATIONS } from "@/lib/mass-battle/sim
 import { ALLIANCE_CAP, FORTRESS_SHIELD_MS, NAP_HOURS, NATION_GAUGE_PER_WIN, SIEGE_REST_MS, SOLO_GAUGE_PER_WIN } from "@/lib/nations";
 import { HARVEST_BASE, JOIN_RADIUS_M } from "@/lib/territory";
 import { STATIONS } from "@/lib/towns";
-import { CASTLE_DEFENDER_CAP, UNIT_GARRISON_CAP_PER_CASTLE } from "@/lib/units";
+import { CASTLE_DEFENDER_CAP, HOME_SHIELD_DAYS, UNIT_GARRISON_CAP_PER_CASTLE } from "@/lib/units";
 
 // 숫자는 게임 규칙 코드에서 바로 가져온다. 규칙을 고치면 안내도 함께 바뀐다.
 const cost = (value: Cost): string =>
@@ -176,7 +176,7 @@ export const GUIDES: readonly Guide[] = [
     body: <>
       <Section title="한 번에 무너지지 않는 성">
         <p>주인이 있는 성은 한 번 이겼다고 바로 빼앗을 수 없습니다. 공성전을 치를 때마다 공성 게이지가 쌓이고, 100%가 되면 성을 차지합니다. 나라가 없는 영주는 이길 때마다 {SOLO_GAUGE_PER_WIN}%, 나라에 속한 영주는 {NATION_GAUGE_PER_WIN}%가 쌓입니다. 나라의 게이지는 백성들이 함께 쌓으므로 여럿이 힘을 모으면 더 빠릅니다. 져도 이겼을 때의 절반쯤은 쌓입니다. 게이지가 쌓일수록 성벽과 의용군도 약해집니다.</p>
-        <p>같은 세력은 공성을 한 번 치른 성을 {SIEGE_REST_MS / 60_000}분 동안 다시 공격할 수 없습니다. 여럿이 동시에 시작하면 먼저 끝난 공성의 게이지만 쌓입니다. 새로 지은 요새는 완공된 뒤 {FORTRESS_SHIELD_MS / 60_000}분 동안 공격받지 않습니다.</p>
+        <p>같은 세력은 공성을 한 번 치른 성을 {SIEGE_REST_MS / 60_000}분 동안 다시 공격할 수 없습니다. 여럿이 동시에 시작하면 먼저 끝난 공성의 게이지만 쌓입니다. 새로 지은 요새는 완공된 뒤 {FORTRESS_SHIELD_MS / 60_000}분 동안 공격받지 않습니다. 다른 영주를 공격한 적이 없는 영주의 새 영주성은 {HOME_SHIELD_DAYS}일 동안 보호받습니다. 먼저 다른 영주를 공격하면 바로 풀립니다.</p>
         <p>주인 없는 항구와 역참은 다릅니다. 지키는 병력을 한 번만 이기면 바로 점령하고 금을 얻습니다. 거점마다 지키는 병종과 보상이 다르니 성 창에서 먼저 살펴보세요.</p>
       </Section>
       <Section title="성벽을 넘는 세 가지 방법">

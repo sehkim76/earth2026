@@ -56,7 +56,7 @@ export async function POST(request: Request) {
   if (!ctx) return territoryDisabledResponse();
   let body: { toNationId?: unknown; type?: unknown };
   try {
-    body = (await request.json()) as { toNationId?: unknown; type?: unknown };
+    body = ((await request.json()) ?? {}) as { toNationId?: unknown; type?: unknown };
   } catch {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }

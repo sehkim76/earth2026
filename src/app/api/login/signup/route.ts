@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ result: "unauthorized" }, { status: 401 });
     }
 
-    const body = (await request.json()) as RequestBody;
+    const body = ((await request.json()) ?? {}) as RequestBody;
     const nickname = text(body.nickname);
     const deviceId = text(body.deviceId);
     if (!isValidNickname(nickname)) {

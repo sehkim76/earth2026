@@ -1,5 +1,6 @@
 import prisma from "@/lib/prismadb";
 import { SEASON_ID, type LoadedCastle, type Tx } from "@/lib/territory";
+import { HOME_SHIELD_DAYS } from "@/lib/units";
 
 // ---------------------------------------------------------------------------
 // 동의 절차로 성립한 국가와 외교
@@ -13,6 +14,8 @@ export const SOLO_GAUGE_PER_WIN = 25;
 export const NATION_GAUGE_PER_WIN = 15;
 /** 같은 쪽이 주인 있는 성을 다시 치기까지 쉬는 시간 */
 export const SIEGE_REST_MS = 10 * 60_000;
+/** 남을 공격한 적 없는 영주의 새 영주성을 지켜 주는 시간 */
+export const HOME_SHIELD_MS = HOME_SHIELD_DAYS * 24 * 3600_000;
 /** 갓 완공한 요새를 지켜 주는 시간 */
 export const FORTRESS_SHIELD_MS = 30 * 60_000;
 
@@ -141,12 +144,19 @@ export function expiryFor(type: DiplomacyType): Date {
 // 공성 게이지 단가 (적립·정복은 호출 측 트랜잭션에서 수행)
 // ---------------------------------------------------------------------------
 
-/** 1회 기여 게이지: 솔로 25 / 국가원 15, 패배는 절반(하한 +5). */
+/** 다른 영주를 공격한 적이 있나 (전투를 정산할 때 MissionUser.data.raidedAt에 남긴다) */
+export const hasRaided = (data: unknown): boolean => typeof data === "object" && data !== null && "raidedAt" in data;
+
 /** 이 성을 지금 칠 수 없으면 다시 칠 수 있는 시각과 까닭. 주인 없는 성은 언제나 칠 수 있다. */
-export async function siegeWait(db: Tx | typeof prisma, missionKey: string, castle: Pick<LoadedCastle, "castleKey" | "meta">, factionId: string): Promise<{ until: number; reason: "shield" | "rest" } | null> {
-  const { owner, kind, readyAt } = castle.meta;
+export async function siegeWait(db: Tx | typeof prisma, missionKey: string, castle: Pick<LoadedCastle, "castleKey" | "meta">, factionId: string): Promise<{ until: number; reason: "home" | "shield" | "rest" } | null> {
+  const { owner, kind, readyAt, createdAt } = castle.meta;
   if (!owner) return null;
   const now = Date.now();
+  const home = kind === "lord" ? Date.parse(createdAt) + HOME_SHIELD_MS : 0;
+  if (home > now) {
+    const row = await (db as typeof prisma).missionUser.findUnique({ where: { userId: owner }, select: { data: true } });
+    if (row && !hasRaided(row.data)) return { until: home, reason: "home" };
+  }
   const shield = kind === "noble" && readyAt ? readyAt + FORTRESS_SHIELD_MS : 0;
   if (shield > now) return { until: shield, reason: "shield" };
   const last = await (db as typeof prisma).territorySiege.findUnique({
@@ -157,6 +167,7 @@ export async function siegeWait(db: Tx | typeof prisma, missionKey: string, cast
   return rest > now ? { until: rest, reason: "rest" } : null;
 }
 
+/** 1회 기여 게이지: 솔로 25 / 국가원 15, 패배는 절반(하한 +5). */
 export function siegeGain(solo: boolean, won: boolean): number {
   const base = solo ? SOLO_GAUGE_PER_WIN : NATION_GAUGE_PER_WIN;
   return won ? base : Math.max(5, Math.floor(base / 2));

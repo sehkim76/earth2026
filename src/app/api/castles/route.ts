@@ -6,7 +6,7 @@ import { liegeCastleKey } from "@/lib/castle-blocks-server";
 import { castleSiteProblem, troopTotal } from "@/lib/city";
 import { readTroopBonuses } from "@/lib/city-server";
 import { captureGold, garrisonCommanders, militiaCommanders } from "@/lib/mass-battle/armies";
-import { canInviteToNation, getMyNation, playerTitles, siegeFaction, siegeWait } from "@/lib/nations";
+import { canInviteToNation, getMyNation, playerTitles, hasRaided, siegeFaction, siegeWait } from "@/lib/nations";
 import { checkLordPosition } from "@/lib/lord-position";
 import prisma from "@/lib/prismadb";
 import { reinforcementSlot } from "@/lib/reinforcements";
@@ -91,7 +91,8 @@ export async function POST(request: Request) {
           data: { ARMissionKey: ctx.missionKey, userId, teamId: null, classId: "lord", Features: "" },
         });
       }
-      return NextResponse.json({ ok: true, castleKey });
+      const me = await tx.missionUser.findUnique({ where: { userId }, select: { data: true } });
+      return NextResponse.json({ ok: true, castleKey, shielded: !hasRaided(me?.data) });
     });
   } catch (error) {
     console.error("[castles] build failed", error);
@@ -140,7 +141,7 @@ export async function GET(request: Request) {
     const bonds = await loadAllegiance(prisma, ctx.missionKey);
     const myLord = bonds.lords.get(userId) ?? null;
     const { owner } = castle.meta;
-    const wait = isOwner ? null : await siegeWait(prisma, ctx.missionKey, castle, myNation?.id ?? (await siegeFaction(prisma, userId, ctx.missionKey)).id);
+    const wait = await siegeWait(prisma, ctx.missionKey, castle, myNation?.id ?? (await siegeFaction(prisma, userId, ctx.missionKey)).id);
     const lenders = isOwner && reinforcements.length ? await prisma.missionUser.findMany({
       where: { userId: { in: reinforcements.map(rec => rec.lenderUserId) } },
       select: { userId: true, data: true },

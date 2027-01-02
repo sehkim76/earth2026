@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { NextResponse } from "next/server";
 
 import { castleBlocksFor, isForeignLeader, isFriendlyCastle, loadFriends, memberCastleKey } from "@/lib/castle-blocks-server";
@@ -14,8 +16,8 @@ import {
   type CastleMeta,
 } from "@/lib/territory";
 
-/** 미션의 성 목록 (지도 마커의 위치·종류·공사·손상 표시용). */
-export async function GET() {
+/** 미션의 성 목록 (지도 마커의 위치·종류·공사·손상 표시용). 화면이 이미 받은 것(?v=)과 같으면 내용을 보내지 않는다. */
+export async function GET(request: Request) {
   const userId = await requireSessionUserId();
   if (!userId) {
     return NextResponse.json({ ok: false, code: "login" }, { status: 401 });
@@ -30,6 +32,8 @@ export async function GET() {
       prisma.aRMissionEvent.findMany({
         where: { ARMissionKey: ctx.missionKey, EventKey: { startsWith: "castle-" } },
         select: { EventKey: true, string_param1: true },
+        // 순서가 늘 같아야 바뀌지 않은 목록을 알아본다
+        orderBy: { EventKey: "asc" },
       }),
       prisma.aRMissionGPS.findMany({
         where: { ARMissionKey: ctx.missionKey, EventKey: { startsWith: "castle-" } },
@@ -38,6 +42,7 @@ export async function GET() {
       prisma.territoryDeclaration.findMany({
         where: { missionKey: ctx.missionKey, seasonId: SEASON_ID, status: "approved" },
         select: { dong: true, nationId: true, name: true, nation: { select: { leaderUserId: true } } },
+        orderBy: { dong: "asc" },
       }),
     ]);
     const gpsByKey = new Map(gpsRows.map((row) => [row.EventKey ?? "", row]));
@@ -187,9 +192,12 @@ export async function GET() {
         mySiegeGauge: siegeByCastle.get(key)?.mine ?? 0,
       });
     }
-    return NextResponse.json({ ok: true, now, castles, blocks, playerSides, myNationId, joinRequestCastle: joinRequest?.teamId ?? null, regions: regions.map(r => ({
+    const list = { castles, blocks, playerSides, myNationId, joinRequestCastle: joinRequest?.teamId ?? null, regions: regions.map(r => ({
       dong: r.dong, id: r.nationId, name: r.name, relation: relationByNation.get(r.nationId ?? "") ?? "none", foreign: foreignDongs.includes(r.dong),
-    })) });
+    })) };
+    const version = createHash("sha1").update(JSON.stringify(list)).digest("hex").slice(0, 16);
+    if (new URL(request.url).searchParams.get("v") === version) return NextResponse.json({ ok: true, version });
+    return NextResponse.json({ ok: true, version, now, ...list });
   } catch (error) {
     console.error("[castles/list] failed", error);
     return NextResponse.json({ ok: false, code: "failed" }, { status: 500 });

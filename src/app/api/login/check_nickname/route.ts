@@ -11,7 +11,7 @@ type RequestBody = {
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as RequestBody;
+    const body = ((await request.json()) ?? {}) as RequestBody;
     const nickname = typeof body.nickname === "string" ? body.nickname.trim() : "";
     const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
 

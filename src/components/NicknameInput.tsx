@@ -340,6 +340,7 @@ export default function NicknameInput({
                 <input type="checkbox" checked={isOver14} onChange={event => setIsOver14(event.target.checked)} className="size-6 accent-[#58b02c]" />
                 만 14세 이상입니다
             </label>
+            <p className="text-center text-sm">시작하면 <a href="/terms" target="_blank" className="underline">이용약관</a>에 동의하는 것으로 봅니다. 모으는 정보는 <a href="/privacy" target="_blank" className="underline">개인정보처리방침</a>에 있습니다.</p>
             <GameButton type="submit" size="lg" shine disabled={!canSubmit || !isOver14 || busy} className="w-full"><Swords size={28} aria-hidden="true" />시작하기</GameButton>
             <GameButton tone="paper" size="sm" className="justify-self-center" onClick={() => void leave(window.location.href)}>다른 계정으로 로그인</GameButton>
         </form>

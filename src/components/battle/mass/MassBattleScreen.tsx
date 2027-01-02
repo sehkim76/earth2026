@@ -678,7 +678,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
       {/* 진형 선택 */}
       {phase === "deploy" && view ? (
         <div className="absolute inset-x-0 bottom-0 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
-          <div className="gx-panel mx-auto max-w-md p-3">
+          <div className="gx-panel mx-auto max-h-[calc(100dvh-1.5rem)] max-w-md overflow-y-auto p-3 [@media(max-height:500px)]:max-w-2xl">
             <header className="gx-title">
               <h2>진형을 고르세요</h2>
               <HelpTip>{view.castle
@@ -692,7 +692,7 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
                 {late.map(({ name, troops, sec }) => <li key={name} className="gx-pill px-2.5"><Footprints aria-hidden="true" size={18} />{name} +{troops}명 {sec}초 뒤 합류</li>)}
               </ul>
             ) : null}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 [@media(max-height:500px)]:grid-cols-4">
               {FORMATION_KEYS.map((key) => (
                 <button key={key} type="button" aria-pressed={formation === key} title={FORMATIONS[key].summary} onClick={() => setFormation(key)}
                   className="gx-card grid justify-items-center px-1 py-2">

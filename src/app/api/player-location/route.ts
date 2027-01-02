@@ -38,7 +38,7 @@ export async function POST(request: Request) {
 
   let body: PlayerLocationBody;
   try {
-    body = (await request.json()) as PlayerLocationBody;
+    body = ((await request.json()) ?? {}) as PlayerLocationBody;
   } catch {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }

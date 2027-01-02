@@ -101,7 +101,7 @@ const CITY_TABS = [
 ] as const satisfies ReadonlyArray<readonly [CityDistrict, string]>;
 
 const DISTRICT_NAMES = { research: "학당", troops: "병력 배치", workers: "일꾼 막사" } as const;
-const PANEL_CLASS = "city-sheet pointer-events-auto absolute inset-x-2 bottom-0 max-h-[66%] overflow-y-auto overscroll-contain p-3 md:inset-x-auto md:top-3 md:right-3 md:w-[min(30rem,44vw)] md:max-h-none";
+const PANEL_CLASS = "city-sheet pointer-events-auto absolute inset-x-2 bottom-0 max-h-[66%] overflow-y-auto overscroll-contain p-3 md:inset-x-auto md:top-3 md:right-3 md:w-[min(30rem,44vw)] md:max-h-none [@media(max-height:500px)]:fixed [@media(max-height:500px)]:inset-x-auto [@media(max-height:500px)]:inset-y-2 [@media(max-height:500px)]:right-[max(0.5rem,env(safe-area-inset-right))] [@media(max-height:500px)]:z-20 [@media(max-height:500px)]:max-h-none [@media(max-height:500px)]:w-[min(30rem,60vw)]";
 const TECH_ICON: Readonly<Record<TechKey, LucideIcon>> = { husbandry: Wheat, gathering: Pickaxe, marching: Footprints, drill: Swords, armor: ShieldHalf };
 
 export type CityOffice = "keep" | "storehouse" | "gyeongdang" | "wall";
@@ -646,7 +646,7 @@ export function CityView({ open, townKey, crew, warshipsAway, onCrew, patrol, on
       </nav>}
 
       {view?.home && (
-        <aside aria-label="성내 테스트 도구" className="absolute bottom-[calc(env(safe-area-inset-bottom)+6.6rem)] left-2 z-10">
+        <aside aria-label="성내 테스트 도구" className="absolute bottom-[calc(env(safe-area-inset-bottom)+6.6rem)] left-2 z-10 [@media(max-height:500px)]:bottom-[calc(env(safe-area-inset-bottom)+0.5rem)]">
           {testPanelOpen ? (
             <div id="city-test-jobs" data-city-blocker className="gx-panel w-[min(21rem,calc(100vw_-_1rem))] p-3">
               <div className="gx-title"><h3>테스트 작업</h3><CloseButton onClick={() => setTestPanelOpen(false)} /></div>

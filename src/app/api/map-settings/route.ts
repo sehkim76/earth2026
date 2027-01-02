@@ -45,7 +45,7 @@ export async function POST(request: Request) {
 
   let body: MapSettingsRequestBody;
   try {
-    body = (await request.json()) as MapSettingsRequestBody;
+    body = ((await request.json()) ?? {}) as MapSettingsRequestBody;
   } catch {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }

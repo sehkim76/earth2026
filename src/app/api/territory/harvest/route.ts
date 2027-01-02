@@ -70,7 +70,7 @@ export async function POST(request: Request) {
 
   let body: HarvestBody;
   try {
-    body = (await request.json()) as HarvestBody;
+    body = ((await request.json()) ?? {}) as HarvestBody;
   } catch {
     body = {};
   }

@@ -407,7 +407,7 @@ export function parseCastleMeta(raw: string | null | undefined): CastleMeta | nu
       siegeWins: Math.max(0, Math.trunc(Number(v.siegeWins ?? 0))),
       readyAt,
       status: readyAt !== undefined && readyAt > Date.now() ? "pending" : "active",
-      createdAt: typeof v.createdAt === "string" ? v.createdAt : new Date().toISOString(),
+      createdAt: typeof v.createdAt === "string" ? v.createdAt : new Date(0).toISOString(),
     };
   } catch {
     return null;

@@ -39,7 +39,7 @@ import {
 import { CITY_EVENT, cityAction, fetchCity, fmtRemain, lastCityView, whenLabel, type CityViewData } from "@/components/city/city-client";
 import { OUTLAW_AUTO_ADVICE, OUTLAW_AUTO_LEVEL } from "@/lib/auto-battle";
 import { difficultyOf } from "@/lib/auto-battle-estimate";
-import { isFerryRide, isWarshipId, positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib/units";
+import { HOME_SHIELD_DAYS, isFerryRide, isWarshipId, positionAtMoveTarget, type ArmyCount, type UnitMoveTarget } from "@/lib/units";
 import { neutralLegSubpath } from "@/lib/neutral-leg";
 import { OUTLAW_TIER_LABEL, OUTLAW_TIER_STARS, outlawTierForId } from "@/lib/battle/outlaw";
 import { GameResultPanel } from "@/components/game-result-panel";
@@ -300,22 +300,6 @@ type PlayerMarkerVisual = {
   applyFacingDirection: (facingLeft: boolean) => void;
 };
 
-type ClusterUnit = {
-  id: string;
-  lat: number;
-  lon: number;
-  count: number;
-};
-
-type EdgeIndicator = {
-  id: string;
-  left: number;
-  top: number;
-  angle: number;
-  count: number;
-  nearestDistanceMeters: number | null;
-};
-
 type RotatableLeafletMap = LeafletMap & {
   setBearing: (theta: number) => void;
   getBearing: () => number;
@@ -324,20 +308,6 @@ type RotatableLeafletMap = LeafletMap & {
 type RotatableMapOptions = MapOptions & {
   rotate?: boolean;
   bearing?: number;
-};
-
-/** 화살표 하나가 차지하는 크기(px). 이보다 가까우면 하나로 묶는다. */
-const EDGE_INDICATOR_SIZE = { width: 76, height: 52 };
-
-/** 겹치는 화살표는 가장 가까운 성의 자리와 방향으로 묶고 성 수만 더한다. */
-const mergeOverlappingIndicators = (indicators: EdgeIndicator[]): EdgeIndicator[] => {
-  const kept: EdgeIndicator[] = [];
-  for (const one of [...indicators].sort((a, b) => (a.nearestDistanceMeters ?? Infinity) - (b.nearestDistanceMeters ?? Infinity) || 0)) {
-    const near = kept.find((k) => Math.abs(k.left - one.left) < EDGE_INDICATOR_SIZE.width && Math.abs(k.top - one.top) < EDGE_INDICATOR_SIZE.height);
-    if (near) near.count += one.count;
-    else kept.push({ ...one });
-  }
-  return kept;
 };
 
 const MIN_ZOOM_LEVEL = 3;
@@ -441,8 +411,6 @@ const PLAYER_LOCATION_HEARTBEAT_MS = 15_000;
 const MAP_ROTATION_STATE_COMMIT_INTERVAL_MS = 50;
 const MAP_ROTATION_MIN_DEG_TO_COMMIT = 0.5;
 const SPRITE_DIRECTION_LON_THRESHOLD = 0.000001;
-const EDGE_INDICATOR_BOTTOM_SAFE_GAP = 8;
-const EDGE_INDICATOR_FALLBACK_TOOLBAR_HEIGHT = 104;
 const EMPTY_POINTS: MapPoint[] = [];
 
 const normalizeHeadingDeg = (headingDeg: number): number => {
@@ -601,7 +569,7 @@ const fetchNeutralOffices = async (): Promise<NeutralOfficeRow[]> => {
 };
 const loadNeutralOffices = (): Promise<NeutralOfficeRow[]> => (neutralOfficeCache ??= fetchNeutralOffices());
 
-const formatEdgeIndicatorDistance = (distanceMeters: number): string => {
+const formatDistance = (distanceMeters: number): string => {
   if (!Number.isFinite(distanceMeters) || distanceMeters < 0) {
     return "-";
   }
@@ -629,61 +597,6 @@ const formatEdgeIndicatorDistance = (distanceMeters: number): string => {
   }
 
   return `${roundedKm}km`;
-};
-
-const projectToEdge = (
-  width: number,
-  height: number,
-  pointX: number,
-  pointY: number,
-  padding: number,
-  bounds?: {
-    minX?: number;
-    maxX?: number;
-    minY?: number;
-    maxY?: number;
-  }
-): { left: number; top: number; angle: number } | null => {
-  const centerX = width / 2;
-  const centerY = height / 2;
-  const deltaX = pointX - centerX;
-  const deltaY = pointY - centerY;
-
-  if (deltaX === 0 && deltaY === 0) {
-    return null;
-  }
-
-  const minX = bounds?.minX ?? padding;
-  const maxX = bounds?.maxX ?? width - padding;
-  const minY = bounds?.minY ?? padding;
-  const maxY = bounds?.maxY ?? height - padding;
-
-  const scaleCandidates: number[] = [];
-  if (deltaX > 0) {
-    scaleCandidates.push((maxX - centerX) / deltaX);
-  } else if (deltaX < 0) {
-    scaleCandidates.push((minX - centerX) / deltaX);
-  }
-
-  if (deltaY > 0) {
-    scaleCandidates.push((maxY - centerY) / deltaY);
-  } else if (deltaY < 0) {
-    scaleCandidates.push((minY - centerY) / deltaY);
-  }
-
-  const scale = scaleCandidates
-    .filter((candidate) => Number.isFinite(candidate) && candidate > 0)
-    .sort((a, b) => a - b)[0];
-
-  if (scale === undefined) {
-    return null;
-  }
-
-  const left = Math.min(maxX, Math.max(minX, centerX + deltaX * scale));
-  const top = Math.min(maxY, Math.max(minY, centerY + deltaY * scale));
-  const angle = (Math.atan2(deltaY, deltaX) * 180) / Math.PI + 90;
-
-  return { left, top, angle };
 };
 
 
@@ -774,7 +687,6 @@ export default function CurrentLocationMap({
 
   const [isHeadingUpMode, setIsHeadingUpMode] = useState(false);
   const [mapRotationDeg, setMapRotationDeg] = useState(0);
-  const [edgeIndicatorIconDataUrl, setEdgeIndicatorIconDataUrl] = useState<string | null>(null);
   // 영토전 시작 위치 (GPS 미사용 모드). 없으면 선택 모달이 뜬다.
   const [territoryStart, setTerritoryStart] = useState<TerritoryStart | null>(null);
   const [startRestored, setStartRestored] = useState(false);
@@ -895,12 +807,12 @@ export default function CurrentLocationMap({
             body: JSON.stringify({ dongCode: dong, name, lat, lon }),
           });
           if (response.status >= 500) throw new Error("retry");
-          const result = (await response.json()) as { ok: boolean; message: string };
+          const result = (await response.json()) as { ok: boolean; message: string; shielded?: boolean };
           // 성이 섰으면 그 사이 이동을 바꿨더라도 알린다
           if (result.ok) {
             window.dispatchEvent(new Event("nation-territory-changed"));
             milestone("castle");
-            setFoundedHome(name);
+            setFoundedHome({ name, shielded: result.shielded === true });
             void fetchCity();
           }
           if (cancelled) return;
@@ -960,7 +872,6 @@ export default function CurrentLocationMap({
   // 약 100m 격자 좌표 (위치 변화에 둔감해도 되는 이펙트의 의존성용).
   const playerGridLat = playerLocation ? Math.round(playerLocation.lat * 1000) : null;
   const playerGridLon = playerLocation ? Math.round(playerLocation.lon * 1000) : null;
-  const [clusterUnits, setClusterUnits] = useState<ClusterUnit[]>([]);
   const territoryCastleKey = dialog?.kind === "castle" ? dialog.castleKey : null;
   const castleAtRef = useRef<(point: { x: number; y: number }, rival?: { lat: number; lng: number }) => string | null>(() => null);
   const openCastle = useCallback((castleKey: string): void => openDialog({ kind: "castle", castleKey }), [openDialog]);
@@ -1017,12 +928,14 @@ export default function CurrentLocationMap({
   useEffect(() => {
     let cancelled = false;
     let completion = 0;
+    let version = "";
     const sides = new Map<string, CastleSide>();
     const load = async (): Promise<void> => {
       try {
-        const res = await fetch("/api/castles/list", { credentials: "include" });
+        const res = await fetch(`/api/castles/list?v=${version}`, { credentials: "include" });
         const data = (await res.json()) as {
           ok?: unknown;
+          version?: string;
           now?: number;
           castles?: unknown;
           joinRequestCastle?: string | null;
@@ -1103,6 +1016,7 @@ export default function CurrentLocationMap({
           return;
         }
         castleKindsLoadedRef.current = true;
+        version = data.version ?? "";
         setListedPoints((prev) => JSON.stringify(prev) === JSON.stringify(nextPoints) ? prev : nextPoints);
         const sig = JSON.stringify(
           next.map((c) => [
@@ -1192,7 +1106,7 @@ export default function CurrentLocationMap({
         .map((c) => ({ castleKey: c.castleKey.trim(), gauge: c.siegeGauge, mine: c.mySiegeGauge })),
     [territoryCastles],
   );
-  const [foundedHome, setFoundedHome] = useState<string | null>(null);
+  const [foundedHome, setFoundedHome] = useState<{ name: string; shielded: boolean } | null>(null);
   const [placementBusy, setPlacementBusy] = useState(false);
   const [placementNotice, setPlacementNotice] = useState<{ id: number; message: string } | null>(null);
   const [battleWins, setBattleWins] = useState<number | null>(null);
@@ -1520,7 +1434,6 @@ interface UnitMoveAnimation {
   const [moveAimOrigin, setMoveAimOrigin] = useState<{ lat: number; lon: number } | null>(null);
   const [moveTargetCenter, setMoveTargetCenter] = useState<{ lat: number; lon: number } | null>(null);
 
-  const [edgeIndicators, setEdgeIndicators] = useState<EdgeIndicator[]>([]);
   const showSettingsModal = dialog?.kind === "settings";
   const [selectedCharacter, setSelectedCharacter] = useState<PlayerCharacter>(initialSettings.selectedCharacter);
   const [adminViewport, setAdminViewport] = useState<{ lat: number; lon: number } | null>(null);
@@ -1848,7 +1761,6 @@ interface UnitMoveAnimation {
   const hasSyncedSettingsRef = useRef(false);
   const hasRestoredZoomRef = useRef(false);
   const mapRotationDegRef = useRef(0);
-  const updateEdgeIndicatorsRef = useRef<(() => void) | null>(null);
   const lastMapRotationCommitTimeRef = useRef<number | null>(null);
   const [neutralPoints, setNeutralPoints] = useState<MapPoint[]>([]);
   const satelliteFollowPositionRef = useRef<{ map: LeafletMap; lat: number; lon: number; ordered: boolean } | null>(null);
@@ -2217,82 +2129,6 @@ interface UnitMoveAnimation {
     });
     return () => window.cancelAnimationFrame(frameId);
   }, [createThreePoiMarkerDataUrl]);
-
-  const createThreeEdgeIndicatorDataUrl = useCallback((): string | null => {
-    if (typeof document === "undefined" || typeof window === "undefined") {
-      return null;
-    }
-
-    const size = 96;
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      return null;
-    }
-
-    const traceArrowPath = (expand: number) => {
-      const tipY = -34 - expand;
-      const headBaseY = -8 + expand * 0.2;
-      const shaftBottomY = 18 + expand * 0.4;
-      const headHalf = 36 + expand * 2.1;
-      const shaftHalf = 8.8 + expand * 0.62;
-
-      ctx.beginPath();
-      ctx.moveTo(0, tipY);
-      ctx.lineTo(headHalf, headBaseY);
-      ctx.lineTo(shaftHalf, headBaseY);
-      ctx.lineTo(shaftHalf, shaftBottomY);
-      ctx.lineTo(-shaftHalf, shaftBottomY);
-      ctx.lineTo(-shaftHalf, headBaseY);
-      ctx.lineTo(-headHalf, headBaseY);
-      ctx.closePath();
-    };
-
-    const traceTetraPath = (expand: number) => {
-      const topY = 14 - expand * 0.3;
-      const sideY = 24 + expand * 0.2;
-      const bottomY = 34 + expand;
-      const sideX = 13 + expand * 0.82;
-
-      ctx.beginPath();
-      ctx.moveTo(0, topY);
-      ctx.lineTo(sideX, sideY);
-      ctx.lineTo(0, bottomY);
-      ctx.lineTo(-sideX, sideY);
-      ctx.closePath();
-    };
-
-    ctx.clearRect(0, 0, size, size);
-    ctx.save();
-    ctx.translate(size / 2, size / 2);
-
-    traceArrowPath(2.8);
-    ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
-    ctx.fill();
-
-    traceArrowPath(0);
-    const arrowGradient = ctx.createLinearGradient(0, -34, 0, 18);
-    arrowGradient.addColorStop(0, "#ffffff");
-    arrowGradient.addColorStop(1, "#e2e8f0");
-    ctx.fillStyle = arrowGradient;
-    ctx.fill();
-
-    traceTetraPath(2.1);
-    ctx.fillStyle = "rgba(15, 23, 42, 0.66)";
-    ctx.fill();
-
-    traceTetraPath(0);
-    const tetraGradient = ctx.createLinearGradient(0, 14, 0, 34);
-    tetraGradient.addColorStop(0, "#f8fafc");
-    tetraGradient.addColorStop(1, "#cbd5e1");
-    ctx.fillStyle = tetraGradient;
-    ctx.fill();
-
-    ctx.restore();
-    return canvas.toDataURL("image/png");
-  }, []);
 
   const createPlayerMarkerElement = useCallback(
     (character: PlayerCharacter): PlayerMarkerVisual => {
@@ -3022,178 +2858,6 @@ interface UnitMoveAnimation {
       map.off("moveend", syncAdminViewport);
     };
   }, [isMapReady, updateAdminViewport, locationCacheKey]);
-
-  useEffect(() => {
-    if (!isMapReady || !mapInstanceRef.current || clusterUnits.length === 0) {
-      setEdgeIndicators((previousIndicators) => (previousIndicators.length === 0 ? previousIndicators : []));
-      return;
-    }
-
-    const map = mapInstanceRef.current;
-    const pointById = new Map<number, MapPoint>();
-    for (const point of renderablePoiPoints) {
-      // 화살표는 성만 가리킨다 (중립성은 번호가 음수)
-      if (point.id > 0) pointById.set(point.id, point);
-    }
-
-    const edgeClusters = clusterUnits.flatMap(cluster => {
-      const candidates = cluster.id.split(",").flatMap(id => {
-        const poi = pointById.get(Number(id));
-        return poi ? [poi] : [];
-      });
-      if (!candidates.length) return [];
-      let lat = 0;
-      let lon = 0;
-      let nearest = Infinity;
-      for (const point of candidates) {
-        lat += point.lat;
-        lon += point.lon;
-        if (playerLocation) nearest = Math.min(nearest, haversineM(playerLocation.lat, playerLocation.lon, point.lat, point.lon));
-      }
-      return [{
-        lat: lat / candidates.length, lon: lon / candidates.length, count: candidates.length,
-        id: candidates.map(point => point.id).sort((a, b) => a - b).join("-"),
-        nearestDistanceMeters: Number.isFinite(nearest) ? nearest : null,
-      }];
-    });
-
-    const updateEdgeIndicators = () => {
-      // 지도 중심·줌이 정해지기 전에는 좌표 변환이 예외를 던진다 ("Set map center and zoom first").
-      if (!isLeafletMapLoaded(map)) {
-        return;
-      }
-      const size = map.getSize();
-      const width = size.x;
-      const height = size.y;
-      const padding = 52;
-      const bottomReserved = EDGE_INDICATOR_FALLBACK_TOOLBAR_HEIGHT + EDGE_INDICATOR_BOTTOM_SAFE_GAP;
-      // 글자가 잘리지 않고, 왼쪽 위 상황판과 오른쪽 단추에 가리지 않는 자리
-      // 낮은 화면에서는 오른쪽 단추가 두 줄로 서고(TerritoryUI), 상황판 옆이 빈다
-      const low = height <= 560;
-      const right = width - (low ? 230 : height <= 740 ? 174 : 104);
-      const minX = low ? 336 : 44;
-      // 좁아서 오른쪽 끝이 화면 가운데쯤이면 영주를 가리니 위아래 가장자리로 보낸다
-      const maxX = Math.max(minX + 1, right < width / 2 + 60 ? width / 2 - 1 : right);
-      const minY = low ? 44 : 258;
-      const maxY = Math.max(minY + 1, height - padding - bottomReserved);
-
-      const nextIndicators: EdgeIndicator[] = [];
-      for (const cluster of edgeClusters) {
-        const point = map.latLngToContainerPoint([cluster.lat, cluster.lon]);
-        const isInside = point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height;
-        if (isInside) {
-          continue;
-        }
-
-        const projected = projectToEdge(width, height, point.x, point.y, padding, {
-          minX,
-          maxX,
-          minY,
-          maxY,
-        });
-        if (!projected) {
-          continue;
-        }
-
-        nextIndicators.push({
-          id: cluster.id,
-          left: projected.left,
-          top: projected.top,
-          angle: projected.angle,
-          count: cluster.count,
-          nearestDistanceMeters: cluster.nearestDistanceMeters,
-        });
-      }
-
-      const mergedIndicators = mergeOverlappingIndicators(nextIndicators);
-      setEdgeIndicators((previousIndicators) => {
-        if (previousIndicators.length !== mergedIndicators.length) {
-          return mergedIndicators;
-        }
-
-        const hasDifference = previousIndicators.some((indicator, index) => {
-          const next = mergedIndicators[index];
-          return (
-            indicator.id !== next.id ||
-            indicator.count !== next.count ||
-            Math.abs(indicator.left - next.left) > 0.01 ||
-            Math.abs(indicator.top - next.top) > 0.01 ||
-            Math.abs(indicator.angle - next.angle) > 0.01 ||
-            Math.abs((indicator.nearestDistanceMeters ?? -1) - (next.nearestDistanceMeters ?? -1)) > 0.1
-          );
-        });
-
-        return hasDifference ? mergedIndicators : previousIndicators;
-      });
-    };
-
-    let rafId = 0;
-    let trailingId = 0;
-    let lastRun = 0;
-    // 드래그 중 매 프레임 setState하면 지도 전체가 리렌더돼 버벅인다.
-    // 이동 중에는 trailing 250ms로 묶고, 이동 종료 시점에 즉시 갱신한다.
-    const EDGE_UPDATE_MIN_INTERVAL = 250;
-    const runUpdate = (): void => {
-      lastRun = typeof performance !== "undefined" ? performance.now() : Date.now();
-      cancelAnimationFrame(rafId);
-      rafId = window.requestAnimationFrame(updateEdgeIndicators);
-    };
-    const scheduleUpdate = () => {
-      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-      if (now - lastRun >= EDGE_UPDATE_MIN_INTERVAL) {
-        lastRun = now;
-        window.clearTimeout(trailingId);
-        cancelAnimationFrame(rafId);
-        rafId = window.requestAnimationFrame(updateEdgeIndicators);
-        return;
-      }
-      window.clearTimeout(trailingId);
-      trailingId = window.setTimeout(runUpdate, EDGE_UPDATE_MIN_INTERVAL - (now - lastRun));
-    };
-    const scheduleImmediate = (): void => {
-      window.clearTimeout(trailingId);
-      runUpdate();
-    };
-
-    updateEdgeIndicatorsRef.current = scheduleUpdate;
-
-    updateEdgeIndicators();
-    map.on("move", scheduleUpdate);
-    map.on("zoom", scheduleUpdate);
-    map.on("moveend", scheduleImmediate);
-    map.on("rotate", scheduleUpdate);
-    map.on("rotateend", scheduleImmediate);
-    map.on("resize", scheduleImmediate);
-
-    return () => {
-      window.clearTimeout(trailingId);
-      cancelAnimationFrame(rafId);
-      updateEdgeIndicatorsRef.current = null;
-      map.off("move", scheduleUpdate);
-      map.off("zoom", scheduleUpdate);
-      map.off("moveend", scheduleImmediate);
-      map.off("rotate", scheduleUpdate);
-      map.off("rotateend", scheduleImmediate);
-      map.off("resize", scheduleImmediate);
-    };
-  }, [clusterUnits, isMapReady, playerLocation, renderablePoiPoints]);
-
-  useEffect(() => {
-    if (!isMapReady || clusterUnits.length === 0) {
-      return;
-    }
-
-    const rotationTick = isHeadingUpMode ? mapRotationDeg : 0;
-    if (!Number.isFinite(rotationTick)) {
-      return;
-    }
-
-    updateEdgeIndicatorsRef.current?.();
-  }, [isHeadingUpMode, mapRotationDeg, isMapReady, clusterUnits.length]);
-
-  useEffect(() => {
-    setEdgeIndicatorIconDataUrl(createThreeEdgeIndicatorDataUrl());
-  }, [createThreeEdgeIndicatorDataUrl]);
 
   const mapVisualRotationDeg = isHeadingUpMode ? mapRotationDeg : 0;
 
@@ -5034,7 +4698,6 @@ interface UnitMoveAnimation {
 
     if (!markerPoiPoints.length) {
       clearAllPoiMarkers();
-      setClusterUnits((previousUnits) => (previousUnits.length === 0 ? previousUnits : []));
       return;
     }
 
@@ -5179,34 +4842,6 @@ interface UnitMoveAnimation {
 
       clusters.push({ center: point, points: clusterPoints });
     }
-
-    const nextClusterUnits: ClusterUnit[] = clusters.map((cluster) => ({
-      id: cluster.points
-        .map((point) => point.id)
-        .sort((a, b) => a - b)
-        .join(","),
-      lat: cluster.center.lat,
-      lon: cluster.center.lon,
-      count: cluster.points.length,
-    }));
-    setClusterUnits((previousUnits) => {
-      if (previousUnits.length !== nextClusterUnits.length) {
-        return nextClusterUnits;
-      }
-
-      const hasDifference = previousUnits.some((unit, index) => {
-        const next = nextClusterUnits[index];
-        return (
-          unit.id !== next.id ||
-          unit.count !== next.count ||
-          Math.abs(unit.lat - next.lat) > 0.000001 ||
-          Math.abs(unit.lon - next.lon) > 0.000001
-        );
-      });
-
-      return hasDifference ? nextClusterUnits : previousUnits;
-    });
-
 
     // 단일 마커 아이콘 종류 판정 (마커 키와 생성에 공통 사용).
     const describeSinglePoint = (point: MapPoint): {
@@ -5843,54 +5478,6 @@ interface UnitMoveAnimation {
         </div>
       ) : null}
 
-      {edgeIndicators.length > 0 ? (
-        <div className="pointer-events-none absolute inset-0 z-[1100]">
-          {edgeIndicators.map((indicator) => {
-            const indicatorNode = (
-              <span className="inline-flex shrink-0 items-center gap-1 leading-none">
-                {edgeIndicatorIconDataUrl ? (
-                  <img
-                    src={edgeIndicatorIconDataUrl}
-                    alt="방향 표시"
-                    className="h-4 w-4 object-contain"
-                    style={{ transform: `rotate(${indicator.angle}deg)` }}
-                  />
-                ) : (
-                  <span
-                    className="inline-block text-sm leading-none"
-                    style={{ transform: `rotate(${indicator.angle}deg)` }}
-                  >
-                    ▲
-                  </span>
-                )}
-                <span className="inline-flex items-center tabular-nums leading-none">{indicator.count}</span>
-              </span>
-            );
-
-            const distanceNode = indicator.nearestDistanceMeters !== null ? (
-              <span className="inline-flex items-center tabular-nums text-sm leading-none text-[#ffd166]">
-                {formatEdgeIndicatorDistance(indicator.nearestDistanceMeters)}
-              </span>
-            ) : null;
-
-            return (
-              <div
-                key={indicator.id}
-                className="absolute -translate-x-1/2 -translate-y-1/2"
-                style={{ left: `${indicator.left}px`, top: `${indicator.top}px` }}
-              >
-                <div
-                  className="flex select-none flex-col items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#35200f] bg-[#4a2c14e6] px-2.5 py-1 text-base text-[#fff4d8] shadow-[inset_0_0_0_1.5px_#d79b43]"
-                >
-                  {distanceNode}
-                  {indicatorNode}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-
       {/* 영토전 좌상단: 상황판 → 선택 동 → 범례를 세로로 쌓아 상황판 높이가 바뀌어도 겹치지 않게 한다 */}
       <div className="pointer-events-none absolute top-3 right-12 left-3 z-1200 flex flex-col items-start gap-2">
         <TerritoryDash title={council.title} castles={listedPoints && finishedCastleKeys.length} army={army} lord={selectedCharacter} />
@@ -6215,7 +5802,7 @@ className="gx-round pointer-events-auto"
                 {!castlePlacement.site ? (castlePlacement.home ? "노란 테두리 동네의 길가를 누르세요" : "길가에 세울 자리를 누르세요")
                   : castlePlacement.problem === "" ? "자리를 살피는 중…"
                   : castlePlacement.problem ?? (castlePlacement.home || !cityForMap?.home ? "영주가 가서 세웁니다" : <>
-                    <House aria-label="영주성에서" size={20} />{formatEdgeIndicatorDistance(cityDistanceM(cityForMap.home, castlePlacement.site))}
+                    <House aria-label="영주성에서" size={20} />{formatDistance(cityDistanceM(cityForMap.home, castlePlacement.site))}
                     <Clock aria-label="완공까지" size={20} className="ml-2" />약 {Math.ceil(cityDistanceM(cityForMap.home, castlePlacement.site) / workerSpeedMps(cityForMap.state) / 60 * 1.3 + fortressMs(fortressCount) / 60_000)}분
                   </>)}
               </p>
@@ -6229,10 +5816,11 @@ className="gx-round pointer-events-auto"
         </section>
       ) : null}
       {foundedHome !== null && (
-        <GameResultPanel outcome="castle" title="성 완성!" subject={foundedHome} image={CASTLE_IMAGE_BY_KIND.lord}
+        <GameResultPanel outcome="castle" title="성 완성!" subject={foundedHome.name} image={CASTLE_IMAGE_BY_KIND.lord}
           onDismiss={() => setFoundedHome(null)}
           actions={<button type="button" onClick={() => setFoundedHome(null)}>지도로</button>}>
           <p>성문이 열렸습니다!</p>
+          {foundedHome.shielded ? <p>{HOME_SHIELD_DAYS}일 동안 아무도 이 성을 공격하지 못합니다. 먼저 다른 영주를 공격하면 보호가 풀립니다.</p> : null}
         </GameResultPanel>
       )}
     </section>

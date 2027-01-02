@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   if (!ctx) return territoryDisabledResponse();
   let body: { unitId?: unknown; targetOwnerId?: unknown; targetId?: unknown };
   try {
-    body = (await request.json()) as typeof body;
+    body = ((await request.json()) ?? {}) as typeof body;
   } catch {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }

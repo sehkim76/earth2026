@@ -35,7 +35,7 @@ export async function POST(request: Request) {
 
   let body: RouteBody;
   try {
-    body = (await request.json()) as RouteBody;
+    body = ((await request.json()) ?? {}) as RouteBody;
   } catch {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }

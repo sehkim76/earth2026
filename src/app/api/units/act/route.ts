@@ -108,7 +108,7 @@ export async function POST(request: Request) {
 
   let body: ActBody;
   try {
-    body = (await request.json()) as ActBody;
+    body = ((await request.json()) ?? {}) as ActBody;
   } catch {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }

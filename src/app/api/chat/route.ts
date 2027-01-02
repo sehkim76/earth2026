@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { household, loadAllegiance, topLord } from "@/lib/allegiance";
 import prisma from "@/lib/prismadb";
-import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse } from "@/lib/territory";
+import { requireSessionUserId, resolveTerritoryContext, territoryDisabledResponse, withNamedLock } from "@/lib/territory";
 
 const MAX_LENGTH = 300;
 const KEEP_MS = 30 * 24 * 3600_000;
@@ -22,12 +22,16 @@ async function respond(request: Request): Promise<NextResponse> {
       const raw = (body as { text?: unknown } | null)?.text;
       const text = typeof raw === "string" ? raw.trim() : "";
       if (!text || text.length > MAX_LENGTH) return NextResponse.json({ ok: false, message: `1~${MAX_LENGTH}자로 적어 주세요.` }, { status: 400 });
-      const recent = await prisma.territoryChat.count({ where: { userId, createdAt: { gt: new Date(Date.now() - 10_000) } } });
-      if (recent >= 5) return NextResponse.json({ ok: false, message: "너무 빨리 보내고 있습니다. 잠시 뒤에 보내 주세요." }, { status: 429 });
-      await prisma.territoryChat.create({ data: { missionKey: ctx.missionKey, room, userId, text } });
+      // 한꺼번에 보내도 앞의 것을 세고 넣도록 한 사람의 말은 차례로 받는다
+      const sent = await withNamedLock(`chat:${userId}`, async (tx) => {
+        if (await tx.territoryChat.count({ where: { userId, createdAt: { gt: new Date(Date.now() - 10_000) } } }) >= 5) return false;
+        await tx.territoryChat.create({ data: { missionKey: ctx.missionKey, room, userId, text } });
+        return true;
+      });
+      if (!sent) return NextResponse.json({ ok: false, message: "너무 빨리 보내고 있습니다. 잠시 뒤에 보내 주세요." }, { status: 429 });
       await prisma.territoryChat.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - KEEP_MS) } } });
     }
-    const after = Math.max(0, Math.trunc(Number(new URL(request.url).searchParams.get("after"))) || 0);
+    const after = Math.min(2 ** 31 - 1, Math.max(0, Math.trunc(Number(new URL(request.url).searchParams.get("after"))) || 0));
     const rows = await prisma.territoryChat.findMany({
       where: { missionKey: ctx.missionKey, room, id: { gt: after }, createdAt: { gt: new Date(Date.now() - KEEP_MS) } },
       orderBy: { id: "desc" },

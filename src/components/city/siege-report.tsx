@@ -22,10 +22,10 @@ function TroopColumn({ title, troops, side }: { title: string; troops: SiegeTroo
     <section className="min-w-0 flex-1 rounded-2xl bg-[#fffaf0] p-2 shadow-[inset_0_0_0_2px_#d8b877]">
       <h3 className={`truncate rounded-xl px-2 py-0.5 text-base text-white ${side === "mine" ? "bg-[#2f6fae]" : "bg-[#c23b3b]"}`}>{title}</h3>
       {rows.length ? rows.map(({ kind, all, fallen }) => (
-        <p key={kind} className="mt-1 flex items-center gap-1.5" aria-label={`${TROOP_LABEL[kind]} ${all}명 중 ${fallen}명 쓰러짐`}>
-          <TroopIcon kind={kind} size={36} />
-          <span className="flex-1 text-right">{all - fallen}<small className="text-[#7a5a34]">/{all}</small></span>
-          <span className="min-w-10 text-right text-base text-[#b3261e]">{fallen ? `-${fallen}` : "0"}</span>
+        <p key={kind} className="mt-1 flex items-center gap-1" aria-label={`${TROOP_LABEL[kind]} ${all}명 중 ${fallen}명 쓰러짐`}>
+          <TroopIcon kind={kind} size={30} />
+          <span className="min-w-0 flex-1 text-right">{all - fallen}<small className="text-[#7a5a34]">/{all}</small></span>
+          <span className="min-w-7 text-right text-base text-[#b3261e]">{fallen ? `-${fallen}` : "0"}</span>
         </p>
       )) : <p className="mt-1 text-base text-[#7a5a34]">병력 없음</p>}
     </section>

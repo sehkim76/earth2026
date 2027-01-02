@@ -492,7 +492,7 @@ async function settle(
   const nextData = winner === 1 && (await findHomeCastle(tx, userId, missionKey))
     ? withPendingReturns(settled.data, [...readPendingReturns(settled.data), ...setup.resolved.map((slot) => slot.commanderId)])
     : settled.data;
-  await tx.missionUser.update({ where: { userId }, data: { data: nextData } });
+  await tx.missionUser.update({ where: { userId }, data: { data: defOwner && defOwner !== userId ? { ...nextData, raidedAt: now } : nextData } });
   if (outcome.kills[0] > 0) reward.push(`적 ${outcome.kills[0]}명 격파`);
   for (const p of settled.progress) {
     const name = setup.resolved.find((slot) => slot.commanderId === p.id)?.name ?? "지휘관";
@@ -554,7 +554,7 @@ async function settle(
     }
     if (defOwner) {
       const by = `${castle.name}: ${me.nickname?.trim() || "다른"} 영주의 공격`;
-      await addNews(tx, defOwner, { at: now, castleKey: target.castleKey, message: razed ? `${by}에 성이 무너졌습니다.` : conquered ? `${by}에 성을 빼앗겼습니다.` : `${by}을 ${won ? "막지 못했습니다" : "막아냈습니다"}. 공성 ${Math.min(100, siege.gauge)}%` });
+      await addNews(tx, defOwner, { at: now, castleKey: target.castleKey, ...(razed || conquered ? { lost: razed ? "home" as const : "fortress" as const } : {}), message: razed ? `${by}에 성이 무너졌습니다.` : conquered ? `${by}에 성을 빼앗겼습니다.` : `${by}을 ${won ? "막지 못했습니다" : "막아냈습니다"}. 공성 ${Math.min(100, siege.gauge)}%` });
     }
     if (setup.home && defOwner)
       await recordSiegeOnHomeInTx(tx, defOwner, missionKey, {

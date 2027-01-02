@@ -31,7 +31,7 @@ export async function POST(request: Request) {
 
   let body: ManageBody;
   try {
-    body = (await request.json()) as ManageBody;
+    body = ((await request.json()) ?? {}) as ManageBody;
   } catch {
     return NextResponse.json({ ok: false, code: "invalid_json" }, { status: 400 });
   }
