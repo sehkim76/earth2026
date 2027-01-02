@@ -103,6 +103,7 @@ function loadUrl(url: string): Promise<boolean> | null {
       },
       (error: unknown) => {
         console.warn("[city] 건물 glb 불러오기 실패, 기본 모델 사용:", url, error);
+        pending.delete(url); // 다음에 다시 받는다
         return false;
       },
     );

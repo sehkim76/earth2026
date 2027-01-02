@@ -479,10 +479,12 @@ export function MassBattleScreen({ battleId, practice, drill, dpr = 2, fine = tr
       setView(data);
       setPhase("result");
     } catch (e) {
+      // 결과가 닿지 않은 채 지도로 나가면 지도가 대신 정산하게 한다
+      try { sessionStorage.setItem(FIGHTING_KEY, battleId); } catch {}
       setError(e instanceof Error ? e.message : "연결을 확인해 주세요.");
       submitted.current = false;
     }
-  }, [view, practice, drill, formation, url]);
+  }, [view, practice, drill, formation, url, battleId]);
 
   useEffect(() => {
     if (phase !== "ending" || submitted.current) return;

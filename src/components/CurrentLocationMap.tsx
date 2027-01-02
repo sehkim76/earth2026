@@ -51,17 +51,11 @@ import { ferryPosition, loadFerryLines, loadFerryPiers, loadFerryShips, loadRail
 import { TOWNS, townOf, type TownSite } from "@/lib/towns";
 import { serverNow } from "@/lib/server-clock";
 import {
-  ADMIN_LEVEL_LABEL,
   DONG_HD_MIN_ZOOM,
-  SUPPORTED_COUNTRIES,
-  detectCountryByLatLon,
-  fetchBoundary,
-  fetchDongHdFeatures,
+  dongStroke,
+  fetchDongHdTile,
   findDongHdTiles,
-  getBoundaryStyle,
-  getDisplayName,
-  normalizeProperties,
-  type AdminLevel,
+  loadDongs,
 } from "@/lib/admin-boundaries";
 import {
   DEFAULT_MAP_USER_SETTINGS,
@@ -1529,19 +1523,15 @@ interface UnitMoveAnimation {
   const [edgeIndicators, setEdgeIndicators] = useState<EdgeIndicator[]>([]);
   const showSettingsModal = dialog?.kind === "settings";
   const [selectedCharacter, setSelectedCharacter] = useState<PlayerCharacter>(initialSettings.selectedCharacter);
-  const [adminCountry, setAdminCountry] = useState<string>("KOR");
-  const [adminAutoCountry, setAdminAutoCountry] = useState(true);
   const [adminViewport, setAdminViewport] = useState<{ lat: number; lon: number } | null>(null);
-  const [adminLevel, setAdminLevel] = useState<AdminLevel>("dong");
   // 전국 단순화본 (줌 아웃·원거리 동). 고해상도 타일이 있는 동은 adminGeoJson에서 교체된다.
   const [adminBaseGeoJson, setAdminBaseGeoJson] = useState<GeoJSON.FeatureCollection | null>(null);
   // 고해상도 동 타일 (tileId → 정규화된 피처). 삽입 순서 = 최근 사용 순.
   const [dongHdTiles, setDongHdTiles] = useState<Map<string, GeoJSON.Feature[]>>(() => new Map());
   const dongHdTilesRef = useRef<Map<string, GeoJSON.Feature[]>>(dongHdTiles);
   dongHdTilesRef.current = dongHdTiles;
-  const useDongHd = adminCountry === "KOR" && adminLevel === "dong";
   const adminGeoJson = useMemo<GeoJSON.FeatureCollection | null>(() => {
-    if (!adminBaseGeoJson || !useDongHd || dongHdTiles.size === 0) {
+    if (!adminBaseGeoJson || dongHdTiles.size === 0) {
       return adminBaseGeoJson;
     }
     const replacements = new Map<string, GeoJSON.Feature[]>();
@@ -1571,8 +1561,7 @@ interface UnitMoveAnimation {
       }
     }
     return { type: "FeatureCollection", features };
-  }, [adminBaseGeoJson, useDongHd, dongHdTiles]);
-  const [adminLoading, setAdminLoading] = useState(false);
+  }, [adminBaseGeoJson, dongHdTiles]);
   // 플레이어가 위치한 동 코드 (중립 부대 스폰·조회 기준 — 선택 동과 무관하게 고정).
   const playerDongCode = useMemo(() => {
     return playerLocation && findAdminCodeAt(adminGeoJson, playerLocation.lon, playerLocation.lat);
@@ -1696,34 +1685,13 @@ interface UnitMoveAnimation {
   }, [zoomLevel, locationCacheKey]);
   useEffect(() => {
     let cancelled = false;
-    setAdminLoading(true);
-    fetchBoundary(adminCountry, adminLevel)
-      .then((fc) => {
-        if (cancelled) {
-          return;
-        }
-        for (const feat of fc.features) {
-          const rawProps: unknown = (feat as unknown as { properties: unknown }).properties;
-          const norm = normalizeProperties(rawProps, adminCountry, adminLevel);
-          (feat as unknown as { properties: Record<string, unknown> }).properties = {
-            ...((rawProps as Record<string, unknown> | null) ?? {}),
-            _normName: norm.name,
-            _normCode: norm.code,
-            _displayName: getDisplayName(norm),
-          };
-        }
-        setAdminBaseGeoJson(fc as unknown as GeoJSON.FeatureCollection);
-        setAdminLoading(false);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAdminLoading(false);
-        }
-      });
+    void loadDongs().then((dongs) => {
+      if (!cancelled) setAdminBaseGeoJson(dongs);
+    });
     return () => {
       cancelled = true;
     };
-  }, [adminCountry, adminLevel]);
+  }, []);
   useEffect(() => {
     adminSelectedRef.current = selectedAdminCode;
   }, [selectedAdminCode]);
@@ -1753,7 +1721,7 @@ interface UnitMoveAnimation {
       if (code !== selectedAdminCode) {
         continue;
       }
-      const name = props["_displayName"] ?? props["_normName"];
+      const name = props["_displayName"];
       return typeof name === "string" && name !== "" ? name : selectedAdminCode;
     }
     return selectedAdminCode;
@@ -1761,7 +1729,7 @@ interface UnitMoveAnimation {
 
   // 고해상도 동 경계 타일 로딩: 플레이어 주변은 항상, 화면 영역은 DONG_HD_MIN_ZOOM 이상에서.
   useEffect(() => {
-    if (!useDongHd) {
+    if (!adminBaseGeoJson) {
       return;
     }
     const boxes: Array<{ west: number; south: number; east: number; north: number }> = [];
@@ -1796,20 +1764,7 @@ interface UnitMoveAnimation {
         return;
       }
       const loaded = await Promise.all(
-        missing.map(async (id) => {
-          const features = await fetchDongHdFeatures([id]);
-          for (const feat of features) {
-            const rawProps: unknown = feat.properties;
-            const norm = normalizeProperties(rawProps, "KOR", "dong");
-            feat.properties = {
-              ...((rawProps as Record<string, unknown> | null) ?? {}),
-              _normName: norm.name,
-              _normCode: norm.code,
-              _displayName: getDisplayName(norm),
-            };
-          }
-          return [id, features] as const;
-        })
+        missing.map(async (id) => [id, await fetchDongHdTile(id)] as const)
       );
       if (cancelled) {
         return;
@@ -1848,7 +1803,7 @@ interface UnitMoveAnimation {
     // 플레이어 좌표는 약 100m 단위로만 반영한다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    useDongHd,
+    adminBaseGeoJson,
     adminViewport,
     zoomLevel,
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1874,18 +1829,6 @@ interface UnitMoveAnimation {
       updateAdminViewport(playerLocation.lat, playerLocation.lon);
     }
   }, [adminViewport, playerLocation, updateAdminViewport]);
-
-  useEffect(() => {
-    if (!adminAutoCountry || !adminViewport) {
-      return;
-    }
-    const detected = detectCountryByLatLon(adminViewport.lat, adminViewport.lon);
-    if (detected && detected !== adminCountry) {
-      setAdminCountry(detected);
-      setSelectedAdminCode(null);
-      setSelectedAdminName(null);
-    }
-  }, [adminViewport, adminAutoCountry, adminCountry]);
 
   useEffect(() => {
     const style = document.createElement("style");
@@ -5587,24 +5530,20 @@ interface UnitMoveAnimation {
       }
       const record = props as Record<string, unknown>;
       const display = record["_displayName"];
-      if (typeof display === "string" && display !== "") {
-        return display;
-      }
-      const name = record["_normName"];
-      return typeof name === "string" && name !== "" ? name : "unknown";
+      return typeof display === "string" && display !== "" ? display : "unknown";
     };
     const styleFor = (feature?: GeoJSON.Feature): import("leaflet").PathOptions => {
       const code = feature ? readCode(feature.properties) : null;
       const isSel = code !== null && code === adminSelectedRef.current;
-      const s = getBoundaryStyle(adminLevel, isSel, code !== null && code === adminHoverRef.current);
+      const stroke = dongStroke(isSel, code !== null && code === adminHoverRef.current);
       // 건국이 성립된 동에만 국가 색을 채운다.
-      if (adminLevel === "dong" && code) {
+      if (code) {
         const own = ownedDongMapRef.current.get(code);
         if (own) {
-          return territoryFillStyle(own, s.strokeColor, s.strokeWeight);
+          return territoryFillStyle(own, stroke.color, stroke.weight);
         }
       }
-      return { color: s.strokeColor, weight: s.strokeWeight, dashArray: undefined, fillColor: s.fillColor, fillOpacity: s.fillOpacity };
+      return { ...stroke, dashArray: undefined, fillColor: "transparent", fillOpacity: 0 };
     };
     // 3,500여 개 동 폴리곤을 SVG DOM 대신 단일 canvas로 그린다 (전용 pane, 오버레이 아래).
     if (!map.getPane(ADMIN_LEAFLET_PANE)) {
@@ -5699,7 +5638,7 @@ interface UnitMoveAnimation {
       layer.remove();
       renderer.remove();
     };
-  }, [adminLevel, isMapReady]);
+  }, [isMapReady]);
 
   useEffect(() => { syncAdminFeaturesRef.current?.(); }, [adminGeoJson]);
 
@@ -6096,58 +6035,6 @@ className="gx-round pointer-events-auto"
                 <ChevronRight aria-hidden="true" size={26} />
               </button>
 
-              <details className="gx-card px-3 py-2 text-base">
-                <summary className="cursor-pointer py-1">행정구역 표시</summary>
-                <div className="space-y-3 py-2">
-                <label className="flex cursor-pointer items-center justify-between">
-                  <span>
-                    보는 곳에 맞춰 전환{adminAutoCountry && adminCountry ? ` (${adminCountry})` : ""}
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={adminAutoCountry}
-                    onChange={(e) => setAdminAutoCountry(e.target.checked)}
-                    className="size-6 accent-[#58b02c]"
-                  />
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={adminCountry}
-                    disabled={adminAutoCountry}
-                    onChange={(e) => {
-                      setAdminCountry(e.target.value);
-                      setSelectedAdminCode(null);
-                      setSelectedAdminName(null);
-                    }}
-                    className="min-h-11 rounded-xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base disabled:opacity-50"
-                  >
-                    {SUPPORTED_COUNTRIES.map((iso) => (
-                      <option key={iso} value={iso}>
-                        {iso}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={adminLevel}
-                    onChange={(e) => {
-                      setAdminLevel(e.target.value as AdminLevel);
-                      setSelectedAdminCode(null);
-                      setSelectedAdminName(null);
-                    }}
-                    className="min-h-11 rounded-xl border-2 border-[#b98a45] bg-[#fffdf4] px-3 text-base"
-                  >
-                    {(["country", "sido", "sigungu", "dong"] as AdminLevel[]).map((lv) => (
-                      <option key={lv} value={lv}>
-                        {ADMIN_LEVEL_LABEL[lv]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {adminLoading ? <p>불러오는 중…</p> : null}
-                {selectedAdminName ? <p>선택: {selectedAdminName}</p> : null}
-                </div>
-              </details>
-
               <GameButton tone="paper" className="w-full" icon={<LogOut aria-hidden="true" size={24} />} onClick={() => void leave("/")}>로그아웃</GameButton>
               <details className="gx-card px-3 py-2 text-base">
                 <summary className="cursor-pointer py-1">계정 정보</summary>
@@ -6303,8 +6190,6 @@ className="gx-round pointer-events-auto"
         fortressCount={fortressCount}
         onStartPlacement={(draft) => {
           closeMarkerPanel();
-          // 자리마다 어느 동인지 확인해야 한다
-          setAdminLevel("dong");
           const map = mapInstanceRef.current;
           const center = getTerritoryCenter();
           if (map && center) {

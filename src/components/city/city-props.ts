@@ -38,6 +38,7 @@ function loadProp(kind: CityPropKind): Promise<THREE.Object3D | null> {
       (gltf) => gltf.scene,
       (error: unknown) => {
         console.warn("[city] 소품 glb 불러오기 실패, 기본 모델 사용:", kind, error);
+        cache.delete(kind); // 다음에 다시 받는다
         return null;
       },
     );
